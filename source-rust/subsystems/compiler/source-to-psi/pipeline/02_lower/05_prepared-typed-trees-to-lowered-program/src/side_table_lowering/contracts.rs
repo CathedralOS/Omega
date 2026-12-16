@@ -408,10 +408,28 @@ fn pure_boolean_literal_body(
     if stmts.len() != 1 {
         return None;
     }
-    let StatementNode::Expression(expr) = context.syntax.statements.statement(stmts[0]) else {
-        return None;
+    let expr = match context.syntax.statements.statement(stmts[0]) {
+        StatementNode::Expression(expr) => *expr,
+        StatementNode::Call(call) if !call.discards_result => call.expression,
+        StatementNode::Transition(transition)
+            if matches!(transition.guard, TransitionGuardNode::Always)
+                && matches!(transition.exit, TransitionExit::Ordinary) =>
+        {
+            match context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+            {
+                TransitionTargetNode::Value(expr) | TransitionTargetNode::Named(expr) => *expr,
+                _ => return None,
+            }
+        }
+        _ => return None,
     };
-    match context.syntax.expressions.expression(*expr) {
+    if !expr.is_valid() {
+        return None;
+    }
+    match context.syntax.expressions.expression(expr) {
         ExpressionNode::Boolean(literal_value) => Some(*literal_value),
         ExpressionNode::Call(call) => {
             let target_name = call_leaf_name(context, call);
@@ -654,6 +672,12 @@ pub(crate) fn lower_machine_contracts(
             } => {
                 if modality == language_core::OperationalModality::Must {
                     signature.operational.must_crash = true;
+                } else if facts.is_empty()
+                    && !machine_decl.is_public
+                    && !machine_decl.boundary
+                    && can_narrow_generic_callback_crash(context, &requires_scope, state, cause)
+                {
+                    continue;
                 }
                 if !facts.is_empty() {
                     let mut guard_clauses = Vec::new();
@@ -4056,6 +4080,20 @@ fn try_lower_type_equality_proposition(
     if scope.type_param_bindings.is_empty() {
         return None;
     }
+    if let Some(equal) = try_compare_fixed_array_type_expr(context, scope, left, right)
+        .or_else(|| try_compare_fixed_array_type_expr(context, scope, right, left))
+    {
+        let holds = match operator {
+            BinaryOperator::Equal => equal,
+            BinaryOperator::NotEqual => !equal,
+            _ => return None,
+        };
+        return Some(if holds {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
     let (left_ty, left_is_type) = resolve_type_expr_to_type_id(context, scope, left)?;
     let (right_ty, right_is_type) = resolve_type_expr_to_type_id(context, scope, right)?;
     if !left_is_type && !right_is_type {
@@ -4072,6 +4110,157 @@ fn try_lower_type_equality_proposition(
     } else {
         Proposition::Falsehood
     })
+}
+
+fn try_compare_fixed_array_type_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_side: ExpressionHandle,
+    array_expr_side: ExpressionHandle,
+) -> Option<bool> {
+    let ExpressionNode::TypeExpression(array_ref) =
+        context.syntax.expressions.expression(array_expr_side)
+    else {
+        return None;
+    };
+    let syntax_trees::types::TypeReferenceNode::FixedArray {
+        element_type,
+        length,
+    } = context.syntax.type_references.type_reference(*array_ref)
+    else {
+        return None;
+    };
+    let (lhs_ty, lhs_is_type) = resolve_type_expr_to_type_id(context, scope, type_side)?;
+    if !lhs_is_type {
+        return None;
+    }
+    let lhs_row = context.typed.type_pool.row(lhs_ty)?;
+    if lhs_row.kind != TypeKind::Array {
+        return Some(false);
+    }
+    let lhs_elem = TypeId::new(lhs_row.data_first)?;
+    let rhs_elem_raw = context.type_reference_type(*element_type)?;
+    let rhs_elem = substitute_generic_param_type(context, rhs_elem_raw, scope.spec_type_args);
+    if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem) {
+        return Some(false);
+    }
+    let lhs_len = resolve_array_extent_u64(context, scope, lhs_ty)?;
+    let rhs_len = match length {
+        syntax_trees::types::FixedArrayLength::Literal(n) => u64::try_from(*n).ok()?,
+        syntax_trees::types::FixedArrayLength::ConstParameter(ident) => {
+            let name = ident.as_str(context.syntax);
+            scope
+                .const_bindings
+                .iter()
+                .find_map(|(binding_name, term, _)| {
+                    if binding_name != name {
+                        return None;
+                    }
+                    match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => u64::try_from(*v).ok(),
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } if *v >= 0 => u64::try_from(*v).ok(),
+                        _ => None,
+                    }
+                })?
+        }
+        syntax_trees::types::FixedArrayLength::Expression(len_ref) => {
+            match context.syntax.type_references.type_reference(*len_ref) {
+                syntax_trees::types::TypeReferenceNode::ConstExpression(len_expr) => {
+                    let (term, _) = lower_scalar_term(context, scope, *len_expr, None).ok()?;
+                    match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => u64::try_from(v).ok()?,
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } if v >= 0 => u64::try_from(v).ok()?,
+                        _ => return None,
+                    }
+                }
+                syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                    let name = ident.as_str(context.syntax);
+                    scope
+                        .const_bindings
+                        .iter()
+                        .find_map(|(binding_name, term, _)| {
+                            if binding_name != name {
+                                return None;
+                            }
+                            match term {
+                                ScalarTerm::Integer {
+                                    value: IntegerValue::Unsigned(v),
+                                    ..
+                                } => u64::try_from(*v).ok(),
+                                ScalarTerm::Integer {
+                                    value: IntegerValue::Signed(v),
+                                    ..
+                                } if *v >= 0 => u64::try_from(*v).ok(),
+                                _ => None,
+                            }
+                        })?
+                }
+                _ => return None,
+            }
+        }
+        syntax_trees::types::FixedArrayLength::ConstCall(_) => return None,
+    };
+    Some(lhs_len == rhs_len)
+}
+
+fn can_narrow_generic_callback_crash(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    state: Option<&State>,
+    cause: syntax_trees::item::CrashCause,
+) -> bool {
+    let mut found_callback = false;
+    for &(_, ty_id) in &scope.type_param_bindings {
+        let raw = ty_id.raw();
+        if (raw & 0x4000_0000) == 0 {
+            continue;
+        }
+        let Some(callback_machine) = find_machine_by_fnv_tag(context, raw) else {
+            return false;
+        };
+        found_callback = true;
+        let callback_declares_cause = context
+            .syntax
+            .items
+            .capability_contracts(callback_machine.contracts)
+            .iter()
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    CapabilityContractKind::Crashes { cause: c, .. } if c == cause
+                )
+            });
+        if callback_declares_cause {
+            return false;
+        }
+    }
+    if !found_callback {
+        return false;
+    }
+    // Only narrow when the specialized machine's own body does not directly `crash <cause>`.
+    if let Some(state_node) = state {
+        for &stmt_handle in context.syntax.items.statements(state_node.statements) {
+            if let StatementNode::Transition(transition) =
+                context.syntax.statements.statement(stmt_handle)
+                && matches!(transition.exit, TransitionExit::Crash(c) if c == cause)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn try_lower_inline_call_struct_member(
@@ -7410,6 +7599,307 @@ mod contract_tests {
                 .iter()
                 .any(|clause| matches!(clause.proposition, Proposition::IntegerMathEqual(_, _))),
             "u16 == u64 in contract must embed both operands into IntegerMathEqual"
+        );
+    }
+
+    #[test]
+    fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies() {
+        use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+        use syntax_trees::expression::TableCallExpression;
+        use syntax_trees::statement::{
+            TableCall, TableTransition, TransitionExit, TransitionGuardNode,
+            TransitionTargetHandle, TransitionTargetNode,
+        };
+        use syntax_trees::types::TypeReferenceNode;
+
+        let build_bool_machine = |use_constant_true: bool, use_transition_tail: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let bool_ty = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(ident("bool", 1)));
+            let param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("flag", 2),
+                    type_reference: bool_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[param]);
+
+            let helper_body_expr = if use_constant_true {
+                syntax.expressions.insert(ExpressionNode::Boolean(true))
+            } else {
+                make_name_expr(&mut syntax, "flag", 3)
+            };
+            let helper_stmt = if use_transition_tail {
+                let target_h = syntax
+                    .statements
+                    .insert_transition_target(TransitionTargetNode::Value(helper_body_expr));
+                syntax
+                    .statements
+                    .insert(StatementNode::Transition(TableTransition {
+                        patterns: HandleSpan::empty(),
+                        target: target_h,
+                        continuation: TransitionTargetHandle::invalid(),
+                        guard: TransitionGuardNode::Always,
+                        proof_selectors: HandleSpan::empty(),
+                        exit: TransitionExit::Ordinary,
+                        subject_count: 0,
+                        ends_dispatch: true,
+                        source_span: SourceSpan::default(),
+                    }))
+            } else {
+                syntax
+                    .statements
+                    .insert(StatementNode::Expression(helper_body_expr))
+            };
+            let helper_stmts = push_statements(&mut syntax, &[helper_stmt]);
+            let helper_state = syntax.items.insert_state(&State {
+                name: ident("always_holds", 4),
+                parameters: params,
+                return_type: bool_ty,
+                statements: helper_stmts,
+                ..Default::default()
+            });
+            let helper_states = push_states(&mut syntax, &[helper_state]);
+            let helper_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("always_holds", 4),
+                is_public: false,
+                terminates_guarantee: true,
+                declares_no_crash_route: true,
+                states: helper_states,
+                ..Default::default()
+            }));
+
+            let wrapper_param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("flag", 5),
+                    type_reference: bool_ty,
+                    ..Default::default()
+                });
+            let wrapper_params = push_params(&mut syntax, &[wrapper_param]);
+            let call_arg = make_name_expr(&mut syntax, "flag", 6);
+            let call_args = syntax.expressions.insert_expression_handles([call_arg]);
+            let call_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: ExpressionHandle::invalid(),
+                        receiver: ExpressionHandle::invalid(),
+                        target: ident("always_holds", 7),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([]),
+                        arguments: call_args,
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement:
+                            language_core::CallOperationalAcknowledgement::default(),
+                    })));
+            let call_stmt = syntax.statements.insert(StatementNode::Call(TableCall {
+                expression: call_expr,
+                discards_result: false,
+            }));
+            let wrapper_stmts = push_statements(&mut syntax, &[call_stmt]);
+            let wrapper_state = syntax.items.insert_state(&State {
+                name: ident("wrapper", 8),
+                parameters: wrapper_params,
+                return_type: bool_ty,
+                statements: wrapper_stmts,
+                ..Default::default()
+            });
+            let wrapper_states = push_states(&mut syntax, &[wrapper_state]);
+            let wrapper_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("wrapper", 8),
+                is_public: false,
+                terminates_guarantee: true,
+                declares_no_crash_route: true,
+                states: wrapper_states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let helper_sym = SymbolId::new(2).unwrap();
+            let wrapper_sym = SymbolId::new(3).unwrap();
+            resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+            resolved.bind_item_symbol(&dense_index, wrapper_item, wrapper_sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(bool_ty).unwrap(),
+                TypeId::BOOL,
+            );
+            typed.bind_expression_type(
+                dense_index.expression_slot(helper_body_expr).unwrap(),
+                TypeId::BOOL,
+            );
+            typed
+                .bind_expression_type(dense_index.expression_slot(call_arg).unwrap(), TypeId::BOOL);
+            typed.bind_expression_type(
+                dense_index.expression_slot(call_expr).unwrap(),
+                TypeId::BOOL,
+            );
+            prepared.register_monomorphic_specialization(
+                helper_sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            prepared.register_monomorphic_specialization(
+                wrapper_sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+            .expect("boolean helper/wrapper program must lower")
+        };
+
+        // Positive: Transition-tail `{ true }` and 1-hop Call-statement wrapper both synthesize `ensures result == true`.
+        let pos = build_bool_machine(true, true);
+        assert!(
+            pos.module.machines[0]
+                .contract
+                .ensures
+                .iter()
+                .any(|clause| matches!(clause.proposition, Proposition::Equal(_, _))),
+            "transition-tail `true` helper must synthesize `ensures result == true`"
+        );
+        assert!(
+            pos.module.machines[1]
+                .contract
+                .ensures
+                .iter()
+                .any(|clause| matches!(clause.proposition, Proposition::Equal(_, _))),
+            "1-hop non-discarded call-statement wrapper must inherit synthesized `ensures result == true`"
+        );
+
+        // Negative twin: non-constant `{ flag }` must NOT synthesize a constant boolean ensures.
+        let neg = build_bool_machine(false, true);
+        assert!(
+            neg.module.machines[0].contract.ensures.is_empty(),
+            "non-constant boolean body must not synthesize a constant ensures"
+        );
+        assert!(
+            neg.module.machines[1].contract.ensures.is_empty(),
+            "wrapper calling non-constant boolean helper must not synthesize a constant ensures"
+        );
+    }
+
+    #[test]
+    fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
+        use syntax_trees::item::CrashCause;
+        use syntax_trees::types::TypeReferenceNode;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ty = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(ident("u64", 1)));
+
+        let safe_lit = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let safe_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(safe_lit));
+        let safe_stmts = push_statements(&mut syntax, &[safe_stmt]);
+        let safe_state = syntax.items.insert_state(&State {
+            name: ident("safe_step", 2),
+            return_type: u64_ty,
+            statements: safe_stmts,
+            ..Default::default()
+        });
+        let safe_states = push_states(&mut syntax, &[safe_state]);
+        syntax.push_root_item(Item::Machine(Machine {
+            name: ident("safe_step", 2),
+            is_public: false,
+            declares_no_crash_route: true,
+            states: safe_states,
+            ..Default::default()
+        }));
+
+        let abort_contract = syntax.items.append_capability_contract(CapabilityContract {
+            kind: CapabilityContractKind::Crashes {
+                cause: CrashCause::Abort,
+                modality: language_core::OperationalModality::May,
+            },
+            ..Default::default()
+        });
+        let abort_lit = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+        let abort_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(abort_lit));
+        let abort_stmts = push_statements(&mut syntax, &[abort_stmt]);
+        let abort_state = syntax.items.insert_state(&State {
+            name: ident("aborting_step", 3),
+            return_type: u64_ty,
+            statements: abort_stmts,
+            ..Default::default()
+        });
+        let abort_states = push_states(&mut syntax, &[abort_state]);
+        syntax.push_root_item(Item::Machine(Machine {
+            name: ident("aborting_step", 3),
+            is_public: false,
+            contracts: HandleSpan::from_parts(abort_contract, 1),
+            states: abort_states,
+            ..Default::default()
+        }));
+
+        let (dense_index, resolved, typed, prepared) = build_tables(&syntax);
+        let context =
+            super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+
+        let safe_tag = TypeId::new(super::fnv1a_static_tag("safe_step")).unwrap();
+        let abort_tag = TypeId::new(super::fnv1a_static_tag("aborting_step")).unwrap();
+
+        let safe_args = [safe_tag.raw()];
+        let mut safe_scope = super::ClauseScope::for_domain_entry(
+            MachineId::new(1).unwrap(),
+            &safe_args,
+            super::ScalarType::Boolean,
+            Vec::new(),
+        );
+        safe_scope
+            .type_param_bindings
+            .push(("Step".to_string(), safe_tag));
+        assert!(
+            super::can_narrow_generic_callback_crash(
+                &context,
+                &safe_scope,
+                None,
+                CrashCause::Abort
+            ),
+            "safe callback without crashes? Abort must allow narrowing crashes? Abort"
+        );
+
+        let abort_args = [abort_tag.raw()];
+        let mut abort_scope = super::ClauseScope::for_domain_entry(
+            MachineId::new(1).unwrap(),
+            &abort_args,
+            super::ScalarType::Boolean,
+            Vec::new(),
+        );
+        abort_scope
+            .type_param_bindings
+            .push(("Step".to_string(), abort_tag));
+        assert!(
+            !super::can_narrow_generic_callback_crash(
+                &context,
+                &abort_scope,
+                None,
+                CrashCause::Abort
+            ),
+            "aborting callback declaring crashes? Abort must fail closed and preserve crashes? Abort"
         );
     }
 }
