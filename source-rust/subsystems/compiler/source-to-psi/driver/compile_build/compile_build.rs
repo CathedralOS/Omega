@@ -1926,7 +1926,16 @@ machine build(builder: @mutable Build) {
                             source_provenance::DependencyScope::Product,
                         )
                     } else {
-                        return None;
+                        let parent_pkg = importer_root
+                            .parent()
+                            .map(|parent| parent.join(pkg_name))
+                            .filter(|dir| dir.is_dir())?;
+                        (
+                            parent_pkg,
+                            joined.as_str(),
+                            SourceOrigin::User,
+                            source_provenance::DependencyScope::Product,
+                        )
                     }
                 }
             }
@@ -2194,7 +2203,7 @@ machine build(builder: @mutable Build) {
                 }
             }
             let sibling_main = sample_dir.join("main.omg");
-            if sibling_main.is_file() {
+            if sibling_main.is_file() && !build_text.contains("BuildProduct::InterpretedBuild") {
                 import_queue.push((
                     build_source_id,
                     None,

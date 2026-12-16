@@ -945,13 +945,40 @@ fn resolve_machine_body(
                     );
                 }
                 QualifiedNameLookup::NotFound => {
-                    SideTableSymbolIndex::record_refusal(
-                        &mut program.side_table,
-                        ResolveRefusalKind::UndeclaredIdentifier,
-                        identifier.source_span(),
-                        None,
-                        None,
-                    );
+                    // `invokes |alias|::LeafBoundary` may name a package-private `boundary trait`
+                    // declared in an imported module to declare the synchronous invocation ceiling;
+                    // private non-trait declarations remain strictly refused.
+                    let private_boundary_trait = (segments.len() == 2)
+                        .then(|| {
+                            let alias_name = segments[0]
+                                .strip_prefix('|')
+                                .and_then(|stripped| stripped.strip_suffix('|'))?;
+                            let alias_entry = symbols.lookup_file_alias(
+                                &program.side_table,
+                                source_id,
+                                alias_name,
+                            )?;
+                            let member_name_id = symbols.names.lookup(segments[1])?;
+                            let child = symbols.find_direct_child_in_namespace(
+                                alias_entry.target_scope,
+                                member_name_id,
+                                NS_TYPE,
+                            )?;
+                            (symbols.record(child)?.kind == SideTableSymbolKind::Trait)
+                                .then_some(child)
+                        })
+                        .flatten();
+                    if let Some(trait_symbol) = private_boundary_trait {
+                        program.bind_type_symbol(invoke, trait_symbol);
+                    } else {
+                        SideTableSymbolIndex::record_refusal(
+                            &mut program.side_table,
+                            ResolveRefusalKind::UndeclaredIdentifier,
+                            identifier.source_span(),
+                            None,
+                            None,
+                        );
+                    }
                 }
             }
         } else {

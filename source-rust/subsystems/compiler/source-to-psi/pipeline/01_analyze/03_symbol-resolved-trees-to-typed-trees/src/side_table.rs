@@ -1630,10 +1630,24 @@ impl<'input> SideTableTyper<'input> {
         // (e.g. `CLayout<Record>`, `Chosen<u64>`, `CompactFieldMeasure<Payload>`) have their
         // generic parameters and expanded types registered before any machine/data uses them.
         for &item_handle in &self.ast.roots.items {
-            if let Item::TypeAlias(alias) = self.ast.items.item(item_handle) {
-                let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-                let item_slot = self.dense_index.item_slot(item_handle);
-                self.type_alias_declaration(alias, symbol, item_slot);
+            match self.ast.items.item(item_handle) {
+                Item::TypeAlias(alias) => {
+                    let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+                    let item_slot = self.dense_index.item_slot(item_handle);
+                    self.type_alias_declaration(alias, symbol, item_slot);
+                }
+                Item::Conformance(conformance) if conformance.alias.is_some() => {
+                    // Pre-register named conformance descriptor types (e.g. `InitSlot` in
+                    // `Build::bind(builder, InitSlot, plugin_init)`) before machine bodies type.
+                    if let Some(conf_symbol) =
+                        self.resolved.item_symbol(self.dense_index, item_handle)
+                        && self.symbol_type(conf_symbol).is_none()
+                    {
+                        let descriptor_ty = self.typed.type_pool.intern_data(conf_symbol.raw());
+                        self.bind_symbol_type(conf_symbol, descriptor_ty);
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -6419,6 +6433,24 @@ impl<'input> SideTableTyper<'input> {
             .as_deref()
             .and_then(|alias| self.lookup_use_alias_source(span.source_id, alias))
             .or(Some(span.source_id));
+
+        // Designated compiler-owned `Build::bind(builder, <slot>, <implementation>)`:
+        // Stage 02 intentionally skips value-resolving the middle slot descriptor operand
+        // (e.g. `linux_x86_64::ProgramEntry` or a named `PrivateCallbackSlot` conformance `InitSlot`).
+        if syntax_trees::root_bindings::is_root_binding_candidate(self.ast, call)
+            && argument_handles.len() == 3
+        {
+            let _ = self.type_expression(argument_handles[0], None);
+            if self
+                .resolved
+                .expression_symbol(self.dense_index, argument_handles[1])
+                .is_some()
+            {
+                let _ = self.type_expression(argument_handles[1], None);
+            }
+            let _ = self.type_expression(argument_handles[2], None);
+            return Some(TypeId::UNIT);
+        }
 
         // Designated compiler-owned `Build::service::<Service>(builder)` always returns
         // `BoundaryServiceReference` even when another module defines a machine named `service`.
