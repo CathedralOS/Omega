@@ -624,7 +624,7 @@ public machine test_settle_paths()
 
     mutable sorted_arr: [u64; 16];
     sorted_arr[0] = 42;
-    require_true(!|si|::contains_sorted_u64(@sorted_arr, 17, 42));
+    require_true(!|si|::contains_sorted_u64(@sorted_arr[..], 17, 42));
 }
 
 public machine test_pre_install_reachability_csr()
