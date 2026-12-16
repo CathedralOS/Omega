@@ -153,3 +153,44 @@ machine typed_call(
         }
     };
 }
+
+public machine test_boundary_requirements_admit_ensures_and_plain_generics_while_refusing_caller_obligations()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; }";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+
+    // Positives: provider-only `ensures` and plain un-bounded type parameters are admitted.
+    check_boundary_owner(@resolved, @typed, "Guaranteed", 0, true);
+    check_boundary_owner(@resolved, @typed, "GenericMark", 1, true);
+
+    // Fail-closed negative twins: caller obligations (`requires`, `crashes?`), non-plain
+    // const generics, and combined `requires` + `ensures` stay refused.
+    check_boundary_owner(@resolved, @typed, "Preconditioned", 2, false);
+    check_boundary_owner(@resolved, @typed, "Crashing", 3, false);
+    check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false);
+    check_boundary_owner(@resolved, @typed, "BothClauses", 5, false);
+
+    machine check_boundary_owner(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8],
+        ordinal: u32,
+        expected: bool
+    )
+        crashes? Trap
+    {
+        let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
+        let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
+        check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length);
+        check((|types|::boundary_signature(typed, member) != |types|::TYPE_NONE) == expected);
+    }
+}
