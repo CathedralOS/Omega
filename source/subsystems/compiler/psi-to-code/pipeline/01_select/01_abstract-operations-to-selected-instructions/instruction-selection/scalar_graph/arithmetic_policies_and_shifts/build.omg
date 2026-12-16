@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use arithmetic_policies_and_shifts_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "arithmetic_policies_and_shifts" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions" }));
     _ = builder.tests.group::<|tests|::ArithmeticPoliciesAndShiftsTests::run>();
 }

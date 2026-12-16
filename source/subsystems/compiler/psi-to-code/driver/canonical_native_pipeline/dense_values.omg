@@ -18,11 +18,6 @@ data Registers {
     count: u64;
 }
 
-public data Span [copy] {
-    ok: bool;
-    next_temp: u64;
-}
-
 machine probe(
     rows: @[Binding],
     id: u64,
@@ -334,18 +329,17 @@ public machine compact(
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
-) -> Span {
+) -> bool {
     mutable map: Registers = Registers { .. };
-    let rejected: Span = Span { .. };
     transition {
-        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> rejected,
+        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> false,
         _ -> {
             transition {
-                !block_parameters(@mutable map, blocks, first, count) -> rejected,
-                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> rejected,
-                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> rejected,
-                map.count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
-                _ -> Span { ok: true, next_temp: map.count + 1 }
+                !block_parameters(@mutable map, blocks, first, count) -> false,
+                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> false,
+                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> false,
+                map.count >= |ir|::MAX_ABSTRACT_VREGS -> false,
+                _ -> true
             }
         }
     }

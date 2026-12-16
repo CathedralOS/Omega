@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "boolean_value_and_conversion" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../arithmetic_policies_and_shifts" }));
     _ = builder.tests.group::<|tests|::BooleanValueAndConversionTests::run>();
 }
