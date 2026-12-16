@@ -3027,3 +3027,106 @@ public machine test_signed_bitwise_and_interval_seeding_and_refusal()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
+
+public machine test_shift_image_intervals_positive_negative_and_refusal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let val_local: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_I8, true, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let val_id: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, |tside|::TYPE_I8, val_local, 0u32, 0u64);
+    let shift_id: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U32, 0u32, 0u32, 2u64);
+    let shifted: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_SHL, |tside|::TYPE_I8, val_id, shift_id, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, shifted, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_I8,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -16i128, maximum: -4i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: -64i128, maximum: -16i128 };
+
+    // Positive: negative signed `i8` `[-16, -4] << 2` fits in `i8` and proves `[-64, -16]`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: `[-33, -4] << 2` overflows `i8` (`-132 < -128`) and must fail closed.
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -33i128, maximum: -4i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    // Positive: signed arithmetic right shift `[-17, -9] >> 2` proves `[-5, -3]` (floor division).
+    program.insts[2].op = |lpir|::OP_SHR;
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -17i128, maximum: -9i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: -5i128, maximum: -3i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: tightening to `[-4, -3]` excludes `-17 >> 2 = -5` and must fail closed.
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: -4i128, maximum: -3i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let lhs_local: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_U8, true, false);
+    let rhs_local: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U8, true, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let lhs_id: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, |tside|::TYPE_U8, lhs_local, 0u32, 0u64);
+    let rhs_id: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, |tside|::TYPE_U8, rhs_local, 0u32, 0u64);
+    let sum_id: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_ADD, |tside|::TYPE_U8, lhs_id, rhs_id, 1u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, sum_id, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_U8,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 80i128 };
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 };
+
+    // Positive: non-wrapping `u8` `[40, 80] +% [10, 20]` proves `[50, 100]`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: boundary-crossing `[240, 255] +% [10, 20]` wraps and must fail closed.
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 240i128, maximum: 255i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Positive: saturating `u8` `[240, 255] +| [10, 20]` clamps to `[250, 255]`.
+    program.insts[2].imm_u64 = 2u64;
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 250i128, maximum: 255i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: `[240, 255] +| [10, 20]` can produce `250`, so `[251, 255]` must fail closed.
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 251i128, maximum: 255i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
