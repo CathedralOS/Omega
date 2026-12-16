@@ -588,9 +588,19 @@ machine plan_targets(
                 request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, ids, request.input.identity),
                 _ ->
                     match result {
-                        |staged|::Preparation::Ready { root_end as _, name_start, end } ->
-                            match project.loaded && name_start <= end && end <= path.length {
-                                true -> blocks? |build|::plan_target(project, entry, @path[..end], @path[name_start..end], arguments, @rows[index], request),
+                        |staged|::Preparation::Ready { root_end, name_start, end } ->
+                            match project.loaded && root_end <= name_start && name_start <= end && end <= path.length {
+                                true ->
+                                    blocks? |build|::plan_target(
+                                        project,
+                                        entry,
+                                        @path[..root_end],
+                                        @path[..end],
+                                        @path[name_start..end],
+                                        arguments,
+                                        @rows[index],
+                                        request
+                                    ),
                                 false -> false
                             },
                         _ -> {
