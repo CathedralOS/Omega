@@ -5625,6 +5625,24 @@ public machine test_fixed_byte_literals_use_scalar_array_storage(
     require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_ESTABLISH_SCALAR_ARRAY && bufs.workspace.input.struct_ops[2].count_a == 0);
     require_ok(|canonical_publish|::is_byte_literal(bufs.workspace.input.structural_places[3], 1, bufs.workspace.value_places[6].storage));
 
+    // The array supplies the u8 declaration. A byte descriptor carries
+    // only its access and cannot stand in for that element identity.
+    let storage: u64 = bufs.workspace.value_places[4].storage;
+    let source: u64 = bufs.workspace.value_places[4].id;
+    let descriptor: u64 = bufs.workspace.value_places[6].storage;
+    require_ok(storage > 0 && storage <= bufs.workspace.input.structural_types.length);
+    let element: u64 = bufs.workspace.input.structural_types[storage - 1].target_type;
+    let item: u64 = bufs.workspace.input.struct_op_count;
+    require_ok(element > 0 && element <= bufs.workspace.input.structural_types.length && item < bufs.workspace.input.struct_ops.length);
+    require_ok(|canonical_publish|::push_collection_view(@mutable bufs.workspace.input, 11, source, storage, descriptor) != 0);
+    require_ok(bufs.workspace.input.struct_ops[item].op_tag == |structural|::OP_ESTABLISH_ELEMENT_VIEW && bufs.workspace.input.struct_ops[item].id_b == element);
+    let wider: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+        width: 16
+    };
+    bufs.workspace.input.structural_types[element - 1] = |canonical_publish|::make_primitive_scalar_type_spec(element, 0, 0, wider);
+    require_ok(|canonical_publish|::push_collection_view(@mutable bufs.workspace.input, 12, source, storage, descriptor) == 0);
+
     program.insts[4].arg_b = 2;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[4].arg_b = 3;
