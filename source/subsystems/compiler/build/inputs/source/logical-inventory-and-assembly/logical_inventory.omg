@@ -761,3 +761,276 @@ public machine select_operator_family_sources(
         }
     }
 }
+
+// Mirrors `SourceFileSystem::exclusive_captured_mount` and `SharedLogicalInventories` (`#19565`).
+public data CapturedMountEntry [copy] {
+    mount_root: TextSpan;
+    tree_id: u64;
+}
+
+public data ExclusiveMountResult [copy] {
+    found: bool;
+    mount_index: u64;
+    mount_root: TextSpan;
+    tree_id: u64;
+}
+
+public data SharedLogicalInventoryEntry [copy] {
+    root: TextSpan;
+    mount_root: TextSpan;
+    tree_id: u64;
+    excluded_start: u64;
+    excluded_len: u64;
+    units_start: u64;
+    units_len: u64;
+    by_name_start: u64;
+    by_name_len: u64;
+}
+
+public data SharedInventoryInsertResult [copy] {
+    status: u8;
+    entry_index: u64;
+    entry_count: u64;
+}
+
+// Mirrors `SourceFileSystem::exclusive_captured_mount` (`#19565`):
+// routes `directory` to the deepest covering captured mount and returns it iff
+// no distinct nested captured mount exists beneath `directory`.
+public machine find_exclusive_captured_mount(
+    pool: @[u8],
+    captures: @[CapturedMountEntry],
+    capture_count: u64,
+    directory: TextSpan
+) -> ExclusiveMountResult
+    requires capture_count <= captures.length
+{
+    let empty: ExclusiveMountResult = ExclusiveMountResult {
+        found: false,
+        mount_index: 0u64,
+        mount_root: TextSpan { offset: 0u64, len: 0u64 },
+        tree_id: 0u64
+    };
+    transition !span_in_bounds(pool, directory) || capture_count == 0u64 {
+        true -> empty,
+        false -> {
+            let best: ExclusiveMountResult = find_deepest(pool, captures, capture_count, directory, 0u64, empty);
+            transition !best.found {
+                true -> empty,
+                false ->
+                    match has_nested_override(pool, captures, capture_count, directory, best.mount_root, 0u64) {
+                        true -> empty,
+                        false -> best
+                    }
+            }
+        }
+    }
+
+    machine find_deepest(
+        pool: @[u8],
+        caps: @[CapturedMountEntry],
+        count: u64,
+        dir: TextSpan,
+        idx: u64,
+        best: ExclusiveMountResult
+    ) -> ExclusiveMountResult
+        requires count <= caps.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> best,
+            false -> {
+                let cap: CapturedMountEntry = caps[idx];
+                let covers: bool = span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, dir, cap.mount_root);
+                let better: bool = covers && (!best.found || cap.mount_root.len > best.mount_root.len);
+                let next_best: ExclusiveMountResult = match better {
+                    true -> ExclusiveMountResult {
+                            found: true,
+                            mount_index: idx,
+                            mount_root: cap.mount_root,
+                            tree_id: cap.tree_id
+                        },
+                    false -> best
+                };
+                find_deepest(pool, caps, count, dir, idx + 1u64, next_best)
+            }
+        }
+    }
+
+    machine has_nested_override(
+        pool: @[u8],
+        caps: @[CapturedMountEntry],
+        count: u64,
+        dir: TextSpan,
+        owner_mount: TextSpan,
+        idx: u64
+    ) -> bool
+        requires count <= caps.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> false,
+            false -> {
+                let cap: CapturedMountEntry = caps[idx];
+                let is_distinct: bool = !spans_equal(pool, cap.mount_root, owner_mount);
+                let nested: bool = is_distinct && span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, cap.mount_root, dir);
+                match nested {
+                    true -> true,
+                    false -> has_nested_override(pool, caps, count, dir, owner_mount, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine span_slices_equal(
+    pool: @[u8],
+    stored: @[TextSpan],
+    stored_start: u64,
+    stored_len: u64,
+    query: @[TextSpan],
+    query_len: u64
+) -> bool
+    requires query_len <= query.length
+{
+    transition stored_len != query_len || stored_start > stored.length || stored_len > stored.length - stored_start {
+        true -> false,
+        false -> walk_eq(pool, stored, stored_start, query, query_len, 0u64)
+    }
+
+    machine walk_eq(
+        pool: @[u8],
+        a: @[TextSpan],
+        a_start: u64,
+        b: @[TextSpan],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires a_start <= a.length && len <= a.length - a_start && len <= b.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx == len {
+            true -> true,
+            false ->
+                match spans_equal(pool, a[a_start + idx], b[idx]) {
+                    false -> false,
+                    true -> walk_eq(pool, a, a_start, b, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `SharedLogicalInventories` lookup (`#19565`): matches exact
+// `(root, mount_root, tree_id, excluded_paths)`.
+public machine lookup_shared_logical_inventory(
+    pool: @[u8],
+    entries: @[SharedLogicalInventoryEntry],
+    entry_count: u64,
+    stored_excluded: @[TextSpan],
+    root: TextSpan,
+    mount_root: TextSpan,
+    tree_id: u64,
+    excluded: @[TextSpan],
+    excluded_len: u64
+) -> LookupIndexResult
+    requires entry_count <= entries.length && excluded_len <= excluded.length
+{
+    scan(pool, entries, entry_count, stored_excluded, root, mount_root, tree_id, excluded, excluded_len, 0u64)
+
+    machine scan(
+        pool: @[u8],
+        entries: @[SharedLogicalInventoryEntry],
+        count: u64,
+        stored_excluded: @[TextSpan],
+        root: TextSpan,
+        mount_root: TextSpan,
+        tree_id: u64,
+        excluded: @[TextSpan],
+        excluded_len: u64,
+        idx: u64
+    ) -> LookupIndexResult
+        requires count <= entries.length && excluded_len <= excluded.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> LookupIndexResult { found: false, index: 0u64 },
+            false -> {
+                let e: SharedLogicalInventoryEntry = entries[idx];
+                let hit: bool = e.tree_id == tree_id && spans_equal(pool, e.root, root) && spans_equal(pool, e.mount_root, mount_root) && span_slices_equal(
+                    pool,
+                    stored_excluded,
+                    e.excluded_start,
+                    e.excluded_len,
+                    excluded,
+                    excluded_len
+                );
+                match hit {
+                    true -> LookupIndexResult { found: true, index: idx },
+                    false -> scan(pool, entries, count, stored_excluded, root, mount_root, tree_id, excluded, excluded_len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SharedLogicalInventories` deduplicated insert (`#19565`):
+// returns the existing index if `(root, mount_root, tree_id, excluded)` already
+// exists; otherwise appends a new entry.
+public machine insert_shared_logical_inventory(
+    pool: @[u8],
+    entries: @mutable [SharedLogicalInventoryEntry],
+    entry_count: u64,
+    stored_excluded: @[TextSpan],
+    candidate: SharedLogicalInventoryEntry,
+    excluded: @[TextSpan],
+    excluded_len: u64
+) -> SharedInventoryInsertResult
+    requires entry_count <= entries.length && excluded_len <= excluded.length
+    ensures result.entry_count <= entries.length
+{
+    let existing: LookupIndexResult = lookup_shared_logical_inventory(
+        pool,
+        @entries[..],
+        entry_count,
+        stored_excluded,
+        candidate.root,
+        candidate.mount_root,
+        candidate.tree_id,
+        excluded,
+        excluded_len
+    );
+    transition existing.found {
+        true -> SharedInventoryInsertResult {
+                status: INV_OK,
+                entry_index: existing.index,
+                entry_count: entry_count
+            },
+        false -> {
+            transition entry_count < entries.length {
+                false -> SharedInventoryInsertResult {
+                        status: INV_ERR_CAPACITY,
+                        entry_index: 0u64,
+                        entry_count: entry_count
+                    },
+                true -> {
+                    entries[entry_count] = candidate;
+                    SharedInventoryInsertResult {
+                        status: INV_OK,
+                        entry_index: entry_count,
+                        entry_count: entry_count + 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SourceInput::append_reusing_arcs` (`#19565`): any retained parse
+// (user or toolchain) whose bytes match and has a cached summary or valid parse
+// may be deferred until materialization.
+public machine can_defer_retained_parse(
+    has_retained_unit: bool,
+    source_bytes_match: bool,
+    has_summary_or_valid_parse: bool
+) -> bool {
+    has_retained_unit && source_bytes_match && has_summary_or_valid_parse
+}
