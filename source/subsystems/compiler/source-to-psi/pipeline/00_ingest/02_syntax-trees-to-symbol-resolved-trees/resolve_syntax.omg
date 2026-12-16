@@ -3868,7 +3868,7 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            (item.kind == WORK_EXPR || item.kind == WORK_CALLEE) && stack.postcondition_owner != 0 && !scalar_contract_node(tables, item.handle) -> {
+                            (item.kind == WORK_EXPR || item.kind == WORK_CALLEE) && stack.postcondition_owner != 0 && !scalar_contract_node(source, tables, item.handle, item.scope_symbol, resolved) -> {
                                 stack.deferred_guarantee = true;
                             },
                             item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_CALLEE ->
@@ -4100,8 +4100,11 @@ machine drain_worklist(
     // Complex guarantees (including old values and proof calls) need
     // contract-specific resolution. Never bind them as ordinary body calls.
     machine scalar_contract_node(
+        source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
-        handle: |rel|::PageHandle
+        handle: |rel|::PageHandle,
+        scope: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
     ) -> bool {
         let index: u64 = handle.arena_index as u64;
         transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
@@ -4111,6 +4114,18 @@ machine drain_worklist(
                     |exprs|::ExpressionNode::Name { members, application,.. } ->
                         members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
                     |exprs|::ExpressionNode::Member { .. } -> true,
+                    |exprs|::ExpressionNode::Call { value } -> {
+                        // Only admit the proof builtin. A local machine or mathematical
+                        // declaration called embed must keep its own contract semantics.
+                        let symbol: u32 = find_direct_child_in_namespace(
+                            resolved,
+                            ROOT_SYMBOL,
+                            lookup_name_id(@resolved.names, "embed"),
+                            |rside|::NS_BUILTIN_FUNCTION
+                        );
+                        symbol != SYMBOL_NONE && value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0
+                            && direct_call_group(source, tables, value, scope, resolved).symbol == symbol
+                    },
                     |exprs|::ExpressionNode::Binary { .. } -> true,
                     |exprs|::ExpressionNode::Integer { .. } -> true,
                     |exprs|::ExpressionNode::Boolean { .. } -> true,
