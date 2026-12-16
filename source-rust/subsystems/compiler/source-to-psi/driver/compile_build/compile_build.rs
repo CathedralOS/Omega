@@ -32,6 +32,7 @@ pub struct PendingBuildImport {
 }
 
 /// The parsed files selected by the package capture, including an explicit Build entry.
+#[derive(Clone)]
 pub struct BuildStageSource {
     pub parsed: ParsedStageSources,
     pub build_sources: Vec<SourceId>,
@@ -180,7 +181,7 @@ impl SideTableBuildInterval {
 
     /// Rejoin a retained Build activation declaration directly against frozen
     /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
-    pub(crate) fn rejoin_build_activation(
+    pub fn rejoin_build_activation(
         &self,
         subject: Option<PackageKeyIdentity>,
         declaration: &source_admission::RetainedDeclaration,
@@ -247,9 +248,7 @@ impl SideTableBuildInterval {
 
     /// Collect all rejoinable `const` declaration coordinates directly from
     /// frozen `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
-    pub(crate) fn rejoinable_const_declarations(
-        &self,
-    ) -> Vec<(source_admission::SourceFile, Span, u64)> {
+    pub fn rejoinable_const_declarations(&self) -> Vec<(source_admission::SourceFile, Span, u64)> {
         use syntax_trees::item::Item;
 
         let mut declarations = Vec::new();
@@ -272,7 +271,7 @@ impl SideTableBuildInterval {
     /// Retain the exact authored machine declaration coordinate directly from
     /// frozen `SyntaxTrees` + `SourceMap`.
     #[allow(dead_code)]
-    pub(crate) fn retain_machine_declaration(
+    pub fn retain_machine_declaration(
         &self,
         item_handle: syntax_trees::declarations::ItemHandle,
     ) -> Result<source_admission::RetainedDeclaration, &'static str> {
@@ -298,7 +297,7 @@ impl SideTableBuildInterval {
     /// conformance, or non-entry top-level machine directly from frozen
     /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
     #[allow(dead_code)]
-    pub(crate) fn requires_provisional_subject_check(
+    pub fn requires_provisional_subject_check(
         &self,
         build_sources: &[SourceId],
         entry_span: Option<source_text::SourceSpan>,
@@ -899,7 +898,7 @@ impl BuildStageSource {
     /// Rejoin the selected Build entry over frozen `SyntaxTrees` + additive
     /// side-tables without constructing legacy `TypedTrees`.
     #[allow(dead_code)]
-    pub(crate) fn rejoin_build_entry_side_table(
+    pub fn rejoin_build_entry_side_table(
         self,
         subject: Option<PackageKeyIdentity>,
         declaration: &source_admission::RetainedDeclaration,

@@ -749,6 +749,35 @@ fn resolve(
     prepared.map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
 }
 
+/// Resolve and type an assembled Build stage over frozen `SyntaxTrees` and
+/// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
+#[allow(dead_code)]
+pub fn prepare_build_interval_via_side_tables(
+    assembled: &AssembledSyntax,
+    inputs: Option<&PackageCompilationInputs>,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::SideTableBuildInterval, CompileFailure> {
+    let stage = assembled.build_stage_source()?;
+    stage
+        .prepare_side_table(timings)
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
+}
+
+/// Compile, judge, and publish an assembled Build stage end-to-end through
+/// Stages `02 -> 07` (`TerminalPublication::Invocation`) over additive
+/// side-tables without constructing legacy `TypedTrees`.
+#[allow(dead_code)]
+pub fn compile_build_stage_via_side_tables(
+    assembled: &AssembledSyntax,
+    inputs: Option<&PackageCompilationInputs>,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
+    let stage = assembled.build_stage_source()?;
+    stage
+        .compile_side_table_with_timings(timings)
+        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
+}
+
 fn locate_failure(
     mut failure: CompileFailure,
     sources: &SourceMap,
@@ -986,5 +1015,102 @@ impl PlanningSource {
             dependency_timings: CompileTimings::default(),
             handoff_timings: CompileTimings::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_compiler::BuildStageSource;
+    use source_compiler::ParsedStageSources;
+    use source_provenance::DependencyScope;
+    use source_text::{SourceSpan, Span};
+
+    fn standalone_build_stage(source_text: &str, entry_name: &str) -> BuildStageSource {
+        let mut files = SourceMap::default();
+        let build_id = files
+            .add_checked_instance(
+                Path::new("planning_source_side_table").join("build.omg"),
+                source_text,
+                "planning_source_side_table".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let parsed = ParsedStageSources::parse(Arc::new(files), vec![build_id], Vec::new())
+            .expect("parse standalone build.omg fixture");
+        let start = source_text
+            .find(entry_name)
+            .expect("entry machine name in fixture");
+        let entry = SourceSpan::new(build_id, Span::new(start, start + entry_name.len()));
+        BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry,
+        }
+    }
+
+    #[test]
+    fn planning_source_build_stage_compiles_and_rejoins_via_side_tables_without_typed_trees() {
+        let valid_build = "\
+const PORT: u64 = 8080;
+machine build() -> u64 { PORT }
+";
+        let mut timings = CompileTimings::default();
+
+        // 1. Prepare side-table Build interval and inspect provisional check + retained declaration.
+        let stage = standalone_build_stage(valid_build, "build");
+        let build_sources = stage.build_sources.clone();
+        let entry_span = stage.entry;
+        let interval = stage
+            .prepare_side_table(&mut timings)
+            .expect("prepare_side_table succeeds without TypedTrees");
+        assert!(
+            !interval.requires_provisional_subject_check(&build_sources, Some(entry_span)),
+            "single-entry Build needs no provisional subject check"
+        );
+        let (_, _, entry_item) = interval
+            .machine_selection_entries()
+            .into_iter()
+            .find(|(span, selected, _)| *selected && *span == entry_span)
+            .expect("locate build entry item");
+        let retained = interval
+            .retain_machine_declaration(entry_item)
+            .expect("retain build entry declaration");
+        assert_eq!(interval.rejoinable_const_declarations().len(), 1);
+
+        // 2. Compile end-to-end through Stages 02 -> 07 (Invocation publication) without TypedTrees.
+        let compiled = standalone_build_stage(valid_build, "build")
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile_side_table_with_timings succeeds");
+        assert!(compiled.invocation.accepted.is_invocation());
+        assert_eq!(compiled.invocation.rejoinable_constants.len(), 1);
+        assert!(compiled.stats.resolved.symbol_count > 0);
+        assert!(compiled.stats.lowered_psi.machine_count > 0);
+
+        // 3. Rejoin through build_recheck::rejoin_build_stage_via_side_tables without TypedTrees.
+        let rejoined = build_recheck::rejoin_build_stage_via_side_tables(
+            standalone_build_stage(valid_build, "build"),
+            None,
+            &retained,
+            &mut timings,
+        )
+        .expect("rejoin_build_stage_via_side_tables succeeds");
+        assert!(rejoined.invocation.accepted.is_invocation());
+
+        // 4. Negative twin: unproved postcondition in build() must fail closed.
+        let invalid_build = "\
+machine build() -> u64 ensures result == 1 { 2 }
+";
+        assert!(
+            standalone_build_stage(invalid_build, "build")
+                .compile_side_table_with_timings(&mut timings)
+                .is_err(),
+            "invalid Build postcondition must fail closed"
+        );
     }
 }
