@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use super::{
     DEFAULT_BUNDLED_CORE_FILES, SideTableLoweredCompilation, SideTablePipelineRequest,
-    append_bundled_core_files, check_syntax_via_side_tables, publish_syntax_via_side_tables,
+    append_bundled_core_files, check_syntax_via_side_tables, publish_modular_psi_via_side_tables,
+    publish_syntax_via_side_tables,
 };
 use crate::driver::frontend_stats::FrontendStageStats;
 use crate::test_support::frontend_fixture::Lexer;
@@ -653,30 +654,129 @@ fn representative_samples_publish_parity_audit() {
     }
     eprintln!("PASSED_BOTH ({}): {passed_both:?}", passed_both.len());
     eprintln!("ADDITIVE_GAPS ({}): {additive_gaps:?}", additive_gaps.len());
+    let required_samples = [
+        "standalone",
+        "arithmetic",
+        "bounded_products",
+        "records_domains",
+        "generics",
+        "domains",
+        "blocking_ceiling",
+        "callee_saved",
+        "copied_arg_snapshot",
+        "data_where_standing",
+    ];
+    for required_category in required_samples {
+        assert!(
+            passed_both
+                .iter()
+                .any(|(category, _, legacy_machines, additive_machines, _)| {
+                    *category == required_category && legacy_machines == additive_machines
+                }),
+            "real sample `{required_category}` must publish end-to-end with matching sealed PSITERM\\0 machine count"
+        );
+    }
+}
+
+#[test]
+fn publish_modular_psi_via_side_tables_emits_section6_and_opens_aligned_view() {
+    let source_text = "\
+data Pair [copy] {
+    first: u64;
+    second: u64;
+}
+
+public machine sum_pair(pair: Pair) -> u64 {
+    pair.first +% pair.second
+}
+
+public machine main() -> u64 {
+    let pair: Pair = Pair { first: 19, second: 23 };
+    sum_pair(pair)
+}
+";
+    // Verify the default OnceLock core snapshot caches and overlays without re-parsing core.
+    let default_overlay = SideTablePipelineRequest::from_cached_bundled_core(&[(
+        "modular_e2e/main.omg",
+        source_text,
+    )])
+    .expect("overlay user source onto default SideTableCoreSnapshot");
+    assert!(default_overlay.resolution.syntax.root_item_count() > 3);
+
+    // Compile end-to-end from a cached SideTableCoreSnapshot through Stages 02-07 -> PSIMOD\0\0 + PSIALN\0\0.
+    let request = SideTablePipelineRequest::from_cached_bundled_core_files(
+        &[],
+        &[("modular_e2e/main.omg", source_text)],
+    )
+    .expect("overlay user source onto cached SideTableCoreSnapshot");
+
+    let published = publish_modular_psi_via_side_tables(request)
+        .expect("end-to-end Mark 3 side-table modular Psi publication should succeed");
+
+    // 1. Verify PSIMOD\0\0 modular container carries Section 6 summary and enforces host trust.
     assert!(
-        passed_both
-            .iter()
-            .any(|(category, _, legacy_machines, additive_machines, _)| {
-                *category == "standalone" && legacy_machines == additive_machines
-            }),
-        "standalone real sample must publish end-to-end with matching machine count"
+        published
+            .modular_bytes
+            .starts_with(terminal_codec::MODULAR_PSI_MAGIC),
+        "modular Psi bytes must start with PSIMOD\\0\\0"
     );
     assert!(
-        passed_both
-            .iter()
-            .any(|(category, _, legacy_machines, additive_machines, _)| {
-                *category == "records_domains" && legacy_machines == additive_machines
-            }),
-        "alias_fact_transfer real sample must publish end-to-end with matching machine count"
+        !published.summary.machine_summaries.is_empty(),
+        "Section 6 summary must record published machines"
+    );
+
+    let untrusted_policy = terminal_codec::InterfaceSummaryTrustPolicy {
+        trusted_artifacts: Vec::new(),
+    };
+    assert!(
+        terminal_codec::load_psi_interface_summary(
+            &published.modular_bytes,
+            &untrusted_policy,
+            terminal_codec::PsiLoadLimits::default(),
+        )
+        .is_err(),
+        "Section 6 loader must fail closed without explicit host trust"
+    );
+
+    let summary_policy =
+        terminal_codec::InterfaceSummaryTrustPolicy::authorize_summary(&published.summary);
+    let admitted = terminal_codec::load_psi_interface_summary(
+        &published.modular_bytes,
+        &summary_policy,
+        terminal_codec::PsiLoadLimits::default(),
+    )
+    .expect("explicitly trusted Section 6 summary must load in O(summary)");
+    assert_eq!(admitted.section(), &published.summary);
+
+    // 2. Verify PSIALN\0\0 64-byte-aligned zero-copy view and lookup parity.
+    assert!(
+        published
+            .aligned_summaries
+            .as_bytes()
+            .starts_with(terminal_codec::ALIGNED_MACHINE_SUMMARY_MAGIC),
+        "aligned summary buffer must start with PSIALN\\0\\0"
     );
     assert!(
-        passed_both
-            .iter()
-            .any(|(category, _, legacy_machines, additive_machines, _)| {
-                *category == "generics" && legacy_machines == additive_machines
-            }),
-        "generic_comparison_body real sample must publish end-to-end with matching machine count"
+        published.open_aligned_view(&untrusted_policy).is_err(),
+        "AlignedMachineSummaryView::open must fail closed without explicit host trust"
     );
+
+    let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
+        published.aligned_summaries.trusted_artifact(),
+    );
+    let aligned_view = published
+        .open_aligned_view(&aligned_policy)
+        .expect("trusted 64-byte-aligned PSIALN\\0\\0 view must open with zero copies");
+    assert_eq!(
+        aligned_view.len(),
+        published.summary.machine_summaries.len()
+    );
+    for expected_machine in &published.summary.machine_summaries {
+        let looked_up = aligned_view
+            .lookup(expected_machine.decl_id)
+            .expect("aligned zero-copy binary search must find every published machine");
+        assert_eq!(looked_up, *expected_machine);
+    }
 }
 
 #[test]
