@@ -73,7 +73,8 @@ public machine fact(
                             true -> 1,
                             false -> 0
                         },
-                        hi_mag: magnitude(high)
+                        hi_mag: magnitude(high),
+                        ..
                     }
             }
         }
