@@ -19,6 +19,7 @@ public data ScalarDeclarationLayout [copy] {
     machine: u64;
     result_type: u32;
     parameter_count: u64;
+    structural_parameters: u64;
     declaration_start: u64;
     declaration_end: u64;
     machine_start: u64;
@@ -42,6 +43,7 @@ machine locate(
         machine: 0,
         result_type: row.result_type,
         parameter_count: row.parameter_count,
+        structural_parameters: 0,
         declaration_start: row.start,
         declaration_end: row.end,
         machine_start: 0,
@@ -1051,6 +1053,10 @@ machine bind_machines(
                         !behavior_rows(@bytes[..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0, behavior.operation_count) || p.offset != behavior.end ->
                             false,
                         _ -> {
+                            graph.rows[index].decl.structural_parameters = match tables.machines[slot].contract.structural_parameter_count == 0 {
+                                true -> 0,
+                                false -> tables.machines[slot].contract.structural_parameters_start
+                            };
                             graph.rows[index].decl.machine_start = start;
                             graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
                             graph.rows[index].decl.machine_end = end;
