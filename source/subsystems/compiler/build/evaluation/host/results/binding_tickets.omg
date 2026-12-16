@@ -59,7 +59,22 @@ public data Provider [copy] {
     mode: u8;
 }
 
+// The adapter resolves the tests field and the mutable settings result in
+// the checked artifact. A field identity is distinct from its local field ID.
+public data GroupLayout [copy] {
+    tests_field: u32;
+    tests_type: u64;
+    settings_reference: u64;
+}
+
+public data Group [copy] {
+    index: u64;
+    disabled: bool;
+    private_filesystem: bool;
+}
+
 public data Selection [copy] {
+    case Group(index: u64);
     case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
     case Service(occurrence: u32, identity: u32);
@@ -93,10 +108,17 @@ public data Activation {
     provider_sites: u64;
     providers: [Provider; 512];
     provider_count: u64;
+    group_layout: GroupLayout;
+    group_sites: u64;
+    groups: [Group; 512];
+    group_count: u64;
 }
 
 public data Arguments [copy] {
     case Original(receiver: Receiver);
+    // A shared projection of exactly one field from the original root.
+    case Tests(root: u64, field: u32, structural_type: u64);
+    case RegisterGroup(ticket: u64, settings_reference: u64);
     case Unsigned(ticket: u64);
     case Target(ticket: u64, code: u64);
     case Mode(ticket: u64, mode: u8);
@@ -109,6 +131,8 @@ public data Result [copy] {
     case Ticket(value: u64);
     case Unit;
     case Service(opaque_identity: u64);
+    // Row in this invocation's settings storage, never an opaque marker.
+    case Group(registration: u64);
     case Refused;
 }
 
@@ -124,6 +148,8 @@ public machine begin(
     host.service_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
+    host.group_sites = 0;
+    host.group_count = 0;
     host.root_count = 0;
     host.committed = 0;
     host.count = 0;
@@ -234,6 +260,41 @@ public machine install_provider(
     }
 }
 
+public machine install_group(
+    host: @mutable Activation,
+    prepare: Site,
+    registration: Site,
+    index: u64,
+    layout: GroupLayout
+) -> bool {
+    transition {
+        index != host.group_sites || index >= host.pairs.length -> false,
+        layout.tests_field == 0 || layout.tests_type == 0 || layout.settings_reference == 0 -> false,
+        index != 0 && (host.group_layout.tests_field != layout.tests_field || host.group_layout.tests_type != layout.tests_type || host.group_layout.settings_reference != layout.settings_reference) ->
+            false,
+        !register(host, Pair { prepare: prepare, commit: registration, selection: Selection::Group { index: index } }) -> false,
+        _ -> {
+            host.group_layout = layout;
+            host.group_sites = index + 1;
+            true
+        }
+    }
+}
+
+machine accepts_receiver(
+    host: @Activation,
+    selection: Selection,
+    arguments: Arguments
+) -> bool {
+    match arguments {
+        Arguments::Tests { root, field, structural_type } ->
+            (selection in Selection::Group) && root == host.original.root && field == host.group_layout.tests_field && structural_type == host.group_layout.tests_type,
+        Arguments::Original { receiver } ->
+            !(selection in Selection::Group) && receiver.root == host.original.root && receiver.record_type == host.original.record_type,
+        _ -> false
+    }
+}
+
 machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
@@ -282,25 +343,20 @@ public machine dispatch(
             end == 0 || end > host.pairs.length -> Result::Refused,
             matches(host.pairs[end - 1].prepare, site) -> {
                 let next: u64 = host.issued;
-                transition arguments {
-                    Arguments::Original { receiver } -> {
-                        transition {
-                            receiver.root != host.original.root || receiver.record_type != host.original.record_type || next >= host.pending.length ->
-                                Result::Refused,
-                            _ -> {
-                                host.pending[next] = end;
-                                host.issued = next + 1;
-                                Result::Ticket { value: next }
-                            }
-                        }
-                    },
-                    _ -> Result::Refused
+                transition {
+                    next >= host.pending.length || !accepts_receiver(host, host.pairs[end - 1].selection, arguments) -> Result::Refused,
+                    _ -> {
+                        host.pending[next] = end;
+                        host.issued = next + 1;
+                        Result::Ticket { value: next }
+                    }
                 }
             },
             matches(host.pairs[end - 1].commit, site) -> {
                 let selection: Selection = host.pairs[end - 1].selection;
                 let presented: u64 = match arguments {
                     Arguments::Unsigned { ticket } -> ticket,
+                    Arguments::RegisterGroup { ticket,.. } -> ticket,
                     Arguments::Describe { ticket,.. } -> ticket,
                     Arguments::Target { ticket,.. } -> ticket,
                     Arguments::Mode { ticket,.. } -> ticket,
@@ -346,6 +402,27 @@ machine commit(
     arguments: Arguments
 ) -> Result {
     transition selection {
+        Selection::Group { index } -> {
+            let at: u64 = host.group_count;
+            let reference: u64 = match arguments {
+                Arguments::RegisterGroup { settings_reference,.. } -> settings_reference,
+                _ -> 0
+            };
+            transition pending {
+                Selection::Group { index as prepared } -> {
+                    transition {
+                        index != prepared || index >= host.group_sites || at >= host.groups.length -> Result::Refused,
+                        reference == 0 || reference != host.group_layout.settings_reference -> Result::Refused,
+                        _ -> {
+                            host.groups[at] = Group { index: index, disabled: false, private_filesystem: false };
+                            host.group_count = at + 1;
+                            Result::Group { registration: at }
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::Provider { index, form } -> {
             transition pending {
                 Selection::Provider { index as prepared,.. } -> {
@@ -461,6 +538,7 @@ public machine finish(
             host.committed = 0;
             host.service_count = 0;
             host.provider_count = 0;
+            host.group_count = 0;
             Completion::Refused
         }
     }
@@ -471,5 +549,5 @@ public machine returned_to(
     owner: Owner
 ) -> bool {
     host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
-        && matches_owner(host, owner)
+        && host.group_count <= host.consumed -| host.committed -| host.provider_count && matches_owner(host, owner)
 }

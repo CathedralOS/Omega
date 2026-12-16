@@ -262,3 +262,97 @@ public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_r
     |tickets|::begin(@mutable host, owner, original);
     check(host.provider_count == 0 && host.provider_sites == 0);
 }
+
+machine group_layout(
+) -> |tickets|::GroupLayout {
+    |tickets|::GroupLayout { tests_field: 91, tests_type: 15, settings_reference: 18 }
+}
+
+machine tests_facet(
+    root: u64,
+    field: u32,
+    ty: u64
+) -> |tickets|::Arguments {
+    |tickets|::Arguments::Tests { root: root, field: field, structural_type: ty }
+}
+
+public machine test_group_tickets_require_the_original_tests_facet_and_paired_commit()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
+    |tickets|::begin(@mutable host, owner, original);
+    mutable wrong: |tickets|::GroupLayout = group_layout();
+    wrong.settings_reference = 0;
+    check(!|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, wrong));
+    check(!|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 1, group_layout()));
+    check(|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, group_layout()));
+    wrong.settings_reference = 19;
+    check(!|tickets|::install_group(@mutable host, site(3, 1), site(4, 2), 1, wrong));
+    check(!|tickets|::install_group(@mutable host, site(1, 1), site(4, 2), 1, group_layout()));
+    check(|tickets|::install_group(@mutable host, site(3, 1), site(4, 2), 1, group_layout()));
+    check(|tickets|::install_provider(@mutable host, site(5, 3), site(6, 4), 0, |tickets|::ProviderForm::Plain));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(5, 3), facet) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(42, 91, 15)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(41, 92, 15)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(41, 91, 16)) in |tickets|::Result::Refused);
+    mutable other: |tickets|::Owner = owner;
+    other.fingerprint[31] = 1;
+    check(|tickets|::dispatch(@mutable host, other, site(1, 1), facet) in |tickets|::Result::Refused);
+    check(host.issued == 0);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), facet) in |tickets|::Result::Ticket);
+    let first: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 18 };
+    let second: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18 };
+    let substituted: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 19 };
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), substituted) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 4), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+    check(host.group_count == 0 && host.consumed == 0);
+    match |tickets|::dispatch(@mutable host, owner, site(4, 2), second) {
+        |tickets|::Result::Group { registration } -> check(registration == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!host.groups[0].disabled && !host.groups[0].private_filesystem);
+    host.groups[0].disabled = true;
+    match |tickets|::dispatch(@mutable host, owner, site(2, 2), first) {
+        |tickets|::Result::Group { registration } -> check(registration == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::returned_to(@host, owner) && host.committed == 0 && host.group_count == 2);
+    check(host.groups[0].index == 1 && host.groups[0].disabled && host.groups[1].index == 0 && !host.groups[1].disabled);
+}
+
+public machine test_incomplete_activation_discards_group_registrations()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, group_layout()));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+    let commit: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18 };
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), commit) in |tickets|::Result::Group);
+    check(host.group_count == 1 && !|tickets|::returned_to(@host, owner));
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+    check(host.group_count == 0 && !|tickets|::returned_to(@host, owner));
+    |tickets|::begin(@mutable host, owner, original);
+    check(host.group_count == 0 && host.group_sites == 0);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), commit) in |tickets|::Result::Refused);
+}
