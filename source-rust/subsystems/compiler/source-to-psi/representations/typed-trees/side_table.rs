@@ -930,13 +930,116 @@ pub struct TypedSideTableCounts {
     pub symbol_count: usize,
 }
 
+#[derive(Debug, Clone, Default)]
+struct SparseKeyIndex {
+    buckets: Vec<u32>,
+    indexed_len: usize,
+}
+
+#[inline]
+fn hash_sparse_key(key: u64) -> usize {
+    mix_type_hash(key) as usize
+}
+
+#[inline]
+fn field_application_key(receiver_type: TypeId, field_symbol: u32) -> u64 {
+    (u64::from(receiver_type.raw()) << 32) | u64::from(field_symbol)
+}
+
+impl SparseKeyIndex {
+    fn rebuild<T>(&mut self, entries: &[T], min_capacity: usize, key_of: impl Fn(&T) -> u64) {
+        let capacity = min_capacity
+            .max(entries.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(32);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        for (slot_index, entry) in entries.iter().enumerate() {
+            let mut bucket = hash_sparse_key(key_of(entry)) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = u32::try_from(slot_index)
+                .ok()
+                .and_then(|value| value.checked_add(1))
+                .expect("sparse side-table entry count exceeds u32");
+        }
+        self.buckets = buckets;
+        self.indexed_len = entries.len();
+    }
+
+    #[inline]
+    fn find<T>(&self, entries: &[T], key: u64, key_of: impl Fn(&T) -> u64) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
+            let mask = self.buckets.len() - 1;
+            let mut bucket = hash_sparse_key(key) & mask;
+            loop {
+                let raw = self.buckets[bucket];
+                if raw == 0 {
+                    return None;
+                }
+                let slot_index = (raw - 1) as usize;
+                if let Some(entry) = entries.get(slot_index)
+                    && key_of(entry) == key
+                {
+                    return Some(slot_index);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        entries.iter().position(|entry| key_of(entry) == key)
+    }
+
+    fn upsert<T>(&mut self, entries: &mut Vec<T>, entry: T, key_of: impl Fn(&T) -> u64) {
+        let key = key_of(&entry);
+        if self.indexed_len != entries.len()
+            || self.buckets.is_empty()
+            || (entries.len() + 1) * 10 >= self.buckets.len() * 7
+        {
+            let target_cap = self
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(entries.len().saturating_mul(2))
+                .max(32);
+            self.rebuild(entries, target_cap, &key_of);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = hash_sparse_key(key) & mask;
+        loop {
+            let raw = self.buckets[bucket];
+            if raw == 0 {
+                let slot_index = entries.len();
+                let encoded = u32::try_from(slot_index)
+                    .ok()
+                    .and_then(|value| value.checked_add(1))
+                    .expect("sparse side-table entry count exceeds u32");
+                entries.push(entry);
+                self.buckets[bucket] = encoded;
+                self.indexed_len = entries.len();
+                return;
+            }
+            let slot_index = (raw - 1) as usize;
+            if key_of(&entries[slot_index]) == key {
+                entries[slot_index] = entry;
+                return;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+}
+
 /// Additive Stage 03 typed side-table indexed by pure dense `u32` slots (`0 = NONE`).
 ///
 /// Dense per-slot type bindings (`expr_types`, `type_ref_types`, `item_types`, `local_types`,
 /// `symbol_types`) use [`DenseU32Table`] pre-sized from [`TypedSideTableCounts`]. Sparse
 /// typing records (`coercions`, `member_fields`, `call_targets`, `field_applications`) are
-/// maintained in flat sorted vectors for O(log K) binary-search lookup with zero hash maps.
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+/// stored in flat vectors indexed by open-addressed `u32` bucket tables for O(1) lookup and
+/// insertion with zero `HashMap`/`BTreeMap` overhead.
+#[derive(Debug, Clone, Default, record_storage::Record)]
 pub struct TypedSideTable {
     pub type_pool: TypePool,
     pub expr_types: DenseU32Table,
@@ -953,7 +1056,37 @@ pub struct TypedSideTable {
     pub field_applications: Vec<FieldApplicationEntry>,
     pub type_refusals: Vec<TypeRefusal>,
     pub metrics: TypedMetrics,
+    #[record(skip)]
+    coercion_index: SparseKeyIndex,
+    #[record(skip)]
+    member_field_index: SparseKeyIndex,
+    #[record(skip)]
+    call_target_index: SparseKeyIndex,
+    #[record(skip)]
+    field_application_index: SparseKeyIndex,
 }
+
+impl PartialEq for TypedSideTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_pool == other.type_pool
+            && self.expr_types == other.expr_types
+            && self.type_ref_types == other.type_ref_types
+            && self.item_types == other.item_types
+            && self.local_types == other.local_types
+            && self.symbol_types == other.symbol_types
+            && self.sym_storage_usage == other.sym_storage_usage
+            && self.expr_meaning_kinds == other.expr_meaning_kinds
+            && self.expr_result_routes == other.expr_result_routes
+            && self.coercions == other.coercions
+            && self.member_fields == other.member_fields
+            && self.call_targets == other.call_targets
+            && self.field_applications == other.field_applications
+            && self.type_refusals == other.type_refusals
+            && self.metrics == other.metrics
+    }
+}
+
+impl Eq for TypedSideTable {}
 
 impl TypedSideTable {
     /// Pre-sizes all dense sentinel tables in O(1) from arena slot counts and pre-seeds
@@ -975,6 +1108,10 @@ impl TypedSideTable {
             field_applications: Vec::new(),
             type_refusals: Vec::new(),
             metrics: TypedMetrics::default(),
+            coercion_index: SparseKeyIndex::default(),
+            member_field_index: SparseKeyIndex::default(),
+            call_target_index: SparseKeyIndex::default(),
+            field_application_index: SparseKeyIndex::default(),
         }
     }
 
@@ -1044,134 +1181,88 @@ impl TypedSideTable {
         self.symbol_types.get_type(symbol_slot)
     }
 
-    /// Records or updates a sparse [`CoercionEntry`], keeping `coercions` sorted by
-    /// `expression_slot` for O(log K) lookup.
+    /// Records or updates a sparse [`CoercionEntry`] keyed by `expression_slot` in O(1) amortized time.
     pub fn record_coercion(&mut self, entry: CoercionEntry) {
-        if self
-            .coercions
-            .last()
-            .is_none_or(|last| last.expression_slot < entry.expression_slot)
-        {
-            self.coercions.push(entry);
-            return;
-        }
-        match self
-            .coercions
-            .binary_search_by_key(&entry.expression_slot, |existing| existing.expression_slot)
-        {
-            Ok(position) => self.coercions[position] = entry,
-            Err(position) => self.coercions.insert(position, entry),
-        }
+        self.coercion_index
+            .upsert(&mut self.coercions, entry, |row| {
+                u64::from(row.expression_slot)
+            });
     }
 
-    /// Looks up the [`CoercionEntry`] for `expression_slot` via binary search in O(log K).
+    /// Looks up the [`CoercionEntry`] for `expression_slot` in O(1).
     #[inline]
     pub fn coercion_for_expression(&self, expression_slot: u32) -> Option<CoercionEntry> {
-        let position = self
-            .coercions
-            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
-            .ok()?;
+        let position =
+            self.coercion_index
+                .find(&self.coercions, u64::from(expression_slot), |row| {
+                    u64::from(row.expression_slot)
+                })?;
         Some(self.coercions[position])
     }
 
-    /// Records or updates a sparse member-field binding, keeping `member_fields` sorted by
-    /// `expression_slot`.
+    /// Records or updates a sparse member-field binding keyed by `expression_slot` in O(1) amortized time.
     pub fn record_member_field(&mut self, expression_slot: u32, field_symbol: u32) {
         let entry = MemberFieldEntry {
             expression_slot,
             field_symbol,
         };
-        if self
-            .member_fields
-            .last()
-            .is_none_or(|last| last.expression_slot < expression_slot)
-        {
-            self.member_fields.push(entry);
-            return;
-        }
-        match self
-            .member_fields
-            .binary_search_by_key(&expression_slot, |existing| existing.expression_slot)
-        {
-            Ok(position) => self.member_fields[position] = entry,
-            Err(position) => self.member_fields.insert(position, entry),
-        }
+        self.member_field_index
+            .upsert(&mut self.member_fields, entry, |row| {
+                u64::from(row.expression_slot)
+            });
     }
 
-    /// Looks up the resolved field symbol for member-access `expression_slot` in O(log K).
+    /// Looks up the resolved field symbol for member-access `expression_slot` in O(1).
     #[inline]
     pub fn member_field_for_expression(&self, expression_slot: u32) -> Option<u32> {
-        let position = self
-            .member_fields
-            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
-            .ok()?;
+        let position = self.member_field_index.find(
+            &self.member_fields,
+            u64::from(expression_slot),
+            |row| u64::from(row.expression_slot),
+        )?;
         Some(self.member_fields[position].field_symbol)
     }
 
-    /// Records or updates a sparse overloaded call target, keeping `call_targets` sorted by
-    /// `expression_slot`.
+    /// Records or updates a sparse overloaded call target keyed by `expression_slot` in O(1) amortized time.
     pub fn record_call_target(&mut self, expression_slot: u32, target_symbol: u32) {
         let entry = CallTargetEntry {
             expression_slot,
             target_symbol,
         };
-        if self
-            .call_targets
-            .last()
-            .is_none_or(|last| last.expression_slot < expression_slot)
-        {
-            self.call_targets.push(entry);
-            return;
-        }
-        match self
-            .call_targets
-            .binary_search_by_key(&expression_slot, |existing| existing.expression_slot)
-        {
-            Ok(position) => self.call_targets[position] = entry,
-            Err(position) => self.call_targets.insert(position, entry),
-        }
+        self.call_target_index
+            .upsert(&mut self.call_targets, entry, |row| {
+                u64::from(row.expression_slot)
+            });
     }
 
-    /// Looks up the resolved call target symbol for `expression_slot` in O(log K).
+    /// Looks up the resolved call target symbol for `expression_slot` in O(1).
     #[inline]
     pub fn call_target_for_expression(&self, expression_slot: u32) -> Option<u32> {
-        let position = self
-            .call_targets
-            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
-            .ok()?;
+        let position =
+            self.call_target_index
+                .find(&self.call_targets, u64::from(expression_slot), |row| {
+                    u64::from(row.expression_slot)
+                })?;
         Some(self.call_targets[position].target_symbol)
     }
 
-    /// Records or updates an instantiated field type, keeping `field_applications` sorted by
-    /// `(receiver_type, field_symbol)`.
+    /// Records or updates an instantiated field type keyed by `(receiver_type, field_symbol)` in O(1) amortized time.
     pub fn record_field_application(&mut self, entry: FieldApplicationEntry) {
-        let key = (entry.receiver_type, entry.field_symbol);
-        if self
-            .field_applications
-            .last()
-            .is_none_or(|last| (last.receiver_type, last.field_symbol) < key)
-        {
-            self.field_applications.push(entry);
-            return;
-        }
-        match self
-            .field_applications
-            .binary_search_by_key(&key, |existing| {
-                (existing.receiver_type, existing.field_symbol)
-            }) {
-            Ok(position) => self.field_applications[position] = entry,
-            Err(position) => self.field_applications.insert(position, entry),
-        }
+        self.field_application_index
+            .upsert(&mut self.field_applications, entry, |row| {
+                field_application_key(row.receiver_type, row.field_symbol)
+            });
     }
 
-    /// Looks up the instantiated field [`TypeId`] for `(receiver_type, field_symbol)` in O(log K).
+    /// Looks up the instantiated field [`TypeId`] for `(receiver_type, field_symbol)` in O(1).
     #[inline]
     pub fn applied_field_type(&self, receiver_type: TypeId, field_symbol: u32) -> Option<TypeId> {
-        let key = (receiver_type, field_symbol);
+        let key = field_application_key(receiver_type, field_symbol);
         let position = self
-            .field_applications
-            .binary_search_by_key(&key, |entry| (entry.receiver_type, entry.field_symbol))
-            .ok()?;
+            .field_application_index
+            .find(&self.field_applications, key, |row| {
+                field_application_key(row.receiver_type, row.field_symbol)
+            })?;
         Some(self.field_applications[position].field_type)
     }
 
@@ -1315,5 +1406,73 @@ mod intern_index_tests {
             Some(expr_id)
         );
         assert_eq!(decoded.array_extents.len(), 98);
+    }
+
+    #[test]
+    fn sparse_side_table_indices_rehash_overwrite_and_fallback_on_external_mutation() {
+        let mut table = TypedSideTable::default();
+        for idx in (0..120u32).rev() {
+            table.record_coercion(CoercionEntry {
+                expression_slot: idx,
+                kind: CoercionKind::UntypedIntMaterialize,
+                source_type: TypeId::UNTYPED_INT,
+                target_type: TypeId::U64,
+            });
+            table.record_member_field(idx, idx + 100);
+            table.record_call_target(idx, idx + 200);
+            table.record_field_application(FieldApplicationEntry {
+                receiver_type: TypeId::U64,
+                field_symbol: idx + 1,
+                field_type: TypeId::U32,
+            });
+        }
+        assert_eq!(table.coercions.len(), 120);
+        assert_eq!(table.member_fields.len(), 120);
+        assert_eq!(table.call_targets.len(), 120);
+        assert_eq!(table.field_applications.len(), 120);
+
+        // Overwrite existing entries without growing vectors.
+        table.record_field_application(FieldApplicationEntry {
+            receiver_type: TypeId::U64,
+            field_symbol: 42,
+            field_type: TypeId::BOOL,
+        });
+        assert_eq!(table.field_applications.len(), 120);
+        assert_eq!(
+            table.applied_field_type(TypeId::U64, 42),
+            Some(TypeId::BOOL)
+        );
+        assert_eq!(table.applied_field_type(TypeId::U64, 7), Some(TypeId::U32));
+        assert_eq!(table.applied_field_type(TypeId::U64, 999), None);
+        assert_eq!(table.member_field_for_expression(55), Some(155));
+        assert_eq!(table.call_target_for_expression(55), Some(255));
+        assert_eq!(
+            table.coercion_for_expression(55).map(|c| c.target_type),
+            Some(TypeId::U64)
+        );
+
+        // External mutation falls back cleanly on lookup and self-heals on next upsert.
+        table.field_applications.push(FieldApplicationEntry {
+            receiver_type: TypeId::BOOL,
+            field_symbol: 777,
+            field_type: TypeId::I32,
+        });
+        assert_eq!(
+            table.applied_field_type(TypeId::BOOL, 777),
+            Some(TypeId::I32)
+        );
+        table.record_field_application(FieldApplicationEntry {
+            receiver_type: TypeId::BOOL,
+            field_symbol: 778,
+            field_type: TypeId::U8,
+        });
+        assert_eq!(
+            table.applied_field_type(TypeId::BOOL, 777),
+            Some(TypeId::I32)
+        );
+        assert_eq!(
+            table.applied_field_type(TypeId::BOOL, 778),
+            Some(TypeId::U8)
+        );
     }
 }
