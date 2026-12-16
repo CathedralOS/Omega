@@ -18,6 +18,8 @@ public data OperandFact [copy] {
     // A checked comparison at this use also bounds the operand by
     // another Psi value. Zero means only independent facts are known.
     at_most_value: u64;
+    // This operand plus the named Psi value fits the unsigned carrier.
+    fits_with: u64;
 }
 
 data Witness [copy] {
@@ -149,6 +151,14 @@ machine term(
     value: i128
 ) {
     count(w, 1);
+    scalar_leaf(w, id, value);
+}
+
+machine scalar_leaf(
+    w: @mutable Payload,
+    id: u64,
+    value: i128
+) {
     match id == 0 {
         true -> {
             tag(w, 3);
@@ -931,6 +941,22 @@ machine operand_bounds(
     }
 }
 
+// CorrelatedAdd checks left <= MAX - right. Its root is the exact
+// subtraction term in the premise, with no extra executable instruction.
+machine sum_limit(
+    w: @mutable Payload,
+    maximum: i128
+) {
+    let right: u64 = w.right;
+    count(w, 3);
+    scalar_leaf(w, 0, maximum);
+    value_term(w, right);
+    tag(w, 26); // ExactIntegerSubtract
+    carrier(w);
+    count(w, 0);
+    count(w, 1);
+}
+
 machine direct_witness(
     w: @mutable Payload,
     root: u64,
@@ -938,11 +964,14 @@ machine direct_witness(
     upper: bool,
     premise: u32
 ) {
-    // Direct witness: root and both operands are original Psi values.
+    // A zero root selects the sum limit. Other roots are Psi values.
     let left: u64 = w.left;
     let right: u64 = w.right;
     tag(w, 23);
-    term(w, root, 0);
+    match root == 0 {
+        true -> sum_limit(w, target.bounds.maximum),
+        false -> term(w, root, 0)
+    };
     count(w, 3);
     value_term(w, left);
     value_term(w, right);
@@ -958,37 +987,50 @@ machine direct_witness(
     count(w, premise);
 }
 
-// Rust CorrelatedUnsignedSubtract maps right <= left to 0 <= left - right.
-// The root is the right operand. The target keeps the original order.
-machine ordered_difference(
+// CorrelatedUnsignedSubtract uses right <= left. CorrelatedAdd
+// uses left <= MAX - right. Both preserve the goal's operand order.
+machine correlated_arithmetic(
     w: @mutable Payload,
     identity: u64,
     a: Arithmetic
 ) -> bool {
-    let root: u64 = w.right;
+    let sum: bool = a.op == 3;
+    let root: u64 = match sum {
+        true -> 0,
+        false -> w.right
+    };
     w.cursor.ok = true;
     arithmetic_goal(w, a);
     count(w, 1);
-    premise(w);
+    premise(w, a);
     count(w, 0);
     word(w, identity);
     short(w, 11);
     count(w, 2);
     tag(w, 4); // Assumption
     word(w, 0);
-    premise(w);
-    direct_witness(w, root, a, false, 0);
+    premise(w, a);
+    direct_witness(w, root, a, sum, 0);
     w.cursor.ok
 
     machine premise(
-        out: @mutable Payload
+        out: @mutable Payload,
+        target: Arithmetic
     ) {
-        let low: u64 = out.right;
-        let high: u64 = out.left;
+        let left: u64 = out.left;
+        let right: u64 = out.right;
         count(out, 1);
         tag(out, 6); // LessOrEqual
-        term(out, low, 0);
-        term(out, high, 0);
+        match target.op == 3 {
+            true -> {
+                term(out, left, 0);
+                sum_limit(out, target.bounds.maximum);
+            },
+            false -> {
+                term(out, right, 0);
+                term(out, left, 0);
+            }
+        };
     }
 }
 
@@ -1174,7 +1216,9 @@ machine arithmetic(
         },
         !x.known || !y.known || (same && (x.endpoint != y.endpoint || xx.endpoint != yy.endpoint)) -> false,
         op == 4 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0 && right.at_most_value == w.left && y.endpoint <= xx.endpoint ->
-            ordered_difference(w, identity, open_goal),
+            correlated_arithmetic(w, identity, open_goal),
+        op == 3 && shape == |goal|::PROP_UPPER_ONLY && !w.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == w.left && w.left != 0 ->
+            correlated_arithmetic(w, identity, open_goal),
         result.minimum < bounds.minimum || result.maximum > bounds.maximum -> false,
         !x.constant || !y.constant -> bounded_arithmetic(w, identity, open_goal, result),
         _ -> {

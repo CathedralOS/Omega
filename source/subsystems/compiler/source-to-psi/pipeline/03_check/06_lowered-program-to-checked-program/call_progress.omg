@@ -139,6 +139,23 @@ machine index_stores(
     }
 }
 
+// Calls and arithmetic use the same whole-program store index. A second
+// store anywhere disqualifies the local, even on a different edge.
+public machine immutable_producer(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    value: u64
+) -> u64 {
+    match !graph.stores_indexed {
+        true -> {
+            index_stores(program, @mutable graph.stores[..], 0);
+            graph.stores_indexed = true;
+        },
+        false -> {}
+    };
+    producer(program, @graph.stores[..], value)
+}
+
 // Follow the checked value of a definitely initialized immutable local.
 // Each step goes back to an earlier instruction with the same carrier.
 machine producer(
@@ -205,14 +222,7 @@ machine compare(
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
-            match !graph.stores_indexed {
-                true -> {
-                    index_stores(program, @mutable graph.stores[..], 0);
-                    graph.stores_indexed = true;
-                },
-                false -> {}
-            };
-            let id: u64 = producer(program, @graph.stores[..], program.args[argument] as u64);
+            let id: u64 = immutable_producer(graph, program, program.args[argument] as u64);
             let slot: u64 = id -| 1;
             transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,

@@ -106,12 +106,14 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     check(facts.ranges[tail].known);
     facts.index_minimum_length[tail] = 11;
     facts.exact_arithmetic_proved[tail] = true;
+    facts.bounded_sum[tail] = |verdict|::BoundedSum { left: 1, right: 2 };
     facts.operand_order[tail] = |verdict|::ValueOrder { lower: 1, upper: 2 };
     facts.moved_into_argument[tail] = 1;
     facts.moved_into_local[tail] = 2;
     facts.payload_case[tail] = 3;
     facts.literal_domain[tail] = 4;
     |verdict|::init_checked_verdict(@mutable facts);
+    check(facts.bounded_sum[tail].left == 0 && facts.bounded_sum[tail].right == 0);
     check(facts.operand_order[tail].lower == 0 && facts.operand_order[tail].upper == 0);
     check(!facts.ranges[tail].known && facts.index_minimum_length[tail] == 0 && !facts.exact_arithmetic_proved[tail]);
     check(facts.moved_into_argument[tail] == 0 && facts.moved_into_local[tail] == 0);
