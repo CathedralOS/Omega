@@ -225,9 +225,22 @@ public machine test_integer_policies_carry_the_machine_obligation(
     let rem: |integer|::IntegerArithmetic = bufs.abstract_program.operations[1].arithmetic;
     require_ok(|integer|::integer_arithmetic_is(rem, |integer|::OVERFLOW_WRAPPING, |integer|::OP_REMAINDER) && rem.obligation == id);
 
-    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_SHL;
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
     bufs.input_program.operations[1].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[1].shift_site = |abstract_ir|::IntegerShiftSite {
+        psi_operation: 1,
+        value_bits: 64,
+        count_bits: 16,
+        count_signed: true,
+        right: false
+    };
+    bufs.input_program.operations[1].shift_site.count_bits = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[1].shift_site.count_bits = 16;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    let site: |abstract_ir|::IntegerShiftSite = bufs.abstract_program.operations[1].shift_site;
+    require_ok(site.psi_operation == 1 && site.value_bits == 64 && site.count_bits == 16 && site.count_signed && !site.right);
     let policy: |integer|::IntegerShiftPolicy = bufs.abstract_program.operations[1].shift;
     require_ok(policy.kind == |integer|::SHIFT_POLICY_EXACT && policy.obligation == id);
     bufs.input_program.operations[1].obligation = 0;
@@ -456,7 +469,7 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     bufs.input_program.operations[2].obligation = 1;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[2].obligation = 0;
-    bufs.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHL;
+    bufs.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 

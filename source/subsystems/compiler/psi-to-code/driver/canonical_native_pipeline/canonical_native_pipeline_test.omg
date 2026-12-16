@@ -362,7 +362,14 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs.bridge_workspace.input_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.bridge_workspace.input_program.operations[1].immediate_magnitude = 1u64;
     bufs.bridge_workspace.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHR_S;
+    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
+    bufs.bridge_workspace.input_program.operations[2].shift_site = |abstract_ir|::IntegerShiftSite {
+        psi_operation: 3,
+        value_bits: 64,
+        count_bits: 64,
+        count_signed: true,
+        right: true
+    };
     bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,

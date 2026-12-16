@@ -41,9 +41,7 @@ public const ADMIT_OP_REM: u8 = 6u8;
 public const ADMIT_OP_BIT_AND: u8 = 7u8;
 public const ADMIT_OP_BIT_OR: u8 = 8u8;
 public const ADMIT_OP_BIT_XOR: u8 = 9u8;
-public const ADMIT_OP_SHL: u8 = 10u8;
-public const ADMIT_OP_SHR_U: u8 = 11u8;
-public const ADMIT_OP_SHR_S: u8 = 12u8;
+public const ADMIT_OP_SHIFT: u8 = 10u8;
 public const ADMIT_OP_CMP_EQ: u8 = 13u8;
 public const ADMIT_OP_CMP_LT: u8 = 14u8;
 public const ADMIT_OP_CMP_LE: u8 = 15u8;
@@ -81,24 +79,51 @@ public data TrappingInteger [copy] {
     operand_signed: bool;
 }
 
+// The register carrier alone loses 8- and 16-bit widths. As in Rust's
+// IntegerShift, only the shifted value determines the result and direction
+// of sign extension. The count has its own type.
+public data IntegerShiftSite [copy] {
+    psi_operation: u64;
+    value_bits: u16;
+    count_bits: u16;
+    count_signed: bool;
+    right: bool;
+}
+
+public machine integer_width(
+    bits: u16
+) -> bool {
+    bits == 8 || bits == 16 || bits == 32 || bits == 64
+}
+
+public machine integer_carrier_matches(
+    scalar_type: u8,
+    bits: u16
+) -> bool {
+    match bits == 64 {
+        true -> scalar_type == SCALAR_TYPE_I64 || scalar_type == SCALAR_TYPE_U64,
+        false -> integer_width(bits) && (scalar_type == SCALAR_TYPE_I32 || scalar_type == SCALAR_TYPE_U32)
+    }
+}
+
+public machine empty_shift_site(
+    site: IntegerShiftSite
+) -> bool {
+    site.psi_operation == 0 && site.value_bits == 0 && site.count_bits == 0 && !site.count_signed && !site.right
+}
+
 public machine valid_trapping_integer(
     site: TrappingInteger,
     result_type: u8,
     right_value_id: u64
 ) -> bool {
     let signed: bool = result_type == SCALAR_TYPE_I32 || result_type == SCALAR_TYPE_I64;
-    let wide: bool = result_type == SCALAR_TYPE_I64 || result_type == SCALAR_TYPE_U64;
     let convert: bool = site.primitive == TRAPPING_CONVERT;
     let shift: bool = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
-    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && (signed
-        || result_type == SCALAR_TYPE_U32 || result_type == SCALAR_TYPE_U64) && wide == (site.result_bits == 64) && word(site.result_bits) && word(site.operand_bits)
-        && (convert || shift || (site.operand_bits == site.result_bits && site.operand_signed == signed))
-
-    machine word(
-        bits: u16
-    ) -> bool {
-        bits == 8 || bits == 16 || bits == 32 || bits == 64
-    }
+    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && integer_carrier_matches(
+        result_type,
+        site.result_bits
+    ) && integer_width(site.operand_bits) && (convert || shift || (site.operand_bits == site.result_bits && site.operand_signed == signed))
 }
 
 // Block terminator kinds.
@@ -211,6 +236,7 @@ public data AdmittedOpInput [copy] {
     immediate_negative: bool;
     immediate_magnitude: u64;
     overflow_policy: u8;
+    shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     obligation: u64;
     scalar_application_kind: u8;
@@ -284,6 +310,7 @@ public data AbstractOperationEntry [copy] {
     immediate_magnitude: u64;
     arithmetic: |integer|::IntegerArithmetic;
     shift: |integer|::IntegerShiftPolicy;
+    shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     call_target_id: u64;
     call_arg_count: u64;

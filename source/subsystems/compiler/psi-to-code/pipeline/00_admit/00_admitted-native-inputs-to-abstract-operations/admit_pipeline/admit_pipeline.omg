@@ -187,7 +187,7 @@ machine lower_operation_entry(
     let op_kind: u8 = source_op.operation_kind;
     let is_arithmetic: bool = op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM;
     let is_bitwise: bool = op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR;
-    let is_shift: bool = op_kind == |abstract_ir|::ADMIT_OP_SHL || op_kind == |abstract_ir|::ADMIT_OP_SHR_U || op_kind == |abstract_ir|::ADMIT_OP_SHR_S;
+    let is_shift: bool = op_kind == |abstract_ir|::ADMIT_OP_SHIFT;
     let is_compare: bool = op_kind == |abstract_ir|::ADMIT_OP_CMP_EQ || op_kind == |abstract_ir|::ADMIT_OP_CMP_LT || op_kind == |abstract_ir|::ADMIT_OP_CMP_LE;
     let is_call: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
     let is_storage: bool = op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD;
@@ -219,10 +219,16 @@ machine lower_operation_entry(
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                 true -> {
                     let shift_ok: bool = match {
+                        !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
                         op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
                         source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.result_bits != 0 || source_op.trapping.operand_bits != 0 || source_op.trapping.operand_signed ->
                             false,
-                        is_shift -> |scalar_lower|::admit_integer_shift(result_is_int, true, shift),
+                        is_shift ->
+                            source_op.shift_site.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
+                                |abstract_ir|::integer_carrier_matches(source_op.result_scalar_type, source_op.shift_site.value_bits),
+                                |abstract_ir|::integer_width(source_op.shift_site.count_bits),
+                                shift
+                            ),
                         !is_arithmetic && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
                         _ -> true
                     };
@@ -303,6 +309,7 @@ machine lower_operation_entry(
                                                         immediate_negative: source_op.immediate_negative,
                                                         immediate_magnitude: source_op.immediate_magnitude,
                                                         arithmetic: arithmetic.value,
+                                                        shift_site: source_op.shift_site,
                                                         trapping: source_op.trapping,
                                                         shift: shift,
                                                         call_target_id: source_op.call_target_id,
