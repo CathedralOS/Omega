@@ -745,7 +745,7 @@ impl Coverage {
                         })
                         .is_ok()
                 });
-                arguments.report(input.serial);
+                arguments.report(input.serial, TARGETS[input.target]);
             } else {
                 assert!(
                     std::env::var_os("OMEGA_DAG_CALLS").is_none(),

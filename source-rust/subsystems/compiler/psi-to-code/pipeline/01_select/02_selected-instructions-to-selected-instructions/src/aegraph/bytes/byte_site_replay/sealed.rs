@@ -31,6 +31,7 @@ struct Input {
     calls: usize,
     slots: usize,
     unresolved: usize,
+    opaque_with_boundary: usize,
 }
 
 struct Header {
@@ -175,6 +176,7 @@ impl Input {
             calls: 0,
             slots: 0,
             unresolved: 0,
+            opaque_with_boundary: 0,
         }
     }
 
@@ -298,6 +300,10 @@ impl Input {
                     let call = &rows[scope.next];
                     check_call(call, &mut fields, &mut columns);
                     self.unresolved += usize::from(!call.targets_are_resolved());
+                    self.opaque_with_boundary += usize::from(
+                        matches!(call.target, ReachedCallableTarget::Opaque)
+                            && call.invocation.boundary.is_some(),
+                    );
                     scope.next += 1;
                     self.calls += 1;
                 }
@@ -397,8 +403,14 @@ impl Audit {
                 "incomplete execution inventory"
             );
             eprintln!(
-                "DAG sealed invocations serial={} entries={} calls={} slots={} unresolved={}",
-                input.serial, header.entries, input.calls, input.slots, input.unresolved
+                "DAG sealed invocations {} serial={} entries={} calls={} slots={} unresolved={} opaque_with_boundary={}",
+                super::TARGETS[input.target],
+                input.serial,
+                header.entries,
+                input.calls,
+                input.slots,
+                input.unresolved,
+                input.opaque_with_boundary
             );
         }
     }
