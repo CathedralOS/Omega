@@ -8184,7 +8184,10 @@ machine validate_machine_effects_and_ranks(
                 false -> {
                     let target: u64 = targets[current];
                     let next: u64 = incoming(input, spec, bound, target, targets, count, 0, false);
-                    next >= count && next <= targets.length && prove(input, spec, bound, targets, current + 1, next)
+                    transition {
+                        next < count || next > targets.length -> false,
+                        _ -> prove(input, spec, bound, targets, current + 1, next)
+                    }
                 }
             }
         }
