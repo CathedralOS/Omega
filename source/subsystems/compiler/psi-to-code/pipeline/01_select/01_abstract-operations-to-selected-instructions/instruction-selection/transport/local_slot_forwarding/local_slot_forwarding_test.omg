@@ -127,6 +127,13 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
     require_true(!|lsf|::lookup_forwardable_local_value(@dup_tracked[..], 1u64, @widths[..], @can_ret[..], @assigned[..], 1u32, 0u32, 0u32, false).found);
     require_true(!|lsf|::lookup_forwardable_local_value(@dup_tracked[..], 1u64, @zero_widths[..], @can_ret[..], @assigned[..], 1u32, 0u32, 2u32, false).found);
     require_true(!|lsf|::lookup_forwardable_local_value(@dup_tracked[..], 2u64, @widths[..], @can_ret[..], @assigned[..], 1u32, 0u32, 2u32, false).found);
+    // The two bytes can still be recovered with an explicit extension.
+    let bits: |lsf|::ForwardLookupResult = |lsf|::lookup_for_extension(@dup_tracked[..], 1, 1, 0, 2);
+    require_true(bits.found && bits.value_register == 2);
+    require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 2, 1, 0, 2).found);
+    require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 1, 1, 1, 1).found);
+    require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 1, 1, 0, 4).found);
+    require_true(!|lsf|::lookup_for_extension(@dup_tracked[..], 3, 1, 0, 2).found);
 }
 
 public machine test_dead_store_range_coverage()
