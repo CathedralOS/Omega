@@ -794,8 +794,8 @@ fn collect_node_rewrites(
                 }
             }
             for &child_nid in eg.class_nodes(a) {
-                if let ENode::ShlImm(inner, c1) = eg.node(child_nid) {
-                    let sum = u16::from(c1) + u16::from(c2);
+                if let ENode::ShlImm(inner, inner_count @ 0..=63) = eg.node(child_nid) {
+                    let sum = u16::from(inner_count) + u16::from(c2);
                     if sum >= 64 {
                         equivs.push((class, ENode::Const(0)));
                     } else if caps.can_introduce_shift_or_mask {
@@ -816,8 +816,8 @@ fn collect_node_rewrites(
                 {
                     equivs.push((class, ENode::Zext(source, 64 - left)));
                 }
-                if let ENode::ShrUImm(inner, c1) = eg.node(child_nid) {
-                    let sum = u16::from(c1) + u16::from(c2);
+                if let ENode::ShrUImm(inner, inner_count @ 0..=63) = eg.node(child_nid) {
+                    let sum = u16::from(inner_count) + u16::from(c2);
                     if sum >= 64 {
                         equivs.push((class, ENode::Const(0)));
                     } else if caps.can_introduce_shift_or_mask {
@@ -850,10 +850,10 @@ fn collect_node_rewrites(
                 {
                     equivs.push((class, ENode::Sext(source, 64 - left)));
                 }
-                if let ENode::ShrSImm(inner, c1) = eg.node(child_nid)
+                if let ENode::ShrSImm(inner, inner_count @ 0..=63) = eg.node(child_nid)
                     && caps.can_introduce_shift_or_mask
                 {
-                    let sum = (u16::from(c1) + u16::from(c2)).min(63) as u8;
+                    let sum = (u16::from(inner_count) + u16::from(c2)).min(63) as u8;
                     equivs.push((class, ENode::ShrSImm(inner, sum)));
                 }
             }
@@ -1557,6 +1557,65 @@ mod tests {
         VirtualRegisterId, verify_selected_function_invariants,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn nested_shift_rewrites_require_two_valid_counts() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let shifts: [fn(EClassId, u8) -> ENode; 3] =
+            [ENode::ShlImm, ENode::ShrUImm, ENode::ShrSImm];
+        for shift in shifts {
+            for inner_count in 0..=u8::MAX {
+                let mut graph = AeGraph::with_capacity(258);
+                let source = graph.add(ENode::External(VirtualRegisterId(1)));
+                let inner = graph.add(shift(source, inner_count));
+                let mut equivalents = Vec::new();
+                let mut unions = Vec::new();
+                for outer_count in 0..=u8::MAX {
+                    let node = shift(inner, outer_count);
+                    let class = graph.add(node);
+                    equivalents.clear();
+                    collect_node_rewrites(
+                        &mut graph,
+                        class,
+                        node,
+                        caps,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        &mut equivalents,
+                        &mut unions,
+                    );
+                    assert!(unions.is_empty(), "{node:?}, inner {inner_count}");
+                    if inner_count >= 64 || outer_count >= 64 {
+                        assert!(
+                            equivalents.is_empty(),
+                            "{node:?}, inner {inner_count}: {equivalents:?}"
+                        );
+                        continue;
+                    }
+                    // At width, logical shifts have lost every bit. Signed shifts retain the sign.
+                    let total = inner_count + outer_count;
+                    let expected = match node {
+                        ENode::ShrSImm(..) => ENode::ShrSImm(source, total.min(63)),
+                        _ if total >= 64 => ENode::Const(0),
+                        _ => shift(source, total),
+                    };
+                    assert_eq!(
+                        equivalents,
+                        [(class, expected)],
+                        "{node:?}, inner {inner_count}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn shifted_alu_constants_preserve_operand_order_and_shift_width() {
