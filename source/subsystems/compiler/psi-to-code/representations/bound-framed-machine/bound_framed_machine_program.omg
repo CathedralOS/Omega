@@ -1,3 +1,4 @@
+use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 03
@@ -125,6 +126,7 @@ public data BoundFramedMachineProgram {
     abi: u8;
     frame_protocol_codec: u8;
     entry_machine_id: u64;
+    entry: |publication|::AdmittedEntry;
     function_count: u64;
     block_count: u64;
     instruction_count: u64;

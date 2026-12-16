@@ -7,7 +7,6 @@ use {operation_operands}/integer_arithmetic.omg as integer;
 use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
-use {backend_selected_instruction_body}/selection.omg as sel_body;
 use {boolean_branch_fusion}/boolean_branch_fusion.omg as branch_fuse;
 use {boolean_value_and_conversion}/boolean_value_and_conversion.omg as bool_conv;
 use {call_marshaling_and_dispatch}/call_marshaling_and_dispatch.omg as call_dispatch;
@@ -2044,7 +2043,6 @@ public machine select_range(
                             out_selected.redundant_copies_removed = 0u64;
                             out_selected.slp_lane_matches = 0u64;
                             out_selected.published_flag_units = 0u64;
-                            out_selected.body_facts_digest = 0u64;
                             mutable fn_table: |sel_funcs|::SelectedFunctionsTable;
                             |sel_funcs|::functions_table_init(@mutable fn_table);
                             mutable state: BlockSelectionState;
@@ -2062,23 +2060,8 @@ public machine select_range(
                             match status != |selected_ir|::SELECT_OK {
                                 true -> status,
                                 false -> {
-                                    let abstract_ops_total: u64 = |abstract_ir|::abstract_program_total_operations(abstract_program);
-                                    let parts: |sel_body|::SelectedInstructionParts = |sel_body|::SelectedInstructionParts {
-                                        body_facts_digest: (abstract_program.leaf_key_declaration_hash ^ abstract_ops_total) +% out_selected.instruction_count,
-                                        program_digest: abstract_program.entry_machine_id,
-                                        instruction_count: out_selected.instruction_count,
-                                        custody_digest: abstract_program.selected_application_id,
-                                        register_environment_digest: out_selected.vreg_count,
-                                        selections_mask: (out_selected.shifted_alu_fusions <<% 8u64) | out_selected.branch_fusions,
-                                        budget_per_pass: 64u64
-                                    };
-                                    let issued_body: |sel_body|::SelectedInstructionBody = |sel_body|::selected_instruction_body_new(
-                                        |sel_body|::INSTRUCTION_SELECTION_ISSUER,
-                                        parts
-                                    );
+                                    out_selected.entry = abstract_program.entry;
                                     out_selected.admitted = true;
-
-                                    out_selected.body_facts_digest = |sel_body|::selected_instruction_body_facts(issued_body);
                                     |selected_ir|::SELECT_OK
                                 }
                             }

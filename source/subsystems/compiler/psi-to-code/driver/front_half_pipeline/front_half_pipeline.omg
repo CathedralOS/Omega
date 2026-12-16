@@ -32,7 +32,6 @@ public data FrontHalfPipelineResult [copy] {
     redundant_copies_removed: u64;
     slp_lane_matches: u64;
     published_flag_units: u64;
-    body_facts_digest: u64;
 }
 
 public machine run_front_half_pipeline(
@@ -72,8 +71,7 @@ public machine run_first_batch(
                 address_mode_folds: 0u64,
                 redundant_copies_removed: 0u64,
                 slp_lane_matches: 0u64,
-                published_flag_units: 0u64,
-                body_facts_digest: 0u64
+                published_flag_units: 0u64
             }
         },
         false -> select_batch(abstract_out, selected_out, 0, limit)
@@ -104,8 +102,7 @@ public machine select_batch(
                 address_mode_folds: 0u64,
                 redundant_copies_removed: 0u64,
                 slp_lane_matches: 0u64,
-                published_flag_units: 0u64,
-                body_facts_digest: 0u64
+                published_flag_units: 0u64
             }
         },
         false -> {
@@ -130,8 +127,7 @@ public machine select_batch(
                         address_mode_folds: selected_out.address_mode_folds,
                         redundant_copies_removed: selected_out.redundant_copies_removed,
                         slp_lane_matches: selected_out.slp_lane_matches,
-                        published_flag_units: selected_out.published_flag_units,
-                        body_facts_digest: selected_out.body_facts_digest
+                        published_flag_units: selected_out.published_flag_units
                     }
                 },
                 false ->
@@ -149,8 +145,7 @@ public machine select_batch(
                         address_mode_folds: selected_out.address_mode_folds,
                         redundant_copies_removed: selected_out.redundant_copies_removed,
                         slp_lane_matches: selected_out.slp_lane_matches,
-                        published_flag_units: selected_out.published_flag_units,
-                        body_facts_digest: selected_out.body_facts_digest
+                        published_flag_units: selected_out.published_flag_units
                     }
             }
         }

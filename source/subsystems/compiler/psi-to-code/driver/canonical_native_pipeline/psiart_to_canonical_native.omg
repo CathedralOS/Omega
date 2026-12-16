@@ -6,6 +6,8 @@
 //     -> Stage 03 (`allocate`) -> Stage 04 (`emit`)
 //     -> ELF64 / PE64 / ad-hoc signed Mach-O executable image.
 
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/publication.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
@@ -2299,9 +2301,11 @@ public machine compile_with_inspection(
                                                 false -> {
                                                     workspace.input_program.entry_machine_id = id;
                                                     workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
-                                                        entry: |abstract_ir|::PublishedEntry {
-                                                            vocabulary_marker: scratch.summary.identity.vocabulary_marker,
-                                                            program_fingerprint: scratch.summary.identity.program_fingerprint,
+                                                        entry: |publication|::PublishedEntry {
+                                                            terminal: |fi|::TerminalPsiIdentity {
+                                                                vocabulary_marker: scratch.summary.identity.vocabulary_marker,
+                                                                program_fingerprint: scratch.summary.identity.program_fingerprint
+                                                            },
                                                             target_profile: selected_profile,
                                                             contract_entry: scratch.summary.contract.entry,
                                                             schema_declaration: scratch.summary.contract.schema_declaration,

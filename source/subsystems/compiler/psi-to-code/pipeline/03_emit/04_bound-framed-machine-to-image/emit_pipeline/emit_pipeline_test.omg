@@ -1,6 +1,8 @@
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
 
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -41,6 +43,15 @@ machine require_ok(
             crash Trap;
         }
     }
+}
+
+machine emit_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    profile: u8,
+    workspace: @mutable |emitter|::EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> |emitter|::EmittedNativeImage {
+    |emitter|::emit_batch(@mutable workspace.text_bytes[..], bound, profile, @mutable workspace.state, image_output, 0, bound.function_count)
 }
 
 machine seed_bound_add_constants(
@@ -98,6 +109,120 @@ machine seed_bound_add_constants(
     };
 }
 
+public machine test_pending_batches_keep_the_admitted_entry(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    mutable entry: |publication|::PublishedEntry = |publication|::PublishedEntry {
+        target_profile: profile,
+        contract_entry: 1,
+        schema_declaration: 7,
+        schema_application: 8,
+        ..
+    };
+    entry.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    entry.terminal.program_fingerprint[31] = 1;
+    entry.physical_source_digest[31] = 9;
+    bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
+    bufs.image_output[0] = 77;
+    let first: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        0,
+        2
+    );
+    require_ok(first.status == |emitter|::EMIT_BATCH_PENDING && bufs.image_output[0] == 77);
+    bufs.bound.functions[0].machine_id = 2;
+    entry.terminal.program_fingerprint[31] = 2;
+    bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
+    let different: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        1,
+        2
+    );
+    require_ok(!different.admitted && different.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN && bufs.image_output[0] == 77);
+
+    bufs.bound.functions[0].machine_id = 1;
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        0,
+        2
+    ).status == |emitter|::EMIT_BATCH_PENDING);
+    entry.physical_source_digest[31] = 10;
+    bufs.bound.functions[0].machine_id = 2;
+    bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        1,
+        2
+    ).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+    require_ok(bufs.image_output[0] == 77);
+    bufs.bound.functions[0].machine_id = 1;
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        0,
+        2
+    ).status == |emitter|::EMIT_BATCH_PENDING);
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+    bufs.bound.functions[0].machine_id = 2;
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        1,
+        2
+    ).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+    require_ok(bufs.image_output[0] == 77);
+
+    bufs.bound.functions[0].machine_id = 1;
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        0,
+        2
+    ).status == |emitter|::EMIT_BATCH_PENDING);
+    bufs.bound.functions[0].machine_id = 2;
+    require_ok(|emitter|::emit_batch(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        profile,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..],
+        1,
+        2
+    ).admitted);
+    require_ok(bufs.image_output[0] == 127);
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_X64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+}
+
 public machine test_emit_x86_64_elf_and_pe_images(
     bufs: @mutable EmitTestBuffers
 )
@@ -107,7 +232,7 @@ public machine test_emit_x86_64_elf_and_pe_images(
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
 
     // 1. Linux x86-64 ELF64 static executable.
-    let elf_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let elf_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -120,7 +245,7 @@ public machine test_emit_x86_64_elf_and_pe_images(
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Windows x86-64 PE64 executable.
-    let pe_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let pe_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -139,7 +264,7 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
     crashes? Trap
 {
     seed_crash_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -150,7 +275,7 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
     require_ok(bufs.workspace.text_bytes[0] == 15u8 && bufs.workspace.text_bytes[1] == 11u8); // 0F 0B (`ud2`)
 
     seed_crash_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -203,7 +328,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
 {
     // 1. Linux x86-64 unit entry: emits `xor eax, eax` (31 c0) followed by 11-byte `exit_group(eax)` (13 bytes total).
     seed_unit_program(|bound_ir|::BOUND_ARCH_X86_64, true, @mutable bufs.bound);
-    let x64_entry: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_entry: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -214,7 +339,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
     require_ok(bufs.workspace.text_bytes[0] == 49u8 && bufs.workspace.text_bytes[1] == 192u8); // xor eax, eax
 
     // 2. Windows x86-64 unit entry: emits `xor eax, eax; ret` (31 c0 c3, 3 bytes) and reports BUFFER_TOO_SMALL on 1-byte buffer.
-    let win_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -223,7 +348,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
     require_ok(win_x64.admitted && win_x64.status == |emitter|::EMIT_OK);
     require_ok(win_x64.text_byte_length == 3u64);
     require_ok(bufs.workspace.text_bytes[0] == 49u8 && bufs.workspace.text_bytes[1] == 192u8 && bufs.workspace.text_bytes[2] == 195u8);
-    let win_small: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_small: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -251,7 +376,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
         instructions_len: 0u64
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
-    let x64_helper: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_helper: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -261,7 +386,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
 
     // 4. macOS ARM64 unit entry: emits `movz x0, #0` (0xD280_0000) + `ret` (8 bytes).
     seed_unit_program(|bound_ir|::BOUND_ARCH_AARCH64, true, @mutable bufs.bound);
-    let mac_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let mac_arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -272,7 +397,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
     require_ok(bufs.workspace.text_bytes[0] == 0u8 && bufs.workspace.text_bytes[1] == 0u8 && bufs.workspace.text_bytes[2] == 128u8 && bufs.workspace.text_bytes[3] == 210u8); // movz x0, #0
 
     // 5. Windows ARM64 unit entry with 1-byte buffer reports BUFFER_TOO_SMALL.
-    let win_arm_small: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_arm_small: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -326,7 +451,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     crashes? Trap
 {
     seed_sext_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -336,7 +461,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     require_ok(x64_res.encoded_instruction_count == 4u64);
 
     seed_sext_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_res: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -427,7 +552,7 @@ public machine test_emit_aarch64_elf_and_signed_macho_images(
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
 
     // 1. Linux ARM64 ELF64 executable.
-    let elf_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let elf_arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -438,7 +563,7 @@ public machine test_emit_aarch64_elf_and_signed_macho_images(
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 ad-hoc signed Mach-O executable.
-    let macho_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let macho_arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -460,7 +585,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 
     // 1. Unadmitted bound program fails closed.
     bufs.bound.admitted = false;
-    let r1: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let r1: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -470,7 +595,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 
     // 2. Arch mismatch (x86-64 bound program with macOS ARM64 profile) fails closed.
     bufs.bound.admitted = true;
-    let r2: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let r2: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -480,7 +605,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 
     // 3. Invalid physical register fails closed.
     bufs.bound.instructions[0].destination_preg = |bound_ir|::PHYS_REG_NONE;
-    let r3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let r3: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -578,7 +703,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
 {
     // 1. x86-64 Linux ELF64 with 3-block conditional branch + backpatched rel32 offsets.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -593,7 +718,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
 
     // 2. AArch64 macOS signed Mach-O with 3-block conditional branch + backpatched B.EQ to block 3.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -606,7 +731,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
 
     // 3. Negative twin: branch to nonexistent target block 99 fails closed.
     bufs.bound.terminators[0].taken_target_block = 99u64;
-    let bad_target: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_target: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -738,7 +863,7 @@ public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch6
 {
     // 1. x86-64 Linux ELF64 with immediate ALU, arithmetic/variable shifts, CMP_RI, MAT_BOOL, and DIV.
     seed_rich_scalar_program(|bound_ir|::BOUND_ARCH_X86_64, false, @mutable bufs.bound);
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -750,7 +875,7 @@ public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch6
 
     // 2. AArch64 macOS signed Mach-O including fused SEL_OP_SHIFTED_ALU_RR.
     seed_rich_scalar_program(|bound_ir|::BOUND_ARCH_AARCH64, true, @mutable bufs.bound);
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -762,7 +887,7 @@ public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch6
 
     // 3. Negative twin: invalid shifted-ALU auxiliary_kind fails closed.
     bufs.bound.instructions[9].auxiliary_kind = 99u8;
-    let bad_alu: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_alu: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -856,7 +981,7 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
 {
     // 1. Linux x86-64 ELF64: entry calls helper via CALL rel32 with 16-byte stack frame prologue/epilogue.
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -869,7 +994,7 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
 
     // 2. macOS ARM64 signed Mach-O: entry saves LR, calls helper via BL imm26, restores LR and returns.
     seed_two_function_call_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -882,7 +1007,7 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
 
     // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
     bufs.bound.instructions[0].call_target_id = 99u64;
-    let bad_call: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_call: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -993,7 +1118,7 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
 {
     // 1. Linux x86-64 ELF64 with spilled destination, spilled source reload, AND_MASK, and LOAD_MEM/STORE_MEM.
     seed_spill_and_mem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1005,7 +1130,7 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
 
     // 2. macOS ARM64 signed Mach-O with spilled destination, spilled source reload, AND_MASK, and LDR/STR.
     seed_spill_and_mem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1017,7 +1142,7 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
 
     // 3. Negative twin: unaligned 8-byte AArch64 LOAD_MEM offset fails closed.
     bufs.bound.instructions[3].memory_offset = 3u32;
-    let bad_align: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_align: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1117,7 +1242,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
 {
     // 1. Linux x86-64 ELF64: non-zero entry offset, compact LEA+SHL for MUL_ADD_SHIFTED, and spilled return reload.
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1131,7 +1256,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     //    helper encodes ADD x0, x0, x0, LSL #2 + LSL x0, x0, #1, and entry saves X30 at [SP, #24]
     //    disjoint from spill[1] at [SP, #0].
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1152,7 +1277,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     // 3. Negative twins:
     //    3a. Out-of-bounds terminator spill slot fails closed.
     bufs.bound.terminators[1].condition_spill_slot = 9u16;
-    let bad_spill: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_spill: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1163,7 +1288,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     //    3b. Invalid `auxiliary_kind = 0` on MUL_ADD_SHIFTED fails closed.
     bufs.bound.terminators[1].condition_spill_slot = 1u16;
     bufs.bound.instructions[1].auxiliary_kind = 0u8;
-    let bad_mul_a0: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_mul_a0: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1174,7 +1299,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     //    3c. x86-64 MUL_ADD_SHIFTED with `auxiliary_kind = 4` (> 3 LEA scale) fails closed.
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[1].auxiliary_kind = 4u8;
-    let bad_x64_scale: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64_scale: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1258,7 +1383,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
 
     // 1. linux_x86_64 (ELF64, e_machine = 0x3E = 62)
-    let lin_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let lin_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1268,7 +1393,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 62u8);
 
     // 2. macos_x86_64 (Mach-O 64-bit, CPU_TYPE_X86_64 = 0x01000007 LE -> [7, 0, 0, 1])
-    let mac_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let mac_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_X64,
         @mutable bufs.workspace,
@@ -1279,7 +1404,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 7u8 && bufs.image_output[7] == 1u8);
 
     // 3. windows_x86_64 (PE64, MZ magic)
-    let win_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -1292,7 +1417,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
 
     // 4. linux_arm64 (ELF64, e_machine = 0xB7 = 183)
-    let lin_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let lin_arm64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1302,7 +1427,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 183u8);
 
     // 5. macos_arm64 (Mach-O 64-bit, CPU_TYPE_ARM64 = 0x0100000C LE -> [12, 0, 0, 1])
-    let mac_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let mac_arm64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1313,7 +1438,7 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 12u8 && bufs.image_output[7] == 1u8);
 
     // 6. windows_arm64 (PE64, MZ magic, ARCH_AARCH64)
-    let win_arm64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_arm64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -1349,30 +1474,15 @@ public machine test_coalesced_copy_elision(
             ..
         };
         bufs.bound.terminators[0].condition_preg = 1u8;
-        let distinct: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
-            @bufs.bound,
-            profile,
-            @mutable bufs.workspace,
-            @mutable bufs.image_output[..]
-        );
+        let distinct: |emitter|::EmittedNativeImage = emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]);
         bufs.bound.instructions[2].destination_preg = 0u8;
         bufs.bound.terminators[0].condition_preg = 0u8;
-        let same: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
-            @bufs.bound,
-            profile,
-            @mutable bufs.workspace,
-            @mutable bufs.image_output[..]
-        );
+        let same: |emitter|::EmittedNativeImage = emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]);
         require_ok(distinct.admitted && same.admitted && same.text_byte_length < distinct.text_byte_length);
         require_ok(distinct.encoded_instruction_count == 4u64 && same.encoded_instruction_count == 3u64);
         bufs.bound.instructions[2].destination_preg = |bound_ir|::PHYS_REG_NONE;
         bufs.bound.instructions[2].source_left_preg = |bound_ir|::PHYS_REG_NONE;
-        let invalid: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
-            @bufs.bound,
-            profile,
-            @mutable bufs.workspace,
-            @mutable bufs.image_output[..]
-        );
+        let invalid: |emitter|::EmittedNativeImage = emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]);
         require_ok(!invalid.admitted && invalid.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     }
 }
@@ -1523,7 +1633,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 {
     // 1. x86-64: all 6 saturating forms (including r14/r15 swap & dst==lhs/rhs aliasing) emit cleanly.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    let x64_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_sat: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1559,7 +1669,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 
     // 2. AArch64: all 6 saturating forms (including aliased dst==lhs/rhs staging) emit cleanly.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    let arm_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_sat: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1573,7 +1683,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     // 3. Negative twins: unknown saturating operations, carriers and division tags fail closed.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0].saturating.operation = 255;
-    let bad_x64_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64_sat: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1583,7 +1693,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instructions[0].saturating.carrier = 255;
-    let bad_arm_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_arm_sat: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1593,7 +1703,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[2].auxiliary_kind = 2u8;
-    let bad_x64_div: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64_div: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1603,7 +1713,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instructions[2].auxiliary_kind = 2u8;
-    let bad_arm_div: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_arm_div: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1642,7 +1752,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.functions[0].frame_size_bytes = 32u64;
     bufs.bound.functions[0].callee_saved_mask = 0u32;
-    let x64_base: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_base: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1651,7 +1761,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     require_ok(x64_base.admitted && x64_base.status == |emitter|::EMIT_OK);
     bufs.bound.functions[0].callee_saved_mask = (1u32 << 3u32) | (1u32 << 12u32);
     bufs.bound.functions[0].callee_saved_count = 2u64;
-    let x64_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_saved: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1662,7 +1772,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
 
     // Windows x64 PE64 with the same callee-saved mask also emits cleanly.
     bufs.bound.abi = 2u8;
-    let win_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let win_saved: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -1677,7 +1787,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     bufs.bound.functions[0].frame_size_bytes = 32u64;
     bufs.bound.functions[0].has_calls = true;
     bufs.bound.functions[0].callee_saved_mask = 0u32;
-    let arm_base: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_base: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1686,7 +1796,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     require_ok(arm_base.admitted && arm_base.status == |emitter|::EMIT_OK);
     bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32);
     bufs.bound.functions[0].callee_saved_count = 2u64;
-    let arm_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_saved: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1704,7 +1814,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     //    adding ZERO extra bytes over `has_calls` alone!
     bufs.bound.functions[0].callee_saved_mask = 1u32 << 19u32;
     bufs.bound.functions[0].callee_saved_count = 1u64;
-    let arm_one_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_one_saved: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1744,7 +1854,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         taken_target_block: 2u64,
         ..
     };
-    let x64_fall: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_fall: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1752,7 +1862,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     );
     require_ok(x64_fall.admitted && bufs.workspace.state.patch_count == 0u64);
     bufs.bound.terminators[0].taken_target_block = 3u64;
-    let x64_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_jmp: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1767,7 +1877,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         taken_target_block: 2u64,
         ..
     };
-    let arm_fall: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_fall: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1775,7 +1885,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     );
     require_ok(arm_fall.admitted && bufs.workspace.state.patch_count == 0u64);
     bufs.bound.terminators[0].taken_target_block = 3u64;
-    let arm_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_jmp: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1803,7 +1913,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         fallthrough_target_block: 3u64,
         ..
     };
-    let x64_inv: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_inv: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1815,7 +1925,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 
     // 4. Negative twins: invalid branch_condition_kind on fused and non-fused branches fail closed.
     bufs.bound.terminators[0].branch_condition_kind = 99u64;
-    let bad_fused_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_fused_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1826,7 +1936,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     bufs.bound.terminators[0].terminator_kind = |selected_ir|::SEL_TERM_COND_BRANCH;
     bufs.bound.terminators[0].condition_preg = 0u8;
     bufs.bound.terminators[0].branch_condition_kind = 5u64;
-    let bad_cond_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_cond_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1866,7 +1976,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     fallthrough_target_block: 2u64,
                     ..
                 };
-                let x64_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+                let x64_res: |emitter|::EmittedNativeImage = emit_image(
                     @b.bound,
                     |target_profile_mod|::PROFILE_LINUX_X64,
                     @mutable b.workspace,
@@ -1893,7 +2003,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     fallthrough_target_block: 2u64,
                     ..
                 };
-                let arm_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+                let arm_res: |emitter|::EmittedNativeImage = emit_image(
                     @b.bound,
                     |target_profile_mod|::PROFILE_LINUX_ARM64,
                     @mutable b.workspace,
@@ -1921,7 +2031,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.functions[0].callee_saved_count = 1u64;
     bufs.bound.functions[0].frame_size_bytes = 16u64;
     bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16 };
-    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1931,7 +2041,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
     require_ok(bufs.workspace.text_bytes[start - 3u64] == 72u8 && bufs.workspace.text_bytes[start - 2u64] == 137u8 && bufs.workspace.text_bytes[start - 1u64] == 251u8);
     bufs.bound.functions[0].callee_saved_mask = 0u32;
-    let invalid: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let invalid: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -1941,7 +2051,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
     bufs.bound.functions[0].callee_saved_mask = 524288u32;
     bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16 };
-    let arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -1974,7 +2084,7 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
         condition_preg: 0u8,
         ..
     };
-    let neg_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let neg_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -1986,7 +2096,7 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
 
     // 2. AArch64 MOV_IMM64(1 << 32) -> single 4-byte MOVZ X0, #1, lsl #32 (0xD2C0_0020) + 4-byte RET = 8 bytes!
     bufs.bound.instructions[0].immediate_value = 4294967296u64;
-    let hi_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let hi_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2018,7 +2128,7 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2059,7 +2169,7 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
         condition_preg: 0u8,
         ..
     };
-    let sh_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let sh_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2109,7 +2219,7 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
         condition_preg: 0u8,
         ..
     };
-    let cbnz_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let cbnz_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2166,7 +2276,7 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
         condition_preg: 0u8,
         ..
     };
-    let log_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let log_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2214,7 +2324,7 @@ public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
         condition_preg: 0u8,
         ..
     };
-    let lea_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let lea_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2267,7 +2377,7 @@ public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
         condition_preg: 0u8,
         ..
     };
-    let sh_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let sh_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2329,7 +2439,7 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2387,7 +2497,7 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2442,7 +2552,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2478,7 +2588,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2537,7 +2647,7 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2581,7 +2691,7 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -2632,7 +2742,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
         condition_preg: 0u8,
         ..
     };
-    let mem_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let mem_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2680,7 +2790,7 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
         condition_spill_slot: 1u16,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2722,7 +2832,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
         condition_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2750,7 +2860,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
         condition_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -2791,7 +2901,7 @@ public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2850,7 +2960,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         condition_preg: 0u8,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -2900,7 +3010,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2956,7 +3066,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -2999,7 +3109,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3052,7 +3162,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
         condition_preg: 0u8,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3079,7 +3189,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3121,7 +3231,7 @@ public machine test_emit_x86_64_short_rax_imm32_encodings(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3156,7 +3266,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
         condition_preg: 0u8,
         ..
     };
-    let single_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let single_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3172,7 +3282,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
     //    - RET                       (4 bytes)
     //    Total = 12 bytes (down from 20 bytes)!
     bufs.bound.functions[0].callee_saved_mask = 524288u32; // 1 << 19 (X19)
-    let pair_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let pair_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3212,7 +3322,7 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3239,7 +3349,7 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3285,7 +3395,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3314,7 +3424,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let a64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.workspace,
@@ -3375,7 +3485,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         condition_preg: 0u8,
         ..
     };
-    let loop_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let loop_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3395,7 +3505,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         taken_target_block: 1u64,
         ..
     };
-    let jmp_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let jmp_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3460,7 +3570,7 @@ public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3502,7 +3612,7 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
         condition_preg: 0u8,
         ..
     };
-    let img3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img3: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3519,7 +3629,7 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
     //    Epilogue: LDP x21, x20, [SP, #16] (4B) + LDP x19, x30, [SP], #32 (4B) + RET (4B) = 12B.
     //    Total = 20 bytes (down from 28 bytes).
     bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32) | (1u32 << 21u32);
-    let img4: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img4: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3550,7 +3660,7 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
         condition_preg: 0u8,
         ..
     };
-    let img_exact: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img_exact: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3564,7 +3674,7 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
     //    PUSH rbx (53) + PUSH r12 (41 54) + SUB RSP, 16 (48 83 EC 10)
     //    + ADD RSP, 16 (48 83 C4 10) + POP r12 (41 5C) + POP rbx (5B) + RET (C3) = 15 bytes!
     bufs.bound.functions[0].frame_size_bytes = 32u64;
-    let img_pad: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img_pad: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3599,7 +3709,7 @@ public machine test_emit_aarch64_sel_op_mneg(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3644,7 +3754,7 @@ public machine test_emit_x86_64_scaled_index_lea(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3703,7 +3813,7 @@ public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
         condition_preg: 0u8,
         ..
     };
-    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3747,7 +3857,7 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3780,7 +3890,7 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3831,7 +3941,7 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -3877,7 +3987,7 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3926,7 +4036,7 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -3995,7 +4105,7 @@ public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4052,7 +4162,7 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4111,7 +4221,7 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4156,7 +4266,7 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4216,7 +4326,7 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4229,7 +4339,7 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
 
     // 2. AArch64 negative: shift_amount == 7 refuses fail-closed.
     bufs.bound.instructions[0].shift_amount = 7u8;
-    let bad_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4251,7 +4361,7 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
         reads_flags: true,
         ..
     };
-    let bad_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4332,7 +4442,7 @@ public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
         condition_preg: 0u8,
         ..
     };
-    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4395,7 +4505,7 @@ public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4453,7 +4563,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4466,7 +4576,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
 
     // 2. Negative AArch64: imm3 == 5 (> 4) refuses fail-closed.
     bufs.bound.instructions[0].shift_amount = 5u8;
-    let bad_imm3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_imm3: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4487,7 +4597,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
         shift_amount: 0u8,
         ..
     };
-    let bad_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4552,7 +4662,7 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4566,7 +4676,7 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
 
     // 2. Negative AArch64: ROR shift_kind=3 refuses fail-closed.
     bufs.bound.instructions[0].shift_amount = 193u8;
-    let bad_ror: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_ror: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4577,7 +4687,7 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
     // 3. Negative AArch64: extended imm3 == 5 (> 4) refuses fail-closed.
     bufs.bound.instructions[0].shift_amount = 3u8;
     bufs.bound.instructions[2].shift_amount = 5u8;
-    let bad_imm3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_imm3: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4598,7 +4708,7 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
         writes_flags: true,
         ..
     };
-    let bad_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4653,7 +4763,7 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
         condition_preg: 0u8,
         ..
     };
-    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4666,7 +4776,7 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
 
     // 2. Negative AArch64: invalid auxiliary_kind == 3 refuses fail-closed.
     bufs.bound.instructions[0].auxiliary_kind = 3u8;
-    let bad_aux: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_aux: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.workspace,
@@ -4687,7 +4797,7 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
         writes_flags: true,
         ..
     };
-    let bad_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let bad_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4729,7 +4839,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
         fallthrough_target_block: 2,
         ..
     };
-    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -4769,7 +4879,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
         ..
     };
     bufs.bound.terminators[0].condition_preg = 0;
-    let pe: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let pe: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.workspace,
@@ -4856,7 +4966,7 @@ machine check_shift_series(
     bufs.bound.blocks[0].instructions_len = count;
     bufs.bound.terminators[0].condition_preg = 0u8;
     fill_series(@mutable bufs.bound, operation, first_encoding, count, 0u64);
-    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
@@ -4992,7 +5102,7 @@ public machine test_jump_patch_crosses_text_page(
         ..
     };
     fill_page(@mutable bufs.bound, 0);
-    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -5008,17 +5118,19 @@ public machine test_jump_patch_crosses_text_page(
     // opening the image writer. Neither can overwrite the previous product.
     let prior: u8 = bufs.image_output[8190];
     bufs.workspace.text_bytes[4096] = 255;
-    let short: |emitter|::EmittedNativeImage = |emitter|::emit_with_text(
+    let short: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..4096],
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace.state,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        0,
+        bufs.bound.function_count
     );
     require_ok(!short.admitted && short.image_byte_length == 0 && bufs.workspace.text_bytes[4096] == 255);
     require_ok(bufs.image_output[8190] == prior && bufs.image_output[0] == 127);
     bufs.bound.terminators[0].taken_target_block = 4;
-    let missing: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let missing: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.workspace,
@@ -5055,7 +5167,7 @@ public machine test_aarch64_trapping_shift_image_words(
         },
         ..
     };
-    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+    let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.workspace,
