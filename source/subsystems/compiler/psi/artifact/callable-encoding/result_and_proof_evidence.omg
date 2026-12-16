@@ -68,6 +68,12 @@ public const PRIM_JUDGMENT_INT_CARRIER_BOUND: u8 = 3u8;
 public const PRIM_JUDGMENT_CLOSED_IEEE_REL: u8 = 4u8;
 public const PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL: u8 = 5u8;
 
+// Rules that directly cite or introduce hypotheses.
+public const RULE_SEMANTIC_AXIOM: u8 = 3;
+public const RULE_ASSUMPTION: u8 = 4;
+public const RULE_DISJUNCTION_ELIMINATION: u8 = 8;
+public const RULE_IMPLICATION_INTRODUCTION: u8 = 9;
+
 // Non-premise fields that precede a proof node's conclusion.
 public const PAYLOAD_NONE: u8 = 0;
 public const PAYLOAD_JUDGMENT: u8 = 1;
@@ -593,10 +599,10 @@ public machine proof_rule_layout(
     reaches none
 {
     match {
-        tag == 0 || tag == 8 -> layout(PAYLOAD_CHILD_COUNT, 1),
-        tag == 1 || tag == 9 || tag == 12 || tag == 13 || tag == 14 || tag == 28 -> layout(PAYLOAD_NONE, 1),
+        tag == 0 || tag == RULE_DISJUNCTION_ELIMINATION -> layout(PAYLOAD_CHILD_COUNT, 1),
+        tag == 1 || tag == RULE_IMPLICATION_INTRODUCTION || tag == 12 || tag == 13 || tag == 14 || tag == 28 -> layout(PAYLOAD_NONE, 1),
         tag == 2 -> layout(PAYLOAD_JUDGMENT, 0),
-        tag == 3 || tag == 4 -> layout(PAYLOAD_INDEX, 0),
+        tag == RULE_SEMANTIC_AXIOM || tag == RULE_ASSUMPTION -> layout(PAYLOAD_INDEX, 0),
         tag == 5 || tag == 29 || tag == 30 -> layout(PAYLOAD_CHILD_COUNT, 0),
         tag == 6 || tag == 7 -> layout(PAYLOAD_INDEX, 1),
         tag == 10 || tag == 11 || tag == 16 || tag == 17 || tag == 18 || tag == 20 || tag == 21 || tag == 34 -> layout(PAYLOAD_NONE, 2),

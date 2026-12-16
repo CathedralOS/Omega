@@ -141,21 +141,22 @@ machine read_parts(
                 false -> key
             };
             let end: u64 = reader.offset;
-            let assumptions: u8 = match goal == |codec|::CODEC_OK {
-                true -> |contracts|::decode_propositions_list(reader, bytes).status,
-                false -> goal
+            let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
+                true -> |contracts|::decode_propositions_list(reader, bytes),
+                false -> |wire|::ReadU64Result { status: goal, value: 0 }
             };
-            let axioms: u8 = match assumptions == |codec|::CODEC_OK {
-                true -> |contracts|::decode_propositions_list(reader, bytes).status,
-                false -> assumptions
+            let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
+                true -> |contracts|::decode_propositions_list(reader, bytes),
+                false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
             };
-            match axioms == |codec|::CODEC_OK {
+            match axioms.status == |codec|::CODEC_OK {
                 true -> {
                     // Match Rust bounded/proof::check_proof_evidence on the root
                     // statement. Both propositions have canonical table encodings.
                     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes);
                     transition {
                         proof.status != |codec|::CODEC_OK -> proof.status,
+                        proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
                             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
@@ -163,7 +164,7 @@ machine read_parts(
                         _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     }
                 },
-                false -> axioms
+                false -> axioms.status
             }
         }
     }
