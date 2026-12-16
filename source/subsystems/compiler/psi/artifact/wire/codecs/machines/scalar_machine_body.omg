@@ -213,12 +213,49 @@ public data ScalarOperation [copy] {
     obligation: u64;
     // Native inspection binds the verified receipt to its exact operation.
     // This digest is not encoded as part of the operation itself.
-    proof_bundle_fp: [u8; 32];
+    proof_bundle_words: [u64; 4];
     callee: u64;
     argument_count: u64;
     argument_start: u64;
     left: u64;
     right: u64;
+}
+
+// Keep four words in the operation table. A byte buffer in every row
+// would require the interpreter to materialize every dormant operation
+// when establishing a zeroed publication workspace. Use the same fixed
+// byte order at seal verification and native evidence emission.
+public machine retain_proof_bundle(
+    operation: @mutable ScalarOperation,
+    fingerprint: @[u8; 32]
+) -> bool {
+    mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
+    let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
+    let second: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
+    let third: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
+    let fourth: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
+    transition first.ok && second.ok && third.ok && fourth.ok {
+        false -> false,
+        true -> {
+            operation.proof_bundle_words = [first.value, second.value, third.value, fourth.value];
+            true
+        }
+    }
+}
+
+public machine proof_bundle_bytes(
+    operation: @ScalarOperation,
+    fingerprint: @mutable [u8; 32]
+) -> bool {
+    |codec_bytes|::write_u64(@mutable fingerprint[..], 0, operation.proof_bundle_words[0]).ok && |codec_bytes|::write_u64(
+        @mutable fingerprint[..],
+        8,
+        operation.proof_bundle_words[1]
+    ).ok && |codec_bytes|::write_u64(@mutable fingerprint[..], 16, operation.proof_bundle_words[2]).ok && |codec_bytes|::write_u64(
+        @mutable fingerprint[..],
+        24,
+        operation.proof_bundle_words[3]
+    ).ok
 }
 
 public const CRASH_MASK_TRAP: u8 = 1u8;

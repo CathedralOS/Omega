@@ -334,6 +334,67 @@ public machine test_integer_constant_wire_bounds()
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
 }
 
+public machine test_operation_preserves_each_proof_bundle_byte()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let digest: [u8; 32] = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        255,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        128,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        231
+    ];
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation { id: 19, obligation: 7, .. };
+    require_true(|body|::retain_proof_bundle(@mutable operation, @digest));
+    mutable restored: [u8; 32];
+    require_true(|body|::proof_bundle_bytes(@operation, @mutable restored));
+    require_true(operation.id == 19 && operation.obligation == 7);
+    require_true(equal(@digest, @restored, 0));
+
+    machine equal(
+        expected: @[u8; 32],
+        actual: @[u8; 32],
+        index: u64
+    ) -> bool
+        requires index <= 32
+        terminates by 32 - index
+    {
+        transition {
+            index == 32 -> true,
+            expected[index] != actual[index] -> false,
+            _ -> equal(expected, actual, index + 1)
+        }
+    }
+}
+
 // Rust --emit-psi for 23u64 and 7u64, exact cast to u8, both shifts,
 // arithmetic and exact, wrapping and saturating quotients and remainders.
 // SHA-256 cc1715fb8b7cfc70da8956cbf95a1ae30ac0aca63f3e5dee6e9a388a611f4b11.
