@@ -166,12 +166,15 @@ const POSITIVE: &[&str] = &[
 ];
 const CROSS_CALL_FOLD: &str =
     "tests::selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate";
+const NESTED_SHIFTS: &str =
+    "aegraph::rewrites::tests::nested_shift_rewrites_require_two_valid_counts";
 const SHIFTED_VALUES: &str =
     "aegraph::rewrites::tests::shifted_alu_constants_preserve_operand_order_and_shift_width";
 const LITERAL_CATALOG: &str =
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::";
 const REQUIRED: &[&str] = &[
     SHIFTED_VALUES,
+    NESTED_SHIFTS,
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::division_and_remainder_require_the_correct_fault_discharge",
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::byte_view_address_preserves_either_nonliteral_operand",
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::indexed_load_preserves_one_byte_read_and_faults",
@@ -504,6 +507,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                     LITERAL_CATALOG,
                     CROSS_CALL_FOLD,
                     SHIFTED_VALUES,
+                    NESTED_SHIFTS,
                 ]);
             }
         }
@@ -544,6 +548,7 @@ mod tests {
     #[test]
     fn qualification_requires_optimizer_outcomes() {
         assert!(REQUIRED.contains(&SHIFTED_VALUES));
+        assert!(REQUIRED.contains(&NESTED_SHIFTS));
         check_roster(REQUIRED, true);
         check_roster(POSITIVE, true);
     }
