@@ -3010,12 +3010,16 @@ machine resolve_name_expression(
                 transition member_name == 0u32 || !is_ok(resolved) {
                     true -> SYMBOL_NONE,
                     false -> {
-                        let direct_child: u32 = find_direct_child_in_namespace(
+                        let ordinary: u32 = find_direct_child_in_namespace(
                             resolved,
                             current_symbol,
                             member_name,
                             NS_VALUE | NS_TYPE | |rside|::NS_MATHEMATICAL | |rside|::NS_CONFORMANCE | NS_DOMAIN
                         );
+                        let direct_child: u32 = match ordinary == SYMBOL_NONE {
+                            true -> scoped_field(resolved, current_symbol, member_name),
+                            false -> ordinary
+                        };
                         let child_sym: u32 = match {
                             direct_child != SYMBOL_NONE -> direct_child,
                             current_symbol == 0 || (current_symbol as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
@@ -3060,6 +3064,38 @@ machine resolve_name_expression(
                 }
             },
             false -> current_symbol
+        }
+
+        // paths.rs walks fields only after selecting a path head. A case
+        // can name its own payload or a common field of the enclosing data.
+        machine scoped_field(
+            resolved: @ResolvedSyntaxSideTable,
+            owner: u32,
+            name: u32
+        ) -> u32 {
+            transition owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= MAX_SYMBOLS {
+                false -> SYMBOL_NONE,
+                true -> {
+                    let slot: u64 = (owner - 1) as u64;
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    let data_owner: u32 = match {
+                        kind == |rside|::KIND_DATA -> owner,
+                        kind == KIND_VARIANT -> resolved.symbol_parent[slot],
+                        kind == |rside|::KIND_MACHINE -> resolved.machine_attached_data[slot],
+                        _ -> SYMBOL_NONE
+                    };
+                    let payload: u32 = match kind == KIND_VARIANT {
+                        true -> |rside|::find_child_by_name_and_kind(resolved, owner, name, KIND_FIELD),
+                        false -> SYMBOL_NONE
+                    };
+                    transition {
+                        payload != SYMBOL_NONE -> payload,
+                        data_owner == 0 || data_owner > resolved.symbol_count || (data_owner as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
+                        resolved.symbol_kind[(data_owner - 1) as u64] != |rside|::KIND_DATA -> SYMBOL_NONE,
+                        _ -> |rside|::find_child_by_name_and_kind(resolved, data_owner, name, KIND_FIELD)
+                    }
+                }
+            }
         }
 
         machine follow_attached_domain(

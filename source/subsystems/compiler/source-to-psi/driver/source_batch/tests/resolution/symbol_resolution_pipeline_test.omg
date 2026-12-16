@@ -134,6 +134,60 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
     require_ok(contains (@first.expr_syms[..], bindings[0].root_syms[1], expressions));
 }
 
+public machine test_scoped_field_uses_the_imported_record()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use tables.omg; data Header { stamp: u64; } machine inspect() { |tables|::Header::stamp }public data Header { stamp: u32; }";
+    let split: u64 = 89;
+    require_ok(split <= bytes.length);
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    require_ok(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    require_ok(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..split],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let imported: u32 = child(@symbols, bindings[0].module_scope, "Header", |side|::KIND_DATA);
+    let local: u32 = child(@symbols, first.module_scope, "Header", |side|::KIND_DATA);
+    let count: u64 = pages[0].parsed.roots.tables.expressions.count;
+    require_ok(contains (@first.expr_syms[..], child(@symbols, imported, "stamp", |side|::KIND_FIELD), count));
+    require_ok(!contains (@first.expr_syms[..], child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
+}
+
+public machine test_scoped_fields_stay_with_the_selected_owner()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Ok::value }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let reply: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reply", |side|::KIND_DATA);
+    let owner: u32 = child(@workspace.resolved, reply, "Ok", |side|::KIND_VARIANT);
+    let payload: u32 = child(@workspace.resolved, owner, "value", |side|::KIND_FIELD);
+    require_ok(contains (@workspace.resolved.expr_syms[..], payload, workspace.parsed.roots.tables.expressions.count));
+    expect_refused(
+        "data Reply { case Ok(value: u64); case Empty; } machine inspect() { Reply::Empty::value }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+        @mutable workspace
+    );
+    expect_refused("data Header { stamp: u64; } data Other {} machine inspect() { Other::stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+    expect_refused("data Header { stamp: u64; } machine inspect() { stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
+}
+
 public machine test_local_aliases_reuse_the_standalone_entry_declarations()
     satisfies SymbolResolutionTests::run
     crashes? Trap
@@ -166,7 +220,7 @@ public machine test_local_aliases_reuse_the_standalone_entry_declarations()
     mutable first: |resolve_batch|::ResolvedPage;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     let entry: @[u8] = @bytes[..split];
-    require_ok(resolve(entry, bytes, @pages, @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let cell: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
     require_ok(symbols.file_alias_count == 3 && symbols.file_aliases[1].scope == first.module_scope && symbols.file_aliases[2].scope == first.module_scope);
     require_ok(contains (@first.type_syms[..], cell, pages[0].parsed.roots.tables.type_references.count));
