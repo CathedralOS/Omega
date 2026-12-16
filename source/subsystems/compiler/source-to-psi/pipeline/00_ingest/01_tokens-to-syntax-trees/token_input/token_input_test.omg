@@ -3,6 +3,7 @@
 use {psi_tokens}/compact.omg as cm;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/storage/owner.omg;
+use pull_cursor.omg as pull;
 use token_input.omg as ti;
 
 public data TokenInputTestBufs {
@@ -362,4 +363,42 @@ public machine test_string_cursor_respects_slice_end_and_token_kind(
         },
         _ -> require_true(false)
     }
+}
+
+public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
+    bufs: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    let _unused: u64 = bufs.stream.token_len;
+    mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(9u32, 32u32);
+    require_true(|pull|::pull_ring_is_eof(@ring));
+
+    require_true(|pull|::pull_ring_push(@mutable ring, |cm|::KIND_IDENTIFIER, 0u32, 7u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |ti|::PUNCT_LEFT_PAREN, 7u32, 1u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |ti|::PUNCT_RIGHT_PAREN, 8u32, 1u32));
+    require_true(!|pull|::pull_ring_is_eof(@ring));
+
+    let peek0: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 0u64);
+    let peek1: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 1u64);
+    let peek2: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 2u64);
+    require_true(peek0.kind == |cm|::KIND_IDENTIFIER && peek0.span.start_byte == 0u32 && peek0.span.byte_length == 7u32);
+    require_true(peek1.kind == |ti|::PUNCT_LEFT_PAREN && peek1.span.start_byte == 7u32 && peek1.span.byte_length == 1u32);
+    require_true(peek2.kind == |ti|::PUNCT_RIGHT_PAREN && peek2.span.start_byte == 8u32 && peek2.span.byte_length == 1u32);
+
+    let span0: |ti|::SourceSpan = |pull|::pull_ring_source_span(@ring, peek0);
+    require_true(span0.source_id == 9u32 && span0.start == 0u32 && span0.end == 7u32);
+
+    let first: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
+    require_true(first.kind == |cm|::KIND_IDENTIFIER && ring.buffered_count == 2u64);
+
+    require_true(|pull|::pull_ring_deepen(@mutable ring));
+    require_true(ring.depth == 1u16);
+    |pull|::pull_ring_leave(@mutable ring);
+    require_true(ring.depth == 0u16);
+
+    let _second: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
+    let _third: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
+    require_true(|pull|::pull_ring_is_eof(@ring));
 }

@@ -1,0 +1,175 @@
+// Cold parallel byte-offset span tables for frozen `SyntaxTrees`
+// (Mark 3 speed pillar: keep 8-byte `(start_byte, byte_length)` spans out of
+// hot AST nodes and compute `(line, column)` lazily only on diagnostics).
+
+use storage/relocation.omg as rel;
+
+public const COLD_SPAN_CAPACITY: u64 = 4096u64;
+
+// Compact 8-byte byte-offset span (3x smaller than 24-byte `SyntaxSourceSpan`).
+public data ColdByteSpan [copy] {
+    start_byte: u32;
+    byte_length: u32;
+}
+
+// 1-based line and column computed lazily on-demand only for diagnostics.
+public data DiagnosticLineColumn [copy] {
+    line: u32;
+    column: u32;
+}
+
+public data ColdSpanCheckpoint [copy] {
+    count: u32;
+}
+
+// Parallel cold span array indexed by 1-based `PageHandle.arena_index`.
+public data ColdSpanTable {
+    source_id: u32;
+    spans: [ColdByteSpan; COLD_SPAN_CAPACITY];
+    count: u32;
+}
+
+public machine cold_span_from_offsets(
+    start_offset: u64,
+    end_offset: u64
+) -> ColdByteSpan {
+    let clamped_start: u64 = match start_offset <= 4294967295u64 {
+        true -> start_offset,
+        false -> 4294967295u64
+    };
+    let clamped_end: u64 = match end_offset <= 4294967295u64 {
+        true -> end_offset,
+        false -> 4294967295u64
+    };
+    let length: u64 = match clamped_end >= clamped_start {
+        true -> clamped_end - clamped_start,
+        false -> 0u64
+    };
+    ColdByteSpan { start_byte: clamped_start as u32, byte_length: length as u32 }
+}
+
+public machine cold_span_end_byte(
+    span: ColdByteSpan
+) -> u64 {
+    (span.start_byte as u64) + (span.byte_length as u64)
+}
+
+public machine cold_span_table_init(
+    table: @mutable ColdSpanTable,
+    source_id: u32
+) {
+    table.source_id = source_id;
+    table.count = 0u32;
+}
+
+// Appends `span` and returns its 1-based slot index (matching `PageHandle.arena_index`),
+// or `0u32` if `table` is at capacity.
+public machine cold_span_table_push(
+    table: @mutable ColdSpanTable,
+    span: ColdByteSpan
+) -> u32 {
+    let index: u64 = table.count as u64;
+    transition index < COLD_SPAN_CAPACITY {
+        true -> {
+            table.spans[index] = span;
+            table.count = (index + 1u64) as u32;
+            (index + 1u64) as u32
+        },
+        false -> 0u32
+    }
+}
+
+public machine cold_span_table_get(
+    table: @ColdSpanTable,
+    arena_index: u32
+) -> ColdByteSpan {
+    let slot: u64 = arena_index as u64;
+    match slot > 0u64 && slot <= (table.count as u64) && slot <= COLD_SPAN_CAPACITY {
+        true -> table.spans[slot - 1u64],
+        false -> ColdByteSpan { .. }
+    }
+}
+
+public machine cold_span_table_to_source_span(
+    table: @ColdSpanTable,
+    arena_index: u32
+) -> |rel|::SyntaxSourceSpan {
+    let compact: ColdByteSpan = cold_span_table_get(table, arena_index);
+    |rel|::SyntaxSourceSpan {
+        source_id: table.source_id as u64,
+        span: |rel|::SyntaxSpan {
+            start: compact.start_byte as u64,
+            end: cold_span_end_byte(compact)
+        }
+    }
+}
+
+public machine cold_span_table_checkpoint(
+    table: @ColdSpanTable
+) -> ColdSpanCheckpoint {
+    ColdSpanCheckpoint { count: table.count }
+}
+
+public machine cold_span_table_rewind(
+    table: @mutable ColdSpanTable,
+    checkpoint: ColdSpanCheckpoint
+) {
+    match checkpoint.count <= table.count {
+        true -> {
+            table.count = checkpoint.count;
+        },
+        false -> {}
+    }
+}
+
+// Computes 1-based `(line, column)` lazily by scanning `source[0..limit]` only
+// when formatting a diagnostic, keeping line/column bookkeeping off the hot AST path.
+public machine cold_span_line_column(
+    source: @[u8],
+    span: ColdByteSpan
+) -> DiagnosticLineColumn {
+    let target: u64 = span.start_byte as u64;
+    let limit: u64 = match target <= source.length {
+        true -> target,
+        false -> source.length
+    };
+    scan_newlines(source, 0u64, limit, 1u32, 1u32)
+
+    machine scan_newlines(
+        source: @[u8],
+        offset: u64,
+        limit: u64,
+        line: u32,
+        column: u32
+    ) -> DiagnosticLineColumn
+        requires offset <= limit, limit <= source.length
+        terminates by limit - offset
+    {
+        transition offset < limit {
+            false -> DiagnosticLineColumn { line: line, column: column },
+            true -> {
+                let byte_value: u8 = source[offset];
+                let next_offset: u64 = offset + 1u64;
+                transition byte_value == 10u8 {
+                    true -> scan_newlines(source, next_offset, limit, line +% 1u32, 1u32),
+                    false -> {
+                        let next_column: u32 = match byte_value == 13u8 {
+                            true -> column,
+                            false -> column +% 1u32
+                        };
+                        scan_newlines(source, next_offset, limit, line, next_column)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cold_span_diagnostic_line_column(
+    table: @ColdSpanTable,
+    arena_index: u32,
+    source: @[u8]
+) -> DiagnosticLineColumn {
+    let span: ColdByteSpan = cold_span_table_get(table, arena_index);
+    cold_span_line_column(source, span)
+}
