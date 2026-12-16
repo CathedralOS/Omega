@@ -121,7 +121,6 @@ pub(super) fn lower_worker_coroutine(
         tmp_i32_b: 0,
         tmp_i64_a: 0,
         tmp_i64_b: 0,
-        tmp_i64_res: 0,
         tmp_addr_a: 0,
         tmp_addr_b: 0,
     };
@@ -131,7 +130,6 @@ pub(super) fn lower_worker_coroutine(
     ctx.tmp_i32_b = ctx.alloc_local(ValType::I32);
     ctx.tmp_i64_a = ctx.alloc_local(ValType::I64);
     ctx.tmp_i64_b = ctx.alloc_local(ValType::I64);
-    ctx.tmp_i64_res = ctx.alloc_local(ValType::I64);
     ctx.tmp_addr_a = ctx.alloc_local(addr_ty);
     ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
 

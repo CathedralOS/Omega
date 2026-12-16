@@ -1,8 +1,8 @@
 //! Operation lowering from `AbstractOperation` to Wasm instructions.
 
 use abstract_operations::{
-    AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, IntegerOverflowPolicy,
-    IntegerShiftDirection, IntegerShiftPolicy,
+    AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, IntegerArithmeticOperator,
+    IntegerOverflowPolicy, IntegerShiftDirection, IntegerShiftPolicy,
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
@@ -11,7 +11,7 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{
     ElementViewRegion, FloatResultPolicy, StorageLocationQuery, StructuralPathSegment,
-    TrappingIntegerOperation, TrappingIntegerPrimitive,
+    TrappingIntegerOperation,
 };
 
 use crate::wasm::codec::{BlockType, FuncType, Instruction, MemArg, ValType};
@@ -21,8 +21,8 @@ use crate::wasm::lower::activation::{
 };
 use crate::wasm::lower::imports_exports::intern_type_vec;
 use crate::wasm::lower::scalar::{
-    emit_checked_int_conversion, emit_integer_carrier, emit_trap_if_true, emit_trapping_integer_op,
-    emit_wrapping_count, integer_bit_width, scalar_to_val_type,
+    IntegerLocal, emit_checked_int_conversion, emit_integer_carrier, emit_integer_shift,
+    emit_trap_if_true, emit_trapping_arithmetic, integer_bit_width, scalar_to_val_type,
 };
 use crate::wasm::lower::storage::{
     emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_memory_copy_const_len,
@@ -32,6 +32,19 @@ use crate::wasm::lower::storage::{
 
 use super::function::{FnLowerCtx, machine_for_descriptor};
 use super::integer_arithmetic::Arithmetic;
+
+fn integer_local(
+    ctx: &mut FnLowerCtx<'_>,
+    value: semantic_vocabulary::ValueId,
+    ty: semantic_vocabulary::IntegerType,
+    out: &mut Vec<Instruction>,
+) -> IntegerLocal {
+    let vt = scalar_to_val_type(ScalarType::Integer(ty), ctx.is_memory64);
+    IntegerLocal {
+        ty,
+        index: ctx.ensure_value_as_type(value, vt, out),
+    }
+}
 
 pub(super) fn lower_operation(
     op: &AbstractOperation,
@@ -127,52 +140,41 @@ pub(super) fn lower_operation(
             operation,
             ..
         } => {
-            let res_sc = ScalarType::Integer(*scalar_type);
-            let vt = scalar_to_val_type(res_sc, ctx.is_memory64);
+            use IntegerArithmeticOperator as ArithmeticOp;
+            use TrappingIntegerOperation as Trap;
+            let sc = ScalarType::Integer(*scalar_type);
+            let vt = scalar_to_val_type(sc, ctx.is_memory64);
             let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, res_sc);
-
+            ctx.value_scalars.insert(*result, sc);
+            let mut arithmetic = |op, left, right| {
+                let lhs = ctx.ensure_value_as_type(left, vt, out);
+                let rhs = ctx.ensure_value_as_type(right, vt, out);
+                emit_trapping_arithmetic(op, *scalar_type, ctx.is_memory64, lhs, rhs, out)
+            };
             match *operation {
-                TrappingIntegerOperation::Add { left, right }
-                | TrappingIntegerOperation::Subtract { left, right }
-                | TrappingIntegerOperation::Multiply { left, right }
-                | TrappingIntegerOperation::Divide { left, right }
-                | TrappingIntegerOperation::Remainder { left, right }
-                | TrappingIntegerOperation::ShiftLeft {
-                    value: left,
-                    count: right,
+                Trap::Add { left, right } => arithmetic(ArithmeticOp::Add, left, right)?,
+                Trap::Subtract { left, right } => arithmetic(ArithmeticOp::Subtract, left, right)?,
+                Trap::Multiply { left, right } => arithmetic(ArithmeticOp::Multiply, left, right)?,
+                Trap::Divide { left, right } => arithmetic(ArithmeticOp::Divide, left, right)?,
+                Trap::Remainder { left, right } => {
+                    arithmetic(ArithmeticOp::Remainder, left, right)?
                 }
-                | TrappingIntegerOperation::ShiftRight {
-                    value: left,
-                    count: right,
-                } => {
-                    let l_loc = ctx.ensure_value_as_type(left, vt, out);
-                    let r_loc = ctx.ensure_value_as_type(right, vt, out);
-                    emit_trapping_integer_op(
-                        operation.primitive(),
-                        *scalar_type,
-                        ctx.is_memory64,
-                        l_loc,
-                        Some(r_loc),
-                        out,
-                    )?;
-                    out.push(Instruction::LocalSet(dst));
+                Trap::ShiftLeft { value, count } | Trap::ShiftRight { value, count } => {
+                    let direction = if matches!(operation, Trap::ShiftLeft { .. }) {
+                        IntegerShiftDirection::Left
+                    } else {
+                        IntegerShiftDirection::Right
+                    };
+                    let value = integer_local(ctx, value, *scalar_type, out);
+                    let count = integer_local(ctx, count, *operand_type, out);
+                    emit_integer_shift(value, count, direction, false, ctx.is_memory64, out)?;
                 }
-                TrappingIntegerOperation::Convert { operand } => {
-                    let src_sc = ScalarType::Integer(*operand_type);
-                    let src_vt = scalar_to_val_type(src_sc, ctx.is_memory64);
-                    let src_loc = ctx.ensure_value_as_type(operand, src_vt, out);
-                    emit_checked_int_conversion(
-                        *operand_type,
-                        *scalar_type,
-                        ctx.is_memory64,
-                        src_loc,
-                        ctx.tmp_i64_res,
-                        out,
-                    );
-                    out.push(Instruction::LocalSet(dst));
+                Trap::Convert { operand } => {
+                    let value = integer_local(ctx, operand, *operand_type, out);
+                    emit_checked_int_conversion(value, *scalar_type, ctx.is_memory64, out)?;
                 }
             }
+            out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::IntegerArithmetic {
             result,
@@ -271,37 +273,18 @@ pub(super) fn lower_operation(
         } => {
             let sc = ScalarType::Integer(*value_type);
             let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let l = ctx.ensure_value_as_type(*value, vt, out);
+            let value = integer_local(ctx, *value, *value_type, out);
+            let count = integer_local(ctx, *count, *count_type, out);
             let dst = ctx.bind_value(*result, vt);
             ctx.value_scalars.insert(*result, sc);
-
-            if matches!(policy, IntegerShiftPolicy::Exact { .. }) {
-                let r = ctx.ensure_value_as_type(*count, vt, out);
-                let prim = match direction {
-                    IntegerShiftDirection::Left => TrappingIntegerPrimitive::ShiftLeft,
-                    IntegerShiftDirection::Right => TrappingIntegerPrimitive::ShiftRight,
-                };
-                emit_trapping_integer_op(prim, *value_type, ctx.is_memory64, l, Some(r), out)?;
-            } else {
-                let signed = value_type.sign() == IntegerSign::Signed;
-                out.push(Instruction::LocalGet(l));
-                let count_vt =
-                    scalar_to_val_type(ScalarType::Integer(*count_type), ctx.is_memory64);
-                out.push(Instruction::LocalGet(ctx.get_value_local(*count, count_vt)));
-                emit_wrapping_count(*value_type, *count_type, ctx.is_memory64, out);
-                let insn = match (vt, direction, signed) {
-                    (ValType::I32, IntegerShiftDirection::Left, _) => Instruction::I32Shl,
-                    (ValType::I32, IntegerShiftDirection::Right, true) => Instruction::I32ShrS,
-                    (ValType::I32, IntegerShiftDirection::Right, false) => Instruction::I32ShrU,
-                    (_, IntegerShiftDirection::Left, _) => Instruction::I64Shl,
-                    (_, IntegerShiftDirection::Right, true) => Instruction::I64ShrS,
-                    (_, IntegerShiftDirection::Right, false) => Instruction::I64ShrU,
-                };
-                out.push(insn);
-                if *direction == IntegerShiftDirection::Left {
-                    emit_integer_carrier(*value_type, ctx.is_memory64, out);
-                }
-            }
+            emit_integer_shift(
+                value,
+                count,
+                *direction,
+                *policy == IntegerShiftPolicy::Wrapping,
+                ctx.is_memory64,
+                out,
+            )?;
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::IntegerWiden {
@@ -334,20 +317,11 @@ pub(super) fn lower_operation(
             operand,
             ..
         } => {
-            let src_vt = scalar_to_val_type(ScalarType::Integer(*source_type), ctx.is_memory64);
+            let source = integer_local(ctx, *operand, *source_type, out);
             let dst_sc = ScalarType::Integer(*target_type);
-            let dst_vt = scalar_to_val_type(dst_sc, ctx.is_memory64);
-            let src = ctx.ensure_value_as_type(*operand, src_vt, out);
-            let dst = ctx.bind_value(*result, dst_vt);
+            let dst = ctx.bind_value(*result, scalar_to_val_type(dst_sc, ctx.is_memory64));
             ctx.value_scalars.insert(*result, dst_sc);
-            emit_checked_int_conversion(
-                *source_type,
-                *target_type,
-                ctx.is_memory64,
-                src,
-                ctx.tmp_i64_res,
-                out,
-            );
+            emit_checked_int_conversion(source, *target_type, ctx.is_memory64, out)?;
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::IntegerEqual {
