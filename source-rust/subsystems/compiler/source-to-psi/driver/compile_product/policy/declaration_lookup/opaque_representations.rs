@@ -45,9 +45,10 @@ fn find_unique_product_data_in_syntax<'syntax>(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
+    occurrence: source_text::SourceSpan,
     path: &str,
 ) -> Option<(SymbolId, &'syntax syntax_trees::item::DataDefinition)> {
-    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let scope = super::SideTableProductScope::new(sources, occurrence, path);
     let mut matches = syntax
         .root_item_handles()
         .iter()
@@ -56,13 +57,12 @@ fn find_unique_product_data_in_syntax<'syntax>(
             let Item::Data(data) = syntax.root_item(handle) else {
                 return None;
             };
-            if data.name.as_str(syntax) != tail_name {
-                return None;
-            }
+            let name = data.name.as_str(syntax);
             let span = data.name.source_span();
             let file = sources.get(span.source_id)?;
             if !sources.source_is_selected(span.source_id)
                 || file.dependency_scope != source_provenance::DependencyScope::Product
+                || !scope.contains(sources, name, span, data.is_public)
             {
                 return None;
             }
@@ -121,6 +121,7 @@ pub fn collect_opaque_representations_from_side_tables(
             dense_index,
             resolved,
             sources,
+            opaque_operand.source_span,
             &opaque_operand.path,
         ) else {
             return Err(refusal(
@@ -147,6 +148,7 @@ pub fn collect_opaque_representations_from_side_tables(
             dense_index,
             resolved,
             sources,
+            carrier_operand.source_span,
             &carrier_operand.path,
         ) else {
             return Err(refusal(
@@ -622,5 +624,136 @@ mod tests {
         )
         .expect("a Build without a representation selection is admitted");
         assert!(selected.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod side_table_opaque_representation_tests {
+    use super::*;
+    use crate::declaration_selection::{ProductDeclarationOperand, ProductDeclarationRequest};
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_text::{SourceSpan, Span};
+    use std::path::Path;
+
+    #[test]
+    fn collect_opaque_representations_from_side_tables_validates_and_refuses_private_cross_package()
+    {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let pkg_a = PackageKeyIdentity::from_digest([0x81; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([0x82; 32]).unwrap();
+        let build_id = files
+            .add_checked_instance(
+                Path::new("pkg_a/build.omg").to_path_buf(),
+                "public machine build_entry() -> u32 { 0u32 }",
+                "pkg_a".into(),
+                Some(pkg_a),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let prod_a = files
+            .add_checked_instance(
+                Path::new("pkg_a/main.omg").to_path_buf(),
+                "public boundary data Token;
+public data LocalCarrier { bits: u64 }",
+                "pkg_a".into(),
+                Some(pkg_a),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let prod_b = files
+            .add_checked_instance(
+                Path::new("pkg_b/lib.omg").to_path_buf(),
+                "data HiddenCarrier { bits: u64 }",
+                "pkg_b".into(),
+                Some(pkg_b),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files.clone()),
+            vec![build_id, prod_a, prod_b],
+            vec![],
+        )
+        .unwrap();
+        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        req.sources = Some(Arc::new(files.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
+        assert!(resolved.is_ok());
+
+        let occ = SourceSpan::new(build_id, Span::new(0, 6));
+        let activation = SymbolId::new(1).unwrap();
+        let make_req = |opaque: &str, carrier: &str| {
+            Arc::new(ProductDeclarationRequest {
+                operation: BuildOperation::RepresentationSelection,
+                operands: vec![
+                    ProductDeclarationOperand {
+                        path: opaque.to_owned(),
+                        source_span: occ,
+                        application: None,
+                    },
+                    ProductDeclarationOperand {
+                        path: carrier.to_owned(),
+                        source_span: occ,
+                        application: None,
+                    },
+                ]
+                .into_boxed_slice(),
+                source_span: occ,
+            })
+        };
+
+        // Positive: opaque + visible local carrier succeeds.
+        let valid_req = make_req("Token", "LocalCarrier");
+        let selected = collect_opaque_representations_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            Some(activation),
+            std::slice::from_ref(&valid_req),
+            &[ExecutedProductSelection {
+                request: Arc::clone(&valid_req),
+                test_group: None,
+                static_environment: None,
+                target: None,
+                selecting_machine: None,
+                composition: None,
+            }],
+        )
+        .expect("valid opaque representation succeeds");
+        assert_eq!(selected.len(), 1);
+
+        // Negative twin: private cross-package carrier refused fail-closed.
+        let hidden_req = make_req("Token", "HiddenCarrier");
+        let err = collect_opaque_representations_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            Some(activation),
+            std::slice::from_ref(&hidden_req),
+            &[ExecutedProductSelection {
+                request: Arc::clone(&hidden_req),
+                test_group: None,
+                static_environment: None,
+                target: None,
+                selecting_machine: None,
+                composition: None,
+            }],
+        )
+        .expect_err("private cross-package carrier must be refused");
+        assert!(
+            err[0]
+                .message
+                .contains("does not resolve to one visible Product data type")
+        );
     }
 }

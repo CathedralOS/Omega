@@ -703,10 +703,11 @@ impl<'path> SideTableProductScope<'path> {
         };
         let same_package = match (self.occurrence_package, item_file.package_identity) {
             (Some(left), Some(right)) => left == right,
-            (None, None) => self
-                .occurrence_root
-                .as_ref()
-                .is_some_and(|root| root == &item_file.package_root),
+            (None, None) => self.occurrence_root.as_ref().is_some_and(|root| {
+                root == &item_file.package_root
+                    || item_file.package_root.starts_with(root)
+                    || root == std::path::Path::new(".")
+            }),
             _ => false,
         };
         same_package || is_public
