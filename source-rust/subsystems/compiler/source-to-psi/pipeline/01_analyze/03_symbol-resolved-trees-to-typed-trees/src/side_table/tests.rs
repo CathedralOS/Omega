@@ -1311,3 +1311,70 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires_type_dispatch() {
+    let valid = "
+        data Choice<T> [copy] { case Some(value: T); case Empty; }
+        data Chosen<T> = Choice<T>;
+
+        const ZERO_F32: f32 = -0;
+
+        data Transform<T, U> = machine(value: T) -> U;
+        machine apply_transform<T, U, const F: Transform<T, U>>(x: T) -> U {
+            F(x)
+        }
+        machine inc(x: u64) -> u64 { x + 1 }
+
+        machine take_u64(v: @u64) -> u64 { $v }
+        machine take_bytes(v: @[u8; 2]) -> u8 { v[0] }
+        machine cmp_slice(view: @[u8]) -> bool { view == \"ok\" }
+
+        machine inc32(v: @mutable u32) { $v = $v + 1u32; }
+        machine inc64(v: @mutable u64) { $v = $v + 1u64; }
+        machine dispatch_inc<Kind>(v: @mutable Kind)
+        requires Kind == u32 || Kind == u64
+        {
+            transition { Kind == u32 -> inc32(v), _ -> inc64(v) }
+        }
+
+        machine main() -> u64 {
+            let picked: Chosen<u64> = Chosen::Some { value: 7u64 };
+            let _empty: Chosen<u64> = Chosen::Empty;
+            let _f: f32 = ZERO_F32;
+            let _a: u64 = take_u64(@42);
+            let _b: u8 = take_bytes(@[1, 2]);
+            let _mapped: u64 = apply_transform::<inc>(5u64);
+            mutable val: u64 = 10u64;
+            dispatch_inc(@mutable val);
+            match picked {
+                Chosen::Some { value } -> value,
+                Chosen::Empty -> 0u64
+            }
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "alias variants, untyped int->float, @[u8]==str, borrow literals, partial const generic calls, and requires type dispatch must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: without `requires Kind == u32`, passing `@mutable Kind` to `@mutable u32`
+    // must fail closed with TypeMismatch.
+    let invalid = "
+        machine inc32(v: @mutable u32) { $v = $v + 1u32; }
+        machine bad_inc<Kind>(v: @mutable Kind) { inc32(v); }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "passing @mutable Kind to @mutable u32 without requires constraint must fail closed, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
