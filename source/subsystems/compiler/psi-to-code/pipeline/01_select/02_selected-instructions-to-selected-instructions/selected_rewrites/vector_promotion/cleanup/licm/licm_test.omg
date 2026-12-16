@@ -676,3 +676,113 @@ public machine test_licm_packed_load_256_and_shared_vector_register_budget()
     require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 0u32, 0u32, w128, 24u64, false, false, true, false, false, false, false, false));
     require_true(!|licm|::is_load_safe_to_hoist(|licm|::ROOT_LOCAL, 0u32, 0u32, w256, 24u64, false, false, true, false, false, false, false, false));
 }
+
+// Mirrors Rust `#19198` LICM settlement guards, spill/structural/origin CSE protection,
+// and `SelectedMemoryAccess` pruning for CSE-deleted duplicate loads.
+public machine test_licm_settlement_guards_cse_protection_and_memory_access_pruning()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // 1. Preheader & loop-block settlement guards (positive + negative twins).
+    require_true(|licm|::can_hoist_into_preheader(true, false));
+    require_true(!|licm|::can_hoist_into_preheader(false, false));
+    require_true(!|licm|::can_hoist_into_preheader(true, true));
+    require_true(|licm|::can_hoist_from_loop_block(false));
+    require_true(!|licm|::can_hoist_from_loop_block(true));
+
+    // 2. CSE vreg protection across all five protection sources (beyond any 64-vreg cap).
+    let spill_addr_vregs: [u32; 1] = [101u32];
+    let spill_slot_vregs: [u32; 1] = [102u32];
+    let spill_access_vregs: [u32; 1] = [103u32];
+    let structural_edge_vregs: [u32; 1] = [104u32];
+    let terminator_used_vregs: [u32; 1] = [105u32];
+    require_true(!|licm|::is_cse_vreg_protected(
+        100u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+    require_true(|licm|::is_cse_vreg_protected(
+        101u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+    require_true(|licm|::is_cse_vreg_protected(
+        102u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+    require_true(|licm|::is_cse_vreg_protected(
+        103u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+    require_true(|licm|::is_cse_vreg_protected(
+        104u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+    require_true(|licm|::is_cse_vreg_protected(
+        105u32,
+        @spill_addr_vregs[..],
+        @spill_slot_vregs[..],
+        @spill_access_vregs[..],
+        @structural_edge_vregs[..],
+        @terminator_used_vregs[..]
+    ));
+
+    // 3. CSE deletion gate (positive twin + four single-factor negative twins).
+    require_true(|licm|::can_cse_delete_invariant_candidate(false, false, false, true));
+    require_true(!|licm|::can_cse_delete_invariant_candidate(true, false, false, true));
+    require_true(!|licm|::can_cse_delete_invariant_candidate(false, true, false, true));
+    require_true(!|licm|::can_cse_delete_invariant_candidate(false, false, true, true));
+    require_true(!|licm|::can_cse_delete_invariant_candidate(false, false, false, false));
+
+    // 4. Prune CSE-deleted duplicate loads from `memory_accesses` while preserving hoisted/kept order.
+    let accesses: [|wpa|::MemoryAccessEntry; 4] = [
+        |wpa|::MemoryAccessEntry {
+            instruction_id: 10u32,
+            role: |wpa|::MEM_ROLE_READ,
+            slot_id: 0u32,
+            place_id: 1u32
+        },
+        |wpa|::MemoryAccessEntry {
+            instruction_id: 11u32,
+            role: |wpa|::MEM_ROLE_READ,
+            slot_id: 0u32,
+            place_id: 1u32
+        },
+        |wpa|::MemoryAccessEntry {
+            instruction_id: 12u32,
+            role: |wpa|::MEM_ROLE_WRITE_BACKING,
+            slot_id: 0u32,
+            place_id: 2u32
+        },
+        |wpa|::MemoryAccessEntry {
+            instruction_id: 13u32,
+            role: |wpa|::MEM_ROLE_READ,
+            slot_id: 0u32,
+            place_id: 1u32
+        }
+    ];
+    let deleted: [u32; 2] = [11u32, 13u32];
+    mutable pruned: [|wpa|::MemoryAccessEntry; 4];
+    let kept: u64 = |wpa|::prune_cse_deleted_memory_accesses_into(@accesses[..], @deleted[..], @mutable pruned[..]);
+    require_true(kept == 2u64);
+    require_true(pruned[0u64].instruction_id == 10u32 && pruned[0u64].role == |wpa|::MEM_ROLE_READ);
+    require_true(pruned[1u64].instruction_id == 12u32 && pruned[1u64].role == |wpa|::MEM_ROLE_WRITE_BACKING);
+}

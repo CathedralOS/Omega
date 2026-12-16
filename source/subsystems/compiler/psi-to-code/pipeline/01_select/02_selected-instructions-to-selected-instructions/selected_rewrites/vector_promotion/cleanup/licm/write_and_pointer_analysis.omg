@@ -1048,3 +1048,62 @@ public machine analyze_loop_writes(
     scan_loop_mem_accesses_loop(insts, accesses, 0u64, @mutable summary);
     summary
 }
+
+// Mirrors `licm.rs::hoist_invariants` `memory_accesses.retain` (`#19198`):
+// removes dangling `MemoryAccessEntry` records for CSE-deleted invariant loads
+// while preserving kept and hoisted loads in their original order.
+public machine prune_cse_deleted_memory_accesses_into(
+    accesses: @[MemoryAccessEntry],
+    deleted_inst_ids: @[u32],
+    out_accesses: @mutable [MemoryAccessEntry]
+) -> u64
+    requires out_accesses.length >= accesses.length
+    ensures result <= accesses.length
+{
+    prune_loop(accesses, deleted_inst_ids, out_accesses, 0u64, 0u64)
+
+    machine contains_inst_id(
+        ids: @[u32],
+        target: u32,
+        index: u64
+    ) -> bool
+        requires index <= ids.length
+        terminates by ids.length - index
+    {
+        transition index < ids.length {
+            false -> false,
+            true ->
+                match ids[index] == target {
+                    true -> true,
+                    false -> contains_inst_id(ids, target, index + 1u64)
+                }
+        }
+    }
+
+    machine prune_loop(
+        src: @[MemoryAccessEntry],
+        deleted: @[u32],
+        dst: @mutable [MemoryAccessEntry],
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires dst.length >= src.length
+        requires read_index <= src.length && write_index <= read_index
+        ensures result <= src.length
+        terminates by src.length - read_index
+    {
+        transition read_index < src.length {
+            false -> write_index,
+            true -> {
+                let entry: MemoryAccessEntry = src[read_index];
+                match contains_inst_id(deleted, entry.instruction_id, 0u64) {
+                    true -> prune_loop(src, deleted, dst, read_index + 1u64, write_index),
+                    false -> {
+                        dst[write_index] = entry;
+                        prune_loop(src, deleted, dst, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
