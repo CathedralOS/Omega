@@ -1,0 +1,247 @@
+use activation/receiver_inputs_test.omg as fixtures;
+use activation/returned_native_test.omg as returned;
+use host/installed_requests.omg as installed;
+use host/native_sites.omg as sites;
+use host/native_requests_test.omg as calls;
+use host/native_function_fields_test.omg as fields;
+use product/product_imports_test.omg as pages;
+use product/product_imports.omg as deferred;
+use product/native_imports.omg as native;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_inputs}/package_construction.omg as bytes;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {source_admission}/custody.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public trait NativeImportSelectionTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+data Page {
+    file: |custody|::SourceFile;
+    items: [|imports|::UseItem; 2];
+    members: [|ids|::Identifier; 7];
+    resolved: |symbols|::ResolvedSyntaxSideTable;
+}
+
+machine page(
+    input: @mutable Page,
+    size: u64,
+    platform: |ids|::Identifier,
+    leaf: |ids|::Identifier,
+    alias: |ids|::Identifier
+) {
+    input.file.origin = |custody|::SOURCE_ORIGIN_USER;
+    input.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    input.file.resolution_stratum = |custody|::STRATUM_BASE;
+    input.file.source.len = size;
+    input.members = [
+        |pages|::name(12, 20),
+        |pages|::name(21, 25),
+        |pages|::name(26, 33),
+        |pages|::name(34, 50),
+        |pages|::name(70, 77),
+        platform,
+        leaf
+    ];
+    input.items[0] = |imports|::UseItem {
+        root: |pages|::name(5, 10),
+        components: |syntax|::page_handle_span(0, 4, 1),
+        alias: |pages|::name(58, 64),
+        span: |pages|::span(0, 64),
+        ..
+    };
+    input.items[1] = |imports|::UseItem {
+        components: |syntax|::page_handle_span(4, 7, 1),
+        alias: alias,
+        span: |pages|::span(66, alias.source_span.span.end),
+        ..
+    };
+    |symbols|::init_side_table(@mutable input.resolved);
+    input.resolved.has_file_selection = true;
+    input.resolved.module_in_build_scope[0] = true;
+}
+
+machine author(
+    input: @mutable Page,
+    name: @[u8],
+    position: |syntax|::SyntaxSourceSpan
+)
+    crashes? Trap
+{
+    let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
+    let id: u32 = |symbols|::insert_symbol_raw(
+        @mutable input.resolved,
+        |symbols|::KIND_MACHINE,
+        |symbols|::ROOT_SYMBOL,
+        key,
+        true,
+        0,
+        position.span.start,
+        position.span.end
+    );
+    |pages|::check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
+    input.resolved.machine_name_spans[(id - 1) as u64] = position;
+}
+
+machine install(
+    b: @mutable |fixtures|::Buffers,
+    selecting: |syntax|::SyntaxSourceSpan,
+    call: |syntax|::SyntaxSourceSpan,
+    written: |syntax|::SyntaxSourceSpan,
+    path: @[u8]
+)
+    crashes? Trap
+{
+    mutable operand: |types|::ProductOperands;
+    operand.source_span = call;
+    operand.subject.written = written.span;
+    operand.subject.name = |symbols|::intern_name(@mutable b.companion.native_names, path);
+    b.companion.calls[0].request = |source|::Request::PrepareNative {
+        occurrence: 5,
+        selecting_machine: selecting,
+        operand: operand
+    };
+    b.companion.entry_id = 1;
+    let fingerprint: [u8; 32] = b.companion.fingerprint;
+    |pages|::check(|installed|::install(@b.companion, 1, @fingerprint, @mutable b.session));
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: b.session.last_activation,
+        fingerprint: fingerprint
+    };
+    |tickets|::begin(@mutable b.session.host.roots, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    |pages|::check(|sites|::install(@mutable b.session.host.native_bindings, @mutable b.session.host.roots, @b.companion));
+    |fields|::prepare(@mutable b.session.host.roots);
+}
+
+machine selects(
+    b: @|fixtures|::Buffers,
+    input: @Page,
+    text: @[u8],
+    index: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable output: |authored|::EntryImports;
+    output.count = 1;
+    output.local_count = 1;
+    output.package_count = 1;
+    output.used = 13;
+    let result: |deferred|::Selection = |native|::select(
+        @b.session,
+        index,
+        @input.file,
+        text,
+        @input.resolved,
+        |symbols|::ROOT_SYMBOL,
+        1,
+        @input.items[..],
+        @input.members[..],
+        @mutable output
+    );
+    |pages|::check(output.package_count == 0);
+    transition result {
+        |deferred|::Selection::Refused -> |pages|::check(expected.length == 0 && output.local_count == 0 && output.used == 0 && output.count == 0),
+        |deferred|::Selection::Local { ordinal } -> {
+            |pages|::check(ordinal == 1 && output.count == 1 && output.local_count == 1 && output.edges[0].ordinal == 1);
+            |pages|::check(output.used == expected.length && output.used <= output.paths.length);
+            |pages|::check(|bytes|::bytes_equal(@output.paths[..output.used], expected));
+        }
+    }
+}
+
+public machine test_clock_import_follows_the_executed_binding_and_refuses_another_checked_author(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies NativeImportSelectionTests::run
+    terminates?
+    crashes? Trap
+{
+    // The Linux poll binding from source/library/system/build.omg.
+    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse targets/linux_x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
+    mutable input: Page;
+    page(@mutable input, text.length, |pages|::name(78, 90), |pages|::name(91, 103), |pages|::name(111, 128));
+    let original: |syntax|::SyntaxSourceSpan = |pages|::span(198, 213);
+    let other: |syntax|::SyntaxSourceSpan = |pages|::span(138, 157);
+    author(@mutable input, "configure_time_host", other);
+    author(@mutable input, "configure_clock", original);
+    mutable fixture: |calls|::Fixture;
+    |calls|::stage(@mutable fixture, @mutable b.vm);
+    |calls|::declaration(@mutable fixture, |places|::INT_WIRE_UNSIGNED);
+    |calls|::store(@mutable b.vm, |values|::u64_val(7));
+    |calls|::publish(@mutable b.companion, 5, 1, 0);
+    install(b, original, |pages|::span(255, 273), |pages|::span(276, 317), "|linux_x86_64_wait|::LinuxClockWait::poll");
+    selects(b, @input, text, 0, "");
+    |pages|::check(|sites|::commit(
+        @mutable b.session.host.native_bindings,
+        @mutable b.session.host.roots,
+        b.session.last_activation,
+        @fixture.semantic[..],
+        @fixture.identities[..],
+        @fixture.records[..],
+        @b.vm
+    ) in |sites|::Outcome::Committed);
+    |returned|::finish(@mutable b.session.host.roots);
+    |pages|::check(|returned|::retain(b, 2, 7));
+    b.companion.native_names.count = 0;
+    selects(b, @input, text, 0, "targets/linux_x86_64/clock_native.omg");
+    selects(b, @input, text, 1, "");
+    b.session.native.rows[0].declaration.selecting_machine = other;
+    selects(b, @input, text, 0, "");
+    b.session.native.rows[0].declaration.selecting_machine = original;
+    input.resolved.module_in_build_scope[0] = false;
+    selects(b, @input, text, 0, "");
+    input.resolved.module_in_build_scope[0] = true;
+    input.file.source_id.index = 1;
+    selects(b, @input, text, 0, "");
+    input.file.source_id.index = 0;
+    input.members[6].source_gen = 2;
+    selects(b, @input, text, 0, "");
+    input.members[6].source_gen = 1;
+    selects(b, @input, text, 0, "targets/linux_x86_64/clock_native.omg");
+    b.session.native.owner.fingerprint[0] = 1;
+    selects(b, @input, text, 0, "");
+}
+
+public machine test_function_field_reuses_the_issuing_page_for_both_executions(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies NativeImportSelectionTests::run
+    terminates?
+    crashes? Trap
+{
+    // The UEFI binding, reduced to take its reflected locator as an argument.
+    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse targets/uefi_x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
+    mutable input: Page;
+    page(@mutable input, text.length, |pages|::name(78, 89), |pages|::name(90, 97), |pages|::name(105, 117));
+    let position: |syntax|::SyntaxSourceSpan = |pages|::span(127, 155);
+    author(@mutable input, "configure_uefi_boot_services", position);
+    mutable fixture: |fields|::Fixture;
+    |fields|::stage(@mutable fixture, b);
+    install(b, position, |pages|::span(263, 281), |pages|::span(284, 332), "|uefi_handoff|::UefiBootServices::allocate_pages");
+    |pages|::check(|fields|::commit(@fixture, b));
+    |fields|::prepare(@mutable b.session.host.roots);
+    b.vm.tmp_scalars[0] = |values|::u64_val(1);
+    |pages|::check(|fields|::commit(@fixture, b));
+    |returned|::finish(@mutable b.session.host.roots);
+    |pages|::check(|returned|::retain(b, 2, 7));
+    selects(b, @input, text, 0, "targets/uefi_x86_64/handoff.omg");
+    selects(b, @input, text, 1, "targets/uefi_x86_64/handoff.omg");
+    b.session.host.roots.native_rows[1].locator_id = 1;
+    selects(b, @input, text, 1, "");
+    |installed|::clear(@mutable b.session);
+    selects(b, @input, text, 0, "");
+}

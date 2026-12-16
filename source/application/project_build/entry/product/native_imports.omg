@@ -1,0 +1,105 @@
+// Each native operand is a deferred Product declaration. Its local alias
+// belongs to the Build page that executed bind_native. Project only one
+// request here. Checking the selected requirement is a later Product step.
+use activation/returned_native.omg as returned;
+use host/installed_requests.omg as installed;
+use host/native_sites.omg as sites;
+use host/native_requests.omg as requests;
+use product/product_imports.omg as deferred;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {source_admission}/custody.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+
+machine same_span(
+    left: |syntax|::SyntaxSourceSpan,
+    right: |syntax|::SyntaxSourceSpan
+) -> bool {
+    left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
+}
+
+// Repeated executions can refer to the same declaration. Join by the
+// returned ticket's site index, never by the execution index or target.
+machine current(
+    session: @|installed|::Session,
+    index: u64,
+    row: |returned|::Binding,
+    path: @[u8]
+) -> bool {
+    let count: u64 = session.native.count;
+    let activation: u64 = session.last_activation;
+    transition {
+        activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.native.owner.invocation -> false,
+        index >= count || count != session.host.roots.native_count || count > session.host.roots.native_rows.length -> false,
+        !|tickets|::returned_to(@session.host.roots, session.native.owner) || !|tickets|::returned_to(@session.host.roots, session.host.native_bindings.owner) ->
+            false,
+        path.length == 0 || session.host.roots.native_sites != session.host.native_bindings.count -> false,
+        _ -> {
+            let issued: |tickets|::Native = session.host.roots.native_rows[index];
+            let site: u64 = issued.index;
+            let matches: bool = match row.locator {
+                |requests|::Locator::Import { .. } -> issued.kind == |vocabulary|::EXT_BIND_FOREIGN,
+                |requests|::Locator::FunctionField { .. } -> issued.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                _ -> false
+            };
+            transition {
+                site >= session.host.native_bindings.count || site >= session.host.native_bindings.selections.length -> false,
+                issued.locator_id != index + 1 || issued.target != row.target || !matches -> false,
+                _ -> {
+                    let expected: |sites|::Declaration = session.host.native_bindings.selections[site].declaration;
+                    let actual: |sites|::Declaration = row.declaration;
+                    actual.occurrence == expected.occurrence && same_span(actual.selecting_machine, expected.selecting_machine) && same_span(
+                        actual.operand.source_span,
+                        expected.operand.source_span
+                    ) && actual.operand.subject.written.start == expected.operand.subject.written.start && actual.operand.subject.written.end == expected.operand.subject.written.end
+                        && |symbols|::name_equals(@session.host.native_bindings.names, expected.operand.subject.name, path)
+                }
+            }
+        }
+    }
+}
+
+public machine select(
+    session: @|installed|::Session,
+    index: u64,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    output: @mutable |authored|::EntryImports
+) -> |deferred|::Selection {
+    |authored|::reset(output);
+    let start: u64 = file.source.start;
+    let size: u64 = file.source.len;
+    transition {
+        index >= session.native.count || session.native.count > session.native.rows.length -> |deferred|::Selection::Refused,
+        file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
+            |deferred|::Selection::Refused,
+        start > pool.length || size > pool.length - start -> |deferred|::Selection::Refused,
+        _ -> {
+            let source: @[u8] = @pool[start..start + size];
+            let row: |returned|::Binding = session.native.rows[index];
+            let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
+            let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
+            let path: @[u8] = |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names);
+            transition {
+                !current(session, index, row, path) -> |deferred|::Selection::Refused,
+                file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
+                    |deferred|::Selection::Refused,
+                !|deferred|::owns_call(resolved, scope, source, author) -> |deferred|::Selection::Refused,
+                call.span.start >= call.span.end || call.span.end >= row.declaration.operand.subject.written.start -> |deferred|::Selection::Refused,
+                row.declaration.operand.provider.name != 0 || row.declaration.operand.provider.applied || row.declaration.operand.provider.written.start != 0 || row.declaration.operand.provider.written.end != 0 ->
+                    |deferred|::Selection::Refused,
+                _ -> |deferred|::select_operand(source, call.source_id, generation, items, members, path, output)
+            }
+        }
+    }
+}
