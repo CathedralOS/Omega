@@ -1241,6 +1241,8 @@ machine bind_value_decl_params_loop(
 // representation changes. Match it against the formal slice without
 // replacing that evidence or confusing a single element with a slice.
 machine parameter_type_matches(
+    semantic: @[u8],
+    vm: @|st|::InterpreterState,
     stypes: @[|structural|::StructuralRow],
     binding: |st|::PlaceBinding,
     formal: u64
@@ -1250,8 +1252,19 @@ machine parameter_type_matches(
         binding.kind != |st|::PLACE_ELEM_VIEW -> binding.type_id == formal,
         _ -> {
             let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, formal, 0);
-            row.found && row.index < stypes.length && stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
-                && (stypes[row.index].target_access == 0 || stypes[row.index].target_access == binding.access)
+            transition {
+                !row.found || row.index >= stypes.length -> false,
+                // Fixed byte arrays retain their scalar cells. The byte
+                // descriptor has an implicit u8 element and shared access.
+                stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
+                    let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, binding.type_id);
+                    row.index < vm.zero_shapes.length && vm.zero_shapes[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW
+                        && element.tag == |places|::SCALAR_INTEGER && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
+                },
+                _ ->
+                    stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
+                        && (stypes[row.index].target_access == 0 || stypes[row.index].target_access == binding.access)
+            }
         }
     }
 }
@@ -1306,7 +1319,8 @@ machine bind_struct_param_rows_loop(
                     // Keep the caller's projected type and borrow mode. A formal
                     // declaration cannot supply missing type evidence or upgrade a loan.
                     let b: |st|::PlaceBinding = vm.tmp_places[idx];
-                    let matches: bool = (pos.value as u64) == idx && b.access == acc.value && parameter_type_matches(stypes, b, ty_id.value) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
+                    let matches: bool = (pos.value as u64) == idx && b.access == acc.value && parameter_type_matches(semantic, vm, stypes, b, ty_id.value)
+                        && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
                     let bound: bool = match {
                         !matches -> false,
                         call -> |st|::bind_argument(vm, place_id.value, b, mult.value),

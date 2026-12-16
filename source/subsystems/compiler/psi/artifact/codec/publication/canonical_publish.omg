@@ -4029,6 +4029,23 @@ public machine push_field_copy(
     }
 }
 
+// A byte descriptor carries its element implicitly. The operation
+// still names the primitive declaration of the source array.
+machine matches_view_element(
+    input: @CanonicalPublishInput,
+    view: PublishedStructuralTypeSpec,
+    element: u64
+) -> bool {
+    transition {
+        element == 0 || element > input.structural_type_count || element > input.structural_types.length || input.structural_types[element - 1].id != element ->
+            false,
+        view.shape_tag == |stype|::TAG_ELEMENT_VIEW -> view.target_type == element,
+        shared_byte_view(view) && valid_borrowed_byte_view(view) ->
+            structural_type_is_primitive_scalar(@input.structural_types[element - 1], PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 8 }),
+        _ -> false
+    }
+}
+
 // The descriptor is the result place. Its source is borrowed for the
 // duration of the call, including when the array itself is copyable.
 public machine push_collection_view(
@@ -4049,7 +4066,7 @@ public machine push_collection_view(
             let view: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             transition {
                 base.id != array || base.shape_tag != |stype|::TAG_FIXED_ARRAY || base.target_type == 0 -> 0,
-                view.id != storage || view.shape_tag != |stype|::TAG_ELEMENT_VIEW || view.target_type != base.target_type -> 0,
+                view.id != storage || !matches_view_element(input, view, base.target_type) -> 0,
                 !view.has_target_access || view.target_access != |sfield|::TAG_ACCESS_SHARED_BORROW || view.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED ->
                     0,
                 _ -> {
@@ -4073,7 +4090,7 @@ public machine push_collection_view(
                                 ..
                             };
                             input.struct_arg_count = first + 1;
-                            input.struct_ops[item].id_b = view.target_type;
+                            input.struct_ops[item].id_b = base.target_type;
                             input.struct_ops[item].sub_tag = |sop_enc|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
                             id
                         }

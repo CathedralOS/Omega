@@ -1226,8 +1226,7 @@ machine whole_array_window(
     let element: u32 = |tside|::type_data_a(@typed.pool, collection);
     transition {
         selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length -> false,
-        !(|tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal) || !direct_value(typed, element) || element == |tside|::TYPE_U8 ->
-            false,
+        !(|tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal) || !direct_value(typed, element) -> false,
         |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result) != |tside|::REF_ACCESS_SHARED ->
             false,
         |tside|::type_data_c(@typed.pool, result) != 0 || |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE || |tside|::type_data_a(@typed.pool, slice) != element ->

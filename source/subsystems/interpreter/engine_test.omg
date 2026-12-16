@@ -3649,9 +3649,40 @@ machine check_view_parameter(
     bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
     bufs.tables.structural_types[0].target_type = element;
     bufs.tables.structural_types[0].target_access = target_access;
-    let blocks: u64 = writer.offset;
+    check_view_call(bufs, writer.offset, 1, scalar_u64_type(), formal, mode, accepted);
+}
+
+machine check_byte_view_parameter(
+    bufs: @mutable EngineTestBufs,
+    element: |places|::ScalarTypeWire,
+    access: u8,
+    accepted: bool
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_scalar_types(bufs, @mutable writer, element, scalar_u8_type(), 2);
+    write_byte_view_type(@mutable writer, bufs, access, 3, 33);
+    check_view_call(bufs, writer.offset, 4, element, 33, |tags|::ACCESS_SHARED_BORROW, accepted);
+}
+
+machine check_view_call(
+    bufs: @mutable EngineTestBufs,
+    blocks: u64,
+    type_count: u64,
+    scalar: |places|::ScalarTypeWire,
+    formal: u64,
+    mode: u8,
+    accepted: bool
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: blocks, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
-    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar_u64_type(), 10, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar, 10, 0);
     write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], false);
     write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, |tags|::ACCESS_SHARED_BORROW);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
@@ -3677,7 +3708,7 @@ machine check_view_parameter(
             let semantic: @[u8] = @bufs.semantic[..length];
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
             summary.counts.machine_count = 2;
-            summary.counts.structural_type_count = 1;
+            summary.counts.structural_type_count = type_count;
             require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
@@ -3713,6 +3744,13 @@ public machine test_slice_parameter_checks_the_captured_element_and_access(
     check_view_parameter(bufs, 34, 34, 0, shared, false);
     check_view_parameter(bufs, 32, 34, |tags|::ACCESS_MUTABLE_BORROW, shared, false);
     check_view_parameter(bufs, 32, 34, 0, |tags|::ACCESS_MUTABLE_BORROW, false);
+
+    mutable signed: |places|::ScalarTypeWire = scalar_u8_type();
+    signed.sub_tag = |places|::INT_WIRE_SIGNED;
+    check_byte_view_parameter(bufs, scalar_u8_type(), shared, true);
+    check_byte_view_parameter(bufs, signed, shared, false);
+    check_byte_view_parameter(bufs, scalar_u16_type(), shared, false);
+    check_byte_view_parameter(bufs, scalar_u8_type(), |tags|::ACCESS_MUTABLE_BORROW, false);
 }
 
 // A relay accepts the caller's record, then lends its parameter to a writer.
