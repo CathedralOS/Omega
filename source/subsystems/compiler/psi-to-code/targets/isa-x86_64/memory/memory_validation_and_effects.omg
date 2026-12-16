@@ -329,7 +329,7 @@ public machine encode_and_validate_ordinary_memory(
     width: u8,
     base_reg: u8,
     data_reg: u8,
-    expected_byte_offset: i32,
+    expected_byte_offset: u32,
     displacement: i64,
     has_candidate: bool,
     candidate_bytes: @[u8],
@@ -340,7 +340,7 @@ public machine encode_and_validate_ordinary_memory(
     let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     transition {
         base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
-        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        operation_kind != |mbl|::MEM_ADDRESS_OFFSET && !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         _ -> {
             let encoded: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(operation_kind, width, base_reg, data_reg, expected_byte_offset, output);
