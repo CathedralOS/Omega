@@ -840,6 +840,8 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     |checker|::check_lowered_program(@prog_idx, @typed, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 
+    require_exact_index(verdict.refusal, 4, 4);
+
     // 4. Negative twin: Overlapping exclusive borrows on same field (`point.x` @ 0 twice).
     mutable prog_conflict: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable prog_conflict);
@@ -1096,6 +1098,7 @@ public machine test_length_guard_is_retained_at_the_index_read()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
+    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
 
     // A suffix permits its start at the end, unlike the index above.
     // Return the guard itself to keep the projection in its defining block.
@@ -1163,6 +1166,21 @@ public machine test_indexed_record_retains_the_parent_place()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.refusal.inst_index == write);
 }
 
+machine require_exact_index(
+    refusal: |cverdict|::CheckRefusal,
+    expected: u64,
+    extent: u64
+)
+    crashes? Trap
+{
+    match refusal.subscript {
+        |cverdict|::RefusedIndex::Exact { index, length } -> require_ok(index == expected && length == extent),
+        |cverdict|::RefusedIndex::Unknown -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_reference_index_write_preserves_bounds()
     satisfies CheckLoweredTests::run
     crashes? Trap
@@ -1196,6 +1214,7 @@ public machine test_reference_index_write_preserves_bounds()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(verdict.index_minimum_length[3] == 0);
+    require_exact_index(verdict.refusal, 4294967297, 4294967297);
     let symbolic: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::ConstParameter { symbol: 1 });
     let open_array: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, symbolic, |tside|::REF_ACCESS_MUTABLE, 0);
     program.locals[0].type_id = open_array;
@@ -1203,16 +1222,22 @@ public machine test_reference_index_write_preserves_bounds()
     program.insts[1].imm_u64 = 0;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
     program.locals[0].type_id = exclusive;
     program.insts[0].type_id = exclusive;
     program.insts[1].imm_u64 = 3;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_exact_index(verdict.refusal, 3, 3);
+    program.insts[1].imm_u64 = 9;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_exact_index(verdict.refusal, 9, 3);
     program.insts[1].imm_u64 = 1;
     program.locals[0].type_id = shared;
     program.insts[0].type_id = shared;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+    require_ok(verdict.refusal.subscript in |cverdict|::RefusedIndex::Unknown);
 }
 
 public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
