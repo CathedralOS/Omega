@@ -166,6 +166,7 @@ public machine physical_slot_and_storage_parent(
             ));
             require_true(storage.shapes.policy.lowered.program.machine_count == 0);
             require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
+            require_true(storage.shapes.policy.lowered.program.field_bound_count == 0);
             require_true(|plans|::prepare_policy(
                 @storage.names.records_page,
                 source,
@@ -1113,6 +1114,10 @@ machine check_plan(
         true -> {
             let local: u32 = typed.sym_types[output - 1];
             require_true(named(table, |typed|::type_data_a(@typed.pool, local) as u64, scope, "BoundaryEntryPlan"));
+            let program: @|lowered|::LoweredProgram = @storage.shapes.policy.lowered.program;
+            require_true(|lowered|::can_zero_record(program, |typed|::type_data_a(@typed.pool, local)));
+            let registers: u32 = |symbols|::lookup_lexical(table, scope, |symbols|::lookup_name_id(@table.names, "RegisterSet"), |symbols|::NS_TYPE);
+            require_true(has_register_limit(program, registers, 0));
         },
         false -> {
             crash Trap;
@@ -1279,4 +1284,23 @@ public machine returned_call_and_parameter()
     require_true(!|batch|::returns_call_to(@body, 11, 18));
     |batch|::clear_policy(@mutable body);
     require_true(!|batch|::returns_call_to(@body, 11, 18));
+}
+machine has_register_limit(
+    program: @|lowered|::LoweredProgram,
+    registers: u32,
+    index: u64
+) -> bool
+    requires index <= program.field_bounds.length
+    terminates by program.field_bounds.length - index
+{
+    transition index < program.field_bounds.length && index < program.field_bound_count {
+        false -> false,
+        true -> {
+            let bound: |lowered|::FieldBound = program.field_bounds[index];
+            transition bound.owner == registers {
+                true -> registers != 0 && bound.depth == 1 && bound.offsets[0] == 1 && bound.upper && !bound.strict && bound.endpoint == 64,
+                false -> has_register_limit(program, registers, index + 1)
+            }
+        }
+    }
 }

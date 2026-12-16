@@ -987,7 +987,10 @@ machine predicates(
                     },
                 _ -> true
             };
-            ready && predicates(source, roots, table, typed, symbols, source_id, index + 1)
+            transition ready {
+                true -> predicates(source, roots, table, typed, symbols, source_id, index + 1),
+                false -> false
+            }
         }
     }
 }
