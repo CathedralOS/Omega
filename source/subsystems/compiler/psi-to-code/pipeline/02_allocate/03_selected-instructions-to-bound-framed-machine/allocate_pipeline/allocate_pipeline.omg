@@ -983,9 +983,14 @@ machine scan_reverse(
                 false -> 0u64
             };
             let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
-            match emit && inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER {
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
                 true -> {
-                    let layout: |selected_ir|::TrappingRegisters = |selected_ir|::trapping_registers(program.target_arch, inst.trapping.form);
+                    let layout: |selected_ir|::IntegerRegisters = |selected_ir|::integer_registers(
+                        program.target_arch,
+                        inst.opcode,
+                        inst.trapping.form,
+                        inst.saturating
+                    );
                     let lhs: u64 = pinned_mask(state, layout.left, 0);
                     let fixed: u64 = match inst.source_right_vreg == 0 {
                         true ->
@@ -1774,6 +1779,7 @@ public machine allocate_selected_instructions(
                                             false -> {
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
                                                     opcode: inst.opcode,
+                                                    saturating: inst.saturating,
                                                     trapping: |bound_ir|::TrappingInteger {
                                                         psi_operation: inst.trapping.psi_operation,
                                                         form: inst.trapping.form,

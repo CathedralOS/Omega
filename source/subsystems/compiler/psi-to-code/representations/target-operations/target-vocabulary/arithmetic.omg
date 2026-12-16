@@ -52,6 +52,11 @@ public data OptSaturatingCarrier [copy] {
     carrier: u8;
 }
 
+public data SaturatingForm [copy] {
+    operation: u8;
+    carrier: u8;
+}
+
 public data TrappingForm [copy] {
     operation: u8;
     carrier: u8;

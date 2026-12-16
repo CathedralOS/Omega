@@ -1,5 +1,6 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {target_vocabulary}/arithmetic.omg;
 use encoding.omg;
 use frame.omg;
 use operations.omg;
@@ -171,8 +172,11 @@ machine test_saturating_branches_target_the_final_store()
 {
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
-    op.opcode = |selected|::SEL_OP_SUB_RR;
-    op.auxiliary_kind = |selected|::SEL_ARITH_SAT_I64;
+    op.opcode = |selected|::SEL_OP_SATURATING_INTEGER;
+    op.saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_SUBTRACT,
+        carrier: |arithmetic|::SAT_I64
+    };
     op.source_left_preg = 16;
     op.source_right_preg = 17;
     op.destination_preg = 17;
@@ -196,6 +200,9 @@ machine test_saturating_branches_target_the_final_store()
     require_true(out[292] == 84 && out[293] == 1 && out[311] == 84 && out[312] == 1 && out[322] == 84 && out[323] == 1);
     require_true(out[340] == |tape|::MOV && out[341] == 17 && out[342] == 7);
     t.writing = false;
+    t.length = 0;
+    op.saturating.operation = |arithmetic|::SAT_OP_MULTIPLY;
+    require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
     t.length = 0;
     op.opcode = |selected|::SEL_OP_ALPHA_MIN_MAX;
     op.auxiliary_kind = 7;
