@@ -44,10 +44,12 @@ addresses grow down. Parallel copies use temporary registers starting at R128.
 ## Current coverage
 
 The entry takes no arguments and returns unit. Functions support Booleans,
-fixed-width integers up to 64 bits, primitive locals, control flow, direct
-calls, returns and traps. Structural values, saturation, unsigned 64-bit
-division and remainder, foreign or indirect calls and runtime services remain
-unsupported. A full compiler build requires more than this scalar subset.
+fixed-width integers up to 64 bits (including unsigned 64-bit division and
+remainder, bitwise AND/OR/XOR/NOT, and wrapping/exact shifts), primitive
+locals, control flow, direct calls, returns and traps. Structural values,
+saturation, trapping arithmetic, foreign or indirect calls and runtime
+services remain unsupported. A full compiler build requires more than this
+scalar subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and
