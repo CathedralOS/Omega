@@ -1,5 +1,6 @@
 use arguments/invocation.omg;
 use commands/run/observation.omg;
+use project_build/bundled_input.omg as bundled;
 use arguments/build_inputs.omg as capture;
 use {application_source_to_native}/application_image.omg as executable;
 use project_build/activation.omg;
@@ -460,6 +461,7 @@ public machine run_artifact(
 
 domain SourceRunScratch::RunMemory;
 data SourceRunScratch {
+    children: |bundled|::Workspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
     frontend_workspace: |frontend|::Stage06Workspace;
@@ -490,7 +492,7 @@ machine compile_and_run(
     tests: bool,
     scratch: @mutable SourceRunScratch
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -521,6 +523,7 @@ machine compile_and_run(
                         ) {
                         false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
+                            |bundled|::reset(@mutable scratch.children);
                             let outcome: |project|::BuildInputResult = |project|::evaluate_build(
                                 @plan,
                                 logical_path,
@@ -531,12 +534,13 @@ machine compile_and_run(
                                 @mutable scratch.execution.artifact_bytes[..],
                                 @mutable scratch.execution.runtime
                             );
-                            |project|::report_build_input_error(
+                            blocks? |project|::continue_build(
                                 |project|::SourceCommand::Run,
                                 display_path,
                                 outcome,
                                 @scratch.build_inputs,
-                                @scratch.execution.runtime.product_text[..]
+                                @scratch.execution.runtime,
+                                @mutable scratch.children
                             );
                             |run_policy|::compile_failure_exit_status(true, false)
                         }
@@ -599,7 +603,7 @@ machine run_source_in_slots(
     tests: bool,
     slots: @mutable [SourceRunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -662,7 +666,7 @@ public machine run_source(
     options: |invocation|::RunOptions,
     tests: bool
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
