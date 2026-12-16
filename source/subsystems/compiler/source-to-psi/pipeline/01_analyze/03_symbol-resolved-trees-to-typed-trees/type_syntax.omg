@@ -2398,6 +2398,7 @@ machine type_build_selection(
         false -> |selections|::BuildSelectionRequest::Product { operation: route.operation }
     };
     let arity: u32 = match {
+        |tside|::description_route(route) -> 0,
         facet -> 1,
         !root -> args.count,
         description -> 2,
@@ -2424,6 +2425,7 @@ machine type_build_selection(
     let requirement: u32 = requirement_symbol(resolved, site.machine_arguments, route);
     let selected: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, requirement);
     transition {
+        |tside|::description_route(route) -> describe(source, expressions, resolved, typed, slot, site, route, plan, commit, call, start, end),
         !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
         requirement != |rside|::SYMBOL_NONE && !boundary_requirement(resolved, requirement) ->
@@ -2514,6 +2516,94 @@ machine type_build_selection(
                             typed.selection_ids[slot] = (index + 1) as u32;
                             typed.call_targets[slot] = commit;
                             result_type
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Rust product_queries::description_request replaces the authored
+    // core call with exactly one zero-argument protocol commit. Its
+    // authenticated stub may still be deferred (no typed signature).
+    machine describe(
+        source: @[u8],
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        site: |exprs|::TableCallExpression,
+        route: |rside|::CallRoute,
+        plan: |selections|::BuildSelectionPlan,
+        commit: u32,
+        call: u32,
+        start: u64,
+        end: u64
+    ) -> u32 {
+        let index: u64 = typed.selection_count;
+        transition {
+            site.arguments.count != 1 || site.machine_arguments.count != 0 || site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 ->
+                refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 1, site.arguments.count),
+            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= typed.selections.length ->
+                refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+            _ -> {
+                let declaration: u32 = resolved.expr_syms[slot];
+                let query: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, declaration);
+                let original: u32 = |type_declarations|::get_sym_type(typed, declaration);
+                let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
+                let owner: u32 = |tside|::type_data_a(@typed.pool, result_type);
+                let record: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, owner);
+                let paired: bool = match route.operation {
+                    |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+                        query.vocab.sub == |vocabulary|::REFL_PARAMETER && record.vocab.sub == |vocabulary|::REFL_PARAMETER_INFO,
+                    |build_ops|::BUILD_OP_FIELD_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_FIELD && record.vocab.sub == |vocabulary|::REFL_FIELD_INFO,
+                    |build_ops|::BUILD_OP_CASE_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_CASE_OF && record.vocab.sub == |vocabulary|::REFL_CASE_INFO,
+                    _ -> false
+                };
+                transition {
+                    declaration == 0 || (declaration as u64) > resolved.symbol_kind.length || resolved.symbol_kind[(declaration - 1) as u64] != |rside|::KIND_MACHINE ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                    !query.found || query.vocab.tag != |vocabulary|::CV_REFLECTION || !record.found || record.vocab.tag != |vocabulary|::CV_REFLECTION || !paired ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                    !|rside|::body_deferred(resolved, declaration) && (!signature(@typed.pool, original, 1, result_type) || parameter(@typed.pool, original, 0) != |tside|::TYPE_UNIT) ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    owner == 0 || (owner as u64) > resolved.data_lifetime_count.length || resolved.data_lifetime_count[(owner - 1) as u64] != 1 ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    plan.needs_preparation || plan.helper_count != 0 || !signature(@typed.pool, call, 0, result_type) ->
+                        refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, original, call),
+                    _ -> {
+                        let operands: |tside|::ProductOperands = |build_root_operands|::retain_description(
+                            source,
+                            expressions,
+                            site,
+                            @mutable typed.selection_names
+                        );
+                        let application: u32 = |tside|::retain_boundary_application(typed, commit, 0, 0, call, start, end);
+                        match application != 0 && (application as u64) <= typed.boundary_applications.length {
+                            true -> {
+                                typed.boundary_applications[(application - 1) as u64].description_protocol = plan.protocol_op;
+                                typed.boundary_applications[(application - 1) as u64].description_declaration = declaration;
+                            },
+                            false -> {}
+                        };
+                        let row: |tside|::BuildSelection = |tside|::BuildSelection {
+                            operands: operands,
+                            route: route,
+                            protocol: plan.protocol_op,
+                            receiver: |tside|::SelectionReceiver::Description { declaration: declaration },
+                            commit: application,
+                            names: site.arguments,
+                            ..
+                        };
+                        transition |tside|::valid_description(typed, row) {
+                            false -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
+                            true -> {
+                                typed.selections[index] = row;
+                                typed.selection_count = index + 1;
+                                typed.selection_ids[slot] = (index + 1) as u32;
+                                typed.call_targets[slot] = commit;
+                                result_type
+                            }
                         }
                     }
                 }
@@ -3435,6 +3525,7 @@ machine drain_expr_worklist(
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
                                                 |exprs|::ExpressionNode::Call { value } -> {
                                                     match {
+                                                        |tside|::description_route(resolved.call_routes[slot]) -> {},
                                                         resolved.call_routes[slot].kind == |rside|::CALL_PRODUCT ->
                                                             match |build_ops|::build_op_uses_tests_facet(resolved.call_routes[slot].operation) {
                                                                 true -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0, 0, typed),

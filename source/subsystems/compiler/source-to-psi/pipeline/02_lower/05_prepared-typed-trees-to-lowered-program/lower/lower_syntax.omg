@@ -1066,6 +1066,7 @@ machine emit_selection(
             let signature: u32 = |tside|::applied_boundary_signature(typed, row.commit);
             let source: u32 = get_expr_val(map, row.builder);
             let receiver: u32 = match row.receiver {
+                |tside|::SelectionReceiver::Description { .. } -> 0,
                 |tside|::SelectionReceiver::Helper { symbol } -> helper(typed, prepared, block, symbol, source, program),
                 |tside|::SelectionReceiver::Tests { shared } ->
                     match source == 0 {
@@ -1080,6 +1081,11 @@ machine emit_selection(
             };
             let first: u32 = program.arg_count;
             transition {
+                row.receiver in |tside|::SelectionReceiver::Description ->
+                    match |tside|::valid_description(typed, row) {
+                        true -> boundary(program, block, id, row.commit, result, first, 0),
+                        false -> missing(program, row.commit)
+                    },
                 signature == |tside|::TYPE_NONE || row.prepare == 0 || receiver == 0 || (row.target != 0 && target == 0) -> missing(program, row.commit),
                 !|lpir|::append_arg(program, receiver) -> |lpir|::VALUE_NONE,
                 _ -> {

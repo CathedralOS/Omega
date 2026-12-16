@@ -71,6 +71,55 @@ machine product_path(
     }
 }
 
+// Reflection takes one ordinary expression syntactically. Its declaration
+// path has no runtime argument slot. Retain only an unapplied name until
+// applied member graphs have their own checked representation.
+public machine retain_description(
+    source: @[u8],
+    table: @|exprs|::ExpressionTable,
+    site: |exprs|::TableCallExpression,
+    names: @mutable |symbols|::NamePool
+) -> |types|::ProductOperands {
+    let empty: |types|::ProductOperands = |types|::ProductOperands { .. };
+    let args: |rel|::PageHandleSpan = site.arguments;
+    let index: u64 = args.start.arena_index as u64;
+    let generation: u32 = args.start.generation;
+    transition {
+        args.count != 1 || generation == 0 || generation != site.callee.generation -> empty,
+        index == 0 || index > table.handle_count as u64 || index > table.expression_handles.length -> empty,
+        _ -> {
+            let handle: |rel|::PageHandle = table.expression_handles[index - 1];
+            let id: u64 = handle.arena_index as u64;
+            transition {
+                handle.generation != generation || id == 0 || id > table.count || id > table.nodes.length || id > table.spans.length -> empty,
+                _ ->
+                    match table.nodes[id - 1] {
+                        |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                            let written: |rel|::SyntaxSourceSpan = table.spans[id - 1];
+                            let target: |rel|::SyntaxSourceSpan = site.target.source_span;
+                            transition {
+                                |exprs|::has_application(application) || application.member.arena_index != 0 || members.start.generation != generation -> empty,
+                                written.source_id != target.source_id || target.span.end >= written.span.start || written.span.start >= written.span.end || written.span.end > source.length ->
+                                    empty,
+                                _ ->
+                                    |types|::ProductOperands {
+                                        source_span: target,
+                                        subject: |types|::ProductOperand {
+                                            name: product_path(source, table, handle, names),
+                                            written: written.span,
+                                            applied: false
+                                        },
+                                        ..
+                                    }
+                            }
+                        },
+                        _ -> empty
+                    }
+            }
+        }
+    }
+}
+
 // Retain the designated operands in declaration order. Their names
 // belong to the Product. Resolution and schema checks happen after its
 // imports have been supplied, never by looking up a Build-side namesake.

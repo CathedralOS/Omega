@@ -1,5 +1,6 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use driver/source_batch/lower_source_batch.omg as lower;
@@ -49,6 +50,102 @@ machine file(
         source_id: |source_text|::source_id_new(id),
         source: |custody|::TextSpan { start: start, len: len },
         ..
+    }
+}
+
+public trait ProductDescriptionTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Supply the resolved entry facts directly. The installed function body
+// stays deferred. Neither its Trap nor a lookup of the Product name belongs
+// to the Build. Authentication of the source file belongs to the resolver.
+public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
+    satisfies ProductDescriptionTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data ParameterInfo<'text> { name: @'text [u8]; } boundary trait BuildBindingOperations { machine describe_parameter() -> ParameterInfo reaches none; } machine parameter(declaration: ()) -> ParameterInfo crashes? Trap { crash Trap; } machine f() { _ = |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this); }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable page: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable page.root_syms, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let result: u32 = page.root_syms[0];
+    let declaration: u32 = page.root_syms[2];
+    let count: u64 = parsed.roots.tables.expressions.count;
+    check(result > 0 && (result as u64) <= symbols.core_vocabulary.length);
+    check(declaration > 0 && (declaration as u64) <= symbols.core_vocabulary.length && (declaration as u64) <= symbols.machine_bodies.length);
+    check(count > 0 && count <= symbols.call_routes.length && count <= symbols.expr_syms.length);
+    symbols.selection_protocol = page.root_syms[1];
+    symbols.machine_bodies[(declaration - 1) as u64] = |side|::MachineBody::Deferred;
+    symbols.core_vocabulary[(result - 1) as u64] = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::CoreVocabulary {
+            tag: |vocabulary|::CV_REFLECTION,
+            sub: |vocabulary|::REFL_PARAMETER_INFO
+        }
+    };
+    symbols.core_vocabulary[(declaration - 1) as u64] = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::CoreVocabulary {
+            tag: |vocabulary|::CV_REFLECTION,
+            sub: |vocabulary|::REFL_PARAMETER
+        }
+    };
+    symbols.expr_syms[count - 1] = declaration;
+    symbols.call_routes[count - 1] = |side|::CallRoute {
+        kind: |side|::CALL_PRODUCT,
+        operation: |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION
+    };
+
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.selection_count == 1 && typed.boundary_count == 1);
+    let row: |types|::BuildSelection = typed.selections[0];
+    check(|types|::valid_description(@typed, row) && row.protocol == |build_ops|::SEL_PROTO_DESCRIBE_PARAMETER && row.commit == 1);
+    check(row.builder.arena_index == 0 && row.values.count == 0 && row.prepare == 0);
+    let subject: |types|::ProductOperand = row.operands.subject;
+    check(|side|::name_equals(@typed.selection_names, subject.name, "|uefi_handoff|::UefiBootServices::allocate_pages::this"));
+    check(subject.written.start < subject.written.end && subject.written.end <= source.length);
+    check(|side|::name_equals(@typed.selection_names, subject.name, @source[subject.written.start..subject.written.end]));
+
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    |prepare|::prepare_typed_file(@parsed.roots, @symbols, @mutable typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    mutable program: |ir|::LoweredProgram;
+    |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
+    check(|ir|::is_ok(@program));
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+    let at: u64 = occurrence(@program, 0);
+    check(at < program.insts.length && program.insts[at].imm_u64 == 0 && program.insts[at].arg_a == row.commit);
+    typed.selections[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
+    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked));
+    typed.selections[0] = row;
+    program.insts[at].selection = 0;
+    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked));
+
+    symbols.core_vocabulary[(result - 1) as u64].vocab.sub = |vocabulary|::REFL_FIELD_INFO;
+    |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NOT_CALLABLE);
+
+    machine occurrence(
+        program: @|ir|::LoweredProgram,
+        index: u64
+    ) -> u64
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
+    {
+        transition {
+            index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
+            program.insts[index].selection == 1 -> index,
+            _ -> occurrence(program, index + 1)
+        }
     }
 }
 
@@ -422,6 +519,9 @@ machine verify_pages(
                             };
                             check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0);
                             match row.receiver {
+                                |types|::SelectionReceiver::Description { .. } -> {
+                                    crash Trap;
+                                },
                                 |types|::SelectionReceiver::Helper { symbol } -> check(symbol != 0 && symbol == symbols.selection_receiver),
                                 |types|::SelectionReceiver::Tests { shared } -> {
                                     check(row.values.count == 0 && (row.prepare as u64) <= typed.boundary_applications.length);
