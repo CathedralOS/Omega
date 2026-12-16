@@ -1,4 +1,5 @@
 """Check the packet from the public whole-source adapter against actual files."""
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -152,6 +153,21 @@ class ConstructionInputTests(unittest.TestCase):
         self.assertEqual((site['kind'], site['path'], site['byte']), ('Product', unit['path'], 1))
         short = b'\0' + struct.pack('<I', 3)
         self.assertEqual(construct.construction_observation(short, wire, manifest), (b'', {'epsilon_exit': 3}))
+
+    def test_hosted_graph_has_unique_registrations(self):
+        names = [name for name, _, _ in construct.CLI_PACKAGES]
+        self.assertCountEqual(names, set(names), 'duplicate hosted package')
+
+        # Inspect the literal before Python can overwrite a repeated owner.
+        source = Path(construct.__file__).read_bytes()
+        owners = [ast.literal_eval(key) for node in ast.parse(source).body
+                  if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                  and node.targets[0].id == 'CLI_DEPENDENCIES'
+                  for key in node.value.keys]
+        self.assertCountEqual(owners, construct.CLI_DEPENDENCIES.keys(), 'duplicate dependency owner')
+        self.assertFalse(set(owners) - set(names), 'unknown dependency owner')
+        for owner, dependencies in construct.CLI_DEPENDENCIES.items():
+            self.assertCountEqual(dependencies, set(dependencies), f'duplicate dependency of {owner}')
 
     def test_compiler_input_uses_the_hosted_application_and_its_build(self):
         root = 'source/application'
