@@ -13,6 +13,25 @@ use std::{
 // addition to the full module roster. Keep the mapping in the evidence.
 const PSI_MODULE: &str = "tests::control_flow::optimization::";
 const PSI_TESTS: &str = include_str!("psi-tests.txt");
+const WIRE_MODULE: &str = "verification::obligation_evidence::projection_tests::";
+const WIRE_TESTS: &[&str] = &[
+    "verification::obligation_evidence::projection_tests::a_restricted_primitive_store_owns_its_receiving_range_seal",
+    "verification::obligation_evidence::projection_tests::byte_bounds_seals_belong_to_the_exact_operation_endpoints",
+    "verification::obligation_evidence::projection_tests::duplicate_and_unowned_dormant_seals_are_refused",
+    "verification::obligation_evidence::projection_tests::exact_shift_seals_require_the_shift_site_and_original_count",
+    "verification::obligation_evidence::projection_tests::invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused",
+    "verification::obligation_evidence::projection_tests::operations_and_terminators_own_each_nested_array_bound",
+    "verification::obligation_evidence::projection_tests::projection_preserves_original_identity_coordinates_and_fingerprints",
+    "verification::obligation_evidence::projection_tests::receiving_a_seal_for_a_different_actual_operation_is_refused",
+    "verification::obligation_evidence::projection_tests::receiving_a_seal_requires_one_unique_operation_owner",
+    "verification::obligation_evidence::projection_tests::same_machine_ids_cannot_rebind_a_bundle_to_another_module",
+    "verification::obligation_evidence::projection_tests::saved_operation_evidence_does_not_supply_module_or_goal_authority",
+    "verification::obligation_evidence::projection_tests::saved_operation_evidence_refuses_noncanonical_proof_evidence_children",
+    "verification::obligation_evidence::projection_tests::saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_fingerprints",
+    "verification::obligation_evidence::projection_tests::saved_operation_evidence_reopens_float_and_width_proof_evidence_rules",
+    "verification::obligation_evidence::projection_tests::saved_operation_evidence_round_trip_keeps_all_parts_and_order",
+    "verification::obligation_evidence::projection_tests::unknown_selected_machine_is_refused_even_without_seals",
+];
 const PSI_RULES: &[(Optimization, &str)] = &[
     (
         Optimization::ControlFlowCleanup,
@@ -376,6 +395,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suite {
         Psi,
+        Wire,
         Published,
         Selector,
         Optimizer,
@@ -385,6 +405,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     let psi_tests: Vec<_> = PSI_TESTS.lines().collect();
     for suite in [
         Suite::Psi,
+        Suite::Wire,
         Suite::Published,
         Suite::Selector,
         Suite::Optimizer,
@@ -392,13 +413,17 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     ] {
         let (label, required) = match suite {
             Suite::Psi => ("optimizer-rust-psi", psi_tests.as_slice()),
+            Suite::Wire => ("optimizer-rust-wire", WIRE_TESTS),
             Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
             Suite::Selector => ("optimizer-rust-selector", selector_tests.as_slice()),
             Suite::Optimizer => ("optimizer-tests", REQUIRED),
             Suite::Minima => ("optimizer-minima", POSITIVE),
         };
         let strict = suite == Suite::Minima;
-        let filtered = matches!(suite, Suite::Psi | Suite::Optimizer | Suite::Minima);
+        let filtered = matches!(
+            suite,
+            Suite::Psi | Suite::Wire | Suite::Optimizer | Suite::Minima
+        );
         let mut command = Command::new("mbx");
         command
             .current_dir(root)
@@ -411,6 +436,8 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                 "--",
                 PSI_MODULE,
             ]);
+        } else if suite == Suite::Wire {
+            command.args(["terminal-wire", "--lib", "--", WIRE_MODULE]);
         } else if suite == Suite::Selector {
             command.args(["target-operations-to-selected-instructions", "--lib", "--"]);
         } else if suite == Suite::Published {
@@ -485,6 +512,13 @@ mod tests {
     fn qualification_requires_optimizer_outcomes() {
         check_roster(REQUIRED, true);
         check_roster(POSITIVE, true);
+    }
+
+    #[test]
+    fn qualification_requires_wire_projection_and_shift_evidence() {
+        assert!(WIRE_TESTS.iter().all(|name| name.starts_with(WIRE_MODULE)));
+        assert!(WIRE_TESTS.contains(&"verification::obligation_evidence::projection_tests::exact_shift_seals_require_the_shift_site_and_original_count"));
+        check_roster(WIRE_TESTS, true);
     }
 
     #[test]
