@@ -376,7 +376,22 @@ public machine declare(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     transition {
-        !needs_layout(resolved, typed, ty, reference) -> leaf(typed, ty, reference, input),
+        !needs_layout(resolved, typed, ty, reference) -> {
+            let result: Declaration = leaf(typed, ty, reference, input);
+            match result {
+                Declaration::Ready { id } -> {
+                    let key: u64 = (ty as u64) -| 1;
+                    match ty != 0 && key < map.ids.length {
+                        true -> {
+                            map.ids[key] = id;
+                        },
+                        false -> {}
+                    };
+                    result
+                },
+                _ -> result
+            }
+        },
         _ -> {
             mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
             pending[0] = Frame { ty: ty, next: 0 };
