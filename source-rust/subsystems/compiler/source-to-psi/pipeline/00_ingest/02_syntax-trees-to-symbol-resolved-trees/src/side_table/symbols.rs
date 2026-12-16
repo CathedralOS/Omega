@@ -51,6 +51,7 @@ pub(crate) enum SideTableSymbolKind {
     Measure = 26,
     GenericConstParam = 27,
     FixedCore = 28,
+    Namespace = 29,
 }
 
 impl SideTableSymbolKind {
@@ -71,6 +72,7 @@ impl SideTableSymbolKind {
                 | Self::GenericParam
                 | Self::GenericConstParam
                 | Self::FixedCore
+                | Self::Namespace
         );
         let is_value = matches!(
             self,
@@ -87,6 +89,7 @@ impl SideTableSymbolKind {
                 | Self::Trait
                 | Self::BuiltinFunction
                 | Self::FixedCore
+                | Self::Namespace
         );
         let is_domain = matches!(self, Self::Domain);
         let is_mathematical = matches!(
@@ -160,6 +163,8 @@ pub(crate) struct SideTableSymbolIndex {
     pub(crate) records: Vec<SymbolRecord>,
     /// Sorted by `SourceId.0` for O(log F) lookup of each file's module scope.
     source_modules: Vec<(SourceId, SymbolId)>,
+    /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
+    toolchain_sources: Vec<SourceId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -173,6 +178,7 @@ impl SideTableSymbolIndex {
             names: NamePool::default(),
             records: Vec::with_capacity(128),
             source_modules: Vec::new(),
+            toolchain_sources: Vec::new(),
         };
         let root_name = index.names.intern("");
         let root = index.insert_symbol(
@@ -253,6 +259,21 @@ impl SideTableSymbolIndex {
         identifier: &Identifier,
     ) -> u32 {
         self.names.intern(identifier.as_str(syntax))
+    }
+
+    pub(crate) fn mark_toolchain_source(&mut self, source_id: SourceId) {
+        if let Err(position) = self
+            .toolchain_sources
+            .binary_search_by_key(&source_id.0, |existing| existing.0)
+        {
+            self.toolchain_sources.insert(position, source_id);
+        }
+    }
+
+    pub(crate) fn is_toolchain_source(&self, source_id: SourceId) -> bool {
+        self.toolchain_sources
+            .binary_search_by_key(&source_id.0, |existing| existing.0)
+            .is_ok()
     }
 
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
@@ -503,8 +524,24 @@ impl SideTableSymbolIndex {
             };
         }
 
-        // Multi-segment path: first check if segment 0 is a pipe-delimited or bare file alias.
+        // Multi-segment path: first check if segment 0 is an inline `|alias|::Member`
+        // prefix (e.g. `["|nat|::Nat", "Zero"]`), or a pipe-delimited / bare file alias.
         let raw_head = segments[0];
+        if let Some((alias, rest)) = raw_head
+            .strip_prefix('|')
+            .and_then(|stripped| stripped.split_once("|::"))
+        {
+            let mut split_segments = Vec::with_capacity(segments.len() + 2);
+            split_segments.push(alias);
+            split_segments.extend(rest.split("::"));
+            split_segments.extend_from_slice(&segments[1..]);
+            return self.resolve_alias_qualified_path(
+                side_table,
+                source_id,
+                &split_segments,
+                final_namespace_mask,
+            );
+        }
         let trimmed_alias = raw_head
             .strip_prefix('|')
             .and_then(|stripped| stripped.strip_suffix('|'));

@@ -856,3 +856,158 @@ fn types_range_slicing_generic_index_bounds_and_discard_assignments() {
         typed.refusals()
     );
 }
+
+fn parse_resolve_and_type_with_bundled_core(
+    user_source: &str,
+    core_files: &[&str],
+) -> TypedSyntaxProgram {
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library/core");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let user_id = sources
+        .add_checked_instance(
+            "observation/user.omg".into(),
+            user_source,
+            "observation".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x75; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let user_tokens = crate::frontend_fixture::Lexer::new(user_source)
+        .tokenize()
+        .expect("lex user source");
+    let mut syntax =
+        crate::frontend_fixture::parse_syntax_trees_with_id(user_id, &user_tokens).unwrap();
+
+    for relative in core_files {
+        let path = core_root.join(relative);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read core file {relative}: {error}"));
+        let source_id = sources
+            .add_checked_instance(
+                path,
+                text.as_str(),
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(&text)
+            .tokenize()
+            .unwrap_or_else(|error| panic!("lex core file {relative}: {error:?}"));
+        crate::frontend_fixture::parse(&mut syntax, source_id, &tokens)
+            .unwrap_or_else(|error| panic!("parse core file {relative}: {error:?}"));
+    }
+
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        },
+    );
+    type_resolved_syntax_program(resolved)
+}
+
+#[test]
+fn types_bundled_core_byte_observation_and_indexing() {
+    let source = "
+        use {omega}/language/core/collections/byte_observation.omg;
+
+        machine check_ascii(bytes: @[u8]) -> bool
+        requires |byte_observation|::ascii_only(bytes)
+        {
+            |byte_observation|::non_empty(bytes)
+        }
+    ";
+    let typed = parse_resolve_and_type_with_bundled_core(
+        source,
+        &[
+            "collections/byte_observation.omg",
+            "collections/indexing.omg",
+        ],
+    );
+    assert!(
+        typed.is_ok(),
+        "bundled byte_observation.omg and indexing.omg should resolve and type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn types_bundled_core_float_operations_stack() {
+    let source = "
+        use {omega}/language/core/float/float_operations.omg;
+
+        machine entry(value: f64) -> bool {
+            |float_operations|::F64::is_finite(value)
+        }
+    ";
+    let typed = parse_resolve_and_type_with_bundled_core(
+        source,
+        &[
+            "proof/foundation.omg",
+            "proof/relation.omg",
+            "proof/algebra.omg",
+            "math/nat.omg",
+            "math/nat_metric.omg",
+            "math/int.omg",
+            "math/rat.omg",
+            "float/float_format.omg",
+            "float/float_meaning.omg",
+            "numeric/integer.omg",
+            "numeric/numeric_policy.omg",
+            "float/float_operations.omg",
+        ],
+    );
+    assert!(
+        typed.is_ok(),
+        "bundled float_operations.omg core stack should resolve and type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn refuses_domain_membership_on_mismatched_carrier_type() {
+    let invalid = "
+        domain u16::Small requires self <= 10;
+
+        machine main() -> bool {
+            let narrow: u8 = 7;
+            narrow in Small
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "narrow: u8 in u16::Small must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+
+    let valid = "
+        domain u16::Small requires self <= 10;
+
+        machine main() -> bool {
+            let exact: u16 = 7;
+            exact in Small
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "exact: u16 in u16::Small must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+}

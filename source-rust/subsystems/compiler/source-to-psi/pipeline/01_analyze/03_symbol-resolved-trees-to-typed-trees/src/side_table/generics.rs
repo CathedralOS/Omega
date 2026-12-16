@@ -35,6 +35,7 @@ pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<
         "never" | "Never" => Some(TypeId::NEVER),
         "str" => Some(TypeId::STR),
         "char" => Some(TypeId::U32),
+        "Int" => Some(TypeId::UNTYPED_INT),
         "u8" => Some(TypeId::U8),
         "u16" => Some(TypeId::U16),
         "u32" => Some(TypeId::U32),

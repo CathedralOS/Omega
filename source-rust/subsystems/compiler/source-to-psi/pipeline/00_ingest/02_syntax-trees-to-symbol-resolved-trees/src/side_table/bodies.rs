@@ -93,7 +93,7 @@ pub(crate) fn resolve_all_bodies(
             resolve_mathematical_type(program, symbols, scope, source_id, parameter.ty);
             let param_name = symbols.intern_identifier(&program.ast, &parameter.name);
             symbols.insert_symbol(
-                SideTableSymbolKind::Parameter,
+                SideTableSymbolKind::GenericConstParam,
                 Some(scope),
                 param_name,
                 source_id,
@@ -1942,7 +1942,7 @@ fn resolve_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
@@ -2340,7 +2340,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,
@@ -2400,7 +2400,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,
