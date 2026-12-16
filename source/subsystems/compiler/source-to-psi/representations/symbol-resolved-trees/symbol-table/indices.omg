@@ -60,11 +60,11 @@ public machine mcr_init(
 // Stable insertion sort of `(module_key, member_key)` pairs by `module_key` (preserving
 // original roster order within each module), with an O(N) early exit when already sorted.
 machine mcr_is_sorted(
-    pairs: @[ModuleMemberPair; 64],
+    pairs: @[ModuleMemberPair],
     i: u64,
     lim: u64
 ) -> bool
-    requires i >= 1u64 && i <= lim && lim <= MCR_MAX_CHILDREN
+    requires i >= 1u64 && i <= lim && lim <= pairs.length
     terminates by lim - i
 {
     transition i < lim {
@@ -79,11 +79,11 @@ machine mcr_is_sorted(
 }
 
 machine mcr_insert_sorted_one(
-    pairs: @mutable [ModuleMemberPair; 64],
+    pairs: @mutable [ModuleMemberPair],
     j: u64,
     item: ModuleMemberPair
 )
-    requires j < MCR_MAX_CHILDREN
+    requires j < pairs.length
     terminates by j
 {
     transition j == 0u64 {
@@ -106,11 +106,11 @@ machine mcr_insert_sorted_one(
 }
 
 machine mcr_stable_sort(
-    pairs: @mutable [ModuleMemberPair; 64],
+    pairs: @mutable [ModuleMemberPair],
     i: u64,
     lim: u64
 )
-    requires i <= lim && lim <= MCR_MAX_CHILDREN
+    requires i <= lim && lim <= pairs.length
     terminates by lim - i
 {
     transition i < lim {
@@ -119,18 +119,17 @@ machine mcr_stable_sort(
             mcr_insert_sorted_one(pairs, i, item);
             mcr_stable_sort(pairs, i + 1u64, lim)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 machine mcr_build_runs(
-    pairs: @[ModuleMemberPair; 64],
+    pairs: @[ModuleMemberPair],
     i: u64,
     lim: u64,
     roster: @mutable ModuleChildRoster
 )
-    requires i <= lim && lim <= MCR_MAX_CHILDREN
+    requires i <= lim && lim <= pairs.length
     terminates by lim - i
 {
     transition i < lim {
@@ -156,47 +155,46 @@ machine mcr_build_runs(
                                     roster.modules[mlen] = ModuleRun { module_key: cur.module_key, start: start, end: start + 1u64 };
                                     roster.module_len = mlen + 1u64;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         }
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mcr_build_runs(pairs, i + 1u64, lim, roster)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 // Groups `(module, member)` pairs into a CSR `ModuleChildRoster` preserving roster order per module.
 public machine mcr_from_members(
-    pairs: @mutable [ModuleMemberPair; 64],
+    pairs: @mutable [ModuleMemberPair],
     count: u64,
     roster: @mutable ModuleChildRoster
 ) {
     mcr_init(roster);
-    let lim: u64 = match count <= MCR_MAX_CHILDREN {
+    let cap: u64 = match MCR_MAX_CHILDREN <= pairs.length {
+        true -> MCR_MAX_CHILDREN,
+        _ -> pairs.length
+    };
+    let lim: u64 = match count <= cap {
         true -> count,
-        _ -> MCR_MAX_CHILDREN
+        _ -> cap
     };
     match lim > 1u64 {
         true -> {
-            match mcr_is_sorted(pairs, 1u64, lim) {
-                true -> {
-                },
+            match mcr_is_sorted(@pairs[..], 1u64, lim) {
+                true -> {},
                 _ -> {
                     mcr_stable_sort(pairs, 1u64, lim);
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
-    mcr_build_runs(pairs, 0u64, lim, roster)
+    mcr_build_runs(@pairs[..], 0u64, lim, roster)
 }
 
 machine mcr_bsearch_module(
@@ -257,21 +255,25 @@ public machine mcr_members_range(
 // prefers a unique match in `importer_scope`, otherwise a unique match across scopes;
 // refuses missing or ambiguous (2+) matches.
 public machine select_file_import_target(
-    files: @[ImportCandidateFile; 64],
+    files: @[ImportCandidateFile],
     file_len: u64,
     owner_kind: u8,
     target_package_id: u64,
     importer_scope: u8,
     relative_name_hash: u64
 ) -> ImportSelectResult {
-    let lim: u64 = match file_len <= IMPORT_MAX_FILES {
+    let cap: u64 = match IMPORT_MAX_FILES <= files.length {
+        true -> IMPORT_MAX_FILES,
+        _ -> files.length
+    };
+    let lim: u64 = match file_len <= cap {
         true -> file_len,
-        _ -> IMPORT_MAX_FILES
+        _ -> cap
     };
     scan(files, 0u64, lim, owner_kind, target_package_id, importer_scope, relative_name_hash, IMPORT_MATCH_NONE, 0u32, IMPORT_MATCH_NONE, 0u32)
 
     machine scan(
-        fs: @[ImportCandidateFile; 64],
+        fs: @[ImportCandidateFile],
         i: u64,
         n: u64,
         okind: u8,
@@ -283,7 +285,7 @@ public machine select_file_import_target(
         same_state: u8,
         same_id: u32
     ) -> ImportSelectResult
-        requires i <= n && n <= IMPORT_MAX_FILES
+        requires i <= n && n <= fs.length
         terminates by n - i
     {
         transition i < n {

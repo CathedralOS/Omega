@@ -30,12 +30,12 @@ public machine ident_text_arena_init(
 }
 
 machine copy_text(
-    destination: @mutable [u8; IDENT_TEXT_CAP],
+    destination: @mutable [u8],
     base: u64,
     source: @[u8],
     byte_index: u64
 )
-    requires byte_index <= source.length && base <= IDENT_TEXT_CAP && source.length <= IDENT_TEXT_CAP - base
+    requires byte_index <= source.length && base <= destination.length && source.length <= destination.length - base
     terminates by source.length - byte_index
 {
     transition byte_index < source.length {
@@ -110,8 +110,8 @@ public machine ident_new_owned_with_suffix(
             transition suffix_start <= IDENT_TEXT_CAP && suffix.length <= IDENT_TEXT_CAP - suffix_start {
                 false -> ident_missing(),
                 true -> {
-                    copy_text(@mutable arena.owned_bytes, base, prefix, 0);
-                    copy_text(@mutable arena.owned_bytes, suffix_start, suffix, 0);
+                    copy_text(@mutable arena.owned_bytes[..], base, prefix, 0);
+                    copy_text(@mutable arena.owned_bytes[..], suffix_start, suffix, 0);
                     arena.owned_len = suffix_start + suffix.length;
                     Identifier {
                         kind: IDENT_KIND_OWNED,
@@ -263,7 +263,7 @@ public machine write_path_fragment(
                             destination > IDENT_TEXT_CAP || length > IDENT_TEXT_CAP - destination -> PathWrite::Invalid,
                             _ -> {
                                 match prefix > 0u64 {
-                                    true -> copy_text(@mutable arena.owned_bytes, cursor, separator, 0u64),
+                                    true -> copy_text(@mutable arena.owned_bytes[..], cursor, separator, 0u64),
                                     false -> {}
                                 };
                                 transition {
@@ -272,7 +272,7 @@ public machine write_path_fragment(
                                         write_members(source, arena, members, separator, index + 1u64, base, destination + length)
                                     },
                                     !owned && start <= source.length && length <= source.length - start -> {
-                                        copy_text(@mutable arena.owned_bytes, destination, @source[start..start + length], 0u64);
+                                        copy_text(@mutable arena.owned_bytes[..], destination, @source[start..start + length], 0u64);
                                         write_members(source, arena, members, separator, index + 1u64, base, destination + length)
                                     },
                                     _ -> PathWrite::Invalid

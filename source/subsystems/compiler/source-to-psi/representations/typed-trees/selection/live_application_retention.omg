@@ -81,12 +81,12 @@ public data RetentionResult {
 }
 
 machine lr_contains_u32(
-    arr: @[u32; 64],
+    arr: @[u32],
     idx: u64,
     len: u64,
     target: u32
 ) -> bool
-    requires idx <= len && len <= LR_MAX_ITEMS
+    requires idx <= len && len <= arr.length
     reaches none
     terminates by len - idx
 {
@@ -136,7 +136,7 @@ machine lr_owner_removed_steps(
     transition owner == LR_INVALID_SYM || steps_left == 0u64 {
         true -> false,
         _ -> {
-            transition lr_contains_u32(@input.removed_symbols, 0u64, removed_len, owner) {
+            transition lr_contains_u32(@input.removed_symbols[..], 0u64, removed_len, owner) {
                 true -> true,
                 _ -> {
                     let parent: u32 = lr_find_parent(input, owner, 0u64, parents_len);
@@ -160,7 +160,7 @@ machine lr_capture_has_live_machine(
     transition idx < end {
         true -> {
             let inst: u32 = input.capture_instances[idx];
-            transition lr_contains_u32(@input.live_machines, 0u64, live_len, inst) {
+            transition lr_contains_u32(@input.live_machines[..], 0u64, live_len, inst) {
                 true -> true,
                 _ -> lr_capture_has_live_machine(input, idx + 1u64, end, live_len)
             }

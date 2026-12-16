@@ -190,18 +190,18 @@ public machine proposition_is_publishable(
         true -> {
             mutable stack: [u64; 64];
             mutable visited: [u8; 256];
-            zero_visited(@mutable visited, 0u64, props.length);
+            zero_visited(@mutable visited[..], 0u64, props.length);
             stack[0] = prop_idx;
-            work(@mutable stack[..], 1u64, props, child_props, clause_values, @mutable visited, props.length)
+            work(@mutable stack[..], 1u64, props, child_props, clause_values, @mutable visited[..], props.length)
         }
     }
 
     machine zero_visited(
-        visited: @mutable [u8; 256],
+        visited: @mutable [u8],
         idx: u64,
         len: u64
     )
-        requires len <= 256u64 && idx <= len
+        requires len <= visited.length && idx <= len
         reaches none
         terminates by len - idx
     {
@@ -210,8 +210,7 @@ public machine proposition_is_publishable(
                 visited[idx] = 0u8;
                 zero_visited(visited, idx + 1u64, len)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -247,10 +246,10 @@ public machine proposition_is_publishable(
         props: @[PropositionNode],
         child_props: @[u64],
         clause_values: @[ClauseValueView],
-        visited: @mutable [u8; 256],
+        visited: @mutable [u8],
         rem_unvisited: u64
     ) -> bool
-        requires stack.length <= 64u64 && sp <= stack.length && props.length <= 256u64 && rem_unvisited <= 256u64
+        requires stack.length <= 64u64 && sp <= stack.length && props.length <= 256u64 && props.length <= visited.length && rem_unvisited <= 256u64
         reaches none
         terminates by 65u64 * rem_unvisited + sp
     {

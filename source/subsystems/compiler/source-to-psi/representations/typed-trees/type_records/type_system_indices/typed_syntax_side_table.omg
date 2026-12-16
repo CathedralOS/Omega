@@ -974,19 +974,19 @@ machine closed_argument(
             TYPE_NONE,
         _ -> {
             mutable closed: [bool; MAX_TYPES];
-            scan(resolved, pool, @mutable closed, 0, limit, boundary)
+            scan(resolved, pool, @mutable closed[..], 0, limit, boundary)
         }
     }
 
     machine scan(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @TypePool,
-        closed: @mutable [bool; MAX_TYPES],
+        closed: @mutable [bool],
         slot: u64,
         limit: u64,
         boundary: bool
     ) -> u32
-        requires slot < limit && limit <= MAX_TYPES
+        requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
         terminates by limit - slot
     {
         let kind: u8 = pool.kind[slot];
