@@ -1,29 +1,7 @@
-// Canonical saved-Psi (`PSIART` v3/v4 / `PSITERM\0`) to WebAssembly (`wasm32`)
-// core binary module (`\0asm\x01\x00\x00\x00`) and WebAssembly Component Model
-// (`\0asm\x0d\x00\x01\x00`) + WIT compilation pipeline.
-//
-// Decodes and seal-validates real saved Terminal Psi artifacts via
-// `{psi_artifact_codec}` and `{psi_artifact_wire}`, plans scalar signatures and
-// machine-to-function indices via `{backend_wasm_id_table_and_imports_exports}`,
-// selects scalar Wasm
-// opcodes via `{backend_wasm_lower_ops}`, `{backend_wasm}/memory_layout.omg`,
-// and `{backend_wasm}/lower_storage_and_scalar.omg`, lowers multi-block CFGs
-// and parallel block-argument edge copies via `{backend_wasm}/cfg_stackifier.omg`,
-// polymorphically stack-checks every lowered function and validates the final
-// encoded core binary via `{backend_wasm}/validator_binary.omg`, encodes core
-// Wasm sections via `{backend_wasm}/module_codec.omg` and `{backend_wasm}/leb128.omg`,
-// and wraps/validates a zero-ambient-import WebAssembly Component + `.wit`
-// interface via `{backend_wasm_emit_and_component_wrap}`,
-// `{backend_wasm}/component_model.omg`, `{backend_wasm}/wit_and_wasi_p2.omg`,
-// `{backend_wasm}/wit_kebab_and_render.omg`, and
-// `{backend_wasm}/component_validator.omg`.
-//
-// Zero heap allocations, zero `crashes?`, zero `terminates?`, fail closed.
-
-use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_codec}/inspection/scalar_inspection.omg;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+// Lower the selected program to a validated core module. A component wraps
+// that same module and derives WIT from its exported function signature.
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {target_vocabulary}/publication.omg;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg_stackifier.omg as stackifier;
@@ -62,15 +40,13 @@ const MAX_FUNCTIONS: u64 = 16u64;
 const MAX_VAL_TYPES: u64 = 128u64;
 const MAX_LOCALS_POOL: u64 = 512u64;
 const MAX_OPS_POOL: u64 = 2048u64;
-public const MAX_PARAMETERS: u64 = 64u64;
+const MAX_PARAMETERS: u64 = |ir|::MAX_ABSTRACT_CALL_ARGS;
 const MAX_LOCAL_VALUES: u64 = MAX_LOCALS_POOL + MAX_PARAMETERS;
-public const MAX_OPERATIONS: u64 = 256u64;
-public const MAX_ARGUMENTS: u64 = 256u64;
+const MAX_ARGUMENTS: u64 = 256u64;
 const MAX_CORE_SCRATCH: u64 = 8192u64;
 
-// Caller-owned off-stack workspace for zero-allocation saved-Psi -> Wasm
-// module and component compilation.
-public data SavedPsiToWasmWorkspace {
+// The caller provides storage for one core module and its optional component.
+public data WasmWorkspace {
     machine_func_map: |wasm_ids|::FlatIdMapTable;
     // One additional function and type for the process entry wrapper.
     func_types: [|module_codec|::WasmFuncTypeSpan; MAX_FUNCTIONS + 1];
@@ -107,11 +83,13 @@ public data CompiledWasmModule [copy] {
     validator_status: u8;
     entry_has_result: bool;
     entry_result_val_type: u8;
-    entry_result_scalar_type: |scalar_body|::ScalarType;
+    entry_result_scalar_type: u8;
     entry_param_count: u64;
-    entry_first_parameter: u64;
+    entry_parameters: [u8; MAX_PARAMETERS];
     program_fingerprint: [u8; 32];
 }
+
+public const COMPONENT_ENTRY_POLICY: u64 = |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN;
 
 public data CompiledWasmComponent [copy] {
     status: u8;
@@ -137,19 +115,17 @@ data ScalarValTypeMapping [copy] {
     wasm_value_kind: u64;
 }
 
-// Psi value ids are positive. Zero denotes a missing binding.
-// Preserve WebAssembly local declaration order. Only the ValueId index
-// is sorted, and each function starts with an empty live prefix.
+// Abstract IDs are dense and restart per function. Keep the Wasm
+// declaration order independent of the ID used to look up a local.
 public data LocalBindings {
-    slots: [LocalBinding; MAX_LOCAL_VALUES];
-    ids: [|wasm_ids|::FlatIdEntry; MAX_LOCAL_VALUES];
+    slots: [LocalBinding; |ir|::MAX_ABSTRACT_VREGS];
 }
 
 public data LocalBinding [copy] {
     value_id: u64;
     local_index: u32;
     val_type: u8;
-    scalar: |scalar_body|::ScalarType;
+    scalar: u8;
 }
 
 data LowerFunctionResult [copy] {
@@ -161,20 +137,9 @@ data LowerFunctionResult [copy] {
     validator_status: u8;
 }
 
-data BlockLookup [copy] {
-    found: bool;
-    block_offset: u64;
-    block_index: u64;
-}
-
 data OpCursorResult [copy] {
     status: u8;
     next_ops_cursor: u64;
-}
-
-data MachineLookup [copy] {
-    found: bool;
-    machine_index: u64;
 }
 
 machine zero_fingerprint(
@@ -219,23 +184,7 @@ machine failed_module(
     status: u8,
     validator_status: u8
 ) -> CompiledWasmModule {
-    CompiledWasmModule {
-        status: status,
-        entry_machine_id: 0u64,
-        entry_func_index: 0u32,
-        function_count: 0u64,
-        source_op_count: 0,
-        lowered_op_count: 0u64,
-        section_count: 0u64,
-        wasm_byte_length: 0u64,
-        validator_status: validator_status,
-        entry_has_result: false,
-        entry_result_val_type: 0u8,
-        entry_result_scalar_type: |scalar_body|::unknown_type(),
-        entry_param_count: 0u64,
-        entry_first_parameter: 0u64,
-        program_fingerprint: zero_fingerprint()
-    }
+    CompiledWasmModule { status: status, validator_status: validator_status, .. }
 }
 
 machine failed_component(
@@ -257,17 +206,16 @@ machine failed_component(
     }
 }
 
-// Classifies an Omega `ScalarType` into canonical Wasm `wasm32` value type
+// Classify the admitted scalar type for the Wasm32 target
 // via `memory_layout.omg` and `lower_storage_and_scalar.omg`. Fails closed on
 // non-scalar or unsupported bit widths.
 machine classify_scalar_type_for_wasm32(
-    scalar_type: |scalar_body|::ScalarType
+    scalar_type: u8
 ) -> ScalarValTypeMapping {
     let layout_config: |memory_layout|::WasmTargetLayoutConfig = |memory_layout|::wasm32_layout_config();
-    let unit_tag: u8 = |scalar_body|::unit_result_type().tag;
-    let integer_tag: u8 = |scalar_body|::unsigned_type(64u16).tag;
+    let width: u16 = |ir|::integer_bits(scalar_type);
     transition {
-        scalar_type.tag == unit_tag ->
+        scalar_type == |ir|::SCALAR_TYPE_UNIT ->
             ScalarValTypeMapping {
                 ok: true,
                 val_type: 0u8,
@@ -277,7 +225,7 @@ machine classify_scalar_type_for_wasm32(
                 is_unit: true,
                 wasm_value_kind: |lower_ops|::WASM_VALUE_I32
             },
-        |scalar_body|::is_boolean(scalar_type) -> {
+        scalar_type == |ir|::SCALAR_TYPE_BOOL -> {
             let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_BOOL, 1u32);
             let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_BOOL, 1u16, false);
             ScalarValTypeMapping {
@@ -290,13 +238,9 @@ machine classify_scalar_type_for_wasm32(
                 wasm_value_kind: |lower_ops|::WASM_VALUE_I32
             }
         },
-        scalar_type.tag == integer_tag && scalar_type.width > 0 && scalar_type.width <= 64 -> {
-            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(
-                layout_config,
-                |memory_layout|::SCALAR_KIND_INT,
-                scalar_type.width as u32
-            );
-            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_INT, scalar_type.width, false);
+        width > 0 && width <= 64 -> {
+            let size_align: |memory_layout|::SizeAlign = |memory_layout|::scalar_size_align(layout_config, |memory_layout|::SCALAR_KIND_INT, width as u32);
+            let val_type: u8 = |lower_scalar|::scalar_to_val_type(|memory_layout|::SCALAR_KIND_INT, width, false);
             let wasm_value_kind: u64 = match val_type == |atomics|::VALTYPE_I32 {
                 true -> |lower_ops|::WASM_VALUE_I32,
                 false -> |lower_ops|::WASM_VALUE_I64
@@ -305,8 +249,8 @@ machine classify_scalar_type_for_wasm32(
                 ok: size_align.byte_size >= 1u64 && size_align.byte_size <= 8u64,
                 val_type: val_type,
                 scalar_kind: |memory_layout|::SCALAR_KIND_INT,
-                bit_width: scalar_type.width,
-                is_signed: scalar_type.signed,
+                bit_width: width,
+                is_signed: |ir|::signed_integer(scalar_type),
                 is_unit: false,
                 wasm_value_kind: wasm_value_kind
             }
@@ -325,7 +269,7 @@ machine classify_scalar_type_for_wasm32(
 }
 
 machine scalar_type_to_component_prim(
-    scalar_type: |scalar_body|::ScalarType
+    scalar_type: u8
 ) -> u8 {
     let mapping: ScalarValTypeMapping = classify_scalar_type_for_wasm32(scalar_type);
     transition !mapping.ok || mapping.is_unit {
@@ -361,92 +305,18 @@ machine scalar_type_to_component_prim(
     }
 }
 
-machine find_entry_machine(
-    program: @|scalar_inspection|::ScalarProgram,
-    entry_machine_id: u64
-) -> MachineLookup {
-    let total_machines: u64 = match program.count <= 128u64 {
-        true -> program.count,
-        false -> 128u64
-    };
-    scan_machines(program, entry_machine_id, total_machines, 0u64)
-
-    machine scan_machines(
-        summary: @|scalar_inspection|::ScalarProgram,
-        wanted_id: u64,
-        machine_count: u64,
-        machine_index: u64
-    ) -> MachineLookup
-        requires machine_count <= 128u64 && machine_index <= machine_count
-        terminates by machine_count - machine_index
-    {
-        transition machine_index >= machine_count {
-            true -> MachineLookup { found: false, machine_index: 0u64 },
-            false ->
-                match summary.machines[machine_index].id == wanted_id {
-                    true -> MachineLookup { found: true, machine_index: machine_index },
-                    false -> scan_machines(summary, wanted_id, machine_count, machine_index + 1u64)
-                }
-        }
-    }
-}
-
 machine lookup_value_binding(
-    workspace: @SavedPsiToWasmWorkspace,
+    workspace: @WasmWorkspace,
     binding_count: u64,
     wanted_id: u64
-) -> LocalBinding
-    requires binding_count <= MAX_LOCAL_VALUES
-{
-    transition {
-        wanted_id == 0 -> LocalBinding { .. },
-        wanted_id <= binding_count && workspace.bindings.slots[wanted_id - 1].value_id == wanted_id -> workspace.bindings.slots[wanted_id - 1],
-        _ -> {
-            let at: u64 = |wasm_ids|::flat_id_position(@workspace.bindings.ids[..binding_count], wanted_id);
-            transition at < binding_count && workspace.bindings.ids[at].key == wanted_id {
-                false -> LocalBinding { .. },
-                true -> {
-                    let slot: u64 = workspace.bindings.ids[at].value;
-                    transition slot < binding_count {
-                        true -> workspace.bindings.slots[slot],
-                        false -> LocalBinding { .. }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_block_by_id(
-    blocks: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    wanted_block_id: u64
-) -> BlockLookup
-    requires first_block <= |scalar_body|::MAX_BLOCKS && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-    ensures !result.found || result.block_offset < block_count
-{
-    scan_blocks(blocks, first_block, block_count, wanted_block_id, 0u64)
-
-    machine scan_blocks(
-        table: @|scalar_body|::ScalarBlocks,
-        base_block: u64,
-        total_blocks: u64,
-        target_id: u64,
-        offset: u64
-    ) -> BlockLookup
-        requires base_block <= |scalar_body|::MAX_BLOCKS && total_blocks <= |scalar_body|::MAX_BLOCKS - base_block && offset <= total_blocks
-        ensures !result.found || result.block_offset < total_blocks
-        terminates by total_blocks - offset
-    {
-        transition offset >= total_blocks {
-            true -> BlockLookup { found: false, block_offset: 0u64, block_index: 0u64 },
-            false -> {
-                let abs_index: u64 = base_block + offset;
-                match table.rows[abs_index].id == target_id {
-                    true -> BlockLookup { found: true, block_offset: offset, block_index: abs_index },
-                    false -> scan_blocks(table, base_block, total_blocks, target_id, offset + 1u64)
-                }
+) -> LocalBinding {
+    transition wanted_id > 0 && wanted_id < workspace.bindings.slots.length {
+        false -> LocalBinding { .. },
+        true -> {
+            let row: LocalBinding = workspace.bindings.slots[wanted_id];
+            match row.value_id == wanted_id && (row.local_index as u64) < binding_count {
+                true -> row,
+                false -> LocalBinding { .. }
             }
         }
     }
@@ -518,10 +388,10 @@ machine store_integer_result(
         true -> 64,
         false -> 32
     };
-    let width: u64 = destination.scalar.width as u64;
+    let width: u64 = |ir|::integer_bits(destination.scalar) as u64;
     let normalized: u64 = match {
-        |scalar_body|::is_boolean(destination.scalar) || width == 0 || width >= word -> cursor,
-        !destination.scalar.signed -> {
+        destination.scalar == |ir|::SCALAR_TYPE_BOOL || width == 0 || width >= word -> cursor,
+        !|ir|::signed_integer(destination.scalar) -> {
             let mask: u64 = (1u64 <<% width) -% 1;
             let bits: u64 = integer_constant(ops, cursor, wide, mask);
             let kind: u8 = match wide {
@@ -578,7 +448,7 @@ machine wrapping_shift_count(
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1
 {
-    let width: u64 = value.scalar.width as u64;
+    let width: u64 = |ir|::integer_bits(value.scalar) as u64;
     let wide: bool = value.val_type == |atomics|::VALTYPE_I64;
     transition {
         width == 0 -> MAX_OPS_POOL + 1,
@@ -599,11 +469,11 @@ machine wrapping_shift_count(
         _ -> {
             let extended: u64 = match {
                 count.val_type == |atomics|::VALTYPE_I64 -> cursor,
-                count.scalar.signed -> push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_S)),
+                |ir|::signed_integer(count.scalar) -> push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_S)),
                 _ -> push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_U))
             };
             // A signed remainder lies strictly between -width and width.
-            let nonnegative: u64 = match count.scalar.signed {
+            let nonnegative: u64 = match |ir|::signed_integer(count.scalar) {
                 false -> extended,
                 true -> {
                     let divisor: u64 = integer_constant(ops, extended, true, width);
@@ -622,81 +492,54 @@ machine wrapping_shift_count(
     }
 }
 
-// A closed scalar function has exactly one Wasm parameter per source
-// parameter. Record the actual type span once for calls and encoding.
-// Component boundary flattening does not constrain internal functions.
+// Intern each function once, before lowering any call sites.
 machine plan_module_signatures(
-    formals: @[|scalar_body|::ScalarValue],
-    program: @|scalar_inspection|::ScalarProgram,
-    workspace: @mutable SavedPsiToWasmWorkspace
-) -> u8 {
-    transition program.count == 0u64 || program.count > MAX_FUNCTIONS {
-        true -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-        false -> {
-            |wasm_ids|::flat_id_map_reset(@mutable workspace.machine_func_map);
-            plan_loop(formals, program, workspace, program.count, 0u64, 0u64)
-        }
-    }
-
-    machine plan_loop(
-        formals: @[|scalar_body|::ScalarValue],
-        summary: @|scalar_inspection|::ScalarProgram,
-        state: @mutable SavedPsiToWasmWorkspace,
-        machine_count: u64,
-        machine_index: u64,
-        val_type_cursor: u64
-    ) -> u8
-        requires machine_count <= MAX_FUNCTIONS && machine_index <= machine_count && val_type_cursor <= MAX_VAL_TYPES
-        terminates by machine_count - machine_index
-    {
-        transition machine_index >= machine_count {
-            true -> WASM_COMPILE_OK,
-            false -> {
-                let machine_row: |scalar_inspection|::MachineSummary = summary.machines[machine_index];
-                let param_count: u64 = machine_row.body.parameter_count;
-                let first_param: u64 = machine_row.first_parameter;
-                let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(machine_row.body.result.scalar_type);
-                let result_count: u64 = match mapped.is_unit {
-                    true -> 0,
-                    false -> 1
-                };
-                transition {
-                    // Native inspection already bound integer proof seals to
-                    // their operations. Wasm still requires a scalar ABI and
-                    // an empty write frame for these operations.
-                    !|scalar_body|::supports_native_output(@machine_row.body, true) || machine_row.body.layout.parameter.count != 0 || !mapped.ok || param_count > MAX_PARAMETERS || first_param > formals.length || param_count > formals.length - first_param ->
-                        WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
-                    _ -> {
-                        let end: u64 = write_param_types(formals, state, first_param, param_count, 0, val_type_cursor);
-                        transition {
-                            end > MAX_VAL_TYPES -> WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
-                            result_count > MAX_VAL_TYPES - end -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                            _ -> {
-                                match !mapped.is_unit && end < MAX_VAL_TYPES {
-                                    true -> {
-                                        state.val_type_pool[end] = mapped.val_type;
-                                    },
-                                    false -> {}
-                                };
-                                state.func_types[machine_index] = |module_codec|::WasmFuncTypeSpan {
-                                    param_start: val_type_cursor,
-                                    param_count: param_count,
-                                    result_start: end,
-                                    result_count: result_count
-                                };
-                                mutable replaced: bool = false;
-                                mutable previous: u64 = 0;
-                                |wasm_ids|::flat_id_map_insert(
-                                    @mutable state.machine_func_map,
-                                    machine_row.id,
-                                    machine_index,
-                                    @mutable replaced,
-                                    @mutable previous
-                                );
-                                transition replaced {
-                                    true -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-                                    false -> plan_loop(formals, summary, state, machine_count, machine_index + 1, end + result_count)
-                                }
+    program: @|ir|::AbstractOperationProgram,
+    workspace: @mutable WasmWorkspace,
+    index: u64,
+    cursor: u64
+) -> u8
+    requires index <= program.function_count && program.function_count <= MAX_FUNCTIONS && cursor <= MAX_VAL_TYPES
+    terminates by program.function_count - index
+{
+    transition index < program.function_count {
+        false -> WASM_COMPILE_OK,
+        true -> {
+            let f: |ir|::AbstractFunctionEntry = program.functions[index];
+            let count: u64 = f.signature.scalar_params_len;
+            let result: ScalarValTypeMapping = classify_scalar_type_for_wasm32(f.signature.result_scalar_type);
+            let n: u64 = match result.is_unit {
+                true -> 0,
+                false -> 1
+            };
+            transition {
+                !result.ok || count > f.signature.scalar_params.length -> WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
+                count > MAX_VAL_TYPES - cursor -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
+                _ -> {
+                    let end: u64 = cursor + count;
+                    transition {
+                        n > MAX_VAL_TYPES - end -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
+                        !write_params(@f.signature.scalar_params[..count], @mutable workspace.val_type_pool[cursor..end], 0) ->
+                            WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
+                        _ -> {
+                            match !result.is_unit && end < MAX_VAL_TYPES {
+                                true -> {
+                                    workspace.val_type_pool[end] = result.val_type;
+                                },
+                                false -> {}
+                            };
+                            workspace.func_types[index] = |module_codec|::WasmFuncTypeSpan {
+                                param_start: cursor,
+                                param_count: count,
+                                result_start: end,
+                                result_count: n
+                            };
+                            mutable replaced: bool = false;
+                            mutable previous: u64 = 0;
+                            |wasm_ids|::flat_id_map_insert(@mutable workspace.machine_func_map, f.row.machine_id, index, @mutable replaced, @mutable previous);
+                            transition replaced {
+                                true -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                                false -> plan_module_signatures(program, workspace, index + 1, end + n)
                             }
                         }
                     }
@@ -705,37 +548,28 @@ machine plan_module_signatures(
         }
     }
 
-    machine write_param_types(
-        formals: @[|scalar_body|::ScalarValue],
-        state: @mutable SavedPsiToWasmWorkspace,
-        first_param: u64,
-        param_count: u64,
-        param_offset: u64,
-        val_cursor: u64
-    ) -> u64
-        requires first_param <= formals.length && param_count <= formals.length - first_param && param_offset <= param_count && val_cursor <= MAX_VAL_TYPES
-        ensures result <= MAX_VAL_TYPES + 1u64
-        terminates by param_count - param_offset
+    machine write_params(
+        types: @[u8],
+        out: @mutable [u8],
+        i: u64
+    ) -> bool
+        requires i <= types.length && types.length == out.length
+        terminates by types.length - i
     {
-        transition param_offset >= param_count {
-            true -> val_cursor,
-            false -> {
-                let param_val: |scalar_body|::ScalarValue = formals[first_param + param_offset];
-                let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(param_val.scalar_type);
-                transition !mapped.ok || mapped.is_unit || val_cursor >= MAX_VAL_TYPES {
-                    true -> MAX_VAL_TYPES + 1u64,
-                    false -> {
-                        state.val_type_pool[val_cursor] = mapped.val_type;
-                        write_param_types(formals, state, first_param, param_count, param_offset + 1u64, val_cursor + 1u64)
-                    }
+        transition i < types.length {
+            false -> true,
+            true -> {
+                let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(types[i]);
+                out[i] = mapped.val_type;
+                transition mapped.ok && !mapped.is_unit {
+                    false -> false,
+                    true -> write_params(types, out, i + 1)
                 }
             }
         }
     }
 }
 
-// Parameters, block arguments and operation results share one local
-// numbering. Only parameters are already declared by the function type.
 data FunctionBindingsPlan [copy] {
     status: u8;
     binding_count: u64;
@@ -743,172 +577,149 @@ data FunctionBindingsPlan [copy] {
 }
 
 machine bind_function_locals(
-    formals: @[|scalar_body|::ScalarValue],
-    instructions: @[|scalar_body|::ScalarOperation],
-    machine_row: |scalar_inspection|::MachineSummary,
-    blocks: @|scalar_body|::ScalarBlocks,
+    program: @|ir|::AbstractOperationProgram,
+    f: |ir|::AbstractFunctionEntry,
     locals_start: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
-) -> FunctionBindingsPlan
-    requires locals_start <= MAX_LOCALS_POOL
-{
-    let first_param: u64 = machine_row.first_parameter;
-    let params: u64 = machine_row.body.parameter_count;
-    let first_block: u64 = machine_row.body.first_block;
-    let count: u64 = machine_row.body.block_count;
-    let first_op: u64 = machine_row.first_operation;
-    let ops: u64 = machine_row.body.operation_count;
+    workspace: @mutable WasmWorkspace
+) -> FunctionBindingsPlan {
+    let start: u64 = f.row.blocks_start;
+    let count: u64 = f.row.blocks_len;
+    let params: u64 = f.signature.scalar_params_len;
+    workspace.bindings = LocalBindings { .. };
+    mutable plan: FunctionBindingsPlan = FunctionBindingsPlan { status: WASM_COMPILE_OK, next_locals_cursor: locals_start, .. };
     transition {
-        first_param > formals.length || params > formals.length - first_param -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, .. },
-        count == 0 || first_block > blocks.rows.length || count > blocks.rows.length - first_block ->
-            FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
-        first_op > instructions.length || ops > instructions.length - first_op -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
+        params > f.signature.scalar_params.length || count == 0 || start > program.blocks.length || count > program.blocks.length - start ->
+            FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
+        !parameters(@f.signature.scalar_params[..params], @mutable plan, workspace, 0) || !bind_blocks(program, start, start + count, @mutable plan, workspace) ->
+            FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         _ -> {
-            mutable plan: FunctionBindingsPlan = FunctionBindingsPlan { status: WASM_COMPILE_OK, next_locals_cursor: locals_start, .. };
-            bind_parameters(
-                @formals[first_param..first_param + params],
-                true,
-                @mutable plan,
-                @mutable workspace.bindings,
-                @mutable workspace.locals_pool[..],
-                0
-            );
-            bind_blocks(blocks, first_block, first_block + count, @mutable plan, @mutable workspace.bindings, @mutable workspace.locals_pool[..]);
-            bind_results(@instructions[first_op..first_op + ops], @mutable plan, @mutable workspace.bindings, @mutable workspace.locals_pool[..], 0);
-            // The dispatcher uses one private i32 after the value locals.
             let cursor: u64 = plan.next_locals_cursor;
-            match plan.status == WASM_COMPILE_OK && count > 1 {
-                true -> {
-                    match cursor < MAX_LOCALS_POOL {
-                        true -> {
-                            workspace.locals_pool[cursor] = |atomics|::VALTYPE_I32;
-                            plan.next_locals_cursor = cursor + 1;
-                        },
-                        false -> {
-                            plan.status = WASM_COMPILE_ERR_CAPACITY_EXCEEDED;
-                        }
-                    };
-                },
-                false -> {}
-            };
-            plan
-        }
-    }
-
-    machine bind(
-        value: |scalar_body|::ScalarValue,
-        parameter: bool,
-        plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable LocalBindings,
-        locals: @mutable [u8]
-    ) {
-        let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(value.scalar_type);
-        let slot: u64 = plan.binding_count;
-        let cursor: u64 = plan.next_locals_cursor;
-        transition {
-            value.id == 0 || !mapped.ok || mapped.is_unit -> {
-                plan.status = WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE;
-            },
-            slot >= MAX_LOCAL_VALUES || (!parameter && cursor >= locals.length) -> {
-                plan.status = WASM_COMPILE_ERR_CAPACITY_EXCEEDED;
-            },
-            !(|wasm_ids|::insert_id(@mutable bindings.ids[..], slot, value.id, slot) in |wasm_ids|::IdInsertion::Inserted) -> {
-                plan.status = WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE;
-            },
-            _ -> {
-                bindings.slots[slot] = LocalBinding {
-                    value_id: value.id,
-                    local_index: slot as u32,
-                    val_type: mapped.val_type,
-                    scalar: value.scalar_type
-                };
-                plan.binding_count = slot + 1;
-                match !parameter && cursor < locals.length {
-                    true -> {
-                        locals[cursor] = mapped.val_type;
-                        plan.next_locals_cursor = cursor + 1;
-                    },
-                    false -> {}
-                };
-            }
-        }
-    }
-
-    machine bind_parameters(
-        values: @[|scalar_body|::ScalarValue],
-        incoming: bool,
-        plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable LocalBindings,
-        locals: @mutable [u8],
-        index: u64
-    )
-        requires index <= values.length
-        terminates by values.length - index
-    {
-        transition plan.status == WASM_COMPILE_OK && index < values.length {
-            false -> {},
-            true -> {
-                bind(values[index], incoming, plan, bindings, locals);
-                bind_parameters(values, incoming, plan, bindings, locals, index + 1)
-            }
-        }
-    }
-
-    machine bind_blocks(
-        table: @|scalar_body|::ScalarBlocks,
-        index: u64,
-        end: u64,
-        plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable LocalBindings,
-        locals: @mutable [u8]
-    )
-        requires index <= end && end <= table.rows.length
-        terminates by end - index
-    {
-        transition plan.status == WASM_COMPILE_OK && index < end {
-            false -> {},
-            true -> {
-                let row: |scalar_body|::ScalarBlock = table.rows[index];
-                let start: u64 = row.first_param;
-                let size: u64 = row.param_count;
-                transition start > table.params.length || size > table.params.length - start {
-                    true -> {
-                        plan.status = WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW;
-                    },
-                    false -> {
-                        bind_parameters(@table.params[start..start + size], false, plan, bindings, locals, 0);
-                        bind_blocks(table, index + 1, end, plan, bindings, locals)
-                    }
+            transition {
+                count == 1 -> plan,
+                cursor >= workspace.locals_pool.length -> FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+                _ -> {
+                    workspace.locals_pool[cursor] = |atomics|::VALTYPE_I32;
+                    plan.next_locals_cursor = cursor + 1;
+                    plan
                 }
             }
         }
     }
 
-    machine bind_results(
-        ops: @[|scalar_body|::ScalarOperation],
+    machine bind(
+        id: u64,
+        ty: u8,
+        parameter: bool,
         plan: @mutable FunctionBindingsPlan,
-        bindings: @mutable LocalBindings,
-        locals: @mutable [u8],
-        index: u64
-    )
-        requires index <= ops.length
-        terminates by ops.length - index
-    {
-        transition plan.status == WASM_COMPILE_OK && index < ops.length {
-            false -> {},
-            true -> {
-                match ops[index].kind != |scalar_body|::UNIT_CALL {
-                    true -> bind(ops[index].result, false, plan, bindings, locals),
+        state: @mutable WasmWorkspace
+    ) -> bool {
+        let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(ty);
+        let slot: u64 = plan.binding_count;
+        let cursor: u64 = plan.next_locals_cursor;
+        transition {
+            id == 0 || id >= state.bindings.slots.length || !mapped.ok || mapped.is_unit -> false,
+            // A block parameter can be named by several incoming edges.
+            state.bindings.slots[id].value_id != 0 -> state.bindings.slots[id].scalar == ty,
+            slot >= MAX_LOCAL_VALUES || (!parameter && cursor >= state.locals_pool.length) -> false,
+            _ -> {
+                state.bindings.slots[id] = LocalBinding {
+                    value_id: id,
+                    local_index: slot as u32,
+                    val_type: mapped.val_type,
+                    scalar: ty
+                };
+                plan.binding_count = slot + 1;
+                match !parameter && cursor < state.locals_pool.length {
+                    true -> {
+                        state.locals_pool[cursor] = mapped.val_type;
+                        plan.next_locals_cursor = cursor + 1;
+                    },
                     false -> {}
                 };
-                bind_results(ops, plan, bindings, locals, index + 1)
+                true
             }
+        }
+    }
+
+    machine parameters(
+        types: @[u8],
+        plan: @mutable FunctionBindingsPlan,
+        state: @mutable WasmWorkspace,
+        i: u64
+    ) -> bool
+        requires i <= types.length
+        terminates by types.length - i
+    {
+        transition {
+            i == types.length -> true,
+            !bind(i + 1, types[i], true, plan, state) -> false,
+            _ -> parameters(types, plan, state, i + 1)
+        }
+    }
+
+    machine bind_blocks(
+        p: @|ir|::AbstractOperationProgram,
+        i: u64,
+        end: u64,
+        plan: @mutable FunctionBindingsPlan,
+        state: @mutable WasmWorkspace
+    ) -> bool
+        requires i <= end && end <= |ir|::MAX_ABSTRACT_BLOCKS
+        terminates by end - i
+    {
+        transition i < end {
+            false -> true,
+            true -> {
+                let block: |ir|::AbstractBlockEntry = p.blocks[i];
+                let edges: |ir|::ScalarSuccessors = p.terminators[i].scalar_edges;
+                let base: u64 = block.operations_start;
+                let n: u64 = block.operations_len;
+                transition {
+                    base > p.operations.length || n > p.operations.length - base -> false,
+                    !results(@p.operations[base..base + n], plan, state, 0) -> false,
+                    !edge(@p.bindings, edges.taken, plan, state, 0) || !edge(@p.bindings, edges.other, plan, state, 0) -> false,
+                    _ -> bind_blocks(p, i + 1, end, plan, state)
+                }
+            }
+        }
+    }
+
+    machine results(
+        ops: @[|ir|::AbstractOperationEntry],
+        plan: @mutable FunctionBindingsPlan,
+        state: @mutable WasmWorkspace,
+        i: u64
+    ) -> bool
+        requires i <= ops.length
+        terminates by ops.length - i
+    {
+        transition {
+            i == ops.length -> true,
+            ops[i].result_value_id != 0 && !bind(ops[i].result_value_id, ops[i].result_scalar_type, false, plan, state) -> false,
+            _ -> results(ops, plan, state, i + 1)
+        }
+    }
+
+    machine edge(
+        table: @|ir|::ScalarBindings,
+        span: |ir|::ScalarEdge,
+        plan: @mutable FunctionBindingsPlan,
+        state: @mutable WasmWorkspace,
+        i: u64
+    ) -> bool
+        requires i <= span.count
+        terminates by span.count - i
+    {
+        let at: u64 = span.start +| i;
+        transition {
+            i == span.count -> true,
+            at >= table.count || at >= table.rows.length -> false,
+            !bind(table.rows[at].parameter, table.rows[at].scalar_type, false, plan, state) -> false,
+            _ -> edge(table, span, plan, state, i + 1)
         }
     }
 }
 
-// Widen each operand using its own sign, including when only one
-// operand of an integer comparison needs an i64 register.
 machine push_integer_operand(
     ops: @mutable [|atomics|::WasmOp],
     cursor: u64,
@@ -921,7 +732,7 @@ machine push_integer_operand(
     let loaded: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
     transition {
         !wide || source.val_type == |atomics|::VALTYPE_I64 -> loaded,
-        source.scalar.signed -> push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_S)),
+        |ir|::signed_integer(source.scalar) -> push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_S)),
         _ -> push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_U))
     }
 }
@@ -932,7 +743,7 @@ machine compare_integers(
     left: LocalBinding,
     right: LocalBinding,
     destination: LocalBinding,
-    kind: u8
+    kind: u64
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 3
@@ -943,11 +754,11 @@ machine compare_integers(
         false -> |lower_ops|::WASM_VALUE_I32
     };
     let predicate: u64 = match kind {
-        |scalar_body|::INTEGER_EQUAL -> |lower_ops|::CMP_OP_EQUAL,
-        |scalar_body|::INTEGER_LESS_THAN -> |lower_ops|::CMP_OP_LESS_THAN,
+        |ir|::COMPARE_EQUAL -> |lower_ops|::CMP_OP_EQUAL,
+        |ir|::COMPARE_LESS_THAN -> |lower_ops|::CMP_OP_LESS_THAN,
         _ -> |lower_ops|::CMP_OP_LESS_OR_EQUAL
     };
-    let opcode: u64 = |lower_ops|::select_integer_comparison_opcode(word, predicate, left.scalar.signed && right.scalar.signed);
+    let opcode: u64 = |lower_ops|::select_integer_comparison_opcode(word, predicate, |ir|::signed_integer(left.scalar) && |ir|::signed_integer(right.scalar));
     let code: u8 = map_lower_ops_opcode_to_wasm_op_kind(opcode);
     transition code == 255 {
         true -> MAX_OPS_POOL + 3,
@@ -958,10 +769,10 @@ machine compare_integers(
             // For mixed signs the unsigned predicate is exact on the
             // nonnegative domain. A negative signed operand only wins
             // when it is on the left of an ordering comparison.
-            let result_cursor: u64 = match left.scalar.signed == right.scalar.signed {
+            let result_cursor: u64 = match |ir|::signed_integer(left.scalar) == |ir|::signed_integer(right.scalar) {
                 true -> raw,
                 false -> {
-                    let signed: LocalBinding = match left.scalar.signed {
+                    let signed: LocalBinding = match |ir|::signed_integer(left.scalar) {
                         true -> left,
                         false -> right
                     };
@@ -973,7 +784,7 @@ machine compare_integers(
                         false -> |atomics|::OP_I32_LT_S
                     };
                     let negative: u64 = push_wasm_op(ops, zero, |atomics|::wasm_op_simple(less));
-                    match left.scalar.signed && kind != |scalar_body|::INTEGER_EQUAL {
+                    match |ir|::signed_integer(left.scalar) && kind != |ir|::COMPARE_EQUAL {
                         true -> push_wasm_op(ops, negative, |atomics|::wasm_op_simple(|atomics|::OP_I32_OR)),
                         false -> {
                             let nonnegative: u64 = push_wasm_op(ops, negative, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQZ));
@@ -990,10 +801,10 @@ machine compare_integers(
 // Lowers a single scalar Psi operation into canonical Wasm instructions in `ops_pool`.
 machine lower_scalar_operation_to_wasm(
     operands: @[u64],
-    operation: |scalar_body|::ScalarOperation,
+    operation: |ir|::AbstractOperationEntry,
     binding_count: u64,
     ops_cursor: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
+    workspace: @mutable WasmWorkspace
 ) -> u64
     requires binding_count <= MAX_LOCAL_VALUES && ops_cursor <= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 3u64
@@ -1003,10 +814,10 @@ machine lower_scalar_operation_to_wasm(
     //   MAX_OPS_POOL + 1       -> capacity exceeded
     //   MAX_OPS_POOL + 2       -> unresolved value / callee
     //   MAX_OPS_POOL + 3       -> unsupported operation
-    let kind: u8 = |scalar_body|::normal_return_kind(@operation);
+    let kind: u8 = operation.operation_kind;
     transition {
-        kind == |scalar_body|::INTEGER_CONSTANT -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
+        kind == |ir|::ADMIT_OP_CONST_INT -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
             transition destination.value_id == 0 {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
@@ -1014,7 +825,7 @@ machine lower_scalar_operation_to_wasm(
                         @mutable workspace.ops_pool[..],
                         ops_cursor,
                         destination.val_type == |atomics|::VALTYPE_I64,
-                        operation.constant
+                        operation.immediate_magnitude
                     );
                     transition after_const > MAX_OPS_POOL {
                         true -> MAX_OPS_POOL + 1u64,
@@ -1024,12 +835,12 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
-        kind == |scalar_body|::BOOLEAN_CONSTANT -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
+        kind == |ir|::ADMIT_OP_CONST_BOOL -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
             transition destination.value_id == 0 {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
-                    let bit_u32: u32 = (operation.constant & 1u64) as u32;
+                    let bit_u32: u32 = (operation.immediate_magnitude & 1u64) as u32;
                     let after_const: u64 = push_wasm_op(@mutable workspace.ops_pool[..], ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, bit_u32));
                     transition after_const > MAX_OPS_POOL {
                         true -> MAX_OPS_POOL + 1u64,
@@ -1039,9 +850,9 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
-        kind == |scalar_body|::BOOLEAN_NOT -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
+        kind == |ir|::ADMIT_OP_NOT && operation.result_scalar_type == |ir|::SCALAR_TYPE_BOOL -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
             transition destination.value_id == 0 || source.value_id == 0 {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
@@ -1068,18 +879,18 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
-        kind == |scalar_body|::BOOLEAN_EQUAL -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
-            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
+        kind == |ir|::ADMIT_OP_COMPARE && operation.comparison.left_type == |ir|::SCALAR_TYPE_BOOL -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right_value_id);
             transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination)
             }
         },
-        kind == |scalar_body|::INTEGER_BITWISE_NOT -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
+        kind == |ir|::ADMIT_OP_NOT -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
             transition destination.value_id == 0 || source.value_id == 0 || destination.val_type != source.val_type {
                 true -> MAX_OPS_POOL + 2,
                 false -> {
@@ -1104,32 +915,32 @@ machine lower_scalar_operation_to_wasm(
             }
         },
         |arithmetic|::accepts(kind) -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
-            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
-            transition destination.value_id == 0 || left.value_id == 0 || (right.value_id == 0 && !|arithmetic|::conversion(kind)) {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right_value_id);
+            transition destination.value_id == 0 || left.value_id == 0 || (right.value_id == 0 && !|arithmetic|::conversion(@operation)) {
                 true -> MAX_OPS_POOL + 2u64,
-                false -> |arithmetic|::emit(@mutable workspace.ops_pool[..], ops_cursor, kind, operation.kind != kind, left, right, destination)
+                false -> |arithmetic|::emit(@mutable workspace.ops_pool[..], ops_cursor, @operation, left, right, destination)
             }
         },
-        kind == |scalar_body|::INTEGER_BITWISE_AND || kind == |scalar_body|::INTEGER_BITWISE_OR || kind == |scalar_body|::INTEGER_BITWISE_XOR -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
-            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
+        kind == |ir|::ADMIT_OP_BIT_AND || kind == |ir|::ADMIT_OP_BIT_OR || kind == |ir|::ADMIT_OP_BIT_XOR -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right_value_id);
             transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != left.val_type || destination.val_type != right.val_type {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
                     let op_kind: u8 = match destination.val_type == |atomics|::VALTYPE_I32 {
                         true ->
                             match kind {
-                                |scalar_body|::INTEGER_BITWISE_AND -> |atomics|::OP_I32_AND,
-                                |scalar_body|::INTEGER_BITWISE_OR -> |atomics|::OP_I32_OR,
+                                |ir|::ADMIT_OP_BIT_AND -> |atomics|::OP_I32_AND,
+                                |ir|::ADMIT_OP_BIT_OR -> |atomics|::OP_I32_OR,
                                 _ -> |atomics|::OP_I32_XOR
                             },
                         false ->
                             match kind {
-                                |scalar_body|::INTEGER_BITWISE_AND -> |atomics|::OP_I64_AND,
-                                |scalar_body|::INTEGER_BITWISE_OR -> |atomics|::OP_I64_OR,
+                                |ir|::ADMIT_OP_BIT_AND -> |atomics|::OP_I64_AND,
+                                |ir|::ADMIT_OP_BIT_OR -> |atomics|::OP_I64_OR,
                                 _ -> |atomics|::OP_I64_XOR
                             }
                     };
@@ -1137,18 +948,18 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
-        kind == |scalar_body|::INTEGER_EQUAL || kind == |scalar_body|::INTEGER_LESS_THAN || kind == |scalar_body|::INTEGER_LESS_OR_EQUAL -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
-            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
+        kind == |ir|::ADMIT_OP_COMPARE -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right_value_id);
             transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != |atomics|::VALTYPE_I32 {
                 true -> MAX_OPS_POOL + 2,
-                false -> compare_integers(@mutable workspace.ops_pool[..], ops_cursor, left, right, destination, kind)
+                false -> compare_integers(@mutable workspace.ops_pool[..], ops_cursor, left, right, destination, operation.comparison.predicate)
             }
         },
-        kind == |scalar_body|::INTEGER_WIDEN -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
+        kind == |ir|::ADMIT_OP_INTEGER_WIDEN || kind == |ir|::ADMIT_OP_COPY_VALUE -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
             let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
             transition {
                 destination.value_id == 0 || source.value_id == 0 -> MAX_OPS_POOL + 2,
@@ -1159,23 +970,23 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
-        kind == |scalar_body|::SCALAR_CALL || kind == |scalar_body|::UNIT_CALL -> {
+        kind == |ir|::ADMIT_OP_CALL_MACHINE -> {
             mutable callee_found: bool = false;
             mutable callee_func_u64: u64 = 0u64;
-            |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.callee, @mutable callee_found, @mutable callee_func_u64);
+            |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.call_target_id, @mutable callee_found, @mutable callee_func_u64);
             transition !callee_found || callee_func_u64 >= MAX_FUNCTIONS {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
                     let callee_sig: |module_codec|::WasmFuncTypeSpan = workspace.func_types[callee_func_u64];
-                    transition operation.argument_count != callee_sig.param_count || operation.argument_start > operands.length || operation.argument_count > operands.length - operation.argument_start {
+                    transition operation.arguments.count != callee_sig.param_count || operation.arguments.start > operands.length || operation.arguments.count > operands.length - operation.arguments.start {
                         true -> MAX_OPS_POOL + 2u64,
                         false -> {
                             let after_args: u64 = push_call_args_loop(
                                 operands,
                                 workspace,
                                 binding_count,
-                                operation.argument_start,
-                                operation.argument_count,
+                                operation.arguments.start,
+                                operation.arguments.count,
                                 0u64,
                                 ops_cursor
                             );
@@ -1190,10 +1001,10 @@ machine lower_scalar_operation_to_wasm(
                                     transition after_call > MAX_OPS_POOL {
                                         true -> MAX_OPS_POOL + 1u64,
                                         false ->
-                                            match kind == |scalar_body|::UNIT_CALL {
+                                            match operation.result_scalar_type == |ir|::SCALAR_TYPE_UNIT {
                                                 true -> after_call,
                                                 false -> {
-                                                    let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
+                                                    let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
                                                     transition destination.value_id == 0 {
                                                         true -> MAX_OPS_POOL + 2u64,
                                                         false ->
@@ -1217,7 +1028,7 @@ machine lower_scalar_operation_to_wasm(
     }
 
     machine emit_binary_wasm_op(
-        state: @mutable SavedPsiToWasmWorkspace,
+        state: @mutable WasmWorkspace,
         cursor: u64,
         left: LocalBinding,
         right: LocalBinding,
@@ -1235,7 +1046,7 @@ machine lower_scalar_operation_to_wasm(
 
     machine push_call_args_loop(
         operands: @[u64],
-        state: @mutable SavedPsiToWasmWorkspace,
+        state: @mutable WasmWorkspace,
         val_binding_count: u64,
         arg_start: u64,
         arg_count: u64,
@@ -1285,14 +1096,14 @@ machine decode_op_status(
 }
 
 machine lower_block_operations_loop(
-    instructions: @[|scalar_body|::ScalarOperation],
+    instructions: @[|ir|::AbstractOperationEntry],
     operands: @[u64],
     abs_first_op: u64,
     block_op_count: u64,
     op_offset: u64,
     binding_count: u64,
     ops_cursor: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
+    workspace: @mutable WasmWorkspace
 ) -> u64
     requires abs_first_op <= instructions.length
         && block_op_count <= instructions.length - abs_first_op
@@ -1306,7 +1117,7 @@ machine lower_block_operations_loop(
         true -> ops_cursor,
         false -> {
             let abs_op_index: u64 = abs_first_op + op_offset;
-            let operation: |scalar_body|::ScalarOperation = instructions[abs_op_index];
+            let operation: |ir|::AbstractOperationEntry = instructions[abs_op_index];
             let next_cursor: u64 = lower_scalar_operation_to_wasm(operands, operation, binding_count, ops_cursor, workspace);
             transition next_cursor > MAX_OPS_POOL {
                 true -> next_cursor,
@@ -1317,101 +1128,81 @@ machine lower_block_operations_loop(
     }
 }
 
-// Block parameters are already bound to their final locals. Edge
-// transfers leave the function's local declarations unchanged.
-machine emit_successor_edge_transfer(
-    operands: @[u64],
-    successor: |scalar_body|::ScalarSuccessor,
-    blocks: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
-    binding_count: u64,
-    pc_local_index: u32,
-    branch_depth: u32,
-    ops_cursor: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
+data FunctionRange [copy] {
+    first: u64;
+    count: u64;
+    locals: u64;
+}
+
+machine emitted(
+    cursor: u64
 ) -> OpCursorResult
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && binding_count <= MAX_LOCAL_VALUES
-        && ops_cursor <= MAX_OPS_POOL
     ensures result.next_ops_cursor <= MAX_OPS_POOL
 {
-    let target: BlockLookup = find_block_by_id(blocks, first_block, block_count, successor.target);
-    let invalid: OpCursorResult = OpCursorResult {
-        status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-        next_ops_cursor: ops_cursor
-    };
-    let full: OpCursorResult = OpCursorResult {
-        status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-        next_ops_cursor: ops_cursor
-    };
+    transition cursor <= MAX_OPS_POOL {
+        true -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: cursor },
+        false -> OpCursorResult { status: decode_op_status(cursor), .. }
+    }
+}
+
+machine transfer(
+    program: @|ir|::AbstractOperationProgram,
+    function: FunctionRange,
+    target: u64,
+    edge: |ir|::ScalarEdge,
+    depth: u32,
+    cursor: u64,
+    state: @mutable WasmWorkspace
+) -> OpCursorResult
+    requires cursor <= MAX_OPS_POOL + 1 && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
+    ensures result.next_ops_cursor <= MAX_OPS_POOL
+{
+    let base: u64 = function.first;
+    let start: u64 = edge.start;
+    let n: u64 = edge.count;
     transition {
-        !target.found || target.block_index >= |scalar_body|::MAX_BLOCKS || target.block_offset >= block_count -> invalid,
-        successor.argument_count > MAX_ARGUMENTS -> full,
+        cursor > MAX_OPS_POOL || n > state.edge_copies.length -> OpCursorResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        target <= base || target -base > function.count || start > program.bindings.rows.length || n > program.bindings.rows.length - start ->
+            OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        !pairs(@program.bindings.rows[start..start + n], function.locals, state, 0) -> OpCursorResult { status: WASM_COMPILE_ERR_UNRESOLVED_VALUE, .. },
         _ -> {
-            let block: |scalar_body|::ScalarBlock = blocks.rows[target.block_index];
-            let status: u8 = fill_copy_pairs(operands, blocks, block, successor, 0, binding_count, workspace);
-            transition {
-                status != WASM_COMPILE_OK -> OpCursorResult { status: status, next_ops_cursor: ops_cursor },
-                _ -> {
-                    let copies: |stackifier|::ParallelCopyResult = |stackifier|::emit_parallel_edge_copies(
-                        @workspace.edge_copies[..successor.argument_count],
-                        @mutable workspace.ops_pool[ops_cursor..]
+            let copies: |stackifier|::ParallelCopyResult = |stackifier|::emit_parallel_edge_copies(@state.edge_copies[..n], @mutable state.ops_pool[cursor..]);
+            transition !copies.ok || copies.op_count > MAX_OPS_POOL - cursor {
+                true -> OpCursorResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+                false -> {
+                    let pc: u64 = push_wasm_op(
+                        @mutable state.ops_pool[..],
+                        cursor + copies.op_count,
+                        |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, (target -base - 1) as u32)
                     );
-                    transition !copies.ok || copies.op_count > MAX_OPS_POOL - ops_cursor {
-                        true -> full,
-                        false -> {
-                            let pc: u64 = push_wasm_op(
-                                @mutable workspace.ops_pool[..],
-                                ops_cursor + copies.op_count,
-                                |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, target.block_offset as u32)
-                            );
-                            let stored: u64 = push_wasm_op(@mutable workspace.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, pc_local_index));
-                            let branch: u64 = push_wasm_op(@mutable workspace.ops_pool[..], stored, |atomics|::wasm_op_u32(|atomics|::OP_BR, branch_depth));
-                            match branch > MAX_OPS_POOL {
-                                true -> full,
-                                false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: branch }
-                            }
-                        }
-                    }
+                    let store: u64 = push_wasm_op(@mutable state.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, function.locals as u32));
+                    emitted(push_wasm_op(@mutable state.ops_pool[..], store, |atomics|::wasm_op_u32(|atomics|::OP_BR, depth)))
                 }
             }
         }
     }
 
-    machine fill_copy_pairs(
-        operands: @[u64],
-        table: @|scalar_body|::ScalarBlocks,
-        block: |scalar_body|::ScalarBlock,
-        successor: |scalar_body|::ScalarSuccessor,
-        pair_offset: u64,
-        val_binding_count: u64,
-        state: @mutable SavedPsiToWasmWorkspace
-    ) -> u8
-        requires successor.argument_count <= MAX_ARGUMENTS && pair_offset <= successor.argument_count && val_binding_count <= MAX_LOCAL_VALUES
-        terminates by successor.argument_count - pair_offset
+    machine pairs(
+        rows: @[|ir|::ScalarBinding],
+        count: u64,
+        out: @mutable WasmWorkspace,
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
     {
-        let dst: u64 = block.first_param +| pair_offset;
-        let src: u64 = successor.argument_start +| pair_offset;
         transition {
-            block.param_count != successor.argument_count -> WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-            dst > table.params.length || src > operands.length -> WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-            pair_offset >= successor.argument_count -> WASM_COMPILE_OK,
-            dst >= table.params.length || src >= operands.length || pair_offset >= state.edge_copies.length -> WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
+            i == rows.length -> true,
+            i >= out.edge_copies.length -> false,
             _ -> {
-                let dst_param: |scalar_body|::ScalarValue = table.params[dst];
-                let src_value_id: u64 = operands[src];
-                let dst_bind: LocalBinding = lookup_value_binding(state, val_binding_count, dst_param.id);
-                let src_bind: LocalBinding = lookup_value_binding(state, val_binding_count, src_value_id);
-                transition dst_bind.value_id == 0 || src_bind.value_id == 0 || dst_bind.val_type != src_bind.val_type {
-                    true -> WASM_COMPILE_ERR_UNRESOLVED_VALUE,
-                    false -> {
-                        state.edge_copies[pair_offset] = |stackifier|::CopyPair {
-                            dst_local: dst_bind.local_index,
-                            src_local: src_bind.local_index
-                        };
-                        fill_copy_pairs(operands, table, block, successor, pair_offset + 1, val_binding_count, state)
+                let row: |ir|::ScalarBinding = rows[i];
+                let dst: LocalBinding = lookup_value_binding(out, count, row.parameter);
+                let src: LocalBinding = lookup_value_binding(out, count, row.argument);
+                transition dst.value_id != 0 && src.value_id != 0 && dst.scalar == row.scalar_type && src.scalar == row.scalar_type {
+                    false -> false,
+                    true -> {
+                        out.edge_copies[i] = |stackifier|::CopyPair { dst_local: dst.local_index, src_local: src.local_index };
+                        pairs(rows, count, out, i + 1)
                     }
                 }
             }
@@ -1421,14 +1212,14 @@ machine emit_successor_edge_transfer(
 
 // Polymorphically validates a lowered function's `WasmOp` stream using canonical
 // `{backend_wasm}/validator_binary.omg` control-frame & operand stack checking.
-machine validate_function_wasm_ops(
+public machine validate_function_wasm_ops(
     func_type: |module_codec|::WasmFuncTypeSpan,
     locals_start: u64,
     locals_count: u64,
     ops_start: u64,
     ops_count: u64,
     function_count: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
+    workspace: @mutable WasmWorkspace
 ) -> u8
     requires locals_start <= MAX_LOCALS_POOL
         && locals_count <= MAX_LOCALS_POOL - locals_start
@@ -1488,7 +1279,7 @@ machine validate_function_wasm_ops(
         loc_start: u64,
         loc_count: u64,
         local_idx: u32,
-        state: @SavedPsiToWasmWorkspace
+        state: @WasmWorkspace
     ) -> u8
         requires loc_start <= MAX_LOCALS_POOL && loc_count <= MAX_LOCALS_POOL - loc_start
     {
@@ -1526,7 +1317,7 @@ machine validate_function_wasm_ops(
         param_start: u64,
         remaining: u64,
         checker_state: |validator|::StackCheckerState,
-        state: @SavedPsiToWasmWorkspace
+        state: @WasmWorkspace
     ) -> |validator|::StackCheckerState
         requires param_start <= MAX_VAL_TYPES && remaining <= MAX_VAL_TYPES - param_start
         terminates by remaining
@@ -1550,7 +1341,7 @@ machine validate_function_wasm_ops(
         checker_state: |validator|::StackCheckerState,
         operand_type: u8,
         result_type: u8,
-        state: @mutable SavedPsiToWasmWorkspace
+        state: @mutable WasmWorkspace
     ) -> |validator|::StackCheckerState {
         let operand: |validator|::StackCheckerState = |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], checker_state, operand_type);
         |validator|::stack_push_val(@mutable state.stack_vals[..], operand, result_type)
@@ -1560,7 +1351,7 @@ machine validate_function_wasm_ops(
         checker_state: |validator|::StackCheckerState,
         operand_type: u8,
         result_type: u8,
-        state: @mutable SavedPsiToWasmWorkspace
+        state: @mutable WasmWorkspace
     ) -> |validator|::StackCheckerState {
         let after_right: |validator|::StackCheckerState = |validator|::stack_pop_expect(
             @state.stack_vals[..],
@@ -1583,7 +1374,7 @@ machine validate_function_wasm_ops(
         op_offset: u64,
         fn_count: u64,
         checker_state: |validator|::StackCheckerState,
-        state: @mutable SavedPsiToWasmWorkspace
+        state: @mutable WasmWorkspace
     ) -> |validator|::StackCheckerState
         requires loc_start <= MAX_LOCALS_POOL
             && loc_count <= MAX_LOCALS_POOL - loc_start
@@ -1792,344 +1583,138 @@ machine validate_function_wasm_ops(
     }
 }
 
-// Lowers one scalar Psi machine (single-block straight-line OR multi-block
-// structured CFG with parallel block-argument copies) into Wasm instructions
-// and polymorphically stack-validates it via `validator_binary.omg`.
+// The program counter is local to the function. For a single block
+// the return value stays on the stack and no dispatcher is necessary.
 machine lower_one_machine_to_wasm(
-    formals: @[|scalar_body|::ScalarValue],
-    instructions: @[|scalar_body|::ScalarOperation],
-    operands: @[u64],
+    program: @|ir|::AbstractOperationProgram,
     machine_index: u64,
-    machine_row: |scalar_inspection|::MachineSummary,
-    blocks: @|scalar_body|::ScalarBlocks,
-    function_count: u64,
     locals_start: u64,
     ops_start: u64,
-    workspace: @mutable SavedPsiToWasmWorkspace
+    workspace: @mutable WasmWorkspace
 ) -> LowerFunctionResult
-    requires machine_index < MAX_FUNCTIONS && function_count <= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
+    requires machine_index < MAX_FUNCTIONS && program.function_count <= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
     ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL
 {
-    let plan: FunctionBindingsPlan = bind_function_locals(formals, instructions, machine_row, blocks, locals_start, workspace);
-    transition plan.status != WASM_COMPILE_OK || plan.binding_count > MAX_LOCAL_VALUES || plan.next_locals_cursor > MAX_LOCALS_POOL {
-        true ->
-            LowerFunctionResult {
-                status: plan.status,
-                next_locals_cursor: locals_start,
-                next_ops_cursor: ops_start,
-                ops_count: 0u64,
-                locals_count: 0u64,
-                validator_status: |validator|::VALIDATE_OK
-            },
-        false -> {
-            let first_block: u64 = machine_row.body.first_block;
-            let block_count: u64 = machine_row.body.block_count;
-            let first_op_base: u64 = machine_row.first_operation;
-            transition first_block >= |scalar_body|::MAX_BLOCKS || block_count == 0u64 || block_count > |scalar_body|::MAX_BLOCKS - first_block
-                    || first_op_base > instructions.length {
-                true ->
-                    LowerFunctionResult {
-                        status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                        next_locals_cursor: locals_start,
-                        next_ops_cursor: ops_start,
-                        ops_count: 0u64,
-                        locals_count: 0u64,
-                        validator_status: |validator|::VALIDATE_OK
-                    },
-                false -> {
-                    let emit_res: OpCursorResult = match block_count == 1u64 {
-                        true ->
-                            lower_single_block(
-                                instructions,
-                                operands,
-                                blocks.rows[first_block],
-                                machine_row.body.entry_block,
-                                first_op_base,
-                                plan.binding_count,
-                                ops_start,
-                                workspace
-                            ),
-                        false ->
-                            lower_multi_block_cfg(
-                                instructions,
-                                operands,
-                                blocks,
-                                first_block,
-                                block_count,
-                                machine_row.body.entry_block,
-                                first_op_base,
-                                plan.binding_count,
-                                plan.binding_count as u32,
-                                ops_start,
-                                workspace
-                            )
-                    };
-                    transition emit_res.status != WASM_COMPILE_OK || emit_res.next_ops_cursor < ops_start || plan.next_locals_cursor < locals_start {
+    let f: |ir|::AbstractFunctionEntry = program.functions[machine_index];
+    let plan: FunctionBindingsPlan = bind_function_locals(program, f, locals_start, workspace);
+    let first: u64 = f.row.blocks_start;
+    let count: u64 = f.row.blocks_len;
+    let entry: u64 = f.row.entry_block_id;
+    let scope: FunctionRange = FunctionRange { first: first, count: count, locals: plan.binding_count };
+    transition {
+        plan.status != WASM_COMPILE_OK -> LowerFunctionResult { status: plan.status, .. },
+        plan.next_locals_cursor > MAX_LOCALS_POOL || plan.next_locals_cursor < locals_start || plan.binding_count > MAX_LOCAL_VALUES ->
+            LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+        entry <= first || entry - first > count || first > program.blocks.length || count > program.blocks.length - first ->
+            LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        _ -> {
+            let start: u64 = match count > 1 {
+                false -> ops_start,
+                true -> {
+                    let pc: u64 = push_wasm_op(
+                        @mutable workspace.ops_pool[..],
+                        ops_start,
+                        |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, (entry - first - 1) as u32)
+                    );
+                    let set: u64 = push_wasm_op(@mutable workspace.ops_pool[..], pc, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, scope.locals as u32));
+                    push_wasm_op(@mutable workspace.ops_pool[..], set, |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY))
+                }
+            };
+            let body: OpCursorResult = lower_blocks(program, scope, 0, start, workspace);
+            let end: u64 = match body.status == WASM_COMPILE_OK && count > 1 && body.next_ops_cursor <= MAX_OPS_POOL {
+                false -> body.next_ops_cursor,
+                true -> {
+                    let guard: u64 = push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
+                    let close: u64 = push_wasm_op(@mutable workspace.ops_pool[..], guard, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                    push_wasm_op(@mutable workspace.ops_pool[..], close, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE))
+                }
+            };
+            transition {
+                body.status != WASM_COMPILE_OK -> LowerFunctionResult { status: body.status, .. },
+                end < ops_start || end > MAX_OPS_POOL -> LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
+                _ -> {
+                    let n: u64 = end - ops_start;
+                    let locals: u64 = plan.next_locals_cursor - locals_start;
+                    let signature: |module_codec|::WasmFuncTypeSpan = workspace.func_types[machine_index];
+                    let verdict: u8 = validate_function_wasm_ops(signature, locals_start, locals, ops_start, n, program.function_count, workspace);
+                    transition verdict == |validator|::VALIDATE_OK {
+                        false -> LowerFunctionResult {
+                                status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
+                                validator_status: verdict,
+                                ..
+                            },
                         true ->
                             LowerFunctionResult {
-                                status: emit_res.status,
-                                next_locals_cursor: locals_start,
-                                next_ops_cursor: ops_start,
-                                ops_count: 0u64,
-                                locals_count: 0u64,
-                                validator_status: |validator|::VALIDATE_OK
-                            },
+                                status: WASM_COMPILE_OK,
+                                next_locals_cursor: plan.next_locals_cursor,
+                                next_ops_cursor: end,
+                                ops_count: n,
+                                locals_count: locals,
+                                validator_status: verdict
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_blocks(
+    program: @|ir|::AbstractOperationProgram,
+    function: FunctionRange,
+    offset: u64,
+    cursor: u64,
+    state: @mutable WasmWorkspace
+) -> OpCursorResult
+    requires offset <= function.count && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
+    terminates by function.count - offset
+{
+    let index: u64 = function.first +| offset;
+    transition {
+        cursor > MAX_OPS_POOL || offset == function.count -> emitted(cursor),
+        index >= |ir|::MAX_ABSTRACT_BLOCKS -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        _ -> {
+            let block: |ir|::AbstractBlockEntry = program.blocks[index];
+            let term: |ir|::AbstractTerminatorEntry = program.terminators[index];
+            let start: u64 = block.operations_start;
+            let count: u64 = block.operations_len;
+            let guarded: u64 = match function.count == 1 {
+                true -> cursor,
+                false -> {
+                    let get: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, function.locals as u32));
+                    let value: u64 = push_wasm_op(@mutable state.ops_pool[..], get, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, offset as u32));
+                    let same: u64 = push_wasm_op(@mutable state.ops_pool[..], value, |atomics|::wasm_op_simple(|atomics|::OP_I32_EQ));
+                    push_wasm_op(@mutable state.ops_pool[..], same, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY))
+                }
+            };
+            transition {
+                guarded > MAX_OPS_POOL -> emitted(guarded),
+                start > program.operations.length || count > program.operations.length - start ->
+                    OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
+                _ -> {
+                    let raw: u64 = lower_block_operations_loop(
+                        @program.operations[..],
+                        @program.arguments.values[..],
+                        start,
+                        count,
+                        0,
+                        function.locals,
+                        guarded,
+                        state
+                    );
+                    transition raw > MAX_OPS_POOL {
+                        true -> emitted(raw),
                         false -> {
-                            let final_locals_count: u64 = plan.next_locals_cursor - locals_start;
-                            let final_ops_count: u64 = emit_res.next_ops_cursor - ops_start;
-                            let func_type: |module_codec|::WasmFuncTypeSpan = workspace.func_types[machine_index];
-                            let stack_status: u8 = validate_function_wasm_ops(
-                                func_type,
-                                locals_start,
-                                final_locals_count,
-                                ops_start,
-                                final_ops_count,
-                                function_count,
-                                workspace
-                            );
-                            transition stack_status != |validator|::VALIDATE_OK {
-                                true ->
-                                    LowerFunctionResult {
-                                        status: WASM_COMPILE_ERR_STACK_VALIDATION_FAILED,
-                                        next_locals_cursor: locals_start,
-                                        next_ops_cursor: ops_start,
-                                        ops_count: 0u64,
-                                        locals_count: 0u64,
-                                        validator_status: stack_status
-                                    },
-                                false ->
-                                    LowerFunctionResult {
-                                        status: WASM_COMPILE_OK,
-                                        next_locals_cursor: plan.next_locals_cursor,
-                                        next_ops_cursor: emit_res.next_ops_cursor,
-                                        ops_count: final_ops_count,
-                                        locals_count: final_locals_count,
-                                        validator_status: |validator|::VALIDATE_OK
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine lower_single_block(
-        instructions: @[|scalar_body|::ScalarOperation],
-        operands: @[u64],
-        entry_block: |scalar_body|::ScalarBlock,
-        expected_entry_id: u64,
-        base_op: u64,
-        val_binding_count: u64,
-        start_ops: u64,
-        state: @mutable SavedPsiToWasmWorkspace
-    ) -> OpCursorResult
-        requires base_op <= instructions.length && val_binding_count <= MAX_LOCAL_VALUES && start_ops <= MAX_OPS_POOL
-        ensures result.next_ops_cursor <= MAX_OPS_POOL
-    {
-        let block_first_op: u64 = entry_block.first_op;
-        let block_op_count: u64 = entry_block.op_count;
-        transition entry_block.id != expected_entry_id || entry_block.param_count != 0u64 || block_first_op > instructions.length - base_op {
-            true -> OpCursorResult {
-                    status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                    next_ops_cursor: start_ops
-                },
-            false -> {
-                let abs_first_op: u64 = base_op + block_first_op;
-                transition block_op_count > instructions.length - abs_first_op {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                            next_ops_cursor: start_ops
-                        },
-                    false -> {
-                        let after_ops: u64 = lower_block_operations_loop(
-                            instructions,
-                            operands,
-                            abs_first_op,
-                            block_op_count,
-                            0u64,
-                            val_binding_count,
-                            start_ops,
-                            state
-                        );
-                        transition after_ops > MAX_OPS_POOL {
-                            true -> OpCursorResult {
-                                    status: decode_op_status(after_ops),
-                                    next_ops_cursor: start_ops
-                                },
-                            false ->
-                                match entry_block.exit {
-                                    |scalar_body|::ScalarExit::Return { edge as _, value } -> {
-                                        let ret_binding: LocalBinding = lookup_value_binding(state, val_binding_count, value);
-                                        transition ret_binding.value_id == 0 {
-                                            true -> OpCursorResult {
-                                                    status: WASM_COMPILE_ERR_UNRESOLVED_VALUE,
-                                                    next_ops_cursor: start_ops
-                                                },
-                                            false -> {
-                                                let after_get: u64 = push_wasm_op(
-                                                    @mutable state.ops_pool[..],
-                                                    after_ops,
-                                                    |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, ret_binding.local_index)
-                                                );
-                                                transition after_get > MAX_OPS_POOL {
-                                                    true -> OpCursorResult {
-                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                            next_ops_cursor: start_ops
-                                                        },
-                                                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_get }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    |scalar_body|::ScalarExit::ReturnUnit { edge as _ } ->
-                                        OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_ops },
-                                    |scalar_body|::ScalarExit::Crash { edge as _, cause as _ } -> {
-                                        let after_trap: u64 = push_wasm_op(
-                                            @mutable state.ops_pool[..],
-                                            after_ops,
-                                            |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)
-                                        );
-                                        transition after_trap > MAX_OPS_POOL {
-                                            true -> OpCursorResult {
-                                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                    next_ops_cursor: start_ops
-                                                },
-                                            false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_trap }
-                                        }
-                                    },
-                                    _ -> OpCursorResult {
-                                            status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                            next_ops_cursor: start_ops
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine lower_multi_block_cfg(
-        instructions: @[|scalar_body|::ScalarOperation],
-        operands: @[u64],
-        table: @|scalar_body|::ScalarBlocks,
-        base_block: u64,
-        total_blocks: u64,
-        entry_block_id: u64,
-        base_op: u64,
-        val_binding_count: u64,
-        pc_local: u32,
-        start_ops: u64,
-        state: @mutable SavedPsiToWasmWorkspace
-    ) -> OpCursorResult
-        requires base_block <= |scalar_body|::MAX_BLOCKS
-            && total_blocks <= |scalar_body|::MAX_BLOCKS - base_block
-            && base_op <= instructions.length
-            && val_binding_count <= MAX_LOCAL_VALUES
-            && start_ops <= MAX_OPS_POOL
-        ensures result.next_ops_cursor <= MAX_OPS_POOL
-    {
-        let entry_lookup: BlockLookup = find_block_by_id(table, base_block, total_blocks, entry_block_id);
-        // Each transfer resolves its successor against this function's
-        // block span. The dispatcher consumes only the local block number.
-        transition !entry_lookup.found || entry_lookup.block_offset >= total_blocks {
-            true -> OpCursorResult {
-                    status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                    next_ops_cursor: start_ops
-                },
-            false -> {
-                let after_init_const: u64 = push_wasm_op(
-                    @mutable state.ops_pool[..],
-                    start_ops,
-                    |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, entry_lookup.block_offset as u32)
-                );
-                transition after_init_const > MAX_OPS_POOL {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                            next_ops_cursor: start_ops
-                        },
-                    false -> {
-                        let after_init_set: u64 = push_wasm_op(
-                            @mutable state.ops_pool[..],
-                            after_init_const,
-                            |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, pc_local)
-                        );
-                        transition after_init_set > MAX_OPS_POOL {
-                            true -> OpCursorResult {
-                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                    next_ops_cursor: start_ops
-                                },
-                            false -> {
-                                let after_loop_open: u64 = push_wasm_op(
-                                    @mutable state.ops_pool[..],
-                                    after_init_set,
-                                    |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY)
-                                );
-                                transition after_loop_open > MAX_OPS_POOL {
-                                    true -> OpCursorResult {
-                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                            next_ops_cursor: start_ops
-                                        },
-                                    false -> {
-                                        let blocks_res: OpCursorResult = emit_cfg_blocks_loop(
-                                            instructions,
-                                            operands,
-                                            table,
-                                            base_block,
-                                            total_blocks,
-                                            0u64,
-                                            base_op,
-                                            val_binding_count,
-                                            pc_local,
-                                            after_loop_open,
-                                            state
-                                        );
-                                        transition blocks_res.status != WASM_COMPILE_OK {
-                                            true -> blocks_res,
-                                            false -> {
-                                                let after_guard_trap: u64 = push_wasm_op(
-                                                    @mutable state.ops_pool[..],
-                                                    blocks_res.next_ops_cursor,
-                                                    |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)
-                                                );
-                                                transition after_guard_trap > MAX_OPS_POOL {
-                                                    true -> OpCursorResult {
-                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                            next_ops_cursor: start_ops
-                                                        },
-                                                    false -> {
-                                                        let after_loop_end: u64 = push_wasm_op(
-                                                            @mutable state.ops_pool[..],
-                                                            after_guard_trap,
-                                                            |atomics|::wasm_op_simple(|atomics|::OP_END)
-                                                        );
-                                                        transition after_loop_end > MAX_OPS_POOL {
-                                                            true -> OpCursorResult {
-                                                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                                    next_ops_cursor: start_ops
-                                                                },
-                                                            false -> {
-                                                                let after_final_trap: u64 = push_wasm_op(
-                                                                    @mutable state.ops_pool[..],
-                                                                    after_loop_end,
-                                                                    |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)
-                                                                );
-                                                                transition after_final_trap > MAX_OPS_POOL {
-                                                                    true ->
-                                                                        OpCursorResult {
-                                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                                            next_ops_cursor: start_ops
-                                                                        },
-                                                                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_final_trap }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                            let exit: OpCursorResult = lower_exit(program, function, term, raw, state);
+                            transition exit.status != WASM_COMPILE_OK || function.count == 1 {
+                                true -> exit,
+                                false -> {
+                                    let close: u64 = push_wasm_op(
+                                        @mutable state.ops_pool[..],
+                                        exit.next_ops_cursor,
+                                        |atomics|::wasm_op_simple(|atomics|::OP_END)
+                                    );
+                                    lower_blocks(program, function, offset + 1, close, state)
                                 }
                             }
                         }
@@ -2138,336 +1723,49 @@ machine lower_one_machine_to_wasm(
             }
         }
     }
+}
 
-    machine emit_cfg_blocks_loop(
-        instructions: @[|scalar_body|::ScalarOperation],
-        operands: @[u64],
-        table: @|scalar_body|::ScalarBlocks,
-        base_block: u64,
-        total_blocks: u64,
-        block_offset: u64,
-        base_op: u64,
-        val_binding_count: u64,
-        pc_local: u32,
-        ops_cursor: u64,
-        state: @mutable SavedPsiToWasmWorkspace
-    ) -> OpCursorResult
-        requires base_block <= |scalar_body|::MAX_BLOCKS
-            && total_blocks <= |scalar_body|::MAX_BLOCKS - base_block
-            && block_offset <= total_blocks
-            && base_op <= instructions.length
-            && val_binding_count <= MAX_LOCAL_VALUES
-            && ops_cursor <= MAX_OPS_POOL
-        ensures result.next_ops_cursor <= MAX_OPS_POOL
-        terminates by total_blocks - block_offset
-    {
-        transition block_offset >= total_blocks {
-            true -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: ops_cursor },
-            false -> {
-                let block_row: |scalar_body|::ScalarBlock = table.rows[base_block + block_offset];
-                let block_first_op: u64 = block_row.first_op;
-                let block_op_count: u64 = block_row.op_count;
-                transition block_first_op > instructions.length - base_op {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                            next_ops_cursor: ops_cursor
-                        },
-                    false -> {
-                        let abs_first_op: u64 = base_op + block_first_op;
-                        transition block_op_count > instructions.length - abs_first_op {
-                            true -> OpCursorResult {
-                                    status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                    next_ops_cursor: ops_cursor
-                                },
-                            false -> {
-                                let after_pc_get: u64 = push_wasm_op(
-                                    @mutable state.ops_pool[..],
-                                    ops_cursor,
-                                    |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, pc_local)
-                                );
-                                transition after_pc_get > MAX_OPS_POOL {
-                                    true -> OpCursorResult {
-                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                            next_ops_cursor: ops_cursor
-                                        },
-                                    false -> {
-                                        let after_idx_const: u64 = push_wasm_op(
-                                            @mutable state.ops_pool[..],
-                                            after_pc_get,
-                                            |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, block_offset as u32)
-                                        );
-                                        transition after_idx_const > MAX_OPS_POOL {
-                                            true -> OpCursorResult {
-                                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                    next_ops_cursor: ops_cursor
-                                                },
-                                            false -> {
-                                                let after_eq: u64 = push_wasm_op(
-                                                    @mutable state.ops_pool[..],
-                                                    after_idx_const,
-                                                    |atomics|::wasm_op_simple(|atomics|::OP_I32_EQ)
-                                                );
-                                                transition after_eq > MAX_OPS_POOL {
-                                                    true -> OpCursorResult {
-                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                            next_ops_cursor: ops_cursor
-                                                        },
-                                                    false -> {
-                                                        let after_if: u64 = push_wasm_op(
-                                                            @mutable state.ops_pool[..],
-                                                            after_eq,
-                                                            |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY)
-                                                        );
-                                                        transition after_if > MAX_OPS_POOL {
-                                                            true -> OpCursorResult {
-                                                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                                    next_ops_cursor: ops_cursor
-                                                                },
-                                                            false -> {
-                                                                let after_body: u64 = lower_block_operations_loop(
-                                                                    instructions,
-                                                                    operands,
-                                                                    abs_first_op,
-                                                                    block_op_count,
-                                                                    0u64,
-                                                                    val_binding_count,
-                                                                    after_if,
-                                                                    state
-                                                                );
-                                                                transition after_body > MAX_OPS_POOL {
-                                                                    true -> OpCursorResult {
-                                                                            status: decode_op_status(after_body),
-                                                                            next_ops_cursor: ops_cursor
-                                                                        },
-                                                                    false -> {
-                                                                        let after_exit: OpCursorResult = emit_cfg_block_exit(
-                                                                            operands,
-                                                                            block_row.exit,
-                                                                            table,
-                                                                            base_block,
-                                                                            total_blocks,
-                                                                            val_binding_count,
-                                                                            pc_local,
-                                                                            after_body,
-                                                                            state
-                                                                        );
-                                                                        transition after_exit.status != WASM_COMPILE_OK {
-                                                                            true -> after_exit,
-                                                                            false -> {
-                                                                                let after_if_end: u64 = push_wasm_op(
-                                                                                    @mutable state.ops_pool[..],
-                                                                                    after_exit.next_ops_cursor,
-                                                                                    |atomics|::wasm_op_simple(|atomics|::OP_END)
-                                                                                );
-                                                                                transition after_if_end > MAX_OPS_POOL {
-                                                                                    true ->
-                                                                                        OpCursorResult {
-                                                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                                                            next_ops_cursor: ops_cursor
-                                                                                        },
-                                                                                    false ->
-                                                                                        emit_cfg_blocks_loop(
-                                                                                            instructions,
-                                                                                            operands,
-                                                                                            table,
-                                                                                            base_block,
-                                                                                            total_blocks,
-                                                                                            block_offset + 1u64,
-                                                                                            base_op,
-                                                                                            val_binding_count,
-                                                                                            pc_local,
-                                                                                            after_if_end,
-                                                                                            state
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+machine lower_exit(
+    program: @|ir|::AbstractOperationProgram,
+    function: FunctionRange,
+    term: |ir|::AbstractTerminatorEntry,
+    cursor: u64,
+    state: @mutable WasmWorkspace
+) -> OpCursorResult
+    requires cursor <= MAX_OPS_POOL && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
+    ensures result.next_ops_cursor <= MAX_OPS_POOL
+{
+    let kind: u8 = term.terminator_kind;
+    let value: LocalBinding = lookup_value_binding(state, function.locals, term.value_id);
+    transition {
+        kind == |ir|::ADMIT_TERM_CRASH -> emitted(push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE))),
+        kind == |ir|::ADMIT_TERM_RETURN_VALUE && value.value_id == 0 -> OpCursorResult { status: WASM_COMPILE_ERR_UNRESOLVED_VALUE, .. },
+        kind == |ir|::ADMIT_TERM_RETURN_VALUE || kind == |ir|::ADMIT_TERM_RETURN_UNIT -> {
+            let result_pos: u64 = match kind == |ir|::ADMIT_TERM_RETURN_VALUE {
+                true -> push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index)),
+                false -> cursor
+            };
+            transition function.count == 1 {
+                true -> emitted(result_pos),
+                false -> emitted(push_wasm_op(@mutable state.ops_pool[..], result_pos, |atomics|::wasm_op_simple(|atomics|::OP_RETURN)))
             }
-        }
-    }
-
-    machine emit_cfg_block_exit(
-        operands: @[u64],
-        exit_kind: |scalar_body|::ScalarExit,
-        table: @|scalar_body|::ScalarBlocks,
-        base_block: u64,
-        total_blocks: u64,
-        val_binding_count: u64,
-        pc_local: u32,
-        ops_cursor: u64,
-        state: @mutable SavedPsiToWasmWorkspace
-    ) -> OpCursorResult
-        requires base_block <= |scalar_body|::MAX_BLOCKS
-            && total_blocks <= |scalar_body|::MAX_BLOCKS - base_block
-            && val_binding_count <= MAX_LOCAL_VALUES
-            && ops_cursor <= MAX_OPS_POOL
-        ensures result.next_ops_cursor <= MAX_OPS_POOL
-    {
-        match exit_kind {
-            |scalar_body|::ScalarExit::Return { edge as _, value } -> {
-                let ret_binding: LocalBinding = lookup_value_binding(state, val_binding_count, value);
-                transition ret_binding.value_id == 0 {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_UNRESOLVED_VALUE,
-                            next_ops_cursor: ops_cursor
-                        },
-                    false -> {
-                        let after_get: u64 = push_wasm_op(
-                            @mutable state.ops_pool[..],
-                            ops_cursor,
-                            |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, ret_binding.local_index)
-                        );
-                        transition after_get > MAX_OPS_POOL {
-                            true -> OpCursorResult {
-                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                    next_ops_cursor: ops_cursor
-                                },
-                            false -> {
-                                let after_ret: u64 = push_wasm_op(@mutable state.ops_pool[..], after_get, |atomics|::wasm_op_simple(|atomics|::OP_RETURN));
-                                transition after_ret > MAX_OPS_POOL {
-                                    true -> OpCursorResult {
-                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                            next_ops_cursor: ops_cursor
-                                        },
-                                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_ret }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            |scalar_body|::ScalarExit::ReturnUnit { edge as _ } -> {
-                let after_ret: u64 = push_wasm_op(@mutable state.ops_pool[..], ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_RETURN));
-                transition after_ret > MAX_OPS_POOL {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                            next_ops_cursor: ops_cursor
-                        },
-                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_ret }
-                }
-            },
-            |scalar_body|::ScalarExit::Crash { edge as _, cause as _ } -> {
-                let after_trap: u64 = push_wasm_op(@mutable state.ops_pool[..], ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
-                transition after_trap > MAX_OPS_POOL {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                            next_ops_cursor: ops_cursor
-                        },
-                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_trap }
-                }
-            },
-            |scalar_body|::ScalarExit::Jump { successor } ->
-                // Depth 0 = enclosing block `if`, depth 1 = outer dispatch `loop`.
-                emit_successor_edge_transfer(operands, successor, table, base_block, total_blocks, val_binding_count, pc_local, 1u32, ops_cursor, state),
-            |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-                let cond_binding: LocalBinding = lookup_value_binding(state, val_binding_count, condition);
-                transition cond_binding.value_id == 0 || cond_binding.val_type != |atomics|::VALTYPE_I32 {
-                    true -> OpCursorResult {
-                            status: WASM_COMPILE_ERR_UNRESOLVED_VALUE,
-                            next_ops_cursor: ops_cursor
-                        },
-                    false -> {
-                        let after_cond_get: u64 = push_wasm_op(
-                            @mutable state.ops_pool[..],
-                            ops_cursor,
-                            |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, cond_binding.local_index)
-                        );
-                        transition after_cond_get > MAX_OPS_POOL {
-                            true -> OpCursorResult {
-                                    status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                    next_ops_cursor: ops_cursor
-                                },
-                            false -> {
-                                let after_if_open: u64 = push_wasm_op(
-                                    @mutable state.ops_pool[..],
-                                    after_cond_get,
-                                    |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY)
-                                );
-                                transition after_if_open > MAX_OPS_POOL {
-                                    true -> OpCursorResult {
-                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                            next_ops_cursor: ops_cursor
-                                        },
-                                    false -> {
-                                        // Depth 0 = conditional `if`, depth 1 = block `if`, depth 2 = outer dispatch `loop`.
-                                        let true_res: OpCursorResult = emit_successor_edge_transfer(
-                                            operands,
-                                            when_true,
-                                            table,
-                                            base_block,
-                                            total_blocks,
-                                            val_binding_count,
-                                            pc_local,
-                                            2u32,
-                                            after_if_open,
-                                            state
-                                        );
-                                        transition true_res.status != WASM_COMPILE_OK {
-                                            true -> true_res,
-                                            false -> {
-                                                let after_else: u64 = push_wasm_op(
-                                                    @mutable state.ops_pool[..],
-                                                    true_res.next_ops_cursor,
-                                                    |atomics|::wasm_op_simple(|atomics|::OP_ELSE)
-                                                );
-                                                transition after_else > MAX_OPS_POOL {
-                                                    true -> OpCursorResult {
-                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                            next_ops_cursor: ops_cursor
-                                                        },
-                                                    false -> {
-                                                        let false_res: OpCursorResult = emit_successor_edge_transfer(
-                                                            operands,
-                                                            when_false,
-                                                            table,
-                                                            base_block,
-                                                            total_blocks,
-                                                            val_binding_count,
-                                                            pc_local,
-                                                            2u32,
-                                                            after_else,
-                                                            state
-                                                        );
-                                                        transition false_res.status != WASM_COMPILE_OK {
-                                                            true -> false_res,
-                                                            false -> {
-                                                                let after_end: u64 = push_wasm_op(
-                                                                    @mutable state.ops_pool[..],
-                                                                    false_res.next_ops_cursor,
-                                                                    |atomics|::wasm_op_simple(|atomics|::OP_END)
-                                                                );
-                                                                transition after_end > MAX_OPS_POOL {
-                                                                    true ->
-                                                                        OpCursorResult {
-                                                                            status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                                                                            next_ops_cursor: ops_cursor
-                                                                        },
-                                                                    false -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: after_end }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        },
+        function.count == 1 -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        // The loop is outside the block guard and any branch condition.
+        kind == |ir|::ADMIT_TERM_JUMP -> transfer(program, function, term.true_target_block, term.scalar_edges.taken, 1, cursor, state),
+        kind != |ir|::ADMIT_TERM_BRANCH || value.scalar != |ir|::SCALAR_TYPE_BOOL -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
+        _ -> {
+            let get: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, value.local_index));
+            let when: u64 = push_wasm_op(@mutable state.ops_pool[..], get, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+            let yes: OpCursorResult = transfer(program, function, term.true_target_block, term.scalar_edges.taken, 2, when, state);
+            transition yes.status == WASM_COMPILE_OK {
+                false -> yes,
+                true -> {
+                    let otherwise: u64 = push_wasm_op(@mutable state.ops_pool[..], yes.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_ELSE));
+                    let no: OpCursorResult = transfer(program, function, term.false_target_block, term.scalar_edges.other, 2, otherwise, state);
+                    transition no.status == WASM_COMPILE_OK {
+                        false -> no,
+                        true -> emitted(push_wasm_op(@mutable state.ops_pool[..], no.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_END)))
                     }
                 }
             }
@@ -2555,7 +1853,7 @@ machine lower_start(
     entry: u64,
     count: u64,
     start: u64,
-    state: @mutable SavedPsiToWasmWorkspace
+    state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
     requires count <= MAX_FUNCTIONS && entry < count
 {
@@ -2618,157 +1916,96 @@ machine lower_start(
     }
 }
 
-machine compile_core_module(
-    formals: @mutable [|scalar_body|::ScalarValue; MAX_PARAMETERS],
-    mode: CoreEntry,
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    export_name_bytes: @[u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable SavedPsiToWasmWorkspace,
-    wasm_output: @mutable [u8]
-) -> CompiledWasmModule {
-    transition export_name_bytes.length == 0u64 || export_name_bytes.length > 256u64 {
-        true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
-        false -> {
-            let target_name: @[u8] = match mode {
-                CoreEntry::Function -> "",
-                CoreEntry::Freestanding -> "wasm32_freestanding"
-            };
-            mutable operations: [|scalar_body|::ScalarOperation; MAX_OPERATIONS];
-            mutable arguments: [u64; MAX_ARGUMENTS];
-            match |scalar_inspection|::inspect_program(
-                    artifact_bytes,
-                    load_limits,
-                    target_name,
-                    @mutable formals[..],
-                    @mutable operations[..],
-                    @mutable arguments[..],
-                    true,
-                    ids,
-                    inspection
-                ) {
-                |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } ->
-                    failed_module(WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, |validator|::VALIDATE_OK),
-                |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
-                    failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
-                |scalar_inspection|::InspectionStatus::UnsupportedShape -> failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
-                |scalar_inspection|::InspectionStatus::Program ->
-                    emit_program(mode, export_name_bytes, @inspection.summary, @formals[..], @operations[..], @arguments[..], workspace, wasm_output)
-            }
-        }
-    }
-}
-
-// The core encoder borrows the selected program. Standalone module and
-// component readers supply local tables. The application already owns
-// them after host verification.
 public machine emit_program(
     mode: CoreEntry,
     export_name_bytes: @[u8],
-    summary: @|scalar_inspection|::ScalarProgram,
-    formals: @[|scalar_body|::ScalarValue],
-    instructions: @[|scalar_body|::ScalarOperation],
-    operands: @[u64],
-    workspace: @mutable SavedPsiToWasmWorkspace,
+    summary: @|ir|::AbstractOperationProgram,
+    workspace: @mutable WasmWorkspace,
     wasm_output: @mutable [u8]
 ) -> CompiledWasmModule {
+    let id: u64 = summary.entry_machine_id;
+    |wasm_ids|::flat_id_map_reset(@mutable workspace.machine_func_map);
     transition {
         export_name_bytes.length == 0 || export_name_bytes.length > 256 -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
-        _ ->
-            match summary.entry {
-                |semantic_prefix|::CallableEntry::Machine { id } -> {
-                    let entry_lookup: MachineLookup = find_entry_machine(summary, id);
-                    transition !entry_lookup.found || entry_lookup.machine_index >= summary.count || entry_lookup.machine_index >= MAX_FUNCTIONS {
-                        true -> failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
+        !summary.admitted || summary.target_arch != |ir|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > MAX_FUNCTIONS ->
+            failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
+        _ -> {
+            let sig_status: u8 = plan_module_signatures(summary, workspace, 0, 0);
+            mutable found: bool = false;
+            mutable index: u64 = 0;
+            |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, id, @mutable found, @mutable index);
+            transition {
+                sig_status != WASM_COMPILE_OK -> failed_module(sig_status, |validator|::VALIDATE_OK),
+                !found || index >= summary.function_count || index >= MAX_FUNCTIONS ->
+                    failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
+                _ -> {
+                    let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
+                    let process_entry: bool = mode in CoreEntry::Freestanding;
+                    let lowered: LowerFunctionResult = match lower_all.status == WASM_COMPILE_OK && process_entry && index < summary.function_count {
+                        true -> lower_start(index, summary.function_count, lower_all.next_ops_cursor, workspace),
+                        false -> lower_all
+                    };
+                    let emitted_count: u64 = match process_entry {
+                        true -> summary.function_count + 1,
+                        false -> summary.function_count
+                    };
+                    transition lowered.status != WASM_COMPILE_OK {
+                        true -> failed_module(lowered.status, lowered.validator_status),
                         false -> {
-                            let sig_status: u8 = plan_module_signatures(formals, summary, workspace);
-                            transition sig_status != WASM_COMPILE_OK || summary.count == 0u64 || summary.count > MAX_FUNCTIONS {
-                                true ->
-                                    match sig_status != WASM_COMPILE_OK {
-                                        true -> failed_module(sig_status, |validator|::VALIDATE_OK),
-                                        false -> failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK)
-                                    },
+                            let name_copy: |leb|::EncodeResult = copy_bytes_bounded(
+                                @mutable workspace.name_pool[..],
+                                0u64,
+                                export_name_bytes,
+                                export_name_bytes.length
+                            );
+                            transition name_copy.status != |leb|::CODEC_OK {
+                                true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                 false -> {
-                                    let lower_all: LowerFunctionResult = lower_all_machines_loop(
-                                        formals,
-                                        instructions,
-                                        operands,
-                                        summary,
-                                        summary.count,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        workspace
-                                    );
-                                    let process_entry: bool = mode in CoreEntry::Freestanding;
-                                    let lowered: LowerFunctionResult = match lower_all.status == WASM_COMPILE_OK && process_entry && entry_lookup.machine_index < summary.count {
-                                        true -> lower_start(entry_lookup.machine_index, summary.count, lower_all.next_ops_cursor, workspace),
-                                        false -> lower_all
+                                    let entry_func_index: u32 = index as u32;
+                                    workspace.exports[0u64] = |module_codec|::WasmExportDesc {
+                                        name_start: 0u64,
+                                        name_len: export_name_bytes.length,
+                                        kind: |module_codec|::EXPORT_KIND_FUNC,
+                                        item_index: match process_entry {
+                                            true -> summary.function_count as u32,
+                                            false -> entry_func_index
+                                        }
                                     };
-                                    let emitted_count: u64 = match process_entry {
-                                        true -> summary.count + 1,
-                                        false -> summary.count
-                                    };
-                                    transition lowered.status != WASM_COMPILE_OK {
-                                        true -> failed_module(lowered.status, lowered.validator_status),
+                                    let encode_res: |leb|::EncodeResult = encode_core_module_sections(emitted_count, workspace, wasm_output);
+                                    transition encode_res.status != |leb|::CODEC_OK {
+                                        true ->
+                                            match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
+                                                true -> failed_module(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |validator|::VALIDATE_OK),
+                                                false -> failed_module(WASM_COMPILE_ERR_BINARY_ENCODE_FAILED, |validator|::VALIDATE_OK)
+                                            },
                                         false -> {
-                                            let name_copy: |leb|::EncodeResult = copy_bytes_bounded(
-                                                @mutable workspace.name_pool[..],
-                                                0u64,
-                                                export_name_bytes,
-                                                export_name_bytes.length
+                                            let scan_res: |validator|::SectionScanResult = |validator|::scan_wasm_sections(
+                                                @wasm_output[..],
+                                                encode_res.next_cursor
                                             );
-                                            transition name_copy.status != |leb|::CODEC_OK {
-                                                true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
+                                            transition scan_res.status != |validator|::VALIDATE_OK {
+                                                true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
                                                 false -> {
-                                                    let entry_func_index: u32 = entry_lookup.machine_index as u32;
-                                                    workspace.exports[0u64] = |module_codec|::WasmExportDesc {
-                                                        name_start: 0u64,
-                                                        name_len: export_name_bytes.length,
-                                                        kind: |module_codec|::EXPORT_KIND_FUNC,
-                                                        item_index: match process_entry {
-                                                            true -> summary.count as u32,
-                                                            false -> entry_func_index
-                                                        }
-                                                    };
-                                                    let encode_res: |leb|::EncodeResult = encode_core_module_sections(emitted_count, workspace, wasm_output);
-                                                    transition encode_res.status != |leb|::CODEC_OK {
-                                                        true ->
-                                                            match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
-                                                                true -> failed_module(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |validator|::VALIDATE_OK),
-                                                                false -> failed_module(WASM_COMPILE_ERR_BINARY_ENCODE_FAILED, |validator|::VALIDATE_OK)
-                                                            },
-                                                        false -> {
-                                                            let scan_res: |validator|::SectionScanResult = |validator|::scan_wasm_sections(
-                                                                @wasm_output[..],
-                                                                encode_res.next_cursor
-                                                            );
-                                                            transition scan_res.status != |validator|::VALIDATE_OK {
-                                                                true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
-                                                                false -> {
-                                                                    let entry_machine: |scalar_inspection|::MachineSummary = summary.machines[entry_lookup.machine_index];
-                                                                    let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.body.result.scalar_type);
-                                                                    CompiledWasmModule {
-                                                                        status: WASM_COMPILE_OK,
-                                                                        entry_machine_id: id,
-                                                                        entry_func_index: entry_func_index,
-                                                                        function_count: emitted_count,
-                                                                        lowered_op_count: lowered.next_ops_cursor,
-                                                                        source_op_count: summary.machines[summary.count - 1].first_operation +| summary.machines[summary.count - 1].body.operation_count,
-                                                                        section_count: scan_res.section_count,
-                                                                        wasm_byte_length: encode_res.next_cursor,
-                                                                        validator_status: scan_res.status,
-                                                                        entry_has_result: !entry_ret_map.is_unit,
-                                                                        entry_result_val_type: entry_ret_map.val_type,
-                                                                        entry_result_scalar_type: entry_machine.body.result.scalar_type,
-                                                                        entry_param_count: entry_machine.body.parameter_count,
-                                                                        entry_first_parameter: entry_machine.first_parameter,
-                                                                        program_fingerprint: summary.identity.program_fingerprint
-                                                                    }
-                                                                }
-                                                            }
+                                                    let entry_machine: |ir|::AbstractFunctionEntry = summary.functions[index];
+                                                    let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.signature.result_scalar_type);
+                                                    CompiledWasmModule {
+                                                        status: WASM_COMPILE_OK,
+                                                        entry_machine_id: id,
+                                                        entry_func_index: entry_func_index,
+                                                        function_count: emitted_count,
+                                                        lowered_op_count: lowered.next_ops_cursor,
+                                                        source_op_count: summary.operation_count,
+                                                        section_count: scan_res.section_count,
+                                                        wasm_byte_length: encode_res.next_cursor,
+                                                        validator_status: scan_res.status,
+                                                        entry_has_result: !entry_ret_map.is_unit,
+                                                        entry_result_val_type: entry_ret_map.val_type,
+                                                        entry_result_scalar_type: entry_machine.signature.result_scalar_type,
+                                                        entry_param_count: entry_machine.signature.scalar_params_len,
+                                                        entry_parameters: entry_machine.signature.scalar_params,
+                                                        program_fingerprint: match summary.entry {
+                                                            |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
+                                                            _ -> zero_fingerprint()
                                                         }
                                                     }
                                                 }
@@ -2779,23 +2016,24 @@ public machine emit_program(
                             }
                         }
                     }
-                },
-                _ -> failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK)
+                }
             }
+        }
     }
 
     machine lower_all_machines_loop(
-        formals: @[|scalar_body|::ScalarValue],
-        instructions: @[|scalar_body|::ScalarOperation],
-        operands: @[u64],
-        summary: @|scalar_inspection|::ScalarProgram,
+        summary: @|ir|::AbstractOperationProgram,
         machine_count: u64,
         machine_index: u64,
         locals_cursor: u64,
         ops_cursor: u64,
-        state: @mutable SavedPsiToWasmWorkspace
+        state: @mutable WasmWorkspace
     ) -> LowerFunctionResult
-        requires machine_count <= MAX_FUNCTIONS && machine_index <= machine_count && locals_cursor <= MAX_LOCALS_POOL && ops_cursor <= MAX_OPS_POOL
+        requires machine_count <= MAX_FUNCTIONS
+            && summary.function_count <= MAX_FUNCTIONS
+            && machine_index <= machine_count
+            && locals_cursor <= MAX_LOCALS_POOL
+            && ops_cursor <= MAX_OPS_POOL
         terminates by machine_count - machine_index
     {
         transition machine_index >= machine_count {
@@ -2809,19 +2047,7 @@ public machine emit_program(
                     validator_status: |validator|::VALIDATE_OK
                 },
             false -> {
-                let machine_row: |scalar_inspection|::MachineSummary = summary.machines[machine_index];
-                let one_res: LowerFunctionResult = lower_one_machine_to_wasm(
-                    formals,
-                    instructions,
-                    operands,
-                    machine_index,
-                    machine_row,
-                    @summary.blocks,
-                    machine_count,
-                    locals_cursor,
-                    ops_cursor,
-                    state
-                );
+                let one_res: LowerFunctionResult = lower_one_machine_to_wasm(summary, machine_index, locals_cursor, ops_cursor, state);
                 transition one_res.status != WASM_COMPILE_OK {
                     true -> one_res,
                     false -> {
@@ -2835,17 +2061,7 @@ public machine emit_program(
                             type_index: machine_index as u32,
                             has_name: false
                         };
-                        lower_all_machines_loop(
-                            formals,
-                            instructions,
-                            operands,
-                            summary,
-                            machine_count,
-                            machine_index + 1u64,
-                            one_res.next_locals_cursor,
-                            one_res.next_ops_cursor,
-                            state
-                        )
+                        lower_all_machines_loop(summary, machine_count, machine_index + 1u64, one_res.next_locals_cursor, one_res.next_ops_cursor, state)
                     }
                 }
             }
@@ -2854,7 +2070,7 @@ public machine emit_program(
 
     machine encode_core_module_sections(
         function_count: u64,
-        state: @mutable SavedPsiToWasmWorkspace,
+        state: @mutable WasmWorkspace,
         out_bytes: @mutable [u8]
     ) -> |leb|::EncodeResult {
         let header_res: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0u64);
@@ -2913,23 +2129,6 @@ public machine emit_program(
     }
 }
 
-public machine compile_saved_psi_to_wasm_module(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    mode: CoreEntry,
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable SavedPsiToWasmWorkspace,
-    wasm_output: @mutable [u8]
-) -> CompiledWasmModule {
-    let name: @[u8] = match mode {
-        CoreEntry::Function -> "main",
-        CoreEntry::Freestanding -> "_start"
-    };
-    mutable formals: [|scalar_body|::ScalarValue; MAX_PARAMETERS];
-    compile_core_module(@mutable formals, mode, artifact_bytes, load_limits, name, ids, inspection, workspace, wasm_output)
-}
-
 machine wrap_component_section(
     out_bytes: @mutable [u8],
     out_cursor: u64,
@@ -2959,14 +2158,14 @@ machine wrap_component_section(
 }
 
 machine render_entry_wit_document(
-    formals: @[|scalar_body|::ScalarValue; MAX_PARAMETERS],
+    formals: @[u8; MAX_PARAMETERS],
     package_name_bytes: @[u8],
     kebab_export_len: u64,
     entry_first_param: u64,
     entry_param_count: u64,
     entry_has_result: bool,
-    entry_result_scalar: |scalar_body|::ScalarType,
-    workspace: @mutable SavedPsiToWasmWorkspace,
+    entry_result_scalar: u8,
+    workspace: @mutable WasmWorkspace,
     wit_output: @mutable [u8]
 ) -> |leb|::EncodeResult
     requires kebab_export_len <= 128u64 && entry_first_param <= MAX_PARAMETERS && entry_param_count <= MAX_PARAMETERS - entry_first_param
@@ -3070,7 +2269,7 @@ machine render_entry_wit_document(
     }
 
     machine write_wit_params_loop(
-        params: @[|scalar_body|::ScalarValue],
+        params: @[u8],
         first_param: u64,
         param_count: u64,
         param_offset: u64,
@@ -3099,7 +2298,7 @@ machine render_entry_wit_document(
                         transition after_name.status != |leb|::CODEC_OK || after_name.next_cursor > out_bytes.length {
                             true -> after_name,
                             false -> {
-                                let param_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(params[first_param + param_offset].scalar_type);
+                                let param_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(params[first_param + param_offset]);
                                 let wit_kind: u8 = |wit_render|::scalar_to_wit_kind(
                                     param_map.scalar_kind,
                                     param_map.bit_width as u32,
@@ -3129,7 +2328,7 @@ machine render_entry_wit_document(
 // Core Wasm represents subword integers in i32 or i64. A component
 // export must also have an exact primitive type in its WIT signature.
 machine component_parameters_supported(
-    parameters: @[|scalar_body|::ScalarValue],
+    parameters: @[u8],
     first: u64,
     count: u64
 ) -> bool
@@ -3137,21 +2336,16 @@ machine component_parameters_supported(
 {
     transition {
         count == 0 -> true,
-        first >= parameters.length || scalar_type_to_component_prim(parameters[first].scalar_type) == 0 -> false,
+        first >= parameters.length || scalar_type_to_component_prim(parameters[first]) == 0 -> false,
         _ -> component_parameters_supported(parameters, first + 1, count - 1)
     }
 }
 
-// End-to-end canonical `.psi` (`PSIART` v4) -> validated WebAssembly Component
-// Model binary (`\0asm\x0d\x00\x01\x00`) + canonical `.wit` interface document.
-public machine compile_saved_psi_to_wasm_component(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
+public machine emit_component(
+    program: @|ir|::AbstractOperationProgram,
     package_name_bytes: @[u8],
     export_name_bytes: @[u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable SavedPsiToWasmWorkspace,
+    workspace: @mutable WasmWorkspace,
     component_output: @mutable [u8],
     wit_output: @mutable [u8]
 ) -> CompiledWasmComponent {
@@ -3171,34 +2365,29 @@ public machine compile_saved_psi_to_wasm_component(
                     transition export_copy_res.status != |leb|::CODEC_OK {
                         true -> failed_component(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |comp_val|::COMP_VAL_OK),
                         false -> {
-                            // 1. Compile saved PSIART v4 -> validated core `.wasm` module into the private core buffer.
+                            // Encode privately until both the core and component validate.
                             mutable core_buffer: [u8; 8192];
-                            mutable params: [|scalar_body|::ScalarValue; MAX_PARAMETERS];
-                            let core_res: CompiledWasmModule = compile_core_module(
-                                @mutable params,
+                            let core_res: CompiledWasmModule = emit_program(
                                 CoreEntry::Function,
-                                artifact_bytes,
-                                load_limits,
-                                @export_copy[0u64..kebab_len],
-                                ids,
-                                inspection,
+                                @export_copy[..kebab_len],
+                                program,
                                 workspace,
                                 @mutable core_buffer[..]
                             );
+                            let params: [u8; MAX_PARAMETERS] = core_res.entry_parameters;
                             transition {
                                 core_res.status != WASM_COMPILE_OK -> failed_component(core_res.status, core_res.validator_status),
                                 core_res.wasm_byte_length > MAX_CORE_SCRATCH -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
                                 // The canonical ABI requires indirect arguments beyond the flat signature limit.
                                 core_res.entry_param_count > |wasm_ids|::MAX_SIG_PARAMS ->
                                     failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
-                                (core_res.entry_has_result && scalar_type_to_component_prim(core_res.entry_result_scalar_type) == 0) || !component_parameters_supported(@params[..], core_res.entry_first_parameter, core_res.entry_param_count) ->
+                                (core_res.entry_has_result && scalar_type_to_component_prim(core_res.entry_result_scalar_type) == 0) || !component_parameters_supported(@params[..], 0, core_res.entry_param_count) ->
                                     failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
                                 _ -> {
                                     // 2. Verify component entry wrapper policy and zero-ambient WASI P2 closure.
                                     let wrapper_policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, true, core_res.entry_has_result, false);
                                     let ambient_closure: u64 = |wit_p2|::expand_wasi_p2_closure(0u64);
-                                    transition wrapper_policy != |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN || ambient_closure != 0u64 || core_res.entry_first_parameter > MAX_PARAMETERS
-                                            || core_res.entry_param_count > MAX_PARAMETERS - core_res.entry_first_parameter {
+                                    transition wrapper_policy != COMPONENT_ENTRY_POLICY || ambient_closure != 0u64 || core_res.entry_param_count > MAX_PARAMETERS {
                                         true -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
                                         false -> {
                                             // 3. Render canonical `.wit` interface document.
@@ -3206,7 +2395,7 @@ public machine compile_saved_psi_to_wasm_component(
                                                 @params,
                                                 package_name_bytes,
                                                 kebab_len,
-                                                core_res.entry_first_parameter,
+                                                0,
                                                 core_res.entry_param_count,
                                                 core_res.entry_has_result,
                                                 core_res.entry_result_scalar_type,
@@ -3226,7 +2415,7 @@ public machine compile_saved_psi_to_wasm_component(
                                                         @core_buffer[..],
                                                         core_res.wasm_byte_length,
                                                         @export_copy[0u64..kebab_len],
-                                                        core_res.entry_first_parameter,
+                                                        0,
                                                         core_res.entry_param_count,
                                                         core_res.entry_has_result,
                                                         core_res.entry_result_scalar_type,
@@ -3279,11 +2468,11 @@ public machine compile_saved_psi_to_wasm_component(
     }
 
     machine encode_component_func_type_section(
-        params: @[|scalar_body|::ScalarValue],
+        params: @[u8],
         first_param: u64,
         param_count: u64,
         has_result: bool,
-        result_scalar: |scalar_body|::ScalarType,
+        result_scalar: u8,
         scratch: @mutable [u8]
     ) -> |leb|::EncodeResult
         requires first_param <= params.length && param_count <= params.length - first_param && param_count <= MAX_PARAMETERS
@@ -3351,7 +2540,7 @@ public machine compile_saved_psi_to_wasm_component(
     }
 
     machine encode_comp_params_loop(
-        params: @[|scalar_body|::ScalarValue],
+        params: @[u8],
         first_param: u64,
         param_count: u64,
         param_offset: u64,
@@ -3370,7 +2559,7 @@ public machine compile_saved_psi_to_wasm_component(
                 transition name_write_result.status != |leb|::CODEC_OK {
                     true -> name_write_result,
                     false -> {
-                        let prim_byte: u8 = scalar_type_to_component_prim(params[first_param + param_offset].scalar_type);
+                        let prim_byte: u8 = scalar_type_to_component_prim(params[first_param + param_offset]);
                         transition prim_byte == 0u8 {
                             true -> |leb|::EncodeResult {
                                     status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
@@ -3392,16 +2581,16 @@ public machine compile_saved_psi_to_wasm_component(
     }
 
     machine encode_component_binary(
-        formals: @[|scalar_body|::ScalarValue; MAX_PARAMETERS],
+        formals: @[u8; MAX_PARAMETERS],
         core_wasm: @[u8],
         core_wasm_len: u64,
         kebab_export_name: @[u8],
         entry_first_param: u64,
         entry_param_count: u64,
         entry_has_result: bool,
-        entry_result_scalar: |scalar_body|::ScalarType,
+        entry_result_scalar: u8,
         wit_bytes: @[u8],
-        state: @mutable SavedPsiToWasmWorkspace,
+        state: @mutable WasmWorkspace,
         out_bytes: @mutable [u8]
     ) -> |leb|::EncodeResult
         requires entry_first_param <= MAX_PARAMETERS && entry_param_count <= MAX_PARAMETERS - entry_first_param

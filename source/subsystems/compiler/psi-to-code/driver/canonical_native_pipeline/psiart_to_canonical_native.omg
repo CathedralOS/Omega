@@ -1,8 +1,6 @@
 // Hosted source builds and saved programs share target selection here.
-// Freestanding Wasm uses the stack driver. Register targets continue
-// through native admission, selection, rewriting, allocation and emission.
-use stack.omg;
-use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
+// All targets admit the same dense abstract operations. Wasm lowers
+// them to stack instructions. Register targets select, rewrite and allocate.
 use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -57,19 +55,19 @@ machine failed_bridge(
 machine arch_for_profile(
     selected_profile: u8
 ) -> u8 {
-    // This driver requires an explicit register ISA. Never route a stack
-    // target or host-relative profile through the machine running the CLI.
+    // Host-relative targets remain unresolved during cross compilation.
     let unresolved: |target_profile_mod|::NativeTarget = |target_profile_mod|::native_target(255, 255, 0, 0);
     let target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(selected_profile, unresolved);
-    match |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER {
-        true ->
+    match {
+        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING -> |abstract_ir|::TARGET_ARCH_WASM,
+        |target_profile_mod|::machine_model(target) == |target_profile_mod|::MACHINE_MODEL_REGISTER ->
             match target.architecture {
                 |target_profile_mod|::ARCH_X86_64 -> |abstract_ir|::TARGET_ARCH_X86_64,
                 |target_profile_mod|::ARCH_AARCH64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
                 |target_profile_mod|::ARCH_ALPHA -> |abstract_ir|::TARGET_ARCH_ALPHA,
                 _ -> 255u8
             },
-        false -> 255u8
+        _ -> 255u8
     }
 }
 
@@ -844,8 +842,8 @@ machine translate_machines(
             let argument_end: u64 = machine_summary.body.argument_end;
             let fields: u64 = machine_summary.body.layout.parameter.count;
             let arity: u64 = param_count +| fields;
-            let bad_params: bool = (machine_summary.id == entry_machine_id && arity != 0) || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || (fields != 0
-                && (param_count != 0 || fields > register_count || fields > machine_summary.body.layout.fields.length));
+            let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
+                || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || (fields != 0 && (param_count != 0 || fields > register_count || fields > machine_summary.body.layout.fields.length));
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
@@ -977,30 +975,16 @@ public machine compile_with_inspection(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
     let stack_target: bool = selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
-    let params: u64 = match stack_target {
-        true -> |wasm|::MAX_PARAMETERS,
-        false -> workspace.parameters.length
-    };
-    let ops: u64 = match stack_target {
-        true -> |wasm|::MAX_OPERATIONS,
-        false -> workspace.operations.length
-    };
-    let args: u64 = match stack_target {
-        true -> |wasm|::MAX_ARGUMENTS,
-        false -> workspace.arguments.length
-    };
     transition {
-        !stack_target && arch_for_profile(selected_profile) == 255 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
-        params > workspace.parameters.length || ops > workspace.operations.length || args > workspace.arguments.length ->
-            failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, selected_profile),
+        arch_for_profile(selected_profile) == 255 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         _ ->
             match |scalar_inspection|::inspect_program(
                     artifact_bytes,
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),
-                    @mutable workspace.parameters[..params],
-                    @mutable workspace.operations[..ops],
-                    @mutable workspace.arguments[..args],
+                    @mutable workspace.parameters[..],
+                    @mutable workspace.operations[..],
+                    @mutable workspace.arguments[..],
                     true,
                     ids,
                     scratch
@@ -1009,9 +993,9 @@ public machine compile_with_inspection(
                     emit_program(
                         selected_profile,
                         @mutable scratch.summary,
-                        @mutable workspace.parameters[..params],
-                        @mutable workspace.operations[..ops],
-                        @mutable workspace.arguments[..args],
+                        @mutable workspace.parameters[..],
+                        @mutable workspace.operations[..],
+                        @mutable workspace.arguments[..],
                         @mutable workspace.input_program,
                         @mutable workspace.pipeline_workspace,
                         image_output
@@ -1053,8 +1037,7 @@ public machine compile_program(
 }
 
 // Consume the selected program and the tables filled by its inspection.
-// Register selection compacts machine-local value IDs in place. The stack
-// target can borrow the same rows without renumbering them.
+// Both machine models consume the same dense IDs, edge pairs and call spans.
 machine emit_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -1065,21 +1048,45 @@ machine emit_program(
     pipeline_workspace: @mutable |driver|::CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
+    let lowered: BlockTranslationStatus = lower_input(selected_profile, program, parameters, operations, arguments, input_program);
+    transition lowered.ok {
+        false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
+        true -> |driver|::run_canonical_native_pipeline(input_program, selected_profile, pipeline_workspace, image_output)
+    }
+}
+
+machine lower_input(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> BlockTranslationStatus {
     let target_arch: u8 = arch_for_profile(selected_profile);
-    let max_reg_args: u64 = |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile));
+    let max_reg_args: u64 = match target_arch == |abstract_ir|::TARGET_ARCH_WASM {
+        true -> |abstract_ir|::MAX_ABSTRACT_CALL_ARGS,
+        false -> |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile))
+    };
     let machine_count: u64 = program.count;
     let entry: |semantic_prefix|::CallableEntry = program.entry;
     transition {
-        selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING ->
-            |stack|::compile_freestanding(program, @parameters[..], @operations[..], @arguments[..], image_output),
-        target_arch == 255 || max_reg_args == 0 -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
+        target_arch == 255 || max_reg_args == 0 -> BlockTranslationStatus {
+                error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
+                error_site: selected_profile as u64,
+                ..
+            },
         _ ->
             match entry {
                 |semantic_prefix|::CallableEntry::Machine { id } -> {
                     transition {
-                        find_machine_index(program, id) >= 128 -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
+                        find_machine_index(program, id) >= 128 -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
                         machine_count == 0 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS ->
-                            failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),
+                            BlockTranslationStatus {
+                                error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                                error_site: machine_count,
+                                ..
+                            },
                         _ -> {
                             input_program.bindings.count = 0;
                             input_program.arguments.count = 0;
@@ -1112,18 +1119,18 @@ machine emit_program(
                                 input_program
                             );
                             transition !translated.ok {
-                                true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),
+                                true -> translated,
                                 false -> {
                                     input_program.function_count = machine_count;
                                     input_program.block_count = translated.total_blocks;
                                     input_program.operation_count = translated.total_ops;
-                                    |driver|::run_canonical_native_pipeline(input_program, selected_profile, pipeline_workspace, image_output)
+                                    translated
                                 }
                             }
                         }
                     }
                 },
-                _ -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0, selected_profile)
+                _ -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: 0, .. }
             }
     }
 }

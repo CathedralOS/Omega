@@ -1,9 +1,15 @@
-// The target owns Wasm lowering, validation and encoding. Keep the
-// output private until the complete module fits the caller's buffer.
+// Freestanding builds receive the common Stage 00 input. Explicit core
+// exports and components inspect an artifact with no process entry ABI,
+// then pass the same admitted operations to the target.
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {native_front_half_pipeline}/front_half_pipeline.omg as front;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {wire}/codec_bytes.omg;
-use {backend_wasm}/saved_psi_to_wasm.omg as wasm;
+use {backend_wasm}/emit.omg as wasm;
 use canonical_native_pipeline.omg as pipeline;
 use psiart_to_canonical_native.omg as bridge;
 use {backend_target}/target_profile.omg as profiles;
@@ -23,44 +29,143 @@ machine failed(
 }
 
 machine compile_freestanding(
-    program: @|scalar_inspection|::ScalarProgram,
-    parameters: @[|scalar|::ScalarValue],
-    operations: @[|scalar|::ScalarOperation],
-    arguments: @[u64],
+    input: @|ir|::AdmittedNativeInputProgram,
+    program: @mutable |ir|::AbstractOperationProgram,
     output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
-    mutable workspace: |wasm|::SavedPsiToWasmWorkspace;
+    mutable workspace: |wasm|::WasmWorkspace;
     mutable bytes: [u8; 8192];
-    let compiled: |wasm|::CompiledWasmModule = |wasm|::emit_program(
-        |wasm|::CoreEntry::Freestanding,
-        "_start",
-        program,
-        parameters,
-        operations,
-        arguments,
-        @mutable workspace,
-        @mutable bytes[..]
-    );
-    let length: u64 = compiled.wasm_byte_length;
-    transition {
-        compiled.status == |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE -> failed(|bridge|::BRIDGE_ERR_MISSING_ENTRY),
-        compiled.status == |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_OP),
-        compiled.status != |wasm|::WASM_COMPILE_OK || compiled.function_count < 2 || length == 0 || length > bytes.length ->
-            failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
-        !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
-        _ -> {
+    let admitted: u32 = |front|::admit(input, program);
+    transition admitted == |ir|::ADMIT_OK {
+        false ->
             |pipeline|::CanonicalNativeResult {
-                admitted: true,
                 target_profile: |profiles|::PROFILE_WASM32_FREESTANDING,
-                object_format: |profiles|::FMT_WASM_MODULE,
-                architecture: |profiles|::ARCH_WASM32,
-                entry_machine_id: compiled.entry_machine_id,
-                machine_count: compiled.function_count - 1,
-                abstract_operation_count: compiled.source_op_count,
-                image_byte_length: length,
-                program_fingerprint: compiled.program_fingerprint,
+                failed_stage: |pipeline|::STAGE_ADMIT,
+                status_code: admitted,
+                refusal_site: program.refusal_site,
                 ..
+            },
+        true -> {
+            let compiled: |wasm|::CompiledWasmModule = |wasm|::emit_program(
+                |wasm|::CoreEntry::Freestanding,
+                "_start",
+                program,
+                @mutable workspace,
+                @mutable bytes[..]
+            );
+            let length: u64 = compiled.wasm_byte_length;
+            transition {
+                compiled.status == |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE -> failed(|bridge|::BRIDGE_ERR_MISSING_ENTRY),
+                compiled.status == |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION -> failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_OP),
+                compiled.status != |wasm|::WASM_COMPILE_OK || compiled.function_count < 2 || length == 0 || length > bytes.length ->
+                    failed(|bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE),
+                !|codec_bytes|::write_bytes(output, 0, @bytes[..length]).ok -> failed(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL),
+                _ -> {
+                    |pipeline|::CanonicalNativeResult {
+                        admitted: true,
+                        target_profile: |profiles|::PROFILE_WASM32_FREESTANDING,
+                        object_format: |profiles|::FMT_WASM_MODULE,
+                        architecture: |profiles|::ARCH_WASM32,
+                        entry_machine_id: compiled.entry_machine_id,
+                        machine_count: compiled.function_count - 1,
+                        abstract_operation_count: compiled.source_op_count,
+                        image_byte_length: length,
+                        program_fingerprint: compiled.program_fingerprint,
+                        ..
+                    }
+                }
             }
         }
+    }
+}
+
+public data ModuleWorkspace {
+    target: |wasm|::WasmWorkspace;
+    input: |ir|::AdmittedNativeInputProgram;
+    plan: |ir|::AbstractOperationProgram;
+    parameters: [|scalar|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
+    operations: [|scalar|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
+    arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
+}
+
+machine inspect(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace
+) -> u8 {
+    let target: @[u8] = match mode {
+        |wasm|::CoreEntry::Function -> "",
+        |wasm|::CoreEntry::Freestanding -> |profiles|::profile_target_name(|profiles|::PROFILE_WASM32_FREESTANDING)
+    };
+    match |scalar_inspection|::inspect_program(
+            artifact,
+            limits,
+            target,
+            @mutable workspace.parameters[..],
+            @mutable workspace.operations[..],
+            @mutable workspace.arguments[..],
+            true,
+            ids,
+            inspection
+        ) {
+        |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+        |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
+        |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+        |scalar_inspection|::InspectionStatus::Program -> {
+            let lowered: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+                |profiles|::PROFILE_WASM32_FREESTANDING,
+                @mutable inspection.summary,
+                @mutable workspace.parameters[..],
+                @mutable workspace.operations[..],
+                @mutable workspace.arguments[..],
+                @mutable workspace.input
+            );
+            match {
+                !lowered.ok -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                |front|::admit(@workspace.input, @mutable workspace.plan) != |ir|::ADMIT_OK -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                _ -> |wasm|::WASM_COMPILE_OK
+            }
+        }
+    }
+}
+
+public machine compile_module(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace,
+    output: @mutable [u8]
+) -> |wasm|::CompiledWasmModule {
+    let status: u8 = inspect(artifact, limits, mode, ids, inspection, workspace);
+    let name: @[u8] = match mode {
+        |wasm|::CoreEntry::Function -> "main",
+        |wasm|::CoreEntry::Freestanding -> "_start"
+    };
+    transition status == |wasm|::WASM_COMPILE_OK {
+        false -> |wasm|::CompiledWasmModule { status: status, .. },
+        true -> |wasm|::emit_program(mode, name, @workspace.plan, @mutable workspace.target, output)
+    }
+}
+
+public machine compile_component(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    package_name: @[u8],
+    export_name: @[u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace,
+    component: @mutable [u8],
+    wit: @mutable [u8]
+) -> |wasm|::CompiledWasmComponent {
+    let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Function, ids, inspection, workspace);
+    transition status == |wasm|::WASM_COMPILE_OK {
+        false -> |wasm|::CompiledWasmComponent { status: status, .. },
+        true -> |wasm|::emit_component(@workspace.plan, package_name, export_name, @mutable workspace.target, component, wit)
     }
 }

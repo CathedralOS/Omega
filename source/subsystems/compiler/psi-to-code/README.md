@@ -1,13 +1,14 @@
 # Psi to code
 
 The [hosted build](../../../application/project_build/source_to_native/application_image.omg)
-passes a checked artifact to the [artifact bridge](driver/canonical_native_pipeline/psiart_to_canonical_native.omg).
-Follow the [canonical driver](driver/canonical_native_pipeline/canonical_native_pipeline.omg)
-to see which stages run. [compile_saved_psi](driver/saved_psi_to_native/saved_psi_to_native.omg)
-is the driver entry for a saved program. It uses that same bridge for target selection.
-The [freestanding Wasm path](driver/canonical_native_pipeline/stack.omg)
-uses the [Wasm module compiler](targets/wasm/saved_psi_to_wasm.omg) for all functions and blocks.
-It exports `_start`, which calls the declared entry and traps on a nonzero result.
+and [saved-program driver](driver/saved_psi_to_native/saved_psi_to_native.omg)
+share the [artifact bridge](driver/canonical_native_pipeline/psiart_to_canonical_native.omg).
+The bridge lowers inspected machine bodies into the input for Stage 00.
+When verification already produced the tables, the driver reuses them.
+
+The [canonical driver](driver/canonical_native_pipeline/canonical_native_pipeline.omg)
+routes the admitted abstract operations to the [Wasm emitter](targets/wasm/emit.omg)
+or to instruction selection for a register target.
 
 | Phase | First decision | Next owner |
 | --- | --- | --- |
@@ -21,8 +22,8 @@ It exports `_start`, which calls the declared entry and traps on a nonzero resul
 [Verification](verification) holds checks on admitted and published data.
 
 The [target profile](targets/target/target_profile.omg) identifies the machine
-model. The register driver accepts an explicit register ISA and rejects unresolved or
-stack targets.
+model. Register targets follow the remaining stages in the table. Stack targets
+consume the output of admission directly.
 
 ## Follow a register program
 
@@ -52,11 +53,13 @@ The encoder receives the register assignments from the preceding stage.
 
 ## Follow a stack program
 
-The [Wasm backend](targets/wasm/) uses [control-flow and local copy helpers](targets/wasm/lowering/cfg_stackifier.omg)
+The [Wasm emitter](targets/wasm/emit.omg) reads typed signatures, operations, call operands
+and edge bindings from the admitted program. It uses [control-flow and local copy helpers](targets/wasm/lowering/cfg_stackifier.omg)
 and [module and component layout](targets/wasm/components/emit_and_component_wrap/emit_and_component_wrap.omg).
 For `wasm32_freestanding`, the hosted CLI and saved-program driver both
 use the [stack driver](driver/canonical_native_pipeline/stack.omg).
-It exports `_start` from a core Wasm module for closed scalar programs.
+It exports `_start`, which calls the selected entry and traps on a nonzero result.
+Component output wraps a core module and derives its WIT interface from the same signature.
 The [Rust stack driver](../../../../source-rust/subsystems/compiler/psi-to-code/driver/stack.rs)
 also handles WASI, components and shared libraries.
 

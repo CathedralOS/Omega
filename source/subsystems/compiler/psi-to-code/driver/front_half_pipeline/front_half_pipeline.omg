@@ -34,6 +34,15 @@ public data FrontHalfPipelineResult [copy] {
     published_flag_units: u64;
 }
 
+// The stack backend consumes this plan directly. Register targets
+// continue with selection and rewriting for each function batch.
+public machine admit(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    abstract_out: @mutable |abstract_ir|::AbstractOperationProgram
+) -> u32 {
+    |stage00_admit|::admit_native_inputs_to_abstract_operations(input, abstract_out)
+}
+
 public machine run_front_half_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     abstract_out: @mutable |abstract_ir|::AbstractOperationProgram,
@@ -53,7 +62,7 @@ public machine run_first_batch(
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
-    let admit_status: u32 = |stage00_admit|::admit_native_inputs_to_abstract_operations(input, abstract_out);
+    let admit_status: u32 = admit(input, abstract_out);
     match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_out.admitted = false;

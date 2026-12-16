@@ -5,7 +5,8 @@
 //   Stage 03 (`02_allocate/03`: `allocate_native_pipeline`)
 //   Stage 04 (`03_emit/04`: `emit_native_pipeline`)
 // end-to-end with zero heap allocations and fail-closed refusal at every stage.
-
+// Stack targets consume Stage 00 directly and do not allocate registers.
+use stack.omg;
 use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -98,8 +99,9 @@ machine run_canonical_native_pipeline(
         |abstract_ir|::EntryInput::Published { entry } -> entry,
         _ -> |publication|::PublishedEntry { .. }
     };
-    transition published.target_profile != 0 && published.target_profile != selected_profile {
-        true ->
+    let stack_target: bool = selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
+    transition {
+        (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,
                 status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
@@ -108,7 +110,8 @@ machine run_canonical_native_pipeline(
                 program_fingerprint: published.terminal.program_fingerprint,
                 ..
             },
-        false -> {
+        stack_target -> |stack|::compile_freestanding(input, @mutable workspace.abstract_program, image_output),
+        _ -> {
             let limit: u64 = batch_end(0, input.function_count, selected_profile);
             let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
                 input,

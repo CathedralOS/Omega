@@ -1,3 +1,4 @@
+use saved_psi_to_wasm_test.omg as saved_psi_wasm_tests;
 use {omega}/build/dependency.omg;
 use canonical_native_pipeline_test.omg as test;
 use saved_psi_pipeline_test.omg as saved_test;
@@ -49,6 +50,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/codecs/machines/block_wire" }));
+    _ = builder.tests.group::<|saved_psi_wasm_tests|::SavedPsiToWasmTests::run, |saved_psi_wasm_tests|::with_saved_psi_wasm_bufs>();
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();

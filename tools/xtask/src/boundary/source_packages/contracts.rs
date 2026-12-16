@@ -16,6 +16,7 @@ const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
 const HOST_PROVIDERS: &str = "psi-to-code/representations/admitted-native-inputs/host-providers";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
+const WASM: &str = "psi-to-code/targets/wasm";
 const BRIDGE: &str = "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge";
 const CODEC: &str = "psi/artifact/codec";
 const SCALARS: &str = "psi/semantics/scalars/proof-bearing-scalar";
@@ -54,6 +55,18 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        // Wasm starts with Stage 00 output. Only the driver inspects artifacts.
+        // The published entry carries the terminal fingerprint by value.
+        (WASM, "psi-to-code/representations/function-identity") => imported.is_none(),
+        (WASM, "psi-to-code/representations/abstract-operations") => {
+            reads(&["abstract_operation_program.omg"])
+        }
+        (WASM, "psi-to-code/representations/operation-operands") => {
+            reads_from("/integer_arithmetic.omg", "integer_arithmetic.omg")
+        }
+        (WASM, "psi-to-code/representations/target-operations/target-vocabulary") => {
+            reads_from("/emit.omg", "publication.omg")
+        }
         // Alpha encodes bound arithmetic directly from its typed form.
         (
             "psi-to-code/targets/isa-alpha",
@@ -302,6 +315,69 @@ mod tests {
         assert!(permits(&owner, &provider, &file, rules));
         assert!(!permits(&owner, &provider, "other.omg", rules));
         assert!(!permits(&owner, &provider, &file, Some("bounded_test.omg")));
+    }
+
+    #[test]
+    fn wasm_reads_the_admitted_program_and_its_typed_operands() {
+        let owner = format!("{COMPILER}{WASM}");
+        let file = format!("{owner}/emit.omg");
+        let plan = format!("{COMPILER}psi-to-code/representations/abstract-operations");
+        let ops = format!("{COMPILER}psi-to-code/representations/operation-operands");
+        let arith = format!("{owner}/integer_arithmetic.omg");
+        let published =
+            format!("{COMPILER}psi-to-code/representations/target-operations/target-vocabulary");
+        assert!(permits(&owner, &plan, "build.omg", None));
+        assert!(permits(
+            &owner,
+            &plan,
+            &file,
+            Some("abstract_operation_program.omg")
+        ));
+        assert!(permits(
+            &owner,
+            &ops,
+            &arith,
+            Some("integer_arithmetic.omg")
+        ));
+        assert!(permits(&owner, &published, &file, Some("publication.omg")));
+        let identity = format!("{COMPILER}psi-to-code/representations/function-identity");
+        assert!(permits(&owner, &identity, "build.omg", None));
+        assert!(!permits(
+            &owner,
+            &identity,
+            &file,
+            Some("function_identity.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &plan,
+            &file,
+            Some("storage_mutations.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &ops,
+            &file,
+            Some("integer_arithmetic.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &published,
+            &arith,
+            Some("publication.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &format!("{COMPILER}{CODEC}"),
+            &file,
+            Some("inspection/scalar_inspection.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &format!("{COMPILER}{WIRE}"),
+            "build.omg",
+            None
+        ));
     }
 
     #[test]
