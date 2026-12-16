@@ -14,8 +14,19 @@ struct Suite {
     group: &'static str,
     required: &'static [&'static str],
     filter_group: bool,
+    additional_groups: &'static [(&'static str, &'static [&'static str])],
 }
 
+impl Suite {
+    fn groups(&self) -> impl Iterator<Item = (&str, &[&str])> {
+        std::iter::once((self.group, self.required)).chain(self.additional_groups.iter().copied())
+    }
+
+    fn tests(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.groups()
+            .flat_map(|(group, names)| names.iter().map(move |&name| (group, name)))
+    }
+}
 const SUITES: &[&Suite] = &[
     &SELECTIONS,
     &BRIDGE,
@@ -53,6 +64,7 @@ const ALLOCATION: Suite = Suite {
         "test_unpinned_volatile_result_uses_return_register",
     ],
     filter_group: false,
+    additional_groups: &[],
 };
 
 const REWRITE_PIPELINE: Suite = Suite {
@@ -119,6 +131,7 @@ const REWRITE_PIPELINE: Suite = Suite {
         "test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities",
     ],
     filter_group: false,
+    additional_groups: &[],
 };
 
 const PUBLISHED_OBJECTS: Suite = Suite {
@@ -137,6 +150,14 @@ const PUBLISHED_OBJECTS: Suite = Suite {
         "test_verify_published_objects_abis_and_gates",
     ],
     filter_group: false,
+    additional_groups: &[(
+        "ObjVerifyTests::run",
+        &[
+            "test_verify_elf64_positive_and_tamper_twins",
+            "test_verify_macho64_positive_and_tamper_twins",
+            "test_verify_pe64_positive_and_tamper_twins",
+        ],
+    )],
 };
 
 const SELECTIONS: Suite = Suite {
@@ -151,6 +172,7 @@ const SELECTIONS: Suite = Suite {
         "optimization-selections::test_psi_selections_codec_and_errors",
     ],
     filter_group: true,
+    additional_groups: &[],
 };
 
 const EXTRACTION: Suite = Suite {
@@ -178,6 +200,7 @@ const EXTRACTION: Suite = Suite {
         "test_trial_copy_chain_matcher_and_eight_site_pairs",
     ],
     filter_group: false,
+    additional_groups: &[],
 };
 
 const SELECTED_INSTRUCTIONS: Suite = Suite {
@@ -191,6 +214,7 @@ const SELECTED_INSTRUCTIONS: Suite = Suite {
         "test_vreg_and_local_slot_compaction",
     ],
     filter_group: false,
+    additional_groups: &[],
 };
 
 const SELECTOR: Suite = Suite {
@@ -208,6 +232,7 @@ const SELECTOR: Suite = Suite {
         "test_select_zext_and_sext_widths",
     ],
     filter_group: false,
+    additional_groups: &[],
 };
 
 const SHIFT_IMAGES: Suite = Suite {
@@ -216,12 +241,14 @@ const SHIFT_IMAGES: Suite = Suite {
     group: "ShiftImageTests::run",
     required: &["test_aarch64_shifted_alu_image_words"],
     filter_group: true,
+    additional_groups: &[],
 };
 
 const BRIDGE: Suite = Suite {
     label: "optimizer-bridge",
     group: "AegraphBridgeTests::run",
     filter_group: false,
+    additional_groups: &[],
     required: BRIDGE_TESTS,
     build: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/build.omg",
 };
@@ -269,7 +296,7 @@ fn comparisons<'report>(
     let mut planned = BTreeSet::new();
     let mut passed = BTreeSet::new();
     let mut target = None;
-    let group = format!("` in group `{}` (target `{host}`): ", suite.group);
+    let target_suffix = format!("` (target `{host}`): ");
     for line in report.lines() {
         if let Some(name) = line.strip_prefix("target: ") {
             if target.replace(name).is_some() {
@@ -284,9 +311,17 @@ fn comparisons<'report>(
         } else {
             continue;
         };
-        let (name, status) = row
-            .split_once(&group)
+        let (test, status) = row
+            .split_once(&target_suffix)
             .ok_or_else(|| format!("unexpected comparison test: {line}"))?;
+        let (name, group) = test
+            .split_once("` in group `")
+            .ok_or_else(|| format!("missing comparison group: {line}"))?;
+        if !suite.tests().any(|expected| expected == (group, name)) {
+            return Err(format!(
+                "unregistered comparison {group} {name} in qualification/bridge.rs"
+            ));
+        }
         if name.is_empty() || status != expected || !tests.insert(name) {
             return Err(format!("invalid or duplicate comparison evidence: {line}"));
         }
@@ -294,15 +329,13 @@ fn comparisons<'report>(
     if target != Some(host) || planned != passed {
         return Err("comparison target or roster mismatch".into());
     }
-    for name in suite.required {
+    for (_, name) in suite.tests() {
         if !passed.contains(name) {
             return Err(format!("missing comparison: {name}"));
         }
     }
-    if let Some(name) = passed.iter().find(|name| !suite.required.contains(name)) {
-        return Err(format!(
-            "register comparison {name} in qualification/bridge.rs"
-        ));
+    if passed.len() != suite.tests().count() {
+        return Err("duplicate required comparison name".into());
     }
     Ok(passed)
 }
@@ -320,7 +353,9 @@ pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> R
         // Check entire packages by default. The foundation and emitter packages contain
         // unrelated tests, so request only their verification groups.
         if suite.filter_group {
-            command.args(["--group", suite.group]);
+            for (group, _) in suite.groups() {
+                command.args(["--group", group]);
+            }
         }
         let status = execution::run(
             command
@@ -390,6 +425,9 @@ mod tests {
             "test_copy_propagation_chains_and_source_overwrite_invalidation",
             "optimization-selections::test_every_rule_phase_projection",
             "test_exact_word_operations_preserve_signedness",
+            "test_verify_elf64_positive_and_tamper_twins",
+            "test_verify_macho64_positive_and_tamper_twins",
+            "test_verify_pe64_positive_and_tamper_twins",
             "test_packed_extraction_byte_minima",
             "test_byte_placement_minimum_and_replay_verifier",
             "test_byte_oracle_solve_verify_and_errors",
@@ -400,7 +438,9 @@ mod tests {
             "test_aarch64_shifted_alu_image_words",
         ] {
             assert!(
-                SUITES.iter().any(|suite| suite.required.contains(&name)),
+                SUITES
+                    .iter()
+                    .any(|suite| suite.tests().any(|(_, required)| required == name)),
                 "missing {name}"
             );
         }
@@ -417,15 +457,15 @@ mod tests {
         let group = suite.group;
         let host = "linux_x86_64";
         let mut report = format!("target: {host}\n");
-        for name in suite.required {
+        for (group, name) in suite.tests() {
             let test = format!("`{name}` in group `{group}` (target `{host}`): ");
             report.push_str(&format!("test plan for {test}{PLAN}\ntest {test}{PASS}\n"));
         }
         assert_eq!(
             comparisons(suite, &report, host).unwrap().len(),
-            suite.required.len()
+            suite.tests().count()
         );
-        for name in suite.required {
+        for (_, name) in suite.tests() {
             let omitted = report
                 .lines()
                 .filter(|line| !line.contains(name))
@@ -433,6 +473,14 @@ mod tests {
                 .join("\n");
             assert!(comparisons(suite, &omitted, host).is_err());
             assert!(comparisons(suite, &report.replace(name, "replacement"), host).is_err());
+        }
+        for (declared, _) in suite.groups() {
+            let wrong = if declared == group {
+                "UnrelatedTests"
+            } else {
+                group
+            };
+            assert!(comparisons(suite, &report.replace(declared, wrong), host).is_err());
         }
         let extra = format!("`test_extra` in group `{group}` (target `{host}`): ");
         for changed in [
