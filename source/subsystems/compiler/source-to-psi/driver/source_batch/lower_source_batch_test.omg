@@ -126,13 +126,8 @@ machine lower_pair(
     )
 }
 
-public trait ImportedApplicationTests {
-    machine run()
-        crashes? Trap;
-}
-
 public machine test_checked_application_uses_the_selected_entry_alias()
-    satisfies ImportedApplicationTests::run
+    satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
     let entry: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }";
