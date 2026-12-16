@@ -1954,7 +1954,27 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 continue;
             }
-            if !crate::borrowed_result_leaves(types, formal.structural_type, formal.multiplicity, 0)
+            // A direct shared byte slice lends just its backing bytes.
+            // The query below follows those bytes through callers, including
+            // views into arrays whose owners restrict reads. Nested loans
+            // still require their own account.
+            let shared_bytes = formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                && query.is_some()
+                && types.find(formal.structural_type).is_some_and(|ty| {
+                    matches!(
+                        ty.shape,
+                        terminal_psi::StructuralTypeShape::ByteSequence(carrier)
+                            if carrier.is_shared_readable_view()
+                    )
+                });
+            if !shared_bytes
+                && !crate::borrowed_result_leaves(
+                    types,
+                    formal.structural_type,
+                    formal.multiplicity,
+                    0,
+                )
                 .is_ok_and(|leaves| leaves.is_empty())
             {
                 return Ok(false);
