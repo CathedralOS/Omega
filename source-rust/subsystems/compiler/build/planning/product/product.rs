@@ -399,8 +399,12 @@ impl<'a> ProductStage<'a> {
                     None,
                     Some(&mut observed_usage),
                     &mut side_table_timings,
-                ) && Self::side_table_product_ready(&compiled, &targets, !targets.is_empty())
-                {
+                ) && Self::side_table_product_ready(
+                    &compiled,
+                    &source,
+                    &targets,
+                    !targets.is_empty(),
+                ) {
                     advisories.extend(compiled.advisories);
                     declaration_usage.extend(&observed_usage);
                     timings.extend(&side_table_timings);
@@ -477,14 +481,15 @@ impl<'a> ProductStage<'a> {
     }
 
     pub(super) fn is_side_table_eligible(&self, source: &StageSource<'_>) -> bool {
-        self.product.package_inputs().is_none()
-            && source.product.subject.is_none()
-            && source.product.reach_policy.edges.is_empty()
-            && source.product.default_provider_selections.is_empty()
+        let _ = source;
+        self.product
+            .package_inputs()
+            .is_none_or(|inputs| inputs.accepted_semantic_bindings().next().is_none())
     }
 
     pub(super) fn side_table_product_ready(
         compiled: &compiler::SideTableCompiledProduct,
+        source: &StageSource<'_>,
         targets: &[&str],
         requires_entry: bool,
     ) -> bool {
@@ -496,9 +501,15 @@ impl<'a> ProductStage<'a> {
                     source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
                 )
         });
+        let cross_package_unsafe_clear = source.product.reach_policy.edges.is_empty()
+            || compiled
+                .unsafe_services
+                .iter()
+                .all(|(_, atom)| atom.is_none());
         (!requires_entry || module.entry.is_some())
             && module.interfaces.external_providers.is_empty()
             && provider_work_ready
+            && cross_package_unsafe_clear
             && (!requires_entry || !compiled.has_native_borrow_unsafe_operations())
     }
 
