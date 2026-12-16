@@ -650,7 +650,7 @@ public machine test_product_source_contract_handoff()
     mutable suppliers: [u8; |contracts|::CONTRACT_COUNT];
     suppliers[0] = |contracts|::SUPPLIER_UNIQUE;
     mutable bytes: [u8; 65536];
-    let status: u8 = |seed|::seed_entry_contracts(@plan.entry_contracts, @suppliers, 71, 3, @mutable bytes[..], 0, @mutable sources);
+    let status: u8 = |seed|::seed_entry_contracts(@plan.entry_contracts, @suppliers[..], 71, 3, @mutable bytes[..], 0, @mutable sources);
     require_true(status == |contracts|::SEED_OK && sources.file_count == 3);
     require_true(sources.installed_mask == |contracts|::contract_bit(|contracts|::CONTRACT_LINUX_X86_64));
     require_true(sources.plan.package_seeded_count == 1 && sources.package_contracts[0] == |contracts|::CONTRACT_UEFI_X64);

@@ -141,7 +141,7 @@ public machine test_package_selection_contracts_and_product_operand()
     suppliers[1u64] = |sel|::SUPPLIER_UNIQUE;
     mutable out_pkg: [u8; |sel|::CONTRACT_COUNT];
     mutable out_tc: [u8; |sel|::CONTRACT_COUNT];
-    let seed_ok: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers, @mutable out_pkg[..], @mutable out_tc[..]);
+    let seed_ok: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers[..], @mutable out_pkg[..], @mutable out_tc[..]);
     require_true(seed_ok.status == |sel|::SEED_OK);
     require_true(seed_ok.package_seeded_count == 1u64 && out_pkg[0u64] == |sel|::CONTRACT_MACOS_ARM64);
     require_true(seed_ok.toolchain_seeded_count == 2u64);
@@ -150,7 +150,7 @@ public machine test_package_selection_contracts_and_product_operand()
     // Partition capacity failure must not partially mutate out_pkg or out_tc.
     mutable guard_pkg: [u8; 2] = [77u8, 88u8];
     mutable guard_tc: [u8; 1] = [99u8];
-    let seed_cap_err: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers, @mutable guard_pkg[..], @mutable guard_tc[..]);
+    let seed_cap_err: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers[..], @mutable guard_pkg[..], @mutable guard_tc[..]);
     require_true(seed_cap_err.status == |sel|::SEED_ERR_CAPACITY);
     require_true(guard_pkg[0u64] == 77u8 && guard_tc[0u64] == 99u8);
 

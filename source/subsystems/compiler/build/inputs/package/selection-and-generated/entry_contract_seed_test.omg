@@ -75,7 +75,7 @@ public machine default_product_contracts(
 {
     mutable selected: |selection|::EntryContractSelection;
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
-    let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(status == |selection|::SEED_OK && storage.bytes[0] == 57);
     require_true(storage.sources.file_count == 21 && storage.sources.plan.toolchain_seeded_count == 13 && storage.sources.installed_mask == 8191);
     check_profiles(storage, 0)
@@ -125,7 +125,7 @@ public machine selected_linux_source(
     require_true(|selection|::select_entry_slot(@mutable selected, local, false) == |selection|::SEED_OK);
     require_true(|selection|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_WINDOWS_X64), false) == |selection|::SEED_OK);
     storage.suppliers[5] = |selection|::SUPPLIER_UNIQUE;
-    let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(status == |selection|::SEED_OK && storage.sources.file_count == 3 && storage.sources.plan.package_seeded_count == 1);
     require_true(storage.sources.package_contracts[0] == |selection|::CONTRACT_WINDOWS_X64);
     mutable profile: |driver|::SourceTargetProfile;
@@ -185,14 +185,14 @@ public machine failed_capture_preserves_prefix(
 {
     mutable selected: |selection|::EntryContractSelection;
     require_true(|selection|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_UEFI_X64), false) == |selection|::SEED_OK);
-    let ok: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let ok: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(ok == |selection|::SEED_OK && storage.sources.file_count == 8);
-    let short: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..16000], 1, @mutable storage.sources);
+    let short: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..16000], 1, @mutable storage.sources);
     require_true(short == |selection|::SEED_ERR_CAPACITY && storage.sources.file_count == 0 && storage.sources.byte_count == 1 && storage.bytes[0] == 57);
     mutable profile: |driver|::SourceTargetProfile;
     require_true(!|seed|::project_installed_contract(@storage.sources, |targets|::PROFILE_UEFI_X64, @mutable profile));
     storage.suppliers[0] = |selection|::SUPPLIER_ERR_AMBIGUOUS;
-    let conflict: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let conflict: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(conflict == |selection|::SEED_ERR_AMBIGUOUS_SUPPLIER && storage.sources.installed_mask == 0 && storage.sources.file_count == 0);
 }
 
@@ -205,21 +205,21 @@ public machine invalid_contract_coordinates(
     mutable selected: |selection|::EntryContractSelection;
     selected.count = 1;
     selected.contracts[0] = |selection|::CONTRACT_COUNT as u8;
-    let unknown: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let unknown: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(unknown == |selection|::SEED_ERR_UNKNOWN_SLOT);
     selected.contracts[0] = 0;
-    let wrong_mask: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let wrong_mask: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(wrong_mask == |selection|::SEED_ERR_UNKNOWN_SLOT && storage.sources.file_count == 0);
     selected.mask = 1;
     selected.contracts[1] = 0;
     selected.count = 2;
-    let duplicate: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let duplicate: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(duplicate == |selection|::SEED_ERR_UNKNOWN_SLOT && storage.sources.file_count == 0);
     selected.count = |selection|::CONTRACT_COUNT + 1;
-    let overflow: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let overflow: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(overflow == |selection|::SEED_ERR_CAPACITY && storage.sources.file_count == 0);
     storage.suppliers[0] = 3;
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
-    let refused: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
+    let refused: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(refused == |selection|::SEED_ERR_INVALID_SUPPLIER && storage.sources.plan.toolchain_seeded_count == 0 && storage.sources.file_count == 0);
 }
