@@ -70,6 +70,49 @@ pub fn settle_rejoined_build_slice(
         .map_err(|diagnostics| CompileFailure::source_completion(diagnostics, accounting))
 }
 
+/// Settle a rejoined Build slice directly from a compiled
+/// [`source_compiler::SideTableBuildInvocation`] without constructing legacy `TypedTrees`.
+///
+/// Fails closed if constants were folded under providers, if any read lacks a
+/// rejoinable declaration or value, or if `rejoinable_constants` differs from
+/// `current_constants`.
+pub fn settle_rejoined_build_slice_from_side_tables(
+    constants: &BuildConstants,
+    current_constants: &BuildConstants,
+    rejoined: &source_compiler::SideTableBuildInvocation,
+    subject_validation: BuildSubjectValidation,
+) -> Result<source_compiler::compile_time_invocations::SourceCompletionAccounting, CompileFailure> {
+    if constants.folded_under_providers {
+        return Err(vec![Diagnostic::error(
+            "unsupported Build constant: constants folded during Build cannot yet be used in a Product typed after Build",
+        )
+        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]
+        .into());
+    }
+    if constants.read.is_empty() && subject_validation != BuildSubjectValidation::NeedsOwnerCheck {
+        return Ok(Default::default());
+    }
+    let refusals = constants
+        .read
+        .iter()
+        .filter(|read| read.declaration.is_none() || read.value.is_none())
+        .map(|read| {
+            Diagnostic::error(format!(
+                "unsupported Build constant `{}`: constants read by Build cannot yet be used in a Product typed after Build",
+                read.name
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
+        })
+        .collect::<Vec<_>>();
+    if !refusals.is_empty() {
+        return Err(refusals.into());
+    }
+    let const_index =
+        RejoinableConstIndex::from_entries(rejoined.rejoinable_constants.iter().cloned());
+    compare_rejoined_constants(constants, current_constants, &const_index)?;
+    Ok(Default::default())
+}
+
 /// Source-free sorted index of `const` declarations used to rejoin and compare
 /// Build constant reads without holding a `TypedTrees` handle.
 pub(crate) struct RejoinableConstIndex {

@@ -675,6 +675,12 @@ impl TerminalBuildHost {
         }))
     }
 
+    /// Returns `true` when this host was constructed from a source-free
+    /// [`source_compiler::publication::AcceptedTerminalSummary`] without legacy `TypedTrees`.
+    pub fn uses_side_table_summary(&self) -> bool {
+        matches!(self.accepted, AcceptedBuildOwner::Summary(_))
+    }
+
     pub fn start(
         self: &Arc<Self>,
         provide: impl FnMut(
