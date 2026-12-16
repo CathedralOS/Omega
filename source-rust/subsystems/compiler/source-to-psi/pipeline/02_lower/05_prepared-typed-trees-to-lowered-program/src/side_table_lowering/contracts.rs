@@ -378,15 +378,7 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
     let Some(state_node) = state else {
         return Ok(());
     };
-    let stmts = context.syntax.items.statements(state_node.statements);
-    if stmts.len() != 1 {
-        return Ok(());
-    }
-    let StatementNode::Expression(expr) = context.syntax.statements.statement(stmts[0]) else {
-        return Ok(());
-    };
-    let ExpressionNode::Boolean(literal_value) = context.syntax.expressions.expression(*expr)
-    else {
+    let Some(literal_value) = pure_boolean_literal_body(context, state_node, 0) else {
         return Ok(());
     };
     let ensures_scope =
@@ -396,12 +388,57 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
     };
     let eq = crate::canonical::equal(
         ScalarTerm::value(result_id, result_scalar),
-        ScalarTerm::Boolean(*literal_value),
+        ScalarTerm::Boolean(literal_value),
         machine_id,
     )?;
     signature.ensures =
         crate::canonical::clauses(vec![eq], crate::canonical::Repeated::Merge, machine_id)?;
     Ok(())
+}
+
+fn pure_boolean_literal_body(
+    context: &SideTableContext<'_>,
+    state_node: &State,
+    depth: u8,
+) -> Option<bool> {
+    if depth >= 4 {
+        return None;
+    }
+    let stmts = context.syntax.items.statements(state_node.statements);
+    if stmts.len() != 1 {
+        return None;
+    }
+    let StatementNode::Expression(expr) = context.syntax.statements.statement(stmts[0]) else {
+        return None;
+    };
+    match context.syntax.expressions.expression(*expr) {
+        ExpressionNode::Boolean(literal_value) => Some(*literal_value),
+        ExpressionNode::Call(call) => {
+            let target_name = call_leaf_name(context, call);
+            if target_name.is_empty() {
+                return None;
+            }
+            for item in context.syntax.root_items() {
+                let Item::Machine(callee) = item else {
+                    continue;
+                };
+                if callee.is_public
+                    || callee.boundary
+                    || callee.name.as_str(context.syntax) != target_name
+                {
+                    continue;
+                }
+                let states = context.syntax.items.state_handles(callee.states);
+                if states.len() != 1 {
+                    continue;
+                }
+                let callee_state = context.syntax.items.state(states[0]);
+                return pure_boolean_literal_body(context, callee_state, depth + 1);
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 /// Lowers `requires`, `ensures`, and `crashes` clauses on `machine_decl` and `state` into `signature`.
@@ -1344,32 +1381,53 @@ fn lower_proposition(
                 )? {
                     return Ok(prop);
                 }
-                let hint = infer_operand_scalar_hint(context, scope, bin.left)
-                    .or_else(|| infer_operand_scalar_hint(context, scope, bin.right));
-                let (mut left_term, mut left_ty) =
-                    lower_scalar_term(context, scope, bin.left, hint)?;
-                let (mut right_term, right_ty) =
-                    lower_scalar_term(context, scope, bin.right, Some(left_ty))?;
-                if let (ScalarType::Integer(left_int), ScalarType::Integer(right_int)) =
-                    (left_ty, right_ty)
-                    && left_int != right_int
-                    && left_int.sign() == right_int.sign()
-                    && let (Some(left_bits), Some(right_bits)) =
-                        (left_int.width(), right_int.width())
+                let left_hint = infer_operand_scalar_hint(context, scope, bin.left);
+                let right_hint = infer_operand_scalar_hint(context, scope, bin.right);
+                let (left_term, left_ty) =
+                    lower_scalar_term(context, scope, bin.left, left_hint.or(right_hint))?;
+                let (right_term, right_ty) =
+                    lower_scalar_term(context, scope, bin.right, right_hint.or(Some(left_ty)))?;
+                if left_ty != right_ty
+                    && matches!(left_ty, ScalarType::Integer(_))
+                    && matches!(right_ty, ScalarType::Integer(_))
+                    && let (Some(left_math), Some(right_math)) = (
+                        IntegerMathTerm::embed(left_term.clone()),
+                        IntegerMathTerm::embed(right_term.clone()),
+                    )
                 {
-                    if left_bits < right_bits {
-                        if let Ok(widened) =
-                            ScalarTerm::integer_exact_cast(left_int, right_int, left_term.clone())
-                        {
-                            left_term = widened;
-                            left_ty = right_ty;
-                        }
-                    } else if right_bits < left_bits
-                        && let Ok(widened) =
-                            ScalarTerm::integer_exact_cast(right_int, left_int, right_term.clone())
-                    {
-                        right_term = widened;
-                    }
+                    return match bin.operator {
+                        BinaryOperator::Equal => crate::canonical::canonical_clause(
+                            Proposition::IntegerMathEqual(left_math, right_math),
+                            scope.machine_id,
+                        ),
+                        BinaryOperator::NotEqual => crate::canonical::disjunction(
+                            vec![
+                                Proposition::IntegerMathLessThan(
+                                    left_math.clone(),
+                                    right_math.clone(),
+                                ),
+                                Proposition::IntegerMathLessThan(right_math, left_math),
+                            ],
+                            scope.machine_id,
+                        ),
+                        BinaryOperator::Less => crate::canonical::canonical_clause(
+                            Proposition::IntegerMathLessThan(left_math, right_math),
+                            scope.machine_id,
+                        ),
+                        BinaryOperator::LessOrEqual => crate::canonical::canonical_clause(
+                            Proposition::IntegerMathLessOrEqual(left_math, right_math),
+                            scope.machine_id,
+                        ),
+                        BinaryOperator::Greater => crate::canonical::canonical_clause(
+                            Proposition::IntegerMathLessThan(right_math, left_math),
+                            scope.machine_id,
+                        ),
+                        BinaryOperator::GreaterOrEqual => crate::canonical::canonical_clause(
+                            Proposition::IntegerMathLessOrEqual(right_math, left_math),
+                            scope.machine_id,
+                        ),
+                        _ => unreachable!(),
+                    };
                 }
                 if let ScalarType::IeeeFloat(format) = left_ty {
                     let (kind, left, right) = match bin.operator {
@@ -3874,7 +3932,81 @@ fn resolve_type_expr_to_type_id(
     }
 }
 
-fn type_ids_equivalent(context: &SideTableContext<'_>, left: TypeId, right: TypeId) -> bool {
+fn resolve_array_extent_u64(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_id: TypeId,
+) -> Option<u64> {
+    use prepared_source::side_table::PreparedConstValue;
+    use typed_trees::side_table::FixedArrayExtent;
+
+    match context.typed.type_pool.array_extent(type_id) {
+        FixedArrayExtent::Literal(length) => Some(length),
+        FixedArrayExtent::ConstParameter { symbol_slot } => context
+            .prepared
+            .symbol_const_value(symbol_slot)
+            .or_else(|| {
+                context
+                    .prepared
+                    .symbol_const_value(symbol_slot.saturating_add(1))
+            })
+            .and_then(|val| match val {
+                PreparedConstValue::Uint(length) => Some(length),
+                PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+                _ => None,
+            })
+            .or_else(|| {
+                scope
+                    .const_bindings
+                    .iter()
+                    .find_map(|(_, term, _)| match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => u64::try_from(*v).ok(),
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } if *v >= 0 => u64::try_from(*v).ok(),
+                        _ => None,
+                    })
+            }),
+        FixedArrayExtent::Expression {
+            type_reference_slot,
+            ..
+        } => {
+            if let Some(val) = context.prepared.expression_const_value(type_reference_slot) {
+                return match val {
+                    PreparedConstValue::Uint(length) => Some(length),
+                    PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+                    _ => None,
+                };
+            }
+            scope
+                .const_bindings
+                .iter()
+                .find_map(|(_, term, _)| match term {
+                    ScalarTerm::Integer {
+                        value: IntegerValue::Unsigned(v),
+                        ..
+                    } => u64::try_from(*v).ok(),
+                    ScalarTerm::Integer {
+                        value: IntegerValue::Signed(v),
+                        ..
+                    } if *v >= 0 => u64::try_from(*v).ok(),
+                    _ => None,
+                })
+        }
+        FixedArrayExtent::Missing => None,
+    }
+}
+
+fn type_ids_equivalent(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    left: TypeId,
+    right: TypeId,
+) -> bool {
     if left == right {
         return true;
     }
@@ -3892,7 +4024,18 @@ fn type_ids_equivalent(context: &SideTableContext<'_>, left: TypeId, right: Type
             lrow.data_second == rrow.data_second
                 && TypeId::new(lrow.data_first)
                     .zip(TypeId::new(rrow.data_first))
-                    .is_some_and(|(a, b)| type_ids_equivalent(context, a, b))
+                    .is_some_and(|(a, b)| type_ids_equivalent(context, scope, a, b))
+        }
+        TypeKind::Array => {
+            let elem_eq = TypeId::new(lrow.data_first)
+                .zip(TypeId::new(rrow.data_first))
+                .is_some_and(|(a, b)| type_ids_equivalent(context, scope, a, b));
+            if !elem_eq {
+                return false;
+            }
+            let left_len = resolve_array_extent_u64(context, scope, left);
+            let right_len = resolve_array_extent_u64(context, scope, right);
+            left_len.is_some() && left_len == right_len
         }
         TypeKind::Data | TypeKind::Machine => lrow.data_first == rrow.data_first,
         _ => {
@@ -3918,7 +4061,7 @@ fn try_lower_type_equality_proposition(
     if !left_is_type && !right_is_type {
         return None;
     }
-    let equal = type_ids_equivalent(context, left_ty, right_ty);
+    let equal = type_ids_equivalent(context, scope, left_ty, right_ty);
     let holds = match operator {
         BinaryOperator::Equal => equal,
         BinaryOperator::NotEqual => !equal,
@@ -7157,6 +7300,116 @@ mod contract_tests {
         assert!(
             build_case(true, true).is_err(),
             "access-policy domain membership inherited via `satisfies` must refuse fail-closed"
+        );
+    }
+
+    #[test]
+    fn mixed_width_integer_contract_comparison_embeds_into_integer_math() {
+        use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+        use syntax_trees::types::TypeReferenceNode;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ty = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(ident("u64", 1)));
+        let u16_ty = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(ident("u16", 2)));
+
+        let param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: ident("count", 3),
+                type_reference: u64_ty,
+                ..Default::default()
+            });
+        let params = push_params(&mut syntax, &[param]);
+
+        // `ensures result == count` where `result: u16` and `count: u64`
+        let res_expr = make_name_expr(&mut syntax, "result", 4);
+        let cnt_expr = make_name_expr(&mut syntax, "count", 5);
+        let eq_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: res_expr,
+                operator: BinaryOperator::Equal,
+                right: cnt_expr,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let fact_h = syntax
+            .items
+            .append_proof_fact(ProofFact::Expression(eq_expr));
+        let contract_h = syntax.items.append_capability_contract(CapabilityContract {
+            kind: CapabilityContractKind::Ensures,
+            facts: HandleSpan::from_parts(fact_h, 1),
+            ..Default::default()
+        });
+
+        let zero_u16 = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let body_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(zero_u16));
+        let stmts = push_statements(&mut syntax, &[body_stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: ident("produce", 6),
+            parameters: params,
+            return_type: u16_ty,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: ident("produce", 6),
+            is_public: true,
+            terminates_guarantee: true,
+            declares_no_crash_route: true,
+            contracts: HandleSpan::from_parts(contract_h, 1),
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+        let machine_sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ty).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u16_ty).unwrap(),
+            TypeId::U16,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(res_expr).unwrap(), TypeId::U16);
+        typed.bind_expression_type(dense_index.expression_slot(cnt_expr).unwrap(), TypeId::U64);
+        typed.bind_expression_type(dense_index.expression_slot(eq_expr).unwrap(), TypeId::BOOL);
+        typed.bind_expression_type(dense_index.expression_slot(zero_u16).unwrap(), TypeId::U16);
+        prepared.register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        let elaboration = lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("mixed-width integer comparison in ensures must lower");
+        assert!(
+            elaboration.module.machines[0]
+                .contract
+                .ensures
+                .iter()
+                .any(|clause| matches!(clause.proposition, Proposition::IntegerMathEqual(_, _))),
+            "u16 == u64 in contract must embed both operands into IntegerMathEqual"
         );
     }
 }
