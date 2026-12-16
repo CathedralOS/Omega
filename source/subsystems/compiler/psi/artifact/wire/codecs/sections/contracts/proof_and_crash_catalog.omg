@@ -551,6 +551,16 @@ public machine decode_scalar_block_invariants(
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ScalarBlockInvariantsResult {
+    mutable discard: [u64; 0];
+    index_invariants(bytes, offset, scratch, @mutable discard[..])
+}
+
+machine index_invariants(
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    offsets: @mutable [u64]
+) -> ScalarBlockInvariantsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let invariant_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     match invariant_count.status != |codec|::CODEC_OK {
@@ -565,6 +575,7 @@ public machine decode_scalar_block_invariants(
                 @mutable reader,
                 bytes,
                 scratch,
+                offsets,
                 0u64,
                 invariant_count.value,
                 0u64,
@@ -632,6 +643,18 @@ public machine decode_proof_and_crash_catalogs(
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ProofAndCrashCatalogsResult {
+    mutable discard: [u64; 0];
+    index_proof_and_crash_catalogs(bytes, offset, scratch, @mutable discard[..])
+}
+
+// The scalar reader can discharge a single header per machine. A second
+// header makes this machine ineligible without affecting general decoding.
+public machine index_proof_and_crash_catalogs(
+    bytes: @[u8],
+    offset: u64,
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    offsets: @mutable [u64]
+) -> ProofAndCrashCatalogsResult {
     let float_result: FloatMeaningCatalogResult = decode_float_meaning_catalogs(bytes, offset);
     transition {
         float_result.status != |codec|::CODEC_OK -> failed_combined_result(float_result.status, offset),
@@ -659,10 +682,11 @@ public machine decode_proof_and_crash_catalogs(
                                             transition {
                                                 suspension_result.status != |codec|::CODEC_OK -> failed_combined_result(suspension_result.status, offset),
                                                 _ -> {
-                                                    let invariant_result: ScalarBlockInvariantsResult = decode_scalar_block_invariants(
+                                                    let invariant_result: ScalarBlockInvariantsResult = index_invariants(
                                                         bytes,
                                                         suspension_result.next_offset,
-                                                        scratch
+                                                        scratch,
+                                                        offsets
                                                     );
                                                     transition {
                                                         invariant_result.status != |codec|::CODEC_OK -> failed_combined_result(invariant_result.status, offset),
@@ -3999,6 +4023,7 @@ machine decode_scalar_block_invariants_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    offsets: @mutable [u64],
     invariant_index: u64,
     invariant_count: u64,
     previous_machine: u64,
@@ -4011,6 +4036,7 @@ machine decode_scalar_block_invariants_loop(
     match invariant_index == invariant_count {
         true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: accumulated_arrivals },
         false -> {
+            let start: u64 = reader.offset;
             let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             let header_id: |wire|::ReadU64Result = match machine_id.status != |codec|::CODEC_OK {
                 true -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
@@ -4034,17 +4060,29 @@ machine decode_scalar_block_invariants_loop(
                                     let arrivals_status: u8 = decode_scalar_block_arrivals_loop(reader, bytes, 0u64, arrival_count.value, 0u64);
                                     match arrivals_status != |codec|::CODEC_OK {
                                         true -> |wire|::ReadU64Result { status: arrivals_status, value: 0u64 },
-                                        false ->
+                                        false -> {
+                                            let owner: u64 = machine_id.value;
+                                            match owner > 0 && owner <= offsets.length {
+                                                true -> {
+                                                    offsets[owner - 1] = match previous_machine == owner {
+                                                        true -> U64_MAX_VALUE,
+                                                        false -> start
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
                                             decode_scalar_block_invariants_loop(
                                                 reader,
                                                 bytes,
                                                 scratch,
+                                                offsets,
                                                 invariant_index + 1u64,
                                                 invariant_count,
                                                 machine_id.value,
                                                 header_id.value,
                                                 accumulated_arrivals + arrival_count.value
                                             )
+                                        }
                                     }
                                 }
                             }

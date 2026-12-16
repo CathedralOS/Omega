@@ -946,3 +946,114 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         )
     }
 }
+
+// Derived from the Rust export of a total Boolean transition. Edge 4
+// arrives at block 4 with v6 = (v4 == false) after taking v4's false arm.
+// Its sole invariant is Equal(Value(7, Boolean), Boolean(true)).
+public machine test_dispatch_arrival()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable proof: [u8; 65];
+    require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    mutable offsets: [u64; 1] = [4];
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    mutable rows: |body|::ScalarBlocks;
+    rows.count = 4;
+    rows.param_count = 1;
+    rows.params[0] = |body|::ScalarValue { id: 7, scalar_type: flag };
+    let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 1, target: 2, .. };
+    let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 2, target: 3, .. };
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        exit: |body|::ScalarExit::Conditional { condition: 4, when_true: yes, when_false: no },
+        ..
+    };
+    rows.rows[1] = |body|::ScalarBlock { id: 2, exit: |body|::ScalarExit::ReturnUnit { edge: 3 }, .. };
+    let arrived: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 4, target: 4, argument_start: 0, argument_count: 1 };
+    rows.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        op_count: 2,
+        exit: |body|::ScalarExit::Jump { successor: arrived },
+        ..
+    };
+    rows.rows[3] = |body|::ScalarBlock {
+        id: 4,
+        param_count: 1,
+        first_op: 2,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        id: 5,
+        result: |body|::ScalarValue { id: 5, scalar_type: flag },
+        kind: |body|::BOOLEAN_CONSTANT,
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        id: 6,
+        result: |body|::ScalarValue { id: 6, scalar_type: flag },
+        kind: |body|::BOOLEAN_EQUAL,
+        left: 4,
+        right: 5,
+        ..
+    };
+    mutable arguments: [u64; 1] = [6];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_empty_write_frame: true,
+        entry_block: 1,
+        block_count: 4,
+        operation_count: 2,
+        argument_end: 1,
+        ..
+    };
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    // A different argument, polarity or competing predecessor loses the proof.
+    arguments[0] = 4;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    arguments[0] = 6;
+    ops[0].constant = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    ops[0].constant = 0;
+    rows.rows[1].exit = |body|::ScalarExit::Jump {
+        successor: |body|::ScalarSuccessor { edge: 3, target: 4, argument_count: 1, .. }
+    };
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 4 };
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 3 };
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    // Machine, header, formal, predicate, arrival count, edge and obligation
+    // must all agree. Test a single changed field at a time.
+    proof[4] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[4] = 1;
+    proof[12] = 3;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[12] = 4;
+    proof[30] = 6;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[30] = 7;
+    proof[44] = 0;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[44] = 1;
+    proof[45] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[45] = 1;
+    proof[49] = 3;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[49] = 4;
+    proof[57] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[57] = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..64], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    offsets[0] = 0;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+}
