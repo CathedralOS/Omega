@@ -1974,7 +1974,7 @@ CLI_DEPENDENCIES = {
     'interpreter_numeric_imports': ('compiler_foundation',),
     'interpreter_storage_access': (),
     'canonical_native_pipeline': (
-        'function_identity',
+        'function_identity', 'native_optimization_unit', 'operation_operands',
         'aggregate_array_and_zeroed_inputs', 'local_slot_forwarding',
         'allocate_native_pipeline', 'backend_target', 'bound_framed_machine', 'emit_native_pipeline',
         'native_abstract_operations', 'native_front_half_pipeline', 'native_selected_instructions',

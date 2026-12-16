@@ -172,10 +172,10 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations[..], @mutable table);
     require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_integer && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
     require_true(!row.has_empty_write_frame && !|body|::supports_scalar_output(@row));
-    require_true(|body|::supports_native_output(@row));
+    require_true(|body|::supports_native_output(@row, false));
     mutable mixed: |body|::ScalarBodyResult = row;
     mixed.has_safety_obligations = true;
-    require_true(!|body|::supports_native_output(@mixed));
+    require_true(!|body|::supports_native_output(@mixed, false));
     let op: |body|::ScalarOperation = operations[2];
     require_true(|body|::is_trapping_shift(@op) && op.id == 3 && op.kind == 91 && op.constant == 7 && op.left == 1 && op.right == 2);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -232,7 +232,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     require_true(|bytes|::write_bytes(@mutable unary[..], 275, @encoded[283..]).ok);
     unary[155] = 8;
     let converted: |body|::ScalarBodyResult = read(@unary[..], @mutable operations[..], @mutable table);
-    require_true(converted.ok && converted.next_offset == unary.length && |body|::supports_native_output(@converted));
+    require_true(converted.ok && converted.next_offset == unary.length && |body|::supports_native_output(@converted, false));
     require_true(|body|::is_trapping_conversion(@operations[2]) && operations[2].left == 1 && operations[2].right == 0);
     unary[267] = 0;
     require_true(!read(@unary[..], @mutable operations[..], @mutable table).ok);

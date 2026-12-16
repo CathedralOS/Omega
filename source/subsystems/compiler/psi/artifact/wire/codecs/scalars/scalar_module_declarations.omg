@@ -1,4 +1,5 @@
 use foundation_validation/foundation_validation.omg as foundation;
+use verification/operation_evidence.omg as seals;
 use codecs/layout/native_record_places.omg as records;
 // Validate scalar proof declarations, unoptimized calls and callable
 // envelopes against the canonical module catalog.
@@ -514,7 +515,8 @@ public machine bind_graph(
     evidence: @[|prefix|::IdentitySlot],
     graph: @mutable ScalarGraph
 ) -> bool {
-    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, graph, false)
+    mutable none: [|seals|::GoalLink; 1];
+    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false)
 }
 
 public machine natural_layouts(
@@ -540,17 +542,20 @@ public machine bind_program_graph(
     counts: @|catalog|::ModuleSectionCounts,
     root: u64,
     evidence: @[|prefix|::IdentitySlot],
+    checked: @[|seals|::GoalLink],
     graph: @mutable ScalarGraph,
     local_records: bool
 ) -> bool {
     let count: u64 = counts.machine_count;
+    mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
         !admissible_tables(counts, root != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
         local_records && root == 0 && !natural_layouts(bytes, tables, counts, false) -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
         graph.count != count || p.offset != tables.proof_scope_end -> false,
-        root != 0 && !select_closure(graph, root, evidence) -> false,
+        root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
+        root != 0 && !select_closure(graph, root, evidence, checked) -> false,
         graph.has_entry_requirements -> false,
         _ -> bind_machines(bytes, tables, graph, 0)
     }
@@ -630,43 +635,55 @@ machine visit(
     }
 }
 
+// The caller supplies links only after canonical goal comparison.
+// Unselected providers need no representation in the native program.
+machine selected_seals(
+    selection: @Selection,
+    machine_count: u64,
+    evidence: @[|prefix|::IdentitySlot],
+    checked: @[|seals|::GoalLink],
+    index: u64
+) -> bool
+    requires index <= evidence.length
+    terminates by evidence.length - index
+{
+    transition index < evidence.length {
+        false -> true,
+        true -> {
+            let owner: u64 = evidence[index].start;
+            transition {
+                owner > machine_count || owner > selection.seen.length -> false,
+                owner > 0 && (selection.count == 0 || selection.seen[owner - 1]) && !checked_integer(checked, index) -> false,
+                _ -> selected_seals(selection, machine_count, evidence, checked, index + 1)
+            }
+        }
+    }
+}
+
+machine checked_integer(
+    checked: @[|seals|::GoalLink],
+    index: u64
+) -> bool {
+    transition index < checked.length {
+        true -> checked[index].psi_operation != 0 && |body|::native_checked_integer(checked[index].site.operation),
+        false -> false
+    }
+}
+
 public machine select_closure(
     graph: @mutable ScalarGraph,
     root: u64,
-    evidence: @[|prefix|::IdentitySlot]
+    evidence: @[|prefix|::IdentitySlot],
+    checked: @[|seals|::GoalLink]
 ) -> bool {
     mutable selection: Selection = Selection { .. };
     transition {
         graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
-        !visit(@mutable selection, graph, 0) || !seals_outside(@selection, graph.count, evidence, 0) -> false,
+        !visit(@mutable selection, graph, 0) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
         _ -> {
             graph.has_entry_requirements = false;
             compact(graph, @selection, 0, 0, 0);
             graph.count == selection.count
-        }
-    }
-
-    // A site match establishes location, not goal equality. Never lower a
-    // selected body that depends on an unchecked evidence seal.
-    machine seals_outside(
-        selection: @Selection,
-        machine_count: u64,
-        evidence: @[|prefix|::IdentitySlot],
-        index: u64
-    ) -> bool
-        requires index <= evidence.length
-        terminates by evidence.length - index
-    {
-        transition index < evidence.length {
-            false -> true,
-            true -> {
-                let owner: u64 = evidence[index].start;
-                transition {
-                    owner > machine_count || owner > selection.seen.length -> false,
-                    owner > 0 && selection.seen[owner - 1] -> false,
-                    _ -> seals_outside(selection, machine_count, evidence, index + 1)
-                }
-            }
         }
     }
 

@@ -3,6 +3,10 @@
 // stages (00 admit -> 01 select -> 02 rewrite -> 03 allocate -> 04 emit).
 
 use {target_vocabulary}/publication.omg;
+use {psi_wire_block_wire}/block_wire.omg;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -51,12 +55,9 @@ machine require_ok(
     }
 }
 
-public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
+machine direct_call_input(
     bufs: @mutable PsiartMultifuncTestBufs
-)
-    satisfies PsiartMultifuncBridgeTests::run
-    crashes? Trap
-{
+) {
     // Publish a 2-machine sealed PSIART v4 artifact:
     // Sparse values collide in the register index and repeat across functions.
     // The operation IDs, block IDs and machine call target stay unchanged.
@@ -199,7 +200,122 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         ..
     };
     bufs.publish_input.machine_count = 2u64;
+}
 
+public machine test_checked_integer_helper_keeps_seals_after_dense_value_renaming(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1, .. };
+    let first: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 41, .. };
+    bufs.publish_input.ops[4] = |scalar_body|::integer_constant(2, |scalar_body|::ScalarValue { id: 2, scalar_type: ty }, 1, 0);
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
+        id: 3,
+        result: |scalar_body|::ScalarValue { id: 33, scalar_type: ty },
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        ..
+    };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation {
+        id: 4,
+        result: |scalar_body|::ScalarValue { id: 44, scalar_type: ty },
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        ..
+    };
+    bufs.publish_input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_EXACT_INTEGER_ADD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 3146,
+        id_b: 2,
+        id_c: 1,
+        ..
+    };
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 3146,
+        id_b: 2,
+        id_c: 2,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 2;
+    bufs.publish_input.op_count = 7;
+    bufs.publish_input.blocks.rows[1].op_count = 4;
+    bufs.publish_input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 44 };
+    bufs.publish_input.machines[1].result.id = 44;
+    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.publish_input,
+        2,
+        1,
+        |structural|::OP_EXACT_INTEGER_ADD,
+        3146,
+        2,
+        ty,
+        ty,
+        first,
+        one
+    ));
+    require_ok(!compile_helper(bufs));
+    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.publish_input,
+        2,
+        2,
+        |structural|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        3146,
+        2,
+        ty,
+        ty,
+        first,
+        one
+    ));
+    require_ok(compile_helper(bufs));
+    let add: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    let shift: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    require_ok(add.psi_operation == 3 && add.obligation == 1 && add.overflow_policy == |integer|::OVERFLOW_EXACT);
+    require_ok(shift.psi_operation == 4 && shift.obligation == 2 && shift.overflow_policy == |integer|::SHIFT_POLICY_EXACT);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.facts.count == 2);
+    require_ok(!|publication|::digest32_eq(
+        @bufs.bridge_workspace.input_program.evidence[5].proof_bundle_fp,
+        @bufs.bridge_workspace.input_program.evidence[6].proof_bundle_fp
+    ));
+
+    // Reuse the same storage with both keys present and the goals swapped.
+    bufs.publish_input.struct_ops[0].id_c = 2;
+    bufs.publish_input.struct_ops[1].id_c = 1;
+    require_ok(!compile_helper(bufs));
+
+    machine compile_helper(
+        state: @mutable PsiartMultifuncTestBufs
+    ) -> bool
+        crashes? Trap
+    {
+        let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @state.publish_input,
+            @mutable state.publish_scratch,
+            @mutable state.psiart_bytes[..]
+        );
+        require_ok(published.ok && published.written <= state.psiart_bytes.length);
+        let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+            @state.psiart_bytes[..published.written],
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable state.bridge_workspace,
+            @mutable state.image_output[..]
+        );
+        result.admitted && result.failed_stage == |driver|::STAGE_NONE
+    }
+}
+
+public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
     let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
