@@ -1,5 +1,6 @@
 // The parser returns one command or usage error. The application dispatches this value.
 use arguments/build_inputs.omg as capture;
+use {omega_package_manager}/driver/command_plan.omg as planning;
 use {cli_options}/compile.omg;
 use {cli_options}/build_section.omg as section;
 
@@ -214,7 +215,7 @@ public data Invocation [copy] {
     case PackagesAuditUsage(reason: PackagesUsageReason);
     case PackagesAuditProject(has_project: bool, project_length: u64, details: bool, offline: bool);
     case PackagesAuditSource(is_git: bool, locator_length: u64, has_rev: bool);
-    case PackagesCommandRun(update: bool, resume: bool, discard_review: bool, has_project: bool, project_length: u64);
+    case PackagesCommandRun(selection: |planning|::Selection, resume: bool, discard_review: bool, has_project: bool, project_length: u64);
     case ReadError;
     case Unavailable;
 }

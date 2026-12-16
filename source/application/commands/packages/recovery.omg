@@ -2,6 +2,8 @@
 // recorded publication before it can clear an uncommitted review.
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {omega_package_manager}/driver/review_admission.omg as admission;
+use {omega_package_manager}/driver/command_plan.omg as planning;
+use arguments/build_inputs.omg as capture;
 use {platform_custody}/host_capability.omg as custody;
 use {platform_custody}/capability_and_custody.omg as cap;
 use {platform_custody}/record_file.omg as record;
@@ -32,6 +34,7 @@ data Workspace {
 domain Workspace::Pages;
 
 public data Outcome [copy] {
+    case Planned(result: |planning|::Plan);
     case Review(state: |admission|::ReviewState);
     case PendingPublication;
     case Recovered;
@@ -635,6 +638,8 @@ machine discard_proposal(
 // observations issues an action to replace an accepted file.
 machine inspect_review(
     lease: @Lease,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments,
     work: @mutable Workspace
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -651,24 +656,32 @@ machine inspect_review(
         (build.present && build.info.nlink != 1) || (lock.present && lock.info.nlink != 1) || (proposal.present && proposal.info.nlink != 1) ->
             Outcome::Unavailable,
         build.length > FILE_LIMIT || lock.length > FILE_LIMIT || proposal.length > FILE_LIMIT -> Outcome::Unavailable,
-        _ ->
-            Outcome::Review {
-                state: |admission|::inspect(
-                    !(lease.request in |recovery|::Request::Begin),
-                    build.present,
-                    @work.declaration[..build.length],
-                    lock.present,
-                    @work.lock[..lock.length],
-                    proposal.present,
-                    @work.proposal[..proposal.length]
-                )
+        _ -> {
+            let state: |admission|::ReviewState = |admission|::inspect(
+                !(lease.request in |recovery|::Request::Begin),
+                build.present,
+                @work.declaration[..build.length],
+                lock.present,
+                @work.lock[..lock.length],
+                proposal.present,
+                @work.proposal[..proposal.length]
+            );
+            match state {
+                |admission|::ReviewState::NeedsPlanning ->
+                    Outcome::Planned {
+                        result: |planning|::plan(selection, @arguments.spans[..], @arguments.bytes[..], lock.present)
+                    },
+                _ -> Outcome::Review { state: state }
             }
+        }
     }
 }
 
 machine under_lock(
     root: @|custody|::CapabilityRoot,
     request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments,
     workspace: @mutable Workspace
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -690,7 +703,7 @@ machine under_lock(
             let result: Outcome = match {
                 !valid || !frozen.ok -> Outcome::Unavailable,
                 !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
-                !frozen.present -> blocks? inspect_review(@lease, workspace),
+                !frozen.present -> blocks? inspect_review(@lease, selection, arguments, workspace),
                 frozen.info.nlink != 1 -> Outcome::Unavailable,
                 request in |recovery|::Request::Begin -> Outcome::PendingPublication,
                 lease.created_owner && !(request in |recovery|::Request::Discard) -> Outcome::Unavailable,
@@ -716,6 +729,8 @@ machine under_lock(
 machine in_slots(
     root: @|custody|::CapabilityRoot,
     request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments,
     slots: @mutable [Workspace]
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -724,13 +739,15 @@ machine in_slots(
 {
     transition slots.length > 0 {
         false -> Outcome::Unavailable,
-        true -> blocks? under_lock(root, request, @mutable slots[0])
+        true -> blocks? under_lock(root, request, selection, arguments, @mutable slots[0])
     }
 }
 
 public machine complete(
     path: @[u8],
-    request: |recovery|::Request
+    request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -751,6 +768,8 @@ public machine complete(
                     let result: Outcome = blocks? in_slots(
                         @root,
                         request,
+                        selection,
+                        arguments,
                         |run|::Run::as_mut_slice::<Workspace in Workspace::Pages, Workspace>(@mutable storage)
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<Workspace in Workspace::Pages, Workspace>(move storage);

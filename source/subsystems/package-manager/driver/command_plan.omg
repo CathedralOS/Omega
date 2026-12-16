@@ -1,0 +1,193 @@
+// Keep caller spellings in the command arena. A selection names work to
+// plan after the project pair is observed. It grants no source access.
+use {wire}/codec_bytes.omg as wire;
+use {omega_source_text}/source_text.omg as text;
+use {wire}/record_views.omg as views;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {package_manager_review_inspect}/source_request.omg as source;
+use {package_manager_transaction_primitives}/planning_selection.omg as planning;
+
+public data Field [copy] {
+    case Positional;
+    case Revision;
+    case Alias;
+    case Member;
+}
+
+public machine render_argument(
+    bytes: @[u8],
+    span: |views|::FieldSpan,
+    buffer: @mutable [u8]
+) -> u64 {
+    transition span.offset <= bytes.length && span.length <= bytes.length - span.offset {
+        false -> 0,
+        true -> {
+            let rendered: |text|::DisplayLiteralResult = |text|::display_literal_bytes(@bytes[span.offset..span.offset + span.length], buffer);
+            match rendered.ok {
+                true -> rendered.out_len,
+                false -> 0
+            }
+        }
+    }
+}
+
+public data Selection [copy] {
+    update: bool;
+    offline: bool;
+    accept_all: bool;
+    count: u64;
+    used: u64;
+    revision: |views|::FieldSpan;
+    alias: |views|::FieldSpan;
+    member: |views|::FieldSpan;
+}
+
+public machine contains(
+    selection: @Selection,
+    positions: @[|views|::FieldSpan],
+    bytes: @[u8],
+    value: @[u8]
+) -> bool {
+    scan(selection.count, positions, bytes, value, 0)
+
+    machine scan(
+        count: u64,
+        positions: @[|views|::FieldSpan],
+        bytes: @[u8],
+        value: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= positions.length
+        terminates by positions.length - index
+    {
+        transition {
+            index >= count || index >= positions.length -> false,
+            |views|::view_bytes_equal(bytes, positions[index], value) -> true,
+            _ -> scan(count, positions, bytes, value, index + 1)
+        }
+    }
+}
+
+public machine retain(
+    selection: @mutable Selection,
+    positions: @mutable [|views|::FieldSpan],
+    bytes: @mutable [u8],
+    field: Field,
+    value: @[u8]
+) -> bool {
+    let index: u64 = selection.count;
+    transition {
+        value.length == 0 || (field in Field::Positional && index >= positions.length) -> false,
+        _ -> {
+            let span: |views|::FieldSpan = |views|::FieldSpan { offset: selection.used, length: value.length };
+            let stored: |wire|::WriteResult = |wire|::write_bytes(bytes, selection.used, value);
+            transition !stored.ok {
+                true -> false,
+                false -> {
+                    match field {
+                        Field::Positional ->
+                            match index < positions.length {
+                                true -> {
+                                    positions[index] = span;
+                                    selection.count = index + 1;
+                                },
+                                false -> {}
+                            },
+                        Field::Revision -> {
+                            selection.revision = span;
+                        },
+                        Field::Alias -> {
+                            selection.alias = span;
+                        },
+                        Field::Member -> {
+                            selection.member = span;
+                        }
+                    };
+                    selection.used = stored.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// The next phase owns Git request validation, declaration edits and
+// accepted-graph selection. None of these cases authorizes publication.
+public data Plan [copy] {
+    case InvalidArguments;
+    case InvalidAlias;
+    case LocalMember;
+    case LocalRevision;
+    case EmptyLocator;
+    case UnsupportedFileUrl;
+    case RevisionNeedsOneSelection;
+    case MissingAcceptedGraph;
+    case RefreshAll;
+    case SelectUpdates;
+    case GitRequest;
+    case LocalRequest(location: |views|::FieldSpan);
+}
+
+// Mirrors transaction/planning.rs. A named update selects only from an
+// accepted graph. Installing a local member keeps the exact caller path
+// except for the file:// prefix on an absolute path.
+public machine plan(
+    selection: @Selection,
+    positions: @[|views|::FieldSpan],
+    bytes: @[u8],
+    has_lock: bool
+) -> Plan {
+    let alias: |views|::FieldSpan = selection.alias;
+    transition {
+        selection.count > positions.length || selection.used > bytes.length -> Plan::InvalidArguments,
+        !|views|::field_span_within(alias, selection.used) || !|views|::field_span_within(selection.revision, selection.used) || !|views|::field_span_within(selection.member, selection.used) ->
+            Plan::InvalidArguments,
+        selection.update ->
+            match {
+                alias.length > 0 || selection.member.length > 0 -> Plan::InvalidArguments,
+                selection.revision.length > 0 && selection.count != 1 -> Plan::RevisionNeedsOneSelection,
+                selection.count == 0 -> Plan::RefreshAll,
+                !has_lock -> Plan::MissingAcceptedGraph,
+                _ -> Plan::SelectUpdates
+            },
+        selection.count != 1 || positions.length == 0 -> Plan::InvalidArguments,
+        alias.offset > bytes.length || alias.length > bytes.length - alias.offset -> Plan::InvalidArguments,
+        alias.length > 0 && !|identity|::is_snake_case(@bytes[alias.offset..alias.offset + alias.length]) -> Plan::InvalidAlias,
+        _ -> install(selection, positions[0], @bytes[..selection.used])
+    }
+}
+
+machine install(
+    selection: @Selection,
+    span: |views|::FieldSpan,
+    bytes: @[u8]
+) -> Plan {
+    transition span.offset <= bytes.length && span.length <= bytes.length - span.offset {
+        false -> Plan::InvalidArguments,
+        true -> source_request(selection, @bytes[span.offset..span.offset + span.length], span.offset)
+    }
+}
+
+machine source_request(
+    selection: @Selection,
+    locator: @[u8],
+    start: u64
+) -> Plan {
+    transition {
+        |planning|::is_network_source(locator) -> Plan::GitRequest,
+        selection.member.length > 0 -> Plan::LocalMember,
+        _ -> {
+            let parsed: |source|::ParsedSourceRequest = |source|::parse_package_source_request(|source|::ADAPTER_LOCAL, locator, selection.revision.length > 0);
+            transition {
+                parsed.status == |source|::REQ_ERR_LOCAL_CANNOT_USE_REV -> Plan::LocalRevision,
+                parsed.status == |source|::REQ_ERR_UNSUPPORTED_FILE_URL -> Plan::UnsupportedFileUrl,
+                parsed.status == |source|::REQ_ERR_EMPTY_LOCATOR -> Plan::EmptyLocator,
+                parsed.status != |source|::REQ_OK || parsed.path_start > locator.length || parsed.path_len > locator.length - parsed.path_start || parsed.path_start > 18446744073709551615u64 - start ->
+                    Plan::InvalidArguments,
+                _ -> Plan::LocalRequest {
+                        location: |views|::FieldSpan { offset: start + parsed.path_start, length: parsed.path_len }
+                    }
+            }
+        }
+    }
+}

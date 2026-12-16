@@ -454,7 +454,7 @@ public machine run()
                 }
             }
         },
-        |args|::Invocation::PackagesCommandRun { update, resume, discard_review, has_project, project_length } -> {
+        |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length } -> {
             transition !has_project || project_length <= argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -468,13 +468,13 @@ public machine run()
                     let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@names);
                     transition targets.ok {
                         false -> {
-                            match update {
+                            match selection.update {
                                 true -> |usage|::packages_update(true),
                                 false -> |usage|::packages_install(true)
                             };
                             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
                         },
-                        true -> blocks? |packages_cmd|::run_package_command(update, resume, discard_review, has_project, project_slice)
+                        true -> blocks? |packages_cmd|::run_package_command(selection, @inputs.arguments, resume, discard_review, has_project, project_slice)
                     }
                 }
             }

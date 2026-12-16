@@ -7,6 +7,9 @@
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
 use commands/packages/recovery.omg as publication;
+use arguments/build_inputs.omg as capture;
+use {omega_package_manager}/driver/command_plan.omg as planning;
+use {wire}/record_views.omg as views;
 use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
@@ -1170,7 +1173,8 @@ public machine run_source_audit(
 }
 
 public machine run_package_command(
-    update: bool,
+    selection: |planning|::Selection,
+    arguments: @|capture|::BuildArguments,
     resume: bool,
     discard_review: bool,
     has_project: bool,
@@ -1189,15 +1193,17 @@ public machine run_package_command(
     let request: |recovery|::Request = match {
         discard_review -> |recovery|::Request::Discard,
         !resume -> |recovery|::Request::Begin,
-        update -> |recovery|::Request::ResumeUpdate,
+        selection.update -> |recovery|::Request::ResumeUpdate,
         _ -> |recovery|::Request::ResumeInstall
     };
-    blocks? complete_transaction(effective_path, request);
+    blocks? complete_transaction(effective_path, request, @selection, arguments);
 }
 
 machine complete_transaction(
     path: @[u8],
-    request: |recovery|::Request
+    request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
@@ -1205,8 +1211,12 @@ machine complete_transaction(
     crashes? Trap
     crashes? Abort
 {
-    let result: |publication|::Outcome = blocks? |publication|::complete(path, request);
+    let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, arguments);
     transition result {
+        |publication|::Outcome::Planned { result as plan } -> {
+            report_plan(plan, selection, arguments);
+            |process_exit|::ProcessExit::exit_process(1);
+        },
         |publication|::Outcome::Discarded ->
             |console|::Console::write_line("Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back."),
         |publication|::Outcome::NoReview -> |console|::Console::write_line("No pending package review to discard."),
@@ -1230,6 +1240,57 @@ machine complete_transaction(
             );
             |process_exit|::ProcessExit::exit_process(1);
         }
+    }
+}
+
+machine write_argument(
+    arguments: @|capture|::BuildArguments,
+    span: |views|::FieldSpan,
+    quoted: bool
+)
+    reaches |process|::StandardError
+{
+    mutable buffer: [u8; 24578];
+    let count: u64 = |planning|::render_argument(@arguments.bytes[..], span, @mutable buffer[..]);
+    transition {
+        count < 2 || count > buffer.length -> |err|::ErrorConsole::write("<invalid>"),
+        quoted -> |err|::ErrorConsole::write(@buffer[..count]),
+        _ -> |err|::ErrorConsole::write(@buffer[1..count - 1])
+    }
+}
+
+machine report_plan(
+    result: |planning|::Plan,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments
+)
+    reaches |process|::StandardError
+{
+    transition result {
+        |planning|::Plan::InvalidAlias -> {
+            |err|::ErrorConsole::write("dependency alias `");
+            write_argument(arguments, selection.alias, false);
+            |err|::ErrorConsole::write_line("` must use snake_case Omega identifier spelling");
+        },
+        |planning|::Plan::LocalMember -> |err|::ErrorConsole::write_line("--package is only valid for a Git source; use the local package directory directly"),
+        |planning|::Plan::LocalRevision -> {
+            |err|::ErrorConsole::write("invalid local package source: LocalSourceCannotUseRevision { locator: ");
+            write_argument(arguments, arguments.spans[0], true);
+            |err|::ErrorConsole::write(", rev: ");
+            write_argument(arguments, selection.revision, true);
+            |err|::ErrorConsole::write_line(" }");
+        },
+        |planning|::Plan::UnsupportedFileUrl -> {
+            |err|::ErrorConsole::write("invalid local package source: UnsupportedFileUrl { locator: ");
+            write_argument(arguments, arguments.spans[0], true);
+            |err|::ErrorConsole::write_line(" }");
+        },
+        |planning|::Plan::EmptyLocator -> |err|::ErrorConsole::write_line("invalid local package source: EmptySourceLocator"),
+        |planning|::Plan::RevisionNeedsOneSelection -> |err|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
+        |planning|::Plan::MissingAcceptedGraph ->
+            |err|::ErrorConsole::write_line("omega.lock is missing; run omega packages update without package selections to review the complete graph first"),
+        |planning|::Plan::InvalidArguments -> |err|::ErrorConsole::write_line("omega packages: incomplete selection"),
+        _ -> |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler")
     }
 }
 
