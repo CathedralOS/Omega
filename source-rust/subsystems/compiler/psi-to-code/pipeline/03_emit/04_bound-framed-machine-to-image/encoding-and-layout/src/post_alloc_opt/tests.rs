@@ -2646,3 +2646,102 @@ fn aarch64_decode_tracks_rd_reads_on_bsl_bit_bif_saba_and_rejects_prfm() {
     // `prfm pldl1keep, [x1, x2]` must fail closed as a barrier instead of decoding as a GPR load.
     assert!(decode_aarch64(0xf8a2_6820).is_barrier);
 }
+
+#[test]
+fn x86_spill_reload_invalidates_cached_slot_across_vmovntdq_and_cmov_rsp_escape() {
+    use super::spill_reload::eliminate_redundant_spill_reloads;
+    use super::x86_peephole::{VexMemEffect, classify_vex_simd_mem};
+
+    // 1. `vmovntdq` (`VEX.66.0F.E7`) is a memory-only store, never `NoneOrLoad`.
+    let vmovntdq_sp = [0xc5, 0xf9, 0xe7, 0x44, 0x24, 0x10]; // vmovntdq %xmm0, 16(%rsp)
+    let vmovntdq_rax = [0xc5, 0xf9, 0xe7, 0x00]; // vmovntdq %xmm0, (%rax)
+    let vmovntdq_reg_invalid = [0xc5, 0xf9, 0xe7, 0xc0];
+    assert_eq!(
+        classify_vex_simd_mem(&vmovntdq_sp),
+        Some(VexMemEffect::StoreSp {
+            offset: 16,
+            size: 16
+        })
+    );
+    assert_eq!(
+        classify_vex_simd_mem(&vmovntdq_rax),
+        Some(VexMemEffect::StoreOther)
+    );
+    assert_eq!(classify_vex_simd_mem(&vmovntdq_reg_invalid), None);
+
+    let store_sp = [0x48, 0x89, 0x44, 0x24, 0x10]; // mov %rax, 16(%rsp)
+    let load_sp = [0x48, 0x8b, 0x4c, 0x24, 0x10]; // mov 16(%rsp), %rcx
+    let vmovdqu_load_sp = [0xc5, 0xfa, 0x6f, 0x44, 0x24, 0x10]; // vmovdqu 16(%rsp), %xmm0
+
+    // Positive twin: VEX load does not overwrite `[rsp + 16]`, so reload forwards `mov %rax, %rcx`.
+    let mut pos = make_x86_single_block_fragment(&[&store_sp, &vmovdqu_load_sp, &load_sp]);
+    assert!(eliminate_redundant_spill_reloads(
+        &mut pos,
+        Architecture::X86_64,
+        None
+    ));
+    assert_eq!(pos.blocks[0].instructions[2].bytes, vec![0x48, 0x89, 0xc1]);
+
+    // Negative twin: `vmovntdq %xmm0, 16(%rsp)` overwrites `[rsp + 16]`, so reload must remain.
+    let mut neg = make_x86_single_block_fragment(&[&store_sp, &vmovntdq_sp, &load_sp]);
+    assert!(!eliminate_redundant_spill_reloads(
+        &mut neg,
+        Architecture::X86_64,
+        None
+    ));
+    assert_eq!(neg.blocks[0].instructions[2].bytes, load_sp);
+
+    // Negative twin: `cmove %rsp, %rbx` escapes `%rsp`, so an indirect store `mov %rdx, (%rbx)` must flush.
+    let cmove_rsp = [0x48, 0x0f, 0x44, 0xdc]; // cmove %rsp, %rbx
+    let store_rbx = [0x48, 0x89, 0x13]; // mov %rdx, (%rbx)
+    let mut cmov_neg =
+        make_x86_single_block_fragment(&[&store_sp, &cmove_rsp, &store_rbx, &load_sp]);
+    assert!(!eliminate_redundant_spill_reloads(
+        &mut cmov_neg,
+        Architecture::X86_64,
+        None
+    ));
+    assert_eq!(cmov_neg.blocks[0].instructions[3].bytes, load_sp);
+}
+
+#[test]
+fn aarch64_spill_reload_detects_multi_word_and_extended_reg_sp_escape() {
+    use super::spill_reload::eliminate_redundant_spill_reloads;
+
+    let str_sp = 0xf900_0be1u32.to_le_bytes(); // str x1, [sp, #16]
+    let ldr_sp = 0xf940_0be4u32.to_le_bytes(); // ldr x4, [sp, #16]
+    let str_x2 = 0xf900_0043u32.to_le_bytes(); // str x3, [x2]
+    let movz_x2_16 = 0xd280_0202u32.to_le_bytes(); // movz x2, #16
+    let add_x2_sp_x2 = 0x8b22_63e2u32.to_le_bytes(); // add x2, sp, x2 (extended reg)
+    let add_x2_x5_x2 = 0x8b02_00a2u32.to_le_bytes(); // add x2, x5, x2 (non-SP)
+
+    let mut multi_escape = Vec::with_capacity(8);
+    multi_escape.extend_from_slice(&movz_x2_16);
+    multi_escape.extend_from_slice(&add_x2_sp_x2);
+
+    let mut multi_non_escape = Vec::with_capacity(8);
+    multi_non_escape.extend_from_slice(&movz_x2_16);
+    multi_non_escape.extend_from_slice(&add_x2_x5_x2);
+
+    // Negative twin: earlier multi-word row containing `add x2, sp, x2` escapes SP,
+    // so a later `[x2]` store invalidates `[sp, #16]`.
+    let mut neg = make_x86_single_block_fragment(&[&multi_escape, &str_sp, &str_x2, &ldr_sp]);
+    assert!(!eliminate_redundant_spill_reloads(
+        &mut neg,
+        Architecture::Aarch64,
+        None
+    ));
+    assert_eq!(neg.blocks[0].instructions[3].bytes, ldr_sp);
+
+    // Positive twin: without SP escape (`add x2, x5, x2`), `[x2]` store cannot alias `[sp, #16]` -> forwards `mov x4, x1`.
+    let mut pos = make_x86_single_block_fragment(&[&multi_non_escape, &str_sp, &str_x2, &ldr_sp]);
+    assert!(eliminate_redundant_spill_reloads(
+        &mut pos,
+        Architecture::Aarch64,
+        None
+    ));
+    assert_eq!(
+        pos.blocks[0].instructions[3].bytes,
+        0xaa01_03e4u32.to_le_bytes()
+    );
+}

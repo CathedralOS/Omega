@@ -2323,7 +2323,7 @@ pub(super) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
     let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
     let modrm = *bytes.get(vex.modrm_idx)?;
     if (modrm >> 6) == 3 {
-        if vex.map == 1 && matches!(vex.opcode, 0x6e | 0x7e) {
+        if vex.map == 1 && matches!(vex.opcode, 0x13 | 0x17 | 0x6e | 0x7e | 0xe7) {
             return None;
         }
         if vex.modrm_idx + 1 + usize::from(expected_imm) == bytes.len() {
@@ -2337,7 +2337,7 @@ pub(super) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
     }
     let is_store = match (vex.map, vex.opcode) {
         (1, 0x11 | 0x13 | 0x17 | 0x29 | 0x7f | 0xd6) => true,
-        (1, 0x7e) if vex.pp == 1 => true,
+        (1, 0x7e | 0xe7) if vex.pp == 1 => true,
         (3, 0x19 | 0x39) => true,
         _ => false,
     };
@@ -2371,8 +2371,8 @@ pub(super) fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
     let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
     let modrm = *bytes.get(vex.modrm_idx)?;
     if (modrm >> 6) == 3 {
-        // Reg-reg `vmovd`/`vmovq` (`0x6e`/`0x7e`) reads or writes a GPR in `r/m`.
-        if vex.map == 1 && matches!(vex.opcode, 0x6e | 0x7e) {
+        // Reg-reg `vmovd`/`vmovq` (`0x6e`/`0x7e`) touches a GPR; `0x13`/`0x17`/`0xe7` are mem-only.
+        if vex.map == 1 && matches!(vex.opcode, 0x13 | 0x17 | 0x6e | 0x7e | 0xe7) {
             return None;
         }
         if vex.modrm_idx + 1 + usize::from(expected_imm) == bytes.len() {
