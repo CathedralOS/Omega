@@ -212,13 +212,13 @@ machine compute_reachable_iter(
 }
 
 machine init_doms_iter(
-    doms: @mutable [u64; 64],
+    doms: @mutable [u64],
     count: u64,
     entry: u64,
     reach_mask: u64,
     idx: u64
 )
-    requires count <= 64u64 && entry < count && idx <= count
+    requires count <= 64u64 && count <= doms.length && entry < count && idx <= count
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -258,14 +258,15 @@ machine block_has_succ_iter(
 machine intersect_preds_iter(
     blocks: @[BlockSpec],
     succs: @[u32],
-    doms: @[u64; 64],
+    doms: @[u64],
     reach_mask: u64,
     target: u64,
     pred_idx: u64,
     acc: u64
 ) -> u64
     requires
-    blocks.length <= 64u64 && pred_idx <=
+    blocks.length <= 64u64 &&
+    blocks.length <= doms.length && pred_idx <=
     blocks.length
     terminates by
     blocks.length - pred_idx
@@ -311,10 +312,11 @@ machine dom_pass_iter(
     reach_mask: u64,
     idx: u64,
     changed: bool,
-    doms: @mutable [u64; 64]
+    doms: @mutable [u64]
 ) -> bool
     requires
-    blocks.length <= 64u64 && idx <=
+    blocks.length <= 64u64 &&
+    blocks.length <= doms.length && idx <=
     blocks.length
     terminates by
     blocks.length - idx
@@ -343,10 +345,11 @@ machine dom_fixpoint_iter(
     entry: u64,
     reach_mask: u64,
     round: u64,
-    doms: @mutable [u64; 64]
+    doms: @mutable [u64]
 ) -> bool
     requires
-    blocks.length <= 64u64 && round <= 64u64
+    blocks.length <= 64u64 &&
+    blocks.length <= doms.length && round <= 64u64
     terminates by 64u64 - round
 {
     transition (round >= 64u64) {
@@ -379,8 +382,8 @@ public machine build_dominator_graph(
                         true -> SEL_ERR_NO_ENTRY,
                         false -> {
                             let reach: u64 = compute_reachable_iter(blocks, succs, bit_for_block(entry), 0u64);
-                            init_doms_iter(@mutable out_graph.dominators, blocks.length, entry, reach, 0u64);
-                            let converged: bool = dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators);
+                            init_doms_iter(@mutable out_graph.dominators[..], blocks.length, entry, reach, 0u64);
+                            let converged: bool = dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators[..]);
                             transition (!converged) {
                                 true -> SEL_ERR_CAPACITY,
                                 false -> {

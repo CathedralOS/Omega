@@ -175,21 +175,21 @@ public machine test_valid_plan_and_checked_adapter_extraction()
 
     let res: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
         valid_header(),
-        @methods,
+        @methods[..],
         2,
-        @entry_claims,
+        @entry_claims[..],
         2,
-        @result_claims,
+        @result_claims[..],
         1,
-        @memberships,
+        @memberships[..],
         2,
-        @invocations,
+        @invocations[..],
         2,
-        @premises,
+        @premises[..],
         1,
-        @apps,
+        @apps[..],
         1,
-        @rows,
+        @rows[..],
         2
     );
     require_true(res.status == |rp|::STATUS_OK);
@@ -204,9 +204,9 @@ public machine test_valid_plan_and_checked_adapter_extraction()
     require_true(res.rows[1].adapter_machine_id == 900);
     require_true(res.rows[1].adapter_package_id == 901);
 
-    require_true(|rp|::binary_search_method(@methods, 2, 10, 100) == 0);
-    require_true(|rp|::binary_search_method(@methods, 2, 20, 200) == 1);
-    require_true(|rp|::binary_search_method(@methods, 2, 15, 150) == |rp|::MAX_METHODS);
+    require_true(|rp|::binary_search_method(@methods[..], 2, 10, 100) == 0);
+    require_true(|rp|::binary_search_method(@methods[..], 2, 20, 200) == 1);
+    require_true(|rp|::binary_search_method(@methods[..], 2, 15, 150) == |rp|::MAX_METHODS);
 }
 
 public machine test_refusals_for_tampering_and_schema_violations()
@@ -239,11 +239,47 @@ public machine test_refusals_for_tampering_and_schema_violations()
     // 1. Over-budget / commitment mismatch refused.
     mutable bad_hdr: |rp|::ProviderPlanHeader = valid_header();
     bad_hdr.bytes_len = |rp|::MAX_BYTES + 1;
-    let r1: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(bad_hdr, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 1);
+    let r1: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        bad_hdr,
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    );
     require_true(r1.status == |rp|::ERR_COMMITMENT_OR_BOUNDS);
 
     // 2. Missing coverage of method[1] refused.
-    let r2: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 1);
+    let r2: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        1
+    );
     require_true(r2.status == |rp|::ERR_INCOMPLETE_SCHEMA_COVERAGE);
 
     // 3. Retired binding tag refused.
@@ -252,68 +288,86 @@ public machine test_refusals_for_tampering_and_schema_violations()
     rows[1].declared_requirement_id = 200;
     rows[1].partition_hash = 1;
     rows[1].binding_tag = |rp|::BINDING_RETIRED;
-    let r3: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    let r3: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    );
     require_true(r3.status == |rp|::ERR_RETIRED_BINDING_TAG);
     rows[1].binding_tag = |rp|::BINDING_INDEXED;
     let retired_indexed: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
         valid_header(),
-        @methods,
+        @methods[..],
         2,
-        @ec,
+        @ec[..],
         0,
-        @rc,
+        @rc[..],
         0,
-        @ms,
+        @ms[..],
         0,
-        @iv,
+        @iv[..],
         0,
-        @pr,
+        @pr[..],
         0,
-        @ca,
+        @ca[..],
         0,
-        @rows,
+        @rows[..],
         2
     );
     require_true(retired_indexed.status == |rp|::ERR_RETIRED_BINDING_TAG);
     rows[1].binding_tag = |rp|::BINDING_IMPORT_A;
     let retired_import_a: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
         valid_header(),
-        @methods,
+        @methods[..],
         2,
-        @ec,
+        @ec[..],
         0,
-        @rc,
+        @rc[..],
         0,
-        @ms,
+        @ms[..],
         0,
-        @iv,
+        @iv[..],
         0,
-        @pr,
+        @pr[..],
         0,
-        @ca,
+        @ca[..],
         0,
-        @rows,
+        @rows[..],
         2
     );
     require_true(retired_import_a.status == |rp|::ERR_RETIRED_BINDING_TAG);
     rows[1].binding_tag = |rp|::BINDING_IMPORT_B;
     let retired_import_b: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
         valid_header(),
-        @methods,
+        @methods[..],
         2,
-        @ec,
+        @ec[..],
         0,
-        @rc,
+        @rc[..],
         0,
-        @ms,
+        @ms[..],
         0,
-        @iv,
+        @iv[..],
         0,
-        @pr,
+        @pr[..],
         0,
-        @ca,
+        @ca[..],
         0,
-        @rows,
+        @rows[..],
         2
     );
     require_true(retired_import_b.status == |rp|::ERR_RETIRED_BINDING_TAG);
@@ -322,36 +376,162 @@ public machine test_refusals_for_tampering_and_schema_violations()
     rows[1].binding_tag = |rp|::BINDING_CHECKED_ADAPTER;
     rows[1].requirement_id = 201;
     rows[1].adapter_machine_id = 77;
-    let r4: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    let r4: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    );
     require_true(r4.status == |rp|::ERR_CLOSED_ROW_CALLING_APP);
 
     // 5. Trailing bytes refused.
     rows[1].requirement_id = 200;
     mutable trail_hdr: |rp|::ProviderPlanHeader = valid_header();
     trail_hdr.cursor_end = 1020;
-    let r5: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(trail_hdr, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
+    let r5: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        trail_hdr,
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    );
     require_true(r5.status == |rp|::ERR_TRAILING_BYTES);
 
     // 6. Non-0/1 boolean tags in header, method schema, claims, premises, and calling apps refused.
     mutable bad_pkg_flag: |rp|::ProviderPlanHeader = valid_header();
     bad_pkg_flag.has_provider_package = 2;
-    require_true(|rp|::read_provider_plan_input(bad_pkg_flag, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2).status == |rp|::ERR_UNKNOWN_SCHEMA);
+    require_true(|rp|::read_provider_plan_input(
+        bad_pkg_flag,
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_UNKNOWN_SCHEMA);
     mutable bad_orig_flag: |rp|::ProviderPlanHeader = valid_header();
     bad_orig_flag.has_origin_package = 2;
-    require_true(|rp|::read_provider_plan_input(bad_orig_flag, @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2).status == |rp|::ERR_UNKNOWN_SCHEMA);
+    require_true(|rp|::read_provider_plan_input(
+        bad_orig_flag,
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_UNKNOWN_SCHEMA);
 
     methods[0].has_result = 2;
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2).status == |rp|::ERR_METHOD_ORDER_OR_DUP);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_METHOD_ORDER_OR_DUP);
     methods[0].has_result = 0;
 
     methods[0].claim_count = 1;
     ec[0] = |rp|::EntryClaim { position: 0, carrier_id: 1, domain_id: 1, carry_valid: 2 };
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 1, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2).status == |rp|::ERR_ENTRY_CLAIM_ORDER);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        1,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_ENTRY_CLAIM_ORDER);
     methods[0].claim_count = 0;
 
     methods[0].result_claim_count = 1;
     rc[0] = |rp|::ResultClaim { domain_id: 1, carry_valid: 2 };
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 1, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2).status == |rp|::ERR_RESULT_CLAIM_ORDER);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        1,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_RESULT_CLAIM_ORDER);
     methods[0].result_claim_count = 0;
 
     methods[0].premise_count = 1;
@@ -362,7 +542,25 @@ public machine test_refusals_for_tampering_and_schema_violations()
         projections_hash: 1,
         routes_ordered: 2
     };
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 1, @ca, 0, @rows, 2).status == |rp|::ERR_PROGRESS_PREMISE_ORDER);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        1,
+        @ca[..],
+        0,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_PROGRESS_PREMISE_ORDER);
     methods[0].premise_count = 0;
 
     methods[0].calling_app_count = 1;
@@ -375,8 +573,44 @@ public machine test_refusals_for_tampering_and_schema_violations()
         commitment_len: 32,
         commitment_nonzero: 1
     };
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 1, @rows, 2).status == |rp|::ERR_CALLING_APP_INVALID);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        1,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_CALLING_APP_INVALID);
     ca[0].operands_valid = 1;
     ca[0].commitment_nonzero = 2;
-    require_true(|rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 1, @rows, 2).status == |rp|::ERR_CALLING_APP_INVALID);
+    require_true(|rp|::read_provider_plan_input(
+        valid_header(),
+        @methods[..],
+        2,
+        @ec[..],
+        0,
+        @rc[..],
+        0,
+        @ms[..],
+        0,
+        @iv[..],
+        0,
+        @pr[..],
+        0,
+        @ca[..],
+        1,
+        @rows[..],
+        2
+    ).status == |rp|::ERR_CALLING_APP_INVALID);
 }
