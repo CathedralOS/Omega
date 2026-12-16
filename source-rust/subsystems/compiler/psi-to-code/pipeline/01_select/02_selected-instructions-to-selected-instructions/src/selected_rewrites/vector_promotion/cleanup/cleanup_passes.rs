@@ -2581,6 +2581,37 @@ pub(super) fn fold_known_widths(
                     Some((dst, None, Some(sb)))
                 }
             }
+            SelectedInstructionKind::WrappingAddI64
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+                if inst.operands.len() == 3 =>
+            {
+                // One extra bit covers the carry of a sum or the sign of a
+                // difference. Unsigned subtraction can wrap even for small inputs.
+                let lhs = inst.operands[0].virtual_register;
+                let rhs = inst.operands[1].virtual_register;
+                let result_width = |a: u8, b: u8| a.max(b).checked_add(1).filter(|&n| n < 64);
+                let sb = get_sb(lhs)
+                    .zip(get_sb(rhs))
+                    .and_then(|(a, b)| result_width(a, b));
+                let cb = if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::WrappingAddI64
+                        | SelectedInstructionKind::ExactAddI64 { .. }
+                ) {
+                    get_cb(lhs)
+                        .zip(get_cb(rhs))
+                        .and_then(|(a, b)| result_width(a, b))
+                } else {
+                    None
+                };
+                (cb.is_some() || sb.is_some()).then_some((
+                    inst.operands[2].virtual_register,
+                    cb,
+                    sb,
+                ))
+            }
             SelectedInstructionKind::WrappingAddI64Immediate { offset }
                 if inst.operands.len() == 2 =>
             {
@@ -2644,6 +2675,7 @@ pub(super) fn fold_known_widths(
                 (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
             }
             SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
                 if inst.operands.len() == 2 =>
             {
                 let src = inst.operands[0].virtual_register;
