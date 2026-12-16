@@ -15,7 +15,9 @@ use syntax_trees::item::{
     MathematicalDefinitionBody, ProofFact, ProofMembershipFact, State, StateSignatureHandle,
     TypeParameterKind,
 };
-use syntax_trees::statement::StatementNode;
+use syntax_trees::statement::{
+    StatementNode, TransitionExit, TransitionGuardNode, TransitionTargetNode,
+};
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::ArrayExtent;
 use typed_trees::side_table::{TypeId, TypeKind};
@@ -47,6 +49,7 @@ struct ClauseScope<'a> {
     type_param_bindings: Vec<(String, TypeId)>,
     active_case: Option<StructuralCaseId>,
     place_version: ContentPlaceVersion,
+    is_state_signature: bool,
     arg_substitutions: Vec<(String, ExpressionHandle)>,
     parent_substitutions: Vec<Vec<(String, ExpressionHandle)>>,
     inline_depth: u8,
@@ -127,6 +130,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            is_state_signature: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: Vec::new(),
             inline_depth: 0,
@@ -159,6 +163,7 @@ impl<'a> ClauseScope<'a> {
                 .formal_names
                 .push(param.name.as_str(context.syntax).to_owned());
         }
+        scope.is_state_signature = true;
         scope
     }
 
@@ -187,6 +192,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            is_state_signature: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: Vec::new(),
             inline_depth: 0,
@@ -218,6 +224,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            is_state_signature: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: Vec::new(),
             inline_depth: 0,
@@ -522,6 +529,9 @@ pub(crate) fn lower_data_requires(
     definition: &DataDefinition,
     spec_type_args: &[u32],
 ) -> Checked<Vec<Proposition>> {
+    if !definition.type_parameters.is_empty() && spec_type_args.is_empty() {
+        return Ok(Vec::new());
+    }
     let facts: Vec<ProofFact> = context
         .syntax
         .items
@@ -864,6 +874,9 @@ fn lower_proposition(
         }
         ExpressionNode::Call(call) => {
             if let Some(prop) = try_eval_compile_time_contract_call(context, scope, &call) {
+                return Ok(prop);
+            }
+            if let Some(prop) = try_lower_identity_call(context, scope, &call)? {
                 return Ok(prop);
             }
             if let Some(prop) = try_lower_byte_predicate_call(context, scope, &call)? {
@@ -2439,7 +2452,20 @@ fn try_lower_callback_contract_call(
     scope: &ClauseScope<'_>,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    let (owner_name, kind_name) = if call.callee.is_valid()
+    let (owner_name, kind_name) = if call.receiver.is_valid()
+        && let ExpressionNode::Name { members, .. } =
+            context.syntax.expressions.expression(call.receiver)
+    {
+        let idents = context.syntax.expressions.identifier_path_members(*members);
+        if idents.len() == 1 {
+            (
+                idents[0].as_str(context.syntax),
+                call.target.as_str(context.syntax),
+            )
+        } else {
+            return Ok(None);
+        }
+    } else if call.callee.is_valid()
         && let ExpressionNode::Name { members, .. } =
             context.syntax.expressions.expression(call.callee)
     {
@@ -2631,9 +2657,22 @@ fn resolve_inline_callable_body(
     if stmts.len() != 1 {
         return None;
     }
-    let StatementNode::Expression(body_expr) = *context.syntax.statements.statement(stmts[0])
-    else {
-        return None;
+    let body_expr = match context.syntax.statements.statement(stmts[0]) {
+        StatementNode::Expression(expr) => *expr,
+        StatementNode::Transition(transition)
+            if matches!(transition.guard, TransitionGuardNode::Always)
+                && transition.exit == TransitionExit::Ordinary =>
+        {
+            match context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+            {
+                TransitionTargetNode::Value(expr) => *expr,
+                _ => return None,
+            }
+        }
+        _ => return None,
     };
     let params: Vec<String> = context
         .syntax
@@ -2797,6 +2836,98 @@ fn builtin_integer_bound_term(
     };
     let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_val)).ok()?;
     Some((term, ScalarType::Integer(int_ty)))
+}
+
+fn try_lower_identity_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<Option<Proposition>> {
+    if call_leaf_name(context, call) != "Identity" {
+        return Ok(None);
+    }
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    if let Some(first_type_arg) = call.machine_arguments.first()
+        && first_type_arg.type_reference.is_valid()
+    {
+        let type_ref = context
+            .syntax
+            .type_references
+            .type_reference(first_type_arg.type_reference);
+        let base_leaf = match type_ref {
+            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                let raw = base_name.as_str(context.syntax);
+                raw.rsplit("::").next().unwrap_or(raw)
+            }
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                let raw = ident.as_str(context.syntax);
+                raw.rsplit("::").next().unwrap_or(raw)
+            }
+            _ => "",
+        };
+        if matches!(base_leaf, "IntervalSet" | "Multiset" | "Set") {
+            if scope.is_state_signature {
+                return Ok(Some(Proposition::Truth));
+            }
+            return Ok(None);
+        }
+        if matches!(base_leaf, "Int" | "Nat") {
+            let left_math = lower_integer_math_term(context, scope, args[0])?;
+            let right_math = lower_integer_math_term(context, scope, args[1])?;
+            return lower_integer_math_comparison(
+                scope.machine_id,
+                BinaryOperator::Equal,
+                left_math,
+                right_math,
+            )
+            .map(Some);
+        }
+        if let Some(raw_ty) = context.type_reference_type(first_type_arg.type_reference) {
+            let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
+            if let Some(scalar_ty) = scalar_type_from_type_id(context, concrete) {
+                let (left_term, _) = lower_scalar_term(context, scope, args[0], Some(scalar_ty))?;
+                let (right_term, _) = lower_scalar_term(context, scope, args[1], Some(scalar_ty))?;
+                if let ScalarType::IeeeFloat(format) = scalar_ty {
+                    let (left, right) = if left_term > right_term {
+                        (right_term, left_term)
+                    } else {
+                        (left_term, right_term)
+                    };
+                    return crate::canonical::canonical_clause(
+                        Proposition::ScalarIeeeFloatComparison {
+                            kind: IeeeFloatComparisonKind::Equal,
+                            format,
+                            left,
+                            right,
+                        },
+                        scope.machine_id,
+                    )
+                    .map(Some);
+                }
+                return crate::canonical::equal(left_term, right_term, scope.machine_id).map(Some);
+            }
+        }
+    }
+    if is_integer_math_expr(context, scope, args[0])
+        || is_integer_math_expr(context, scope, args[1])
+    {
+        let left_math = lower_integer_math_term(context, scope, args[0])?;
+        let right_math = lower_integer_math_term(context, scope, args[1])?;
+        return lower_integer_math_comparison(
+            scope.machine_id,
+            BinaryOperator::Equal,
+            left_math,
+            right_math,
+        )
+        .map(Some);
+    }
+    Ok(None)
 }
 
 fn try_lower_byte_predicate_call(
