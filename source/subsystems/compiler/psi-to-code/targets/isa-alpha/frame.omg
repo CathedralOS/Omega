@@ -166,27 +166,8 @@ public machine marshal(
         op.call_arg_count > |alpha|::ARGUMENT_COUNT -> false,
         index >= op.call_arg_count -> copy_arguments(t, out, op.call_arg_count),
         _ -> {
-            let reg: u8 = match index {
-                0 -> op.call_arg_0_preg,
-                1 -> op.call_arg_1_preg,
-                2 -> op.call_arg_2_preg,
-                3 -> op.call_arg_3_preg,
-                4 -> op.call_arg_4_preg,
-                5 -> op.call_arg_5_preg,
-                6 -> op.call_arg_6_preg,
-                _ -> op.call_arg_7_preg
-            };
-            let slot: u16 = match index {
-                0 -> op.call_arg_0_spill_slot,
-                1 -> op.call_arg_1_spill_slot,
-                2 -> op.call_arg_2_spill_slot,
-                3 -> op.call_arg_3_spill_slot,
-                4 -> op.call_arg_4_spill_slot,
-                5 -> op.call_arg_5_spill_slot,
-                6 -> op.call_arg_6_spill_slot,
-                _ -> op.call_arg_7_spill_slot
-            };
-            transition read_home(t, out, func, reg, slot, 128u8 +% (index as u8)) {
+            let source: |bound|::CallArgument = op.call_arguments[index];
+            transition read_home(t, out, func, source.preg, source.spill_slot, 128u8 +% (index as u8)) {
                 true -> marshal(t, out, func, op, index + 1),
                 false -> false
             }

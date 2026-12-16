@@ -2388,6 +2388,24 @@ machine fuse_aarch64_csel_at(
     };
 }
 
+machine rewrite_call_arguments(
+    constants: @ConstantTrackTable,
+    call: @mutable |selected_ir|::SelectedInstructionEntry,
+    i: u64
+)
+    requires i <= call.call_arg_count && call.call_arg_count <= call.call_argument_vregs.length
+    terminates by call.call_arg_count - i
+{
+    transition i < call.call_arg_count {
+        true -> {
+            let original: u64 = call.call_argument_vregs[i];
+            call.call_argument_vregs[i] = resolve_copy_alias(constants, original);
+            rewrite_call_arguments(constants, call, i + 1)
+        },
+        false -> {}
+    }
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -2416,52 +2434,8 @@ machine rewrite_block_instructions_loop(
                 false -> {}
             };
             let is_call_inst: bool = raw_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || raw_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            match is_call_inst && raw_inst.call_arg_count > 0u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_0_vreg = resolve_copy_alias(constants, raw_inst.call_arg_0_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 1u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_1_vreg = resolve_copy_alias(constants, raw_inst.call_arg_1_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 2u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_2_vreg = resolve_copy_alias(constants, raw_inst.call_arg_2_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 3u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_3_vreg = resolve_copy_alias(constants, raw_inst.call_arg_3_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 4u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_4_vreg = resolve_copy_alias(constants, raw_inst.call_arg_4_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 5u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_5_vreg = resolve_copy_alias(constants, raw_inst.call_arg_5_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 6u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_6_vreg = resolve_copy_alias(constants, raw_inst.call_arg_6_vreg);
-                },
-                false -> {}
-            };
-            match is_call_inst && raw_inst.call_arg_count > 7u64 {
-                true -> {
-                    program.instructions[cursor].call_arg_7_vreg = resolve_copy_alias(constants, raw_inst.call_arg_7_vreg);
-                },
+            match is_call_inst && program.instructions[cursor].call_arg_count <= program.instructions[cursor].call_argument_vregs.length {
+                true -> rewrite_call_arguments(constants, @mutable program.instructions[cursor], 0),
                 false -> {}
             };
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
@@ -4213,6 +4187,31 @@ machine opcode_reads_right_operand(
         || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
 }
 
+machine mark_call_arguments(
+    uses: @mutable VregUseTable,
+    call: @|selected_ir|::SelectedInstructionEntry,
+    i: u64
+)
+    requires i <= call.call_arg_count && call.call_arg_count <= call.call_argument_vregs.length
+    terminates by call.call_arg_count - i
+{
+    transition i < call.call_arg_count {
+        true -> {
+            let argument: u64 = call.call_argument_vregs[i];
+            match argument < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[argument] = true;
+                },
+                false -> {
+                    uses.bail_out = true;
+                }
+            };
+            mark_call_arguments(uses, call, i + 1)
+        },
+        false -> {}
+    }
+}
+
 machine mark_block_instructions_uses(
     program: @|selected_ir|::SelectedInstructionProgram,
     cursor: u64,
@@ -4227,57 +4226,14 @@ machine mark_block_instructions_uses(
         true -> {
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
             let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            match is_call_op && inst.call_arg_count > 8u64 {
+            match is_call_op {
                 true -> {
-                    uses.bail_out = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 0u64 && inst.call_arg_0_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_0_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 1u64 && inst.call_arg_1_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_1_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 2u64 && inst.call_arg_2_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_2_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 3u64 && inst.call_arg_3_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_3_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 4u64 && inst.call_arg_4_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_4_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 5u64 && inst.call_arg_5_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_5_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 6u64 && inst.call_arg_6_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_6_vreg] = true;
-                },
-                false -> {}
-            };
-            match is_call_op && inst.call_arg_count > 7u64 && inst.call_arg_7_vreg < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[inst.call_arg_7_vreg] = true;
+                    match inst.call_arg_count <= inst.call_argument_vregs.length {
+                        true -> mark_call_arguments(uses, @inst, 0),
+                        false -> {
+                            uses.bail_out = true;
+                        }
+                    };
                 },
                 false -> {}
             };
@@ -4430,6 +4386,21 @@ machine run_dce_passes_on_range(
     }
 }
 
+machine call_reads(
+    call: @|selected_ir|::SelectedInstructionEntry,
+    wanted: u64,
+    i: u64
+) -> bool
+    requires i <= call.call_arg_count && call.call_arg_count <= call.call_argument_vregs.length
+    terminates by call.call_arg_count - i
+{
+    transition {
+        i >= call.call_arg_count -> false,
+        call.call_argument_vregs[i] == wanted -> true,
+        _ -> call_reads(call, wanted, i + 1)
+    }
+}
+
 machine block_insts_read_vreg(
     program: @|selected_ir|::SelectedInstructionProgram,
     cursor: u64,
@@ -4444,11 +4415,7 @@ machine block_insts_read_vreg(
         true -> {
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
             let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            let reads_call: bool = is_call_op && ((inst.call_arg_count > 0u64 && inst.call_arg_0_vreg == target_vreg) || (inst.call_arg_count > 1u64
-                && inst.call_arg_1_vreg == target_vreg) || (inst.call_arg_count > 2u64 && inst.call_arg_2_vreg == target_vreg) || (inst.call_arg_count > 3u64
-                && inst.call_arg_3_vreg == target_vreg) || (inst.call_arg_count > 4u64 && inst.call_arg_4_vreg == target_vreg) || (inst.call_arg_count > 5u64
-                && inst.call_arg_5_vreg == target_vreg) || (inst.call_arg_count > 6u64 && inst.call_arg_6_vreg == target_vreg) || (inst.call_arg_count > 7u64
-                && inst.call_arg_7_vreg == target_vreg));
+            let reads_call: bool = is_call_op && (inst.call_arg_count > inst.call_argument_vregs.length || call_reads(@inst, target_vreg, 0));
             let reads_left: bool = opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg == target_vreg;
             let reads_right: bool = opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg == target_vreg;
             transition reads_call || reads_left || reads_right {

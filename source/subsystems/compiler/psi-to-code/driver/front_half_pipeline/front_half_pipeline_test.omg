@@ -336,8 +336,7 @@ machine seed_control_call_and_storage_program(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 10u64,
         call_arg_count: 2u64,
-        call_arg_0: 0u64,
-        call_arg_1: 1u64,
+        call_arguments: [0, 1, 0, 0, 0, 0, 0, 0],
         ..
     };
     input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
@@ -347,8 +346,7 @@ machine seed_control_call_and_storage_program(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 20u64,
         call_arg_count: 2u64,
-        call_arg_0: 4u64,
-        call_arg_1: 2u64,
+        call_arguments: [4, 2, 0, 0, 0, 0, 0, 0],
         ..
     };
     input.operations[3u64] = |abstract_ir|::AdmittedOpInput {
@@ -525,6 +523,19 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_AND_RI && !bufs.selected_program.instructions[2].logical_imm_encoded);
 }
 
+machine check_call_arguments(
+    program: @|selected_ir|::SelectedInstructionProgram
+)
+    crashes? Trap
+{
+    let direct: |selected_ir|::SelectedInstructionEntry = program.instructions[1];
+    let external: |selected_ir|::SelectedInstructionEntry = program.instructions[2];
+    require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.call_arg_count == 2);
+    require_ok(direct.call_argument_vregs[0] == 0 && direct.call_argument_vregs[1] == 1);
+    require_ok(external.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && external.call_target_id == 20 && external.call_arg_count == 2);
+    require_ok(external.call_argument_vregs[0] == 4 && external.call_argument_vregs[1] == 2);
+}
+
 public machine test_positive_control_branch_fusion_calls_and_storage_for_both_targets(
     bufs: @mutable FrontHalfTestBufs
 )
@@ -543,7 +554,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     require_ok(x64_res.slp_lane_matches == 1u64);
     require_ok(x64_res.published_flag_units >= 1u64);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
-    let x64_call_digest: u64 = bufs.selected_program.instructions[1u64].call_abi_order_digest;
+    check_call_arguments(@bufs.selected_program);
 
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
@@ -555,8 +566,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     require_ok(arm_res.branch_fusions == 1u64);
     require_ok(arm_res.address_mode_folds == 2u64);
     require_ok(arm_res.slp_lane_matches == 1u64);
-    let arm_call_digest: u64 = bufs.selected_program.instructions[1u64].call_abi_order_digest;
-    require_ok(x64_call_digest != arm_call_digest);
+    check_call_arguments(@bufs.selected_program);
 }
 
 public machine test_negative_invalid_calling_policy_missing_entry_and_target_mismatch(
