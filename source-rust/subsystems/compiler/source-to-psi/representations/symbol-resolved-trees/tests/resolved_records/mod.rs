@@ -213,6 +213,9 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
     let frontier = trees.authored_selection_extension_frontier();
 
     let extension_occurrence = record_selection(&mut trees, 3, 4);
+    let empty_expression = trees
+        .expression_table_mut()
+        .insert(expression::ExpressionNode::default());
     let extension_expression = trees
         .expression_table_mut()
         .insert(expression::ExpressionNode::default());
@@ -267,6 +270,19 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
         .rebase_authored_selection_extension(frontier, &destination)
         .expect("exact append frontier");
     let shifted = rebased.authored_declaration_selections().rows()[2].occurrence_id();
+    assert!(
+        rebased
+            .expression_table()
+            .authored_selection_occurrences(base_expression)
+            .eq([base_occurrence])
+    );
+    assert_eq!(
+        rebased
+            .expression_table()
+            .authored_selection_occurrences(empty_expression)
+            .len(),
+        0
+    );
     assert_eq!(
         rebased
             .expression_table()
@@ -313,6 +329,33 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
     assert_eq!(
         rebased.authored_declaration_selections().rows().slice(0..2),
         destination.rows()
+    );
+}
+
+#[test]
+fn retained_expression_cannot_claim_a_new_selection_even_with_no_new_expressions() {
+    let mut trees = SymbolResolvedTrees::default();
+    let original = record_selection(&mut trees, 1, 3);
+    let expression = trees
+        .expression_table_mut()
+        .insert(expression::ExpressionNode::default());
+    let frontier = trees.authored_selection_extension_frontier();
+    let destination = trees.authored_declaration_selections().clone();
+    let appended = record_selection(&mut trees, 3, 4);
+    trees
+        .expression_table_mut()
+        .attach_authored_selection_occurrences(expression, [original, appended]);
+    let expected = trees.clone();
+
+    let (returned, error) = trees
+        .rebase_authored_selection_extension(frontier, &destination)
+        .expect_err("a retained expression can only use the original selections");
+    assert_eq!(returned, expected);
+    assert_eq!(
+        error,
+        AuthoredSelectionExtensionRebaseError::OccurrenceOutsideOwnerFrontier(
+            AuthoredSelectionOccurrenceStore::Expressions
+        )
     );
 }
 

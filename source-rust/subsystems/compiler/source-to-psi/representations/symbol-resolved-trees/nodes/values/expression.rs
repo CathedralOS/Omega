@@ -80,7 +80,8 @@ pub(crate) struct PreparedStaticArgumentRebase {
 }
 
 pub(crate) struct PreparedExpressionSelectionRebase {
-    remapped: Vec<Option<Vec<AuthoredDeclarationSelectionOccurrenceId>>>,
+    expression_frontier: usize,
+    remapped: Vec<Vec<AuthoredDeclarationSelectionOccurrenceId>>,
     arguments: Vec<(
         ExpressionHandle,
         Option<Handle<StaticMachineArgument>>,
@@ -607,24 +608,22 @@ impl ExpressionTable {
         if expression_frontier > self.expression_count() {
             return Err(());
         }
-        let remapped = self
-            .iter_expressions()
-            .enumerate()
-            .map(|(index, (handle, _))| {
-                let occurrences = self
-                    .authored_selection_occurrences(handle)
-                    .map(|occurrence| {
-                        if index < expression_frontier {
-                            rebase.retain_base(occurrence)
-                        } else {
-                            rebase.rebase_appended(occurrence)
-                        }
-                        .ok_or(())
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((index >= expression_frontier).then_some(occurrences))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        // Retained occurrences must belong to the old ledger, but their
+        // coordinates stay in place. Only the suffix needs replacement rows.
+        let mut expressions = self.iter_expressions();
+        for (handle, _) in expressions.by_ref().take(expression_frontier) {
+            for occurrence in self.authored_selection_occurrences(handle) {
+                rebase.retain_base(occurrence).ok_or(())?;
+            }
+        }
+        let mut remapped = Vec::with_capacity(self.expression_count() - expression_frontier);
+        for (handle, _) in expressions {
+            let occurrences = self
+                .authored_selection_occurrences(handle)
+                .map(|occurrence| rebase.rebase_appended(occurrence).ok_or(()))
+                .collect::<Result<Vec<_>, _>>()?;
+            remapped.push(occurrences);
+        }
 
         let mut arguments = Vec::new();
         for (index, (handle, node)) in self.iter_expressions().enumerate() {
@@ -648,6 +647,7 @@ impl ExpressionTable {
             }
         }
         Ok(PreparedExpressionSelectionRebase {
+            expression_frontier,
             remapped,
             arguments,
         })
@@ -658,6 +658,7 @@ impl ExpressionTable {
         prepared: PreparedExpressionSelectionRebase,
     ) {
         let PreparedExpressionSelectionRebase {
+            expression_frontier,
             remapped,
             arguments,
         } = prepared;
@@ -674,14 +675,11 @@ impl ExpressionTable {
                 call.machine_arguments = std::mem::take(&mut arguments);
             }
         }
-        if remapped.iter().any(Option::is_some) {
+        if !remapped.is_empty() {
             let occurrences_slots =
                 &mut Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences;
-            for (index, occurrences) in remapped.into_iter().enumerate() {
-                let Some(occurrences) = occurrences else {
-                    continue;
-                };
-                occurrences_slots[index] =
+            for (offset, occurrences) in remapped.into_iter().enumerate() {
+                occurrences_slots[expression_frontier + offset] =
                     self.spans.authored_selection_occurrence_ids.insert_many(
                         occurrences
                             .into_iter()
