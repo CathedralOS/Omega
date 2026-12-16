@@ -579,6 +579,23 @@ public machine array_index(
     }
 }
 
+// Only entry operations can establish a record or update its fields.
+// The graph check rejects cycles whenever the machine has local places.
+// An unrestricted entry record therefore has the same fields on every
+// incoming path. Affine homes may already have been consumed.
+public machine stable_record(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    transition place > 0 && place <= locals.count && place <= locals.slots.length {
+        false -> false,
+        true -> {
+            let row: Place = locals.slots[place - 1];
+            row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0 && row.extent == 0
+        }
+    }
+}
+
 public machine field_position(
     locals: @Locals,
     place: u64,
