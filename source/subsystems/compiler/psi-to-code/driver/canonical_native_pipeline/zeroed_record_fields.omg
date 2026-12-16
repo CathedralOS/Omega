@@ -446,7 +446,10 @@ public machine bind_parameter(
             true -> true,
             false -> {
                 let slot: u64 = field_index(locals, place, field, 0);
-                slot < 64 && store_field(locals, slot, field + 1) && bind(locals, place, count, field + 1)
+                transition slot < 64 && store_field(locals, slot, field + 1) {
+                    true -> bind(locals, place, count, field + 1),
+                    false -> false
+                }
             }
         }
     }
@@ -472,7 +475,10 @@ public machine call_arguments(
                 _ -> {
                     let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, locals.fields[slot]);
                     values[index] = hit.value_register as u64;
-                    hit.found && hit.value_register != 0 && call_arguments(locals, place, values, index + 1)
+                    transition hit.found && hit.value_register != 0 {
+                        true -> call_arguments(locals, place, values, index + 1),
+                        false -> false
+                    }
                 }
             }
         }
