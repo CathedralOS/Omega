@@ -5,6 +5,7 @@
 
 #[path = "issuer/issuer.rs"]
 pub mod issuer;
+pub mod side_table;
 
 mod constant_reads;
 mod values;

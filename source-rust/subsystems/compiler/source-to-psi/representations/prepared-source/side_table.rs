@@ -1,0 +1,1129 @@
+//! Additive zero-copy Stage 04 prepared side-table over frozen syntax and typing slots.
+//!
+//! Mirrors `source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg`
+//! and `wiki/drafts/designs/compiler_pipeline_architecture.md`:
+//!
+//! - Uses pure `u32` slot indices (`0 = NONE`) with no `syntax-trees` or
+//!   `symbol-resolved-trees` dependency so `check-boundary` stays green.
+//! - Stores evaluated compile-time constants in a flat value pool (`const_values`,
+//!   `evaluated_constants`) indexed by 1-based [`ConstValueId`] and sparse sorted
+//!   tables (`symbol_consts`, `expression_consts`) with O(log K) binary search.
+//! - Stores `(DeclId, TypeArgs)` specializations in a flat [`SpecializationEntry`]
+//!   table indexed by 1-based [`SpecId`], with a sorted lookup index for O(log S)
+//!   deduplication and zero `HashMap`/`BTreeMap`.
+//! - Stores per-specialization `(SpecId, local_expression_index)` dense slices in
+//!   four flat contiguous backing `Vec<u32>` buffers (`spec_expr_types`,
+//!   `spec_expr_symbols`, `spec_expr_coercions`, `spec_expr_consts`) addressed by
+//!   [`DenseSliceRange`] headers — zero `Vec<Vec<_>>` heap fragmentation and zero
+//!   `SyntaxTrees` cloning per specialization.
+//! - Stores closed call targets, `provider_bindings`, metrics, and fail-closed
+//!   [`PrepareRefusal`] records in flat vectors.
+
+use core::ops::Range;
+
+use numeric_literals::EvaluatedConstant;
+
+#[cfg(test)]
+mod tests;
+
+/// Sentinel value marking an absent or unbound entry in dense `u32` side-tables.
+pub const NONE_SENTINEL: u32 = 0;
+
+/// Dense 1-based specialization identifier (`0` is reserved as [`Self::NONE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpecId(u32);
+
+impl SpecId {
+    /// Sentinel value marking an absent specialization in dense tables.
+    pub const NONE: u32 = NONE_SENTINEL;
+
+    /// Wraps a raw 1-based specialization ID, returning `None` for `0` (`NONE`).
+    #[inline]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == Self::NONE {
+            None
+        } else {
+            Some(Self(raw))
+        }
+    }
+
+    /// Converts a 0-based specialization table slot into its 1-based [`SpecId`].
+    #[inline]
+    pub fn from_zero_based(slot_index: usize) -> Self {
+        let one_based = u32::try_from(slot_index)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .expect("specialization id exceeds u32");
+        Self(one_based)
+    }
+
+    /// Raw nonzero 1-based `u32` representation.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Zero-based index into [`PreparedSideTable::specs`].
+    #[inline]
+    pub const fn zero_based_index(self) -> usize {
+        (self.0 - 1) as usize
+    }
+}
+
+/// Dense 1-based constant-value pool identifier (`0` is reserved as [`Self::NONE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConstValueId(u32);
+
+impl ConstValueId {
+    /// Sentinel value marking an absent constant value in dense tables.
+    pub const NONE: u32 = NONE_SENTINEL;
+
+    /// Wraps a raw 1-based constant value ID, returning `None` for `0` (`NONE`).
+    #[inline]
+    pub const fn new(raw: u32) -> Option<Self> {
+        if raw == Self::NONE {
+            None
+        } else {
+            Some(Self(raw))
+        }
+    }
+
+    /// Converts a 0-based pool slot into its 1-based [`ConstValueId`].
+    #[inline]
+    pub fn from_zero_based(slot_index: usize) -> Self {
+        let one_based = u32::try_from(slot_index)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .expect("constant value id exceeds u32");
+        Self(one_based)
+    }
+
+    /// Raw nonzero 1-based `u32` representation.
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Zero-based index into [`PreparedSideTable::const_values`].
+    #[inline]
+    pub const fn zero_based_index(self) -> usize {
+        (self.0 - 1) as usize
+    }
+}
+
+/// Contiguous `(offset, length)` range header addressing a slice inside a flat
+/// backing `Vec` without per-specialization heap allocations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct DenseSliceRange {
+    pub offset: u32,
+    pub length: u32,
+}
+
+impl DenseSliceRange {
+    /// Empty slice range at offset `0`.
+    pub const EMPTY: Self = Self {
+        offset: 0,
+        length: 0,
+    };
+
+    /// Creates a new contiguous slice range header.
+    #[inline]
+    pub const fn new(offset: u32, length: u32) -> Self {
+        Self { offset, length }
+    }
+
+    /// Returns `true` when this slice contains no elements.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.length == 0
+    }
+
+    /// Converts this header to a `usize` range for indexing into its flat backing vector.
+    #[inline]
+    pub const fn as_usize_range(self) -> Range<usize> {
+        let start = self.offset as usize;
+        let end = start + (self.length as usize);
+        start..end
+    }
+
+    /// Resolves a local index within this slice to an absolute backing-vector index.
+    #[inline]
+    pub const fn backing_index(self, local_index: u32) -> Option<usize> {
+        if local_index < self.length {
+            Some((self.offset as usize) + (local_index as usize))
+        } else {
+            None
+        }
+    }
+}
+
+/// Compact evaluated compile-time constant value stored in [`PreparedSideTable::const_values`].
+///
+/// Primitive scalars and nullary sum constructors are stored inline (`Copy`);
+/// arbitrary-precision or composite encoded constants reference an entry in
+/// [`PreparedSideTable::evaluated_constants`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreparedConstValue {
+    Uint(u64),
+    Int(i64),
+    Bool(bool),
+    FloatBits(u64),
+    NullaryCase { symbol_id: u32 },
+    EvaluatedRef { index: u32 },
+}
+
+/// Constant evaluation cycle-tracking state (mirrors `CONST_STATE_*` in Omega).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ConstEvalState {
+    #[default]
+    Unvisited = 0,
+    InProgress = 1,
+    Evaluated = 2,
+}
+
+/// Sparse evaluated constant entry keyed by 1-based declaration `symbol_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SymbolConstEntry {
+    pub symbol_id: u32,
+    pub value_id: ConstValueId,
+}
+
+/// Sparse evaluated constant entry keyed by monomorphic dense `expression_slot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpressionConstEntry {
+    pub expression_slot: u32,
+    pub value_id: ConstValueId,
+}
+
+/// Sparse cycle-tracking state entry keyed by 1-based declaration `symbol_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SymbolConstEvalStateEntry {
+    pub symbol_id: u32,
+    pub state: ConstEvalState,
+}
+
+/// Resolved call target for a prepared call site (mirrors `CallTarget` in Omega).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PreparedCallTarget {
+    #[default]
+    Missing,
+    Machine {
+        spec_id: SpecId,
+    },
+    Boundary {
+        application_id: u32,
+    },
+    Selection {
+        request_id: u32,
+    },
+    Provider {
+        binding_index: u32,
+    },
+}
+
+/// Sparse per-specialization resolved call target keyed by
+/// `(caller_spec, local_expression_index)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClosedCallEntry {
+    pub caller_spec: SpecId,
+    pub local_expression_index: u32,
+    pub target: PreparedCallTarget,
+}
+
+/// Kind of provider binding resolved during Stage 04 preparation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ProviderBindingKind {
+    #[default]
+    Capability = 0,
+    ExternMachine = 1,
+    HostService = 2,
+    TargetConstant = 3,
+    BoundaryRequirement = 4,
+}
+
+/// Flat sorted provider binding mapping a required declaration (and optional
+/// specialization) to its admitted provider declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderBindingEntry {
+    pub requirement_symbol_id: u32,
+    pub specialization: Option<SpecId>,
+    pub provider_symbol_id: u32,
+    pub kind: ProviderBindingKind,
+    pub binding_slot: u32,
+}
+
+/// One specialization header in [`PreparedSideTable::specs`], keyed by
+/// `(declaration_symbol_id, type_args)`.
+///
+/// All variable-length type arguments and per-specialization expression data
+/// live in flat contiguous backing vectors addressed by [`DenseSliceRange`]
+/// headers so frozen syntax trees are never cloned per specialization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpecializationEntry {
+    pub declaration_symbol_id: u32,
+    pub declaration_index: u32,
+    pub is_nested: bool,
+    pub type_args: DenseSliceRange,
+    pub key_hash: u64,
+    pub body_expression_base: u32,
+    pub body_expression_count: u32,
+    pub specialized_types: DenseSliceRange,
+    pub specialized_symbols: DenseSliceRange,
+    pub specialized_coercions: DenseSliceRange,
+    pub specialized_consts: DenseSliceRange,
+}
+
+/// Sorted lookup key for O(log S) specialization deduplication without hash maps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SpecLookupKey {
+    key_hash: u64,
+    declaration_symbol_id: u32,
+    type_arg_count: u32,
+    spec_id: SpecId,
+}
+
+/// Fail-closed Stage 04 preparation refusal kinds (mirrors `PREP_REFUSAL_*` in Omega).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PrepareRefusalKind {
+    NonConstExpression = 1,
+    ConstOverflow = 2,
+    DivisionByZero = 3,
+    UnresolvedCallTarget = 4,
+    Capacity = 5,
+    InvalidHandle = 6,
+    ConstCycle = 7,
+    CallArityMismatch = 8,
+    StaticArityMismatch = 9,
+    CopyConstraint = 10,
+    ConformanceMismatch = 11,
+    BinderContract = 12,
+    DomainApplication = 13,
+    TemplateInvalid = 14,
+    UnsupportedMeasure = 15,
+    UnresolvedProviderBinding = 16,
+    SpecializationDepthLimit = 17,
+}
+
+/// Structured Stage 04 preparation refusal anchored to a byte span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrepareRefusal {
+    pub kind: PrepareRefusalKind,
+    pub span_start: u64,
+    pub span_end: u64,
+    pub related_symbol_id: u32,
+    pub specialization: Option<SpecId>,
+}
+
+/// Stage 04 preparation work counters (mirrors `PreparedMetrics` in Omega).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreparedMetrics {
+    pub const_folded_count: u32,
+    pub projection_folded_count: u32,
+    pub call_sites_bound_count: u32,
+    pub generic_specializations_count: u32,
+    pub provider_bindings_count: u32,
+    pub conformance_checks_count: u32,
+    pub domain_checks_count: u32,
+    pub binder_checks_count: u32,
+    pub template_checks_count: u32,
+}
+
+/// Computes a deterministic 64-bit FNV-1a key hash over `(declaration_symbol_id, type_args)`.
+#[inline]
+pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    let mut hash = FNV_OFFSET_BASIS;
+    hash ^= u64::from(declaration_symbol_id);
+    hash = hash.wrapping_mul(FNV_PRIME);
+    hash ^= type_args.len() as u64;
+    hash = hash.wrapping_mul(FNV_PRIME);
+    for &type_arg in type_args {
+        hash ^= u64::from(type_arg);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// Additive zero-copy Stage 04 prepared side-table.
+///
+/// All dense and sparse tables live in flat contiguous `Vec`s with zero
+/// `HashMap`/`BTreeMap` and pure `u32` slot indexing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreparedSideTable {
+    /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
+    pub const_values: Vec<PreparedConstValue>,
+    /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].
+    pub evaluated_constants: Vec<EvaluatedConstant>,
+    /// Sparse sorted declaration constant values keyed by `symbol_id`.
+    pub symbol_consts: Vec<SymbolConstEntry>,
+    /// Sparse sorted monomorphic expression constant values keyed by `expression_slot`.
+    pub expression_consts: Vec<ExpressionConstEntry>,
+    /// Sparse sorted constant evaluation cycle states keyed by `symbol_id`.
+    pub const_eval_states: Vec<SymbolConstEvalStateEntry>,
+
+    /// Dense specialization headers indexed by 1-based [`SpecId`].
+    pub specs: Vec<SpecializationEntry>,
+    /// Flat contiguous backing buffer of type argument IDs for all [`Self::specs`].
+    pub spec_type_args: Vec<u32>,
+    /// Sorted lookup index over [`Self::specs`] for O(log S) deduplication.
+    spec_lookup_index: Vec<SpecLookupKey>,
+
+    /// Flat contiguous per-specialization specialized `TypeId` slices (`0 = NONE`).
+    pub spec_expr_types: Vec<u32>,
+    /// Flat contiguous per-specialization resolved trait/method `SymbolId` slices (`0 = NONE`).
+    pub spec_expr_symbols: Vec<u32>,
+    /// Flat contiguous per-specialization coercion ID slices (`0 = NONE`).
+    pub spec_expr_coercions: Vec<u32>,
+    /// Flat contiguous per-specialization `ConstValueId` slices (`0 = NONE`).
+    pub spec_expr_consts: Vec<u32>,
+
+    /// Sparse sorted per-specialization resolved call targets keyed by
+    /// `(caller_spec, local_expression_index)`.
+    pub closed_calls: Vec<ClosedCallEntry>,
+    /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
+    pub provider_bindings: Vec<ProviderBindingEntry>,
+    /// Fail-closed Stage 04 preparation refusals in insertion order.
+    pub prepare_refusals: Vec<PrepareRefusal>,
+    /// Work-trigger counters for `--stats` reporting.
+    pub metrics: PreparedMetrics,
+}
+
+impl PreparedSideTable {
+    /// Creates an empty [`PreparedSideTable`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pre-sizes specialization and flat backing buffers from estimated counts.
+    pub fn with_capacity(
+        specialization_capacity: usize,
+        type_arg_capacity: usize,
+        specialized_expression_capacity: usize,
+    ) -> Self {
+        Self {
+            specs: Vec::with_capacity(specialization_capacity),
+            spec_type_args: Vec::with_capacity(type_arg_capacity),
+            spec_lookup_index: Vec::with_capacity(specialization_capacity),
+            spec_expr_types: Vec::with_capacity(specialized_expression_capacity),
+            spec_expr_symbols: Vec::with_capacity(specialized_expression_capacity),
+            spec_expr_coercions: Vec::with_capacity(specialized_expression_capacity),
+            spec_expr_consts: Vec::with_capacity(specialized_expression_capacity),
+            ..Self::default()
+        }
+    }
+
+    /// Returns `true` when no Stage 04 preparation refusals have been recorded.
+    #[inline]
+    pub fn is_ok(&self) -> bool {
+        self.prepare_refusals.is_empty()
+    }
+
+    // -------------------------------------------------------------------------
+    // Compile-time constants
+    // -------------------------------------------------------------------------
+
+    /// Interns a compact [`PreparedConstValue`] into [`Self::const_values`] and
+    /// returns its 1-based [`ConstValueId`].
+    pub fn push_const_value(&mut self, value: PreparedConstValue) -> ConstValueId {
+        let slot_index = self.const_values.len();
+        self.const_values.push(value);
+        ConstValueId::from_zero_based(slot_index)
+    }
+
+    /// Interns a rich [`EvaluatedConstant`] into [`Self::evaluated_constants`]
+    /// and returns a 1-based [`ConstValueId`] referencing it.
+    pub fn push_evaluated_constant(&mut self, constant: EvaluatedConstant) -> ConstValueId {
+        let index = u32::try_from(self.evaluated_constants.len())
+            .expect("evaluated constant index exceeds u32");
+        self.evaluated_constants.push(constant);
+        self.push_const_value(PreparedConstValue::EvaluatedRef { index })
+    }
+
+    /// Looks up the compact [`PreparedConstValue`] for `value_id`.
+    #[inline]
+    pub fn const_value(&self, value_id: ConstValueId) -> Option<PreparedConstValue> {
+        self.const_values.get(value_id.zero_based_index()).copied()
+    }
+
+    /// Looks up the rich [`EvaluatedConstant`] referenced by `value_id`, if any.
+    #[inline]
+    pub fn evaluated_constant(&self, value_id: ConstValueId) -> Option<&EvaluatedConstant> {
+        match self.const_value(value_id)? {
+            PreparedConstValue::EvaluatedRef { index } => {
+                self.evaluated_constants.get(index as usize)
+            }
+            _ => None,
+        }
+    }
+
+    /// Records or updates the evaluated constant bound to declaration `symbol_id`,
+    /// keeping `symbol_consts` sorted by `symbol_id` for O(log K) lookup.
+    /// Returns `false` if `symbol_id == NONE_SENTINEL`.
+    pub fn record_symbol_const(&mut self, symbol_id: u32, value_id: ConstValueId) -> bool {
+        if symbol_id == NONE_SENTINEL {
+            return false;
+        }
+        let entry = SymbolConstEntry {
+            symbol_id,
+            value_id,
+        };
+        if self
+            .symbol_consts
+            .last()
+            .is_none_or(|last| last.symbol_id < symbol_id)
+        {
+            self.symbol_consts.push(entry);
+            return true;
+        }
+        match self
+            .symbol_consts
+            .binary_search_by_key(&symbol_id, |existing| existing.symbol_id)
+        {
+            Ok(position) => self.symbol_consts[position] = entry,
+            Err(position) => self.symbol_consts.insert(position, entry),
+        }
+        true
+    }
+
+    /// Looks up the [`ConstValueId`] for declaration `symbol_id` in O(log K).
+    #[inline]
+    pub fn symbol_const_id(&self, symbol_id: u32) -> Option<ConstValueId> {
+        if symbol_id == NONE_SENTINEL {
+            return None;
+        }
+        let position = self
+            .symbol_consts
+            .binary_search_by_key(&symbol_id, |entry| entry.symbol_id)
+            .ok()?;
+        Some(self.symbol_consts[position].value_id)
+    }
+
+    /// Looks up the [`PreparedConstValue`] for declaration `symbol_id` in O(log K).
+    #[inline]
+    pub fn symbol_const_value(&self, symbol_id: u32) -> Option<PreparedConstValue> {
+        let value_id = self.symbol_const_id(symbol_id)?;
+        self.const_value(value_id)
+    }
+
+    /// Records or updates the evaluated constant bound to monomorphic `expression_slot`,
+    /// keeping `expression_consts` sorted by `expression_slot` for O(log K) lookup.
+    pub fn record_expression_const(&mut self, expression_slot: u32, value_id: ConstValueId) {
+        let entry = ExpressionConstEntry {
+            expression_slot,
+            value_id,
+        };
+        if self
+            .expression_consts
+            .last()
+            .is_none_or(|last| last.expression_slot < expression_slot)
+        {
+            self.expression_consts.push(entry);
+            return;
+        }
+        match self
+            .expression_consts
+            .binary_search_by_key(&expression_slot, |existing| existing.expression_slot)
+        {
+            Ok(position) => self.expression_consts[position] = entry,
+            Err(position) => self.expression_consts.insert(position, entry),
+        }
+    }
+
+    /// Looks up the [`ConstValueId`] for monomorphic `expression_slot` in O(log K).
+    #[inline]
+    pub fn expression_const_id(&self, expression_slot: u32) -> Option<ConstValueId> {
+        let position = self
+            .expression_consts
+            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
+            .ok()?;
+        Some(self.expression_consts[position].value_id)
+    }
+
+    /// Looks up the [`PreparedConstValue`] for monomorphic `expression_slot` in O(log K).
+    #[inline]
+    pub fn expression_const_value(&self, expression_slot: u32) -> Option<PreparedConstValue> {
+        let value_id = self.expression_const_id(expression_slot)?;
+        self.const_value(value_id)
+    }
+
+    /// Records or updates the constant evaluation cycle state for `symbol_id`.
+    /// Returns `false` if `symbol_id == NONE_SENTINEL`.
+    pub fn set_const_eval_state(&mut self, symbol_id: u32, state: ConstEvalState) -> bool {
+        if symbol_id == NONE_SENTINEL {
+            return false;
+        }
+        let entry = SymbolConstEvalStateEntry { symbol_id, state };
+        if self
+            .const_eval_states
+            .last()
+            .is_none_or(|last| last.symbol_id < symbol_id)
+        {
+            self.const_eval_states.push(entry);
+            return true;
+        }
+        match self
+            .const_eval_states
+            .binary_search_by_key(&symbol_id, |existing| existing.symbol_id)
+        {
+            Ok(position) => self.const_eval_states[position] = entry,
+            Err(position) => self.const_eval_states.insert(position, entry),
+        }
+        true
+    }
+
+    /// Looks up the constant evaluation state for `symbol_id` in O(log K),
+    /// defaulting to [`ConstEvalState::Unvisited`].
+    #[inline]
+    pub fn const_eval_state(&self, symbol_id: u32) -> ConstEvalState {
+        if symbol_id == NONE_SENTINEL {
+            return ConstEvalState::Unvisited;
+        }
+        self.const_eval_states
+            .binary_search_by_key(&symbol_id, |entry| entry.symbol_id)
+            .map_or(ConstEvalState::Unvisited, |position| {
+                self.const_eval_states[position].state
+            })
+    }
+
+    // -------------------------------------------------------------------------
+    // Specializations and per-specialization dense slices
+    // -------------------------------------------------------------------------
+
+    /// Finds an existing specialization matching `(declaration_symbol_id, type_args)`
+    /// in O(log S) using the sorted lookup index.
+    pub fn find_specialization(
+        &self,
+        declaration_symbol_id: u32,
+        type_args: &[u32],
+    ) -> Option<SpecId> {
+        if declaration_symbol_id == NONE_SENTINEL {
+            return None;
+        }
+        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
+        let type_arg_count = u32::try_from(type_args.len()).ok()?;
+        let start_position = self.spec_lookup_index.partition_point(|candidate| {
+            (
+                candidate.key_hash,
+                candidate.declaration_symbol_id,
+                candidate.type_arg_count,
+            ) < (key_hash, declaration_symbol_id, type_arg_count)
+        });
+        for candidate in &self.spec_lookup_index[start_position..] {
+            if candidate.key_hash != key_hash
+                || candidate.declaration_symbol_id != declaration_symbol_id
+                || candidate.type_arg_count != type_arg_count
+            {
+                break;
+            }
+            let entry = &self.specs[candidate.spec_id.zero_based_index()];
+            if &self.spec_type_args[entry.type_args.as_usize_range()] == type_args {
+                return Some(candidate.spec_id);
+            }
+        }
+        None
+    }
+
+    /// Convenience lookup for a monomorphic specialization (`type_args = &[]`).
+    #[inline]
+    pub fn find_monomorphic_specialization(&self, declaration_symbol_id: u32) -> Option<SpecId> {
+        self.find_specialization(declaration_symbol_id, &[])
+    }
+
+    /// Registers `(declaration_symbol_id, type_args)` or returns its existing [`SpecId`].
+    ///
+    /// For a newly registered specialization, pre-allocates contiguous zeroed
+    /// (`0 = NONE`) slices of length `body_expression_count` in the four flat
+    /// per-specialization backing vectors (`spec_expr_types`, `spec_expr_symbols`,
+    /// `spec_expr_coercions`, `spec_expr_consts`) with zero per-spec heap vectors.
+    /// Returns `None` if `declaration_symbol_id == NONE_SENTINEL`.
+    pub fn register_specialization(
+        &mut self,
+        declaration_symbol_id: u32,
+        declaration_index: u32,
+        is_nested: bool,
+        type_args: &[u32],
+        body_expression_base: u32,
+        body_expression_count: u32,
+    ) -> Option<SpecId> {
+        if declaration_symbol_id == NONE_SENTINEL {
+            return None;
+        }
+        if let Some(existing) = self.find_specialization(declaration_symbol_id, type_args) {
+            return Some(existing);
+        }
+
+        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
+        let type_arg_offset =
+            u32::try_from(self.spec_type_args.len()).expect("spec_type_args offset exceeds u32");
+        let type_arg_count =
+            u32::try_from(type_args.len()).expect("specialization type_args length exceeds u32");
+        self.spec_type_args.extend_from_slice(type_args);
+
+        let specialized_types =
+            allocate_zeroed_slice(&mut self.spec_expr_types, body_expression_count);
+        let specialized_symbols =
+            allocate_zeroed_slice(&mut self.spec_expr_symbols, body_expression_count);
+        let specialized_coercions =
+            allocate_zeroed_slice(&mut self.spec_expr_coercions, body_expression_count);
+        let specialized_consts =
+            allocate_zeroed_slice(&mut self.spec_expr_consts, body_expression_count);
+
+        let spec_id = SpecId::from_zero_based(self.specs.len());
+        self.specs.push(SpecializationEntry {
+            declaration_symbol_id,
+            declaration_index,
+            is_nested,
+            type_args: DenseSliceRange::new(type_arg_offset, type_arg_count),
+            key_hash,
+            body_expression_base,
+            body_expression_count,
+            specialized_types,
+            specialized_symbols,
+            specialized_coercions,
+            specialized_consts,
+        });
+
+        let lookup_key = SpecLookupKey {
+            key_hash,
+            declaration_symbol_id,
+            type_arg_count,
+            spec_id,
+        };
+        let insert_position = self
+            .spec_lookup_index
+            .binary_search(&lookup_key)
+            .unwrap_or_else(|position| position);
+        self.spec_lookup_index.insert(insert_position, lookup_key);
+
+        if !type_args.is_empty() {
+            self.metrics.generic_specializations_count =
+                self.metrics.generic_specializations_count.saturating_add(1);
+        }
+        Some(spec_id)
+    }
+
+    /// Convenience registration for a monomorphic specialization (`type_args = &[]`).
+    #[inline]
+    pub fn register_monomorphic_specialization(
+        &mut self,
+        declaration_symbol_id: u32,
+        declaration_index: u32,
+        is_nested: bool,
+        body_expression_base: u32,
+        body_expression_count: u32,
+    ) -> Option<SpecId> {
+        self.register_specialization(
+            declaration_symbol_id,
+            declaration_index,
+            is_nested,
+            &[],
+            body_expression_base,
+            body_expression_count,
+        )
+    }
+
+    /// Returns the number of registered specializations.
+    #[inline]
+    pub fn specialization_count(&self) -> usize {
+        self.specs.len()
+    }
+
+    /// Looks up the [`SpecializationEntry`] header for `spec_id`.
+    #[inline]
+    pub fn specialization(&self, spec_id: SpecId) -> Option<&SpecializationEntry> {
+        self.specs.get(spec_id.zero_based_index())
+    }
+
+    /// Returns the concrete type argument IDs for `spec_id`.
+    #[inline]
+    pub fn specialization_type_args(&self, spec_id: SpecId) -> &[u32] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_type_args[entry.type_args.as_usize_range()]
+    }
+
+    /// Translates a frozen AST global expression slot into a template-local
+    /// `local_expression_index` for `spec_id`, returning `None` if out of range.
+    #[inline]
+    pub fn local_expression_index(
+        &self,
+        spec_id: SpecId,
+        global_expression_slot: u32,
+    ) -> Option<u32> {
+        let entry = self.specialization(spec_id)?;
+        let local_index = global_expression_slot.checked_sub(entry.body_expression_base)?;
+        (local_index < entry.body_expression_count).then_some(local_index)
+    }
+
+    /// Binds a specialized `type_id` at `(spec_id, local_expression_index)`.
+    /// Returns `false` if `spec_id` or `local_expression_index` is out of bounds.
+    #[inline]
+    pub fn set_specialized_type(
+        &mut self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+        type_id: u32,
+    ) -> bool {
+        let Some(entry) = self.specs.get(spec_id.zero_based_index()) else {
+            return false;
+        };
+        let Some(backing_index) = entry
+            .specialized_types
+            .backing_index(local_expression_index)
+        else {
+            return false;
+        };
+        self.spec_expr_types[backing_index] = type_id;
+        true
+    }
+
+    /// Reads the specialized `TypeId` at `(spec_id, local_expression_index)`,
+    /// returning `None` when unbound (`0 = NONE`) or out of bounds.
+    #[inline]
+    pub fn specialized_type(&self, spec_id: SpecId, local_expression_index: u32) -> Option<u32> {
+        let entry = self.specialization(spec_id)?;
+        let backing_index = entry
+            .specialized_types
+            .backing_index(local_expression_index)?;
+        nonzero_u32(self.spec_expr_types[backing_index])
+    }
+
+    /// Returns the contiguous dense slice of specialized `TypeId`s (`0 = NONE`) for `spec_id`.
+    #[inline]
+    pub fn specialized_types_slice(&self, spec_id: SpecId) -> &[u32] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_expr_types[entry.specialized_types.as_usize_range()]
+    }
+
+    /// Binds a specialized trait/method/callee `symbol_id` at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn set_specialized_symbol(
+        &mut self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+        symbol_id: u32,
+    ) -> bool {
+        let Some(entry) = self.specs.get(spec_id.zero_based_index()) else {
+            return false;
+        };
+        let Some(backing_index) = entry
+            .specialized_symbols
+            .backing_index(local_expression_index)
+        else {
+            return false;
+        };
+        self.spec_expr_symbols[backing_index] = symbol_id;
+        true
+    }
+
+    /// Reads the specialized `SymbolId` at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn specialized_symbol(&self, spec_id: SpecId, local_expression_index: u32) -> Option<u32> {
+        let entry = self.specialization(spec_id)?;
+        let backing_index = entry
+            .specialized_symbols
+            .backing_index(local_expression_index)?;
+        nonzero_u32(self.spec_expr_symbols[backing_index])
+    }
+
+    /// Returns the contiguous dense slice of specialized `SymbolId`s (`0 = NONE`) for `spec_id`.
+    #[inline]
+    pub fn specialized_symbols_slice(&self, spec_id: SpecId) -> &[u32] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_expr_symbols[entry.specialized_symbols.as_usize_range()]
+    }
+
+    /// Binds a specialized coercion ID at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn set_specialized_coercion(
+        &mut self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+        coercion_id: u32,
+    ) -> bool {
+        let Some(entry) = self.specs.get(spec_id.zero_based_index()) else {
+            return false;
+        };
+        let Some(backing_index) = entry
+            .specialized_coercions
+            .backing_index(local_expression_index)
+        else {
+            return false;
+        };
+        self.spec_expr_coercions[backing_index] = coercion_id;
+        true
+    }
+
+    /// Reads the specialized coercion ID at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn specialized_coercion(
+        &self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+    ) -> Option<u32> {
+        let entry = self.specialization(spec_id)?;
+        let backing_index = entry
+            .specialized_coercions
+            .backing_index(local_expression_index)?;
+        nonzero_u32(self.spec_expr_coercions[backing_index])
+    }
+
+    /// Returns the contiguous dense slice of specialized coercion IDs (`0 = NONE`) for `spec_id`.
+    #[inline]
+    pub fn specialized_coercions_slice(&self, spec_id: SpecId) -> &[u32] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_expr_coercions[entry.specialized_coercions.as_usize_range()]
+    }
+
+    /// Binds a specialized [`ConstValueId`] at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn set_specialized_const(
+        &mut self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+        value_id: ConstValueId,
+    ) -> bool {
+        let Some(entry) = self.specs.get(spec_id.zero_based_index()) else {
+            return false;
+        };
+        let Some(backing_index) = entry
+            .specialized_consts
+            .backing_index(local_expression_index)
+        else {
+            return false;
+        };
+        self.spec_expr_consts[backing_index] = value_id.raw();
+        true
+    }
+
+    /// Reads the specialized [`ConstValueId`] at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn specialized_const_id(
+        &self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+    ) -> Option<ConstValueId> {
+        let entry = self.specialization(spec_id)?;
+        let backing_index = entry
+            .specialized_consts
+            .backing_index(local_expression_index)?;
+        ConstValueId::new(self.spec_expr_consts[backing_index])
+    }
+
+    /// Reads the specialized [`PreparedConstValue`] at `(spec_id, local_expression_index)`.
+    #[inline]
+    pub fn specialized_const_value(
+        &self,
+        spec_id: SpecId,
+        local_expression_index: u32,
+    ) -> Option<PreparedConstValue> {
+        let value_id = self.specialized_const_id(spec_id, local_expression_index)?;
+        self.const_value(value_id)
+    }
+
+    /// Returns the contiguous dense slice of specialized raw `ConstValueId`s (`0 = NONE`) for `spec_id`.
+    #[inline]
+    pub fn specialized_consts_slice(&self, spec_id: SpecId) -> &[u32] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_expr_consts[entry.specialized_consts.as_usize_range()]
+    }
+
+    // -------------------------------------------------------------------------
+    // Closed call targets
+    // -------------------------------------------------------------------------
+
+    /// Records or updates the resolved call target for `(caller_spec, local_expression_index)`,
+    /// keeping `closed_calls` sorted for O(log K) lookup.
+    pub fn record_closed_call(
+        &mut self,
+        caller_spec: SpecId,
+        local_expression_index: u32,
+        target: PreparedCallTarget,
+    ) -> bool {
+        let Some(entry) = self.specialization(caller_spec) else {
+            return false;
+        };
+        if local_expression_index >= entry.body_expression_count {
+            return false;
+        }
+        let record = ClosedCallEntry {
+            caller_spec,
+            local_expression_index,
+            target,
+        };
+        let key = (caller_spec, local_expression_index);
+        if self
+            .closed_calls
+            .last()
+            .is_none_or(|last| (last.caller_spec, last.local_expression_index) < key)
+        {
+            self.closed_calls.push(record);
+            self.metrics.call_sites_bound_count =
+                self.metrics.call_sites_bound_count.saturating_add(1);
+            return true;
+        }
+        match self.closed_calls.binary_search_by_key(&key, |existing| {
+            (existing.caller_spec, existing.local_expression_index)
+        }) {
+            Ok(position) => self.closed_calls[position] = record,
+            Err(position) => {
+                self.closed_calls.insert(position, record);
+                self.metrics.call_sites_bound_count =
+                    self.metrics.call_sites_bound_count.saturating_add(1);
+            }
+        }
+        true
+    }
+
+    /// Looks up the resolved [`PreparedCallTarget`] for `(caller_spec, local_expression_index)`
+    /// in O(log K).
+    #[inline]
+    pub fn closed_call_target(
+        &self,
+        caller_spec: SpecId,
+        local_expression_index: u32,
+    ) -> Option<PreparedCallTarget> {
+        let key = (caller_spec, local_expression_index);
+        let position = self
+            .closed_calls
+            .binary_search_by_key(&key, |entry| {
+                (entry.caller_spec, entry.local_expression_index)
+            })
+            .ok()?;
+        Some(self.closed_calls[position].target)
+    }
+
+    // -------------------------------------------------------------------------
+    // Provider bindings
+    // -------------------------------------------------------------------------
+
+    /// Records or updates a provider binding, keeping `provider_bindings` sorted
+    /// by `(requirement_symbol_id, specialization)` for O(log K) lookup.
+    /// Returns `false` if `requirement_symbol_id == NONE_SENTINEL`.
+    pub fn record_provider_binding(&mut self, entry: ProviderBindingEntry) -> bool {
+        if entry.requirement_symbol_id == NONE_SENTINEL {
+            return false;
+        }
+        let key = provider_binding_key(entry.requirement_symbol_id, entry.specialization);
+        if self.provider_bindings.last().is_none_or(|last| {
+            provider_binding_key(last.requirement_symbol_id, last.specialization) < key
+        }) {
+            self.provider_bindings.push(entry);
+            self.metrics.provider_bindings_count =
+                self.metrics.provider_bindings_count.saturating_add(1);
+            return true;
+        }
+        match self
+            .provider_bindings
+            .binary_search_by_key(&key, |existing| {
+                provider_binding_key(existing.requirement_symbol_id, existing.specialization)
+            }) {
+            Ok(position) => self.provider_bindings[position] = entry,
+            Err(position) => {
+                self.provider_bindings.insert(position, entry);
+                self.metrics.provider_bindings_count =
+                    self.metrics.provider_bindings_count.saturating_add(1);
+            }
+        }
+        true
+    }
+
+    /// Looks up the provider binding for `(requirement_symbol_id, specialization)`
+    /// via O(log K) binary search.
+    #[inline]
+    pub fn provider_binding(
+        &self,
+        requirement_symbol_id: u32,
+        specialization: Option<SpecId>,
+    ) -> Option<ProviderBindingEntry> {
+        if requirement_symbol_id == NONE_SENTINEL {
+            return None;
+        }
+        let key = provider_binding_key(requirement_symbol_id, specialization);
+        let position = self
+            .provider_bindings
+            .binary_search_by_key(&key, |entry| {
+                provider_binding_key(entry.requirement_symbol_id, entry.specialization)
+            })
+            .ok()?;
+        Some(self.provider_bindings[position])
+    }
+
+    /// Returns all provider bindings associated with `requirement_symbol_id` as a
+    /// contiguous sub-slice in O(log K).
+    #[inline]
+    pub fn provider_bindings_for_requirement(
+        &self,
+        requirement_symbol_id: u32,
+    ) -> &[ProviderBindingEntry] {
+        if requirement_symbol_id == NONE_SENTINEL {
+            return &[];
+        }
+        let start = self
+            .provider_bindings
+            .partition_point(|entry| entry.requirement_symbol_id < requirement_symbol_id);
+        let end = self
+            .provider_bindings
+            .partition_point(|entry| entry.requirement_symbol_id <= requirement_symbol_id);
+        &self.provider_bindings[start..end]
+    }
+
+    // -------------------------------------------------------------------------
+    // Refusals
+    // -------------------------------------------------------------------------
+
+    /// Appends a fail-closed Stage 04 preparation refusal.
+    pub fn record_refusal(&mut self, refusal: PrepareRefusal) {
+        self.prepare_refusals.push(refusal);
+    }
+
+    /// Returns all recorded Stage 04 preparation refusals in insertion order.
+    #[inline]
+    pub fn refusals(&self) -> &[PrepareRefusal] {
+        &self.prepare_refusals
+    }
+}
+
+#[inline]
+fn allocate_zeroed_slice(buffer: &mut Vec<u32>, length: u32) -> DenseSliceRange {
+    let offset = u32::try_from(buffer.len()).expect("per-specialization slice offset exceeds u32");
+    if length > 0 {
+        buffer.resize(buffer.len() + (length as usize), NONE_SENTINEL);
+    }
+    DenseSliceRange::new(offset, length)
+}
+
+#[inline]
+const fn nonzero_u32(raw: u32) -> Option<u32> {
+    if raw == NONE_SENTINEL {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+#[inline]
+const fn provider_binding_key(
+    requirement_symbol_id: u32,
+    specialization: Option<SpecId>,
+) -> (u32, u32) {
+    let spec_raw = match specialization {
+        Some(spec_id) => spec_id.raw(),
+        None => SpecId::NONE,
+    };
+    (requirement_symbol_id, spec_raw)
+}
