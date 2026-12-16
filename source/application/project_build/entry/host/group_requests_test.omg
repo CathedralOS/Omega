@@ -503,7 +503,11 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
     b.companion.groups.count = 1;
     b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].selecting_machine.source_id = 1;
+    b.companion.groups.rows[0].selecting_machine.span.start = 8;
+    b.companion.groups.rows[0].selecting_machine.span.end = 13;
     b.companion.groups.rows[0].request.source_span.source_id = 1;
+    b.companion.groups.rows[0].request.source_span.span.start = 23;
     b.companion.groups.rows[0].request.source_span.span.end = 28;
     b.companion.groups.rows[0].request.subject.applied = true;
     b.companion.groups.rows[0].request.subject.written.start = 32;
@@ -526,17 +530,20 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     };
     // Reuse the publication for another name. The returned requirement
     // still owns its fixture and the applied source range.
+    b.companion.groups.rows[0].selecting_machine.source_id = 2;
     b.companion.groups.names.count = 0;
     b.companion.groups.names.byte_len = 0;
     b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|other|::Tests::run");
     b.companion.groups.rows[0].request.provider.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|other|::setup");
     check(b.session.groups.count == 1 && b.session.groups.owner.invocation == b.session.last_activation);
     let row: |returned|::Registration = b.session.groups.rows[0];
+    check(row.selecting_machine.source_id == 1 && row.selecting_machine.span.start == 8 && row.selecting_machine.span.end == 13);
     check(!row.disabled && !row.private_filesystem && row.request.source_span.source_id == 1);
     check(row.request.subject.applied && row.request.subject.written.start == 32 && row.request.subject.written.end == 56);
     check(row.request.provider.written.start == 58 && row.request.provider.written.end == 72);
     check(|symbols|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run"));
     check(|symbols|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup"));
+    b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].registration.operation_id = 14;
     check(!(invoke(b, published) in |receiver|::Invocation::Completed));
     check(!b.session.host.roots.returned && b.session.host.roots.group_count == 0);
