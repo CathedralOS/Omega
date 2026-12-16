@@ -3,6 +3,8 @@
 //! Tags use compiler Psi numbers, never saved PSITERM opcode numbers.
 
 mod interrupts;
+mod transfers;
+pub(super) use transfers::review_build_waits;
 
 use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind};
 use terminal_psi::{
@@ -775,87 +777,6 @@ pub fn visit(
     visit_at(module, module.entry, record);
 }
 
-/// A suspension annotation permits a park but does not cause one. A closed
-/// graph of direct calls with only local operations and non-waiting atomics
-/// has no dispatch site that could hand control to a scheduler. A leaf can
-/// have no crossings at all. Still check every call, site and plan, including
-/// when a caller has lost the only crossing to a suspending callee.
-fn direct_caller_transfers(module: &TerminalModule) -> bool {
-    use terminal_psi::TerminalSuspensionCallTarget;
-    let execution = &module.execution;
-    let plans = &execution.suspension_call_plans;
-    let sites = &execution.suspension_call_sites;
-    if plans.len() != execution.suspension_call_plan_count as usize
-        || plans.len() != sites.len()
-        || !execution.task_activation_demands.is_empty()
-        || !execution.callables.descriptors.is_empty()
-        || !module.interfaces.provider_candidates.is_empty()
-        || !module.interfaces.callback_applications.is_empty()
-        || !module
-            .interfaces
-            .installed_interrupt_registrations
-            .is_empty()
-    {
-        return false;
-    }
-    let mut covered = vec![false; plans.len()];
-    for machine in &module.machines {
-        if machine.declared_must_suspend
-            || machine.declared_must_block
-            || machine
-                .blocks
-                .iter()
-                .any(|block| matches!(block.terminator, Terminator::ExternalCompletion { .. }))
-        {
-            return false;
-        }
-        for instruction in machine.operations() {
-            // Claim operations use the current activation's provisioned
-            // storage. Establishment can reject the extent immediately.
-            // Custody, bounds and release order are checked independently.
-            if !matches!(
-                operation(&instruction.kind),
-                SynchronizationRow::Other(0 | 125 | 126) | SynchronizationRow::Atomic(_)
-            ) {
-                return false;
-            }
-            let Some(callee) = instruction.kind.direct_callee() else {
-                if instruction.suspension_crossing.is_some() {
-                    return false;
-                }
-                continue;
-            };
-            let Some(target) = module.machine(callee) else {
-                return false;
-            };
-            let Some(crossing) = instruction.suspension_crossing else {
-                if target.published_may_suspend {
-                    return false;
-                }
-                continue;
-            };
-            let key = (instruction.id, crossing);
-            let Ok(index) =
-                plans.binary_search_by_key(&key, |plan| (plan.operation, plan.crossing))
-            else {
-                return false;
-            };
-            let site = &sites[index];
-            if !machine.published_may_suspend
-                || !target.published_may_suspend
-                || covered[index]
-                || (site.operation, site.crossing) != key
-                || site.target != TerminalSuspensionCallTarget::Machine(callee)
-                || plans[index].target != site.target
-            {
-                return false;
-            }
-            covered[index] = true;
-        }
-    }
-    covered.into_iter().all(|present| present)
-}
-
 /// A shared test image may have no default entry. Re-evaluate the entry
 /// obligation at the installed root, preserving every other global and
 /// body observation. This does not authorize the choice of entry.
@@ -875,7 +796,7 @@ pub fn visit_at(
     }
     let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
     // Ordinary modules without claims or suspension rows need no second walk.
-    let transfer = std::cell::LazyCell::new(|| caller || direct_caller_transfers(module));
+    let transfer = std::cell::LazyCell::new(|| caller || transfers::direct(module, &[]));
     if !caller && !execution.task_activation_demands.is_empty() {
         emit(Other(122));
     }

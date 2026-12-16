@@ -11,6 +11,7 @@
 //! was produced by its caller, who is then its producer. A received module
 //! admitted for contained interpretation stays out of every trusted route.
 
+use semantic_vocabulary::source_selections::BuildCallSite;
 use std::sync::Arc;
 
 use terminal_psi::{TerminalModule, TerminalPsiIdentity};
@@ -27,6 +28,8 @@ pub struct ClosedTerminalModule {
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>,
+    // Local to the source-issued invocation. No bytes carry this review.
+    build_waits: Option<Arc<[BuildCallSite]>>,
     /// The load account of a module decoded from bytes; `None` for a module
     /// this process produced.
     received: Option<terminal_wire::LoadAccount>,
@@ -100,6 +103,7 @@ impl ClosedTerminalModule {
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
             package_policies: None,
+            build_waits: None,
             module: Arc::new(module),
             types,
             bytes: bytes.into(),
@@ -170,6 +174,30 @@ impl ClosedTerminalModule {
         self.package_policies
             .as_ref()
             .is_some_and(|roots| roots.binary_search(&entry).is_ok())
+    }
+
+    /// Record the exact preparation requests in emitted order for this local
+    /// invocation only. The host still has to install the corresponding imports.
+    pub fn review_build_waits(&mut self, waits: &[BuildCallSite]) -> Result<(), String> {
+        if self.requires_host_trust() {
+            return Err("Build waits require a locally checked module".into());
+        }
+        crate::synchronization::review_build_waits(self.module(), waits)?;
+        self.build_waits = Some(Arc::from(waits));
+        Ok(())
+    }
+
+    /// Only the checked entry under its own host can use the wait protocol.
+    pub fn admits_build_waits(
+        &self,
+        entry: semantic_vocabulary::MachineId,
+        installed: impl Fn(&BuildCallSite) -> bool,
+    ) -> bool {
+        self.module.entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
+            && self
+                .build_waits
+                .as_ref()
+                .is_some_and(|waits| waits.iter().all(installed))
     }
 
     /// Compatibility data only. This cannot authorize interpretation or lowering.

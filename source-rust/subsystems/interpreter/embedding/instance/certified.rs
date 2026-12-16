@@ -178,6 +178,13 @@ impl TerminalInstance<'_, '_> {
                     self.components
                         .values()
                         .map(TerminalComponentBinding::selected),
+                    |site| {
+                        self.bindings.get(&site.boundary).is_some_and(|binding| {
+                            binding
+                                .adapter
+                                .serves_build_wait(self.program.execution_identity(), site)
+                        })
+                    },
                 )
                 .map_err(TerminalInstanceError::Execution)?
             {

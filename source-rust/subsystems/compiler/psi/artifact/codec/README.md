@@ -24,6 +24,13 @@ Native code encodes structural domains, access plans and quotient declarations t
   caller when the closed module contains only local operations and
   non-waiting atomics, with matching sites and plans for every crossing.
   Mandatory suspension and blocking remain separate obligations.
+  [Direct transfers](synchronization/transfers.rs) also check a local
+  Build's dependency waits. The source compiler identifies each
+  `prepare_dependency` request by machine, operation and boundary.
+  Each suspension needs its own matching site and plan. Only the reviewed
+  entry with its installed [Build request adapter](../../../build/evaluation/host/requests/requests.rs)
+  can wait for the coordinator. This review stays with the local invocation
+  and is never serialized.
   Psi execution uses `first_unreviewed_row`. Native lowering uses
   `first_unreviewed_publication_row` so checked hardware assembly
   (`141`, `142`) reaches native Stage 01 target checking.

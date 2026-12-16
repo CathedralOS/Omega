@@ -37,8 +37,13 @@ public boundary trait BuildBindingOperations {
 public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
     builder
 }
+public data DependencyRegistration [copy] {}
 public boundary trait BuildRequestOperations {
     machine artifact_only(builder: @Build) reaches none;
+    machine prepare_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none suspends?;
+}
+public boundary trait Unrelated {
+    machine prepare_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none suspends?;
 }
 public boundary trait Probe {
     machine poke(value: u64) reaches none;
@@ -611,6 +616,99 @@ machine watch() {{
 /// that bound; a call of any other boundary is outside it, and gets no row.
 /// `Probe` is declared in the prelude's own source and is still outside: a
 /// protocol is one of the four the toolchain names, not anything it ships.
+// Supply an inert marker. These tests inspect publication, before the host
+// authenticates the receiver or registration at execution.
+fn publish_wait(protocol: &str) -> Result<ProducedTerminalProgram, Vec<diagnostics::Diagnostic>> {
+    let build = format!(
+        r#"
+machine build(builder: @mutable BuildPlan) suspends? {{
+    suspends? {protocol}::prepare_dependency(builder, DependencyRegistration {{}});
+}}
+"#
+    );
+    let mut trees = typed(&build);
+    let entry = trees
+        .machines()
+        .iter()
+        .find(|m| m.name.as_str() == "build")
+        .unwrap()
+        .symbol;
+    trees.build_invocation_entry =
+        Some(trees.symbols.symbol_provenance_source_span(entry).unwrap());
+    accepted_frontier(trees, terminal_codec::TerminalPublication::Invocation)
+        .unwrap()
+        .produce(
+            TerminalProductionCustody::default(),
+            &mut CompileTimings::default(),
+        )
+}
+
+#[test]
+fn only_an_issued_dependency_request_can_wait_in_a_build_invocation() {
+    let program = publish_wait("BuildRequestOperations").unwrap();
+    let view = program.view();
+    let calls = program.build_requests().calls_for(view).unwrap();
+    let [wait] = calls.as_ref() else {
+        panic!("expected one dependency wait");
+    };
+    assert_eq!(
+        wait.action,
+        TerminalBuildRequestOperation::PrepareDependency
+    );
+    let closed = view.closed_module();
+    assert!(closed.admits_build_waits(wait.site.machine, |site| *site == wait.site));
+    assert!(!closed.admits_build_waits(wait.site.machine, |_| false));
+    assert!(!closed.admits_build_waits(semantic_vocabulary::MachineId::new(99).unwrap(), |_| true));
+    assert!(terminal_codec::admit_psi_publication(view.module()).is_err());
+    assert!(terminal_codec::first_unreviewed_row(view.module(), view.module().entry).is_some());
+    let Err(errors) = publish_wait("Unrelated") else {
+        panic!("an unrelated request was allowed to wait");
+    };
+    assert!(format!("{errors:?}").contains("tag 121"), "{errors:?}");
+}
+
+#[test]
+fn a_dependency_wait_requires_the_exact_local_site_and_plan() {
+    use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
+    let program = publish_wait("BuildRequestOperations").unwrap();
+    let view = program.view();
+    let site = program.build_requests().calls_for(view).unwrap()[0].site;
+    let review = |module, sites: &[BuildCallSite]| {
+        terminal_codec::ClosedTerminalModule::new(module)
+            .is_ok_and(|mut closed| closed.review_build_waits(sites).is_ok())
+    };
+    let module = || view.module().clone();
+    assert!(review(module(), &[site]));
+    assert!(!review(module(), &[]));
+    assert!(!review(module(), &[site, site]));
+    for other in [
+        BuildCallSite {
+            machine: MachineId::new(99).unwrap(),
+            ..site
+        },
+        BuildCallSite {
+            operation: OperationId::new(99).unwrap(),
+            ..site
+        },
+        BuildCallSite {
+            boundary: BoundaryMachineId::new(99).unwrap(),
+            ..site
+        },
+    ] {
+        assert!(!review(module(), &[other]));
+    }
+    let mut missing = module();
+    missing.execution.suspension_call_plans.clear();
+    assert!(!review(missing, &[site]));
+    let mut changed = module();
+    changed.execution.suspension_call_plans[0].target =
+        terminal_psi::TerminalSuspensionCallTarget::Machine(site.machine);
+    assert!(!review(changed, &[site]));
+    let mut mandatory = module();
+    mandatory.machines[0].declared_must_suspend = true;
+    assert!(!review(mandatory, &[site]));
+}
+
 #[test]
 fn a_boundary_outside_the_build_protocols_gets_no_host_row() {
     let inside = accepted(ONE_BINDING)

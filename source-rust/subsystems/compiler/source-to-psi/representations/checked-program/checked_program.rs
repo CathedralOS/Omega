@@ -12,7 +12,9 @@ pub use checked_facts::{
 };
 
 use crate::issuer::CheckerIssuer;
-use semantic_vocabulary::{FactTransportValidationError, MachineId};
+use semantic_vocabulary::{
+    FactTransportValidationError, MachineId, source_selections::BuildCallSite,
+};
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
@@ -80,8 +82,26 @@ impl CheckedProgram {
         &self,
         purpose: PublicationPurpose,
     ) -> Result<CheckedPublicationModule, PublicationError> {
+        self.prepare_with_waits(purpose, &[])
+    }
+
+    /// The source compiler issues the dependency requests for this Build.
+    /// Ordinary programs and package inventories carry no such authority.
+    pub fn prepare_build_invocation(
+        &self,
+        waits: &[BuildCallSite],
+    ) -> Result<CheckedPublicationModule, PublicationError> {
+        self.prepare_with_waits(PublicationPurpose::Program, waits)
+    }
+
+    fn prepare_with_waits(
+        &self,
+        purpose: PublicationPurpose,
+        waits: &[BuildCallSite],
+    ) -> Result<CheckedPublicationModule, PublicationError> {
         prepare(
             purpose,
+            waits,
             &self.elaboration,
             self.seals.clone(),
             self.optimization.as_ref(),
@@ -124,6 +144,7 @@ pub fn prepare_accepted_publication(
 ) -> Result<CheckedPublicationModule, PublicationError> {
     prepare(
         PublicationPurpose::Program,
+        &[],
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
@@ -302,6 +323,7 @@ pub enum PublicationPurpose {
 
 fn prepare(
     purpose: PublicationPurpose,
+    waits: &[BuildCallSite],
     elaboration: &Elaboration,
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
@@ -324,6 +346,11 @@ fn prepare(
     let mut module =
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     match purpose {
+        PublicationPurpose::Program if !waits.is_empty() => {
+            module
+                .review_build_waits(waits)
+                .map_err(PublicationError::Semantic)?;
+        }
         PublicationPurpose::Program => {
             terminal_codec::admit_psi_publication(module.module())
                 .map_err(PublicationError::Semantic)?;

@@ -398,6 +398,19 @@ pub struct TerminalBuildRequestAdapter {
 }
 
 impl TerminalImportAdapter for TerminalBuildRequestAdapter {
+    fn serves_build_wait(
+        &self,
+        program: &terminal_codec::TerminalExecutionIdentity,
+        site: &semantic_vocabulary::source_selections::BuildCallSite,
+    ) -> bool {
+        self.host.artifact == *program
+            && self
+                .host
+                .calls
+                .iter()
+                .any(|call| call.site == *site && call.action == Operation::PrepareDependency)
+    }
+
     fn implemented_signature(&self) -> TerminalImportSignature {
         self.signature.clone()
     }
