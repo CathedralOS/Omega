@@ -7,6 +7,8 @@
 
 use std::time::Instant;
 
+use artifacts::compile_timings::CompileTimings;
+use checked_program_to_psi::{ProducedTerminalProgram, publish_checked_program};
 use diagnostics::Diagnostic;
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
@@ -217,4 +219,28 @@ pub fn check_syntax_via_side_tables(
         advisories,
         stats,
     })
+}
+
+/// Runs the complete additive side-table pipeline (`Stages 02 -> 07`), dropping all frontend
+/// tables at the Stage 05 translation cliff before Stage 06 checking and publishing directly
+/// through Stage 07's source-free [`publish_checked_program`] into a portable [`ProducedTerminalProgram`].
+pub fn publish_syntax_via_side_tables(
+    request: SideTablePipelineRequest,
+) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
+    publish_syntax_via_side_tables_with_timings(
+        request,
+        terminal_codec::TerminalPublication::Portable,
+        &mut CompileTimings::default(),
+    )
+}
+
+/// Runs the complete additive side-table pipeline (`Stages 02 -> 07`) with an explicit
+/// [`terminal_codec::TerminalPublication`] mode and [`CompileTimings`] collector.
+pub fn publish_syntax_via_side_tables_with_timings(
+    request: SideTablePipelineRequest,
+    kind: terminal_codec::TerminalPublication,
+    timings: &mut CompileTimings,
+) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
+    let checked = check_syntax_via_side_tables(request)?;
+    publish_checked_program(checked.checked.program(), kind, timings)
 }
