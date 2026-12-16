@@ -110,7 +110,7 @@ pub struct StructuredFunctionCfg<Op> {
 }
 
 /// Structures a CFG rooted at `entry_id` using Stackifier if reducible or `$dispatch` fallback
-/// if any Tarjan SCC has multiple entry points.
+/// if a loop has multiple entry points, including a loop nested inside a single SCC.
 pub fn structure_cfg<Op: Clone>(
     blocks: &[CfgBlock<Op>],
     entry_id: CfgBlockId,
@@ -127,19 +127,20 @@ pub fn structure_cfg<Op: Clone>(
     let reachable = compute_reachable(blocks, &by_id, entry_id);
     // 2. Compute Tarjan SCCs on reachable subgraph directly into `scc_of` + `scc_sizes`.
     let sccs = compute_tarjan_sccs(blocks, &by_id, &reachable);
-    // 3. Check reducibility in a single O(V + E) pass: any non-trivial SCC with >1 distinct
-    //    external entry header is irreducible.
-    let is_irreducible = check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs);
-
-    if is_irreducible {
-        return build_dispatch_fallback(
+    // 3. A multi-entry SCC can use dispatch immediately. Inner loops
+    //    still need their own entry check during backedge discovery.
+    let mut dispatch = || {
+        build_dispatch_fallback(
             blocks,
             &by_id,
             entry_id,
             &reachable,
             &block_params,
             alloc_local,
-        );
+        )
+    };
+    if check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs) {
+        return dispatch();
     }
 
     // 4. Compute natural-loop-contiguous RPO order.
@@ -160,14 +161,14 @@ pub fn structure_cfg<Op: Clone>(
     }
 
     // 5. Identify loop headers (`backedges`: u -> v where pos[v] <= pos[u]).
-    //    Since CFG is reducible and loop-aware RPO visits SCC members contiguously,
-    //    compute natural loop span `[pos[v] ..= loop_end[v]]`.
+    //    Check each natural loop and compute its span `[pos[v] ..= loop_end[v]]`.
     //    Build reverse predecessors lazily at most once per function and reuse stamp/stack scratch.
     let mut loop_headers: Vec<Option<usize>> = vec![None; n_order];
     let mut reverse_preds: Option<RpoPredecessors> = None;
     let mut in_loop_stamp: Vec<u32> = Vec::new();
     let mut stamp_counter: u32 = 0;
     let mut loop_work_stack: Vec<usize> = Vec::new();
+    let mut multiple_entries = false;
     for (u_pos, &u_id) in order.iter().enumerate() {
         let u_blk = &blocks[by_id[&u_id]];
         for_each_terminator_succ(&u_blk.terminator, |succ| {
@@ -175,8 +176,8 @@ pub fn structure_cfg<Op: Clone>(
                 && let Some(v_pos) = rpo_pos_by_idx[succ_idx]
                 && v_pos <= u_pos
             {
-                let max_member = if v_pos == u_pos {
-                    v_pos
+                let extent = if v_pos == u_pos {
+                    Some(v_pos)
                 } else {
                     let preds = reverse_preds.get_or_insert_with(|| {
                         build_rpo_predecessors(blocks, &by_id, &rpo_pos_by_idx, &order)
@@ -198,12 +199,19 @@ pub fn structure_cfg<Op: Clone>(
                         u_pos,
                     )
                 };
+                let Some(max_member) = extent else {
+                    multiple_entries = true;
+                    return;
+                };
                 loop_headers[v_pos] = Some(match loop_headers[v_pos] {
                     Some(cur) => cur.max(max_member),
                     None => max_member,
                 });
             }
         });
+        if multiple_entries {
+            return dispatch();
+        }
     }
 
     // 6. Compute ForwardBlock intervals `[open_pos ..= close_after_pos]` (`close_after_pos = target_pos - 1`)
@@ -831,7 +839,7 @@ fn natural_loop_max_pos(
     work_stack: &mut Vec<usize>,
     header_pos: usize,
     tail_pos: usize,
-) -> usize {
+) -> Option<usize> {
     in_loop_stamp[header_pos] = stamp;
     in_loop_stamp[tail_pos] = stamp;
     work_stack.clear();
@@ -839,7 +847,12 @@ fn natural_loop_max_pos(
     let mut max_pos = tail_pos;
     while let Some(cur_pos) = work_stack.pop() {
         for &pred_pos in preds.preds_of(cur_pos) {
-            if pred_pos >= header_pos && in_loop_stamp[pred_pos] != stamp {
+            // We never expand the header. Reaching an earlier predecessor
+            // proves that control can enter the body without passing it.
+            if pred_pos < header_pos {
+                return None;
+            }
+            if in_loop_stamp[pred_pos] != stamp {
                 in_loop_stamp[pred_pos] = stamp;
                 if pred_pos > max_pos {
                     max_pos = pred_pos;
@@ -848,7 +861,7 @@ fn natural_loop_max_pos(
             }
         }
     }
-    max_pos
+    Some(max_pos)
 }
 
 /// Snapshot the source values before writing any block parameter. The Wasm

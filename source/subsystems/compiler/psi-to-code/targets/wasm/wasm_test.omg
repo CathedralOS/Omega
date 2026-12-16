@@ -20,7 +20,7 @@ public data WasmTestBufs {
     ops: [|am|::WasmOp; 128];
     bytes_buf: [u8; 64];
     scc_entries: [u64; 8];
-    loop_flags: [bool; 8];
+    loop_stamps: [u64; 8];
     loop_stack: [u64; 8];
     layout_fields: [|mlay|::WasmFieldLayoutEntry; 8];
     sum_shared_fields: [|mlay|::WasmFieldLayoutEntry; 4];
@@ -548,8 +548,24 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
         |cfg|::CfgEdgePair { src_node: 3u64, dst_node: 1u64 },
         |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 4u64 }
     ];
-    let max_pos: u64 = |cfg|::compute_natural_loop_max_pos(5u64, @loop_edges[..], 1u64, 3u64, @mutable bufs.loop_flags[..], @mutable bufs.loop_stack[..]);
-    require_ok(max_pos == 3u64);
+    mutable offsets: [u64; 6];
+    mutable write: [u64; 5];
+    mutable preds: [u64; 5];
+    require_ok(|cfg|::build_rpo_predecessors_csr(5, @loop_edges[..], 5, @mutable offsets[..], @mutable write [..], @mutable preds[..]) == 5);
+    require_ok(|cfg|::compute_natural_loop_max_pos(@offsets[..], @preds[..], 1, 3, 1, @mutable bufs.loop_stamps[..], @mutable bufs.loop_stack[..]) == 3);
+
+    // B0 enters B1 or B2. B2 returns to B0 or B1. Only the outer loop
+    // has a single entry, despite all three blocks belonging to one SCC.
+    let nested: [|cfg|::CfgEdgePair; 5] = [
+        |cfg|::CfgEdgePair { src_node: 0, dst_node: 1 },
+        |cfg|::CfgEdgePair { src_node: 0, dst_node: 2 },
+        |cfg|::CfgEdgePair { src_node: 1, dst_node: 2 },
+        |cfg|::CfgEdgePair { src_node: 2, dst_node: 1 },
+        |cfg|::CfgEdgePair { src_node: 2, dst_node: 0 }
+    ];
+    require_ok(|cfg|::build_rpo_predecessors_csr(3, @nested[..], 5, @mutable offsets[..4], @mutable write [..], @mutable preds[..]) == 5);
+    require_ok(|cfg|::compute_natural_loop_max_pos(@offsets[..4], @preds[..], 0, 2, 2, @mutable bufs.loop_stamps[..], @mutable bufs.loop_stack[..]) == 2);
+    require_ok(|cfg|::compute_natural_loop_max_pos(@offsets[..4], @preds[..], 1, 2, 3, @mutable bufs.loop_stamps[..], @mutable bufs.loop_stack[..]) == |cfg|::NO_ENTRY_NODE);
 }
 
 public machine test_wasm_structural_memory_layout_32_and_64(

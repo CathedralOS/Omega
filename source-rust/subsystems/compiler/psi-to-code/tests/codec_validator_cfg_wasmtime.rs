@@ -519,27 +519,31 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
 
 #[test]
 fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
+    check_two_entry_loop(false, "33");
+}
+
+#[test]
+fn inner_two_entry_loop_in_a_single_scc_executes_in_wasmtime() {
+    check_two_entry_loop(true, "23");
+}
+
+fn check_two_entry_loop(nested: bool, expected_zero: &str) {
     // B0 (entry): if param > 0 goto B1 else goto B2
     // B1 <-> B2 form an irreducible 2-entry SCC!
     // B1 adds 10 to acc; if counter < 3 goto B2 else goto B3
     // B2 adds 1 to acc & increments counter; goto B1
     // B3: return acc
-    // When n=1: B0 -> B1(+10, acc=10, c=0<3) -> B2(+1, c=1, acc=11) -> B1(+10, acc=21, c=1<3) -> B2(+1, c=2, acc=22) -> B1(+10, acc=32, c=2<3) -> B2(+1, c=3, acc=33) -> B1(+10, acc=43, c=3!<3) -> B3(43).
-    // When n=0: B0 -> B2(+1, c=1, acc=1) -> B1(+10, acc=11, c=1<3) -> B2(+1, c=2, acc=12) -> B1(+10, acc=22, c=2<3) -> B2(+1, c=3, acc=23) -> B1(+10, acc=33, c=3!<3) -> B3(33).
+    // Wasm locals start at zero. The nested case keeps them across the outer backedge.
     let acc = 1u32;
     let cnt = 2u32;
     let cond = 3u32;
     let mut locals = vec![ValType::I32; 3]; // locals 1, 2, 3
 
-    let blocks = vec![
+    let mut blocks = vec![
         CfgBlock {
             id: CfgBlockId(0),
             param_locals: vec![],
             ops: vec![vec![
-                Instruction::I32Const(0),
-                Instruction::LocalSet(acc),
-                Instruction::I32Const(0),
-                Instruction::LocalSet(cnt),
                 Instruction::LocalGet(0),
                 Instruction::I32Const(0),
                 Instruction::I32GtS,
@@ -611,6 +615,27 @@ fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
         },
     ];
 
+    if nested {
+        // The first trip through B2 jumps back to B0. All three blocks now
+        // belong to one SCC, but either B1 or B2 can still enter the inner loop.
+        // With n=0 this skips one +10, returning 23 instead of 33.
+        blocks[2].terminator = CfgTerminator::Branch {
+            cond_ops: vec![vec![
+                Instruction::LocalGet(cnt),
+                Instruction::I32Const(1),
+                Instruction::I32Eq,
+            ]],
+            then_edge: CfgEdge {
+                target: CfgBlockId(0),
+                arg_locals: vec![],
+            },
+            else_edge: CfgEdge {
+                target: CfgBlockId(1),
+                arg_locals: vec![],
+            },
+        };
+    }
+
     let mut next_loc = 4u32;
     let mut alloc = |vt: ValType| {
         let l = next_loc;
@@ -666,7 +691,11 @@ fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
     )
     .expect("irreducible CFG validates cleanly");
 
-    let dir = TempDirGuard::new("irreducible");
+    let dir = TempDirGuard::new(if nested {
+        "nested_irreducible"
+    } else {
+        "irreducible"
+    });
     wasmtime_compile(dir.path(), &bytes, false);
     if wasmtime_available() {
         let (ok1, s1, e1) = wasmtime_invoke(dir.path(), &bytes, "irred", &["1"]);
@@ -675,7 +704,7 @@ fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
 
         let (ok0, s0, e0) = wasmtime_invoke(dir.path(), &bytes, "irred", &["0"]);
         assert!(ok0, "stderr: {e0}");
-        assert_eq!(s0.trim(), "33");
+        assert_eq!(s0.trim(), expected_zero);
     }
 }
 
