@@ -434,6 +434,24 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     machine base_path(ex: OmegaExpressionSyntax, scale: i32, acc_offset: i32, lit_kind: i32) {
         transition ex.path_kind {
             OmegaPathExpressionKind::Name -> base_path_name(ex, scale, acc_offset, lit_kind)
+            OmegaPathExpressionKind::Member -> base_path_member(ex, scale, acc_offset, lit_kind)
+            _ -> unsupported()
+        }
+    }
+    machine base_path_member(ex: OmegaExpressionSyntax, scale: i32, acc_offset: i32, lit_kind: i32) {
+        transition (ex.payload1 == 2) && (ex.payload2 == 0) && (ex.payload3 == 1) &&
+            (scale == 1) && (acc_offset == 0) && ((lit_kind == 0) || (lit_kind == 64)) {
+            true -> base_path_slice_len(self.parser.members[ex.payload0], self.parser.members[ex.payload0 + 1])
+            _ -> unsupported()
+        }
+    }
+    machine base_path_slice_len(slice_name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        let slice_slot: i32 = self.value_cell(source, state, 0, slice_name.start, slice_name.end);
+        let first: i32 = self.state_first_parameter(state);
+        transition (self.span_equals(source, member.start, member.end, "length") == 1) &&
+            (slice_slot >= first) && (slice_slot < first + self.state_parameter_count(state)) &&
+            (omega_slice_element(self.parameter_type(source, slice_slot)) > 0) {
+            true -> remember(slice_slot, 13, -1, 1, 0)
             _ -> unsupported()
         }
     }
@@ -1064,7 +1082,14 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             10 -> check_weighted_const_diff(slot, limit, scale, offset)
             11 -> full_bound(slot, limit, scale, offset)
             12 -> check_weighted_triple(slot, limit, self.rank_limit_offsets[state], scale, offset)
+            13 -> check_slice_len_rank(scale, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine check_slice_len_rank(scale: i32, offset: i32) {
+        transition (scale == 1) && (offset == 0) {
+            true -> return 1
+            _ -> reject()
         }
     }
     machine check_weighted_triple(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32) {
@@ -1324,10 +1349,11 @@ machine OmegaScalarCompiler::terminal_rank_change(
         }
     }
     machine check_ready(current: i32, offset: i32) {
+        let pres_off: i32 = (self.rank_kinds[caller] == 13) * 8;
         transition (offset >= 0) && (offset < count) &&
             (self.rank_kinds[caller] == self.rank_kinds[target]) &&
             (self.rank_scales[caller] == self.rank_scales[target]) &&
-            (self.preserve_entry_place(caller, before, current, 0) == 1) {
+            (self.preserve_entry_place(caller, before, current, pres_off) == 1) {
             true -> check_combine(current, offset, self.rank_kinds[caller])
             _ -> return OmegaRankChange::Unknown
         }
@@ -1411,7 +1437,71 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_scales[caller],
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target))
+        13 -> descending_slice_len(arg_value, entry_slot)
         _ -> return OmegaRankChange::Unknown
+    }
+    machine descending_slice_len(arg: i32, entry_slice: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> slice_len_forward(self.value_payloads[arg], entry_slice)
+            OmegaCheckedValueKind::SliceSubrange -> slice_len_subrange(arg, self.slice_subranges[arg], entry_slice)
+            _ -> slice_len_known(self.known_slice_length(source, arg), entry_slice)
+        }
+    }
+    machine slice_len_forward(fwd: i32, entry_slice: i32) {
+        transition fwd == entry_slice {
+            true -> return OmegaRankChange::Equal
+            _ -> slice_len_forward_order(fwd, entry_slice)
+        }
+    }
+    machine slice_len_forward_order(fwd: i32, entry_slice: i32) {
+        transition self.parameter_order(source, caller, before, fwd, 8, entry_slice, 8, guard, truth, 1) {
+            1 -> return OmegaRankChange::Strict
+            _ -> slice_len_forward_eq(fwd, entry_slice)
+        }
+    }
+    machine slice_len_forward_eq(fwd: i32, entry_slice: i32) {
+        transition self.parameter_order(source, caller, before, fwd, 8, entry_slice, 8, guard, truth, 0) {
+            1 -> return OmegaRankChange::Equal
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine slice_len_subrange(arg: i32, sub: OmegaSliceSubrange, entry_slice: i32) {
+        transition sub.backing {
+            OmegaSliceBacking::Descriptor{slot} -> slice_len_subrange_desc(sub, slot, entry_slice)
+            _ -> slice_len_known(self.known_slice_length(source, arg), entry_slice)
+        }
+    }
+    machine slice_len_subrange_desc(sub: OmegaSliceSubrange, bslot: i32, entry_slice: i32) {
+        transition (bslot == entry_slice) ||
+            (self.parameter_order(source, caller, before, bslot, 8, entry_slice, 8, guard, truth, 0) == 1) {
+            true -> slice_len_subrange_strict(sub, bslot, entry_slice)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine slice_len_subrange_strict(sub: OmegaSliceSubrange, bslot: i32, entry_slice: i32) {
+        transition ((bslot != entry_slice) &&
+                (self.parameter_order(source, caller, before, bslot, 8, entry_slice, 8, guard, truth, 1) == 1)) ||
+            ((sub.end >= 0) &&
+                (self.prove_index_at_length(source, caller, before, sub.end, entry_slice, guard, truth, 1) == 1)) ||
+            ((sub.start >= 0) &&
+                (self.prove_bound(source, caller, before, sub.start, 1, -1, guard, truth) == 1)) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Equal
+        }
+    }
+    machine slice_len_known(klen: i32, entry_slice: i32) {
+        transition (klen >= 0) &&
+            (self.prove_place_bound(source, caller, before, entry_slice, 8, -1, 64, klen + 1, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> slice_len_known_eq(klen, entry_slice)
+        }
+    }
+    machine slice_len_known_eq(klen: i32, entry_slice: i32) {
+        transition (klen >= 0) &&
+            (self.prove_place_bound(source, caller, before, entry_slice, 8, -1, 64, klen, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Equal
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine weighted_triple(caller_a: i32, caller_b: i32, caller_c: i32, weight: i32,
         target_b_offset: i32, target_c_offset: i32) {

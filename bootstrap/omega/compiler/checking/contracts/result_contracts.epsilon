@@ -2728,6 +2728,9 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::RecordLiteral ->
                 record_scan(self.parser.struct_literals[self.parser.expressions[value].payload0], 0)
+            OmegaCheckedValueKind::ZeroValue ->
+                return (strict == 0) ||
+                    (self.entry_place_floor(state_index, before, param, is_slice_len * 8, -1, 1) == 1)
             OmegaCheckedValueKind::Call ->
                 call(self.value_payloads[value], self.parser.call_expressions[self.parser.expressions[value].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])

@@ -253,7 +253,7 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         }
     }
     machine modus_tollens(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (use_active == 1) && (depth > 0) {
+        transition use_active == 1 {
             true -> mt_left(row, value)
             _ -> return 0
         }
@@ -265,14 +265,14 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         }
     }
     machine mt_right_goal(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth - 1, use_active, stable_only) {
+        transition self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) {
             1 -> return 1
             _ -> mt_right(row, value)
         }
     }
     machine mt_right(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition self.active_scope_proves(row.right, 1 - value, stable_only) {
-            1 -> return self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth - 1, use_active, stable_only)
+            1 -> return self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active, stable_only)
             _ -> return 0
         }
     }
@@ -2704,12 +2704,33 @@ machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
     }
 }
 
+// Prove that `goal` follows directly from the active expression guard or an
+// enclosing stable statement-arm guard without re-entering modus tollens.
+machine OmegaScalarCompiler::active_scope_goal(
+    @mutable self, expr: i32, goal: OmegaGuardGoal, stable_only: i32
+) -> i32 {
+    transition ((self.value_guard.condition >= 0) &&
+            ((stable_only == 0) ||
+             ((self.value_states[self.value_guard.condition] >= 0) &&
+              (self.stable_predicate(self.value_states[self.value_guard.condition], self.value_guard.condition) == 1))) &&
+            (self.guard_implies_direct(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+        ((self.arm_query_state >= 0) && (self.arm_query_before >= 0) &&
+         (self.value_states[expr] == self.arm_query_state) &&
+         (self.stable_predicate(self.arm_query_state, expr) == 1) &&
+         (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, goal) == 1)) {
+        true -> return 1
+        _ -> return 0
+    }
+}
+
 // Prove that `expr == want` follows directly from the active guard scope
 // (without re-entering modus tollens) for pure, stable predicates.
 machine OmegaScalarCompiler::active_scope_proves(
     @mutable self, expr: i32, want: i32, stable_only: i32
 ) -> i32 {
-    transition (expr >= 0) && (self.value_guard.condition >= 0) && (self.pure_value(expr) == 1) &&
+    transition (expr >= 0) &&
+        ((self.value_guard.condition >= 0) || ((self.arm_query_state >= 0) && (self.arm_query_before >= 0))) &&
+        (self.pure_value(expr) == 1) &&
         ((stable_only == 0) ||
          ((self.value_states[expr] >= 0) && (self.stable_predicate(self.value_states[expr], expr) == 1))) {
         true -> kind()
@@ -2726,8 +2747,8 @@ machine OmegaScalarCompiler::active_scope_proves(
     machine place_bool() {
         transition (self.cell_types[98304 + expr] == 1) && (self.place_offsets[expr] >= 0) &&
             ((self.place_indirect[expr] == 0) || (self.index_plans[expr].schema == 0)) &&
-            (self.guard_implies_direct(OmegaGuardGoal::PlaceBool(self.place_roots[expr], self.place_offsets[expr], want),
-                self.value_guard.condition, self.value_guard.truth) == 1) {
+            (self.active_scope_goal(expr,
+                OmegaGuardGoal::PlaceBool(self.place_roots[expr], self.place_offsets[expr], want), stable_only) == 1) {
             true -> return 1
             _ -> place_unfold(self.immutable_value_source(expr))
         }
@@ -2762,15 +2783,15 @@ machine OmegaScalarCompiler::active_scope_proves(
         }
     }
     machine eq_side(left: i32, right: i32, is_eq: i32) {
-        transition self.active_scope_eq_pair(left, right, is_eq) {
+        transition self.active_scope_eq_pair(left, right, is_eq, stable_only) {
             1 -> return 1
-            _ -> return self.active_scope_eq_pair(right, left, is_eq)
+            _ -> return self.active_scope_eq_pair(right, left, is_eq, stable_only)
         }
     }
 }
 
 machine OmegaScalarCompiler::active_scope_eq_pair(
-    @mutable self, pexpr: i32, lexpr: i32, is_eq: i32
+    @mutable self, pexpr: i32, lexpr: i32, is_eq: i32, stable_only: i32
 ) -> i32 {
     transition self.value_kinds[lexpr] {
         OmegaCheckedValueKind::Literal -> eq_place_word(self.value_payloads[lexpr], 0)
@@ -2799,35 +2820,31 @@ machine OmegaScalarCompiler::active_scope_eq_pair(
     }
     machine eq_dispatch(src: i32, root: i32, off: i32, low: i32, high: i32) {
         transition self.cell_types[98304 + src] == 1 {
-            true -> eq_bool(root, off, low, high)
-            _ -> eq_int(root, off, low, high)
+            true -> eq_bool(src, root, off, low, high)
+            _ -> eq_int(src, root, off, low, high)
         }
     }
-    machine eq_bool(root: i32, off: i32, low: i32, high: i32) {
+    machine eq_bool(src: i32, root: i32, off: i32, low: i32, high: i32) {
         transition (high == 0) && ((low == 0) || (low == 1)) {
-            true -> eq_bool_goal(root, off, low)
+            true -> eq_bool_goal(src, root, off, low)
             _ -> return 0
         }
     }
-    machine eq_bool_goal(root: i32, off: i32, low: i32) {
+    machine eq_bool_goal(src: i32, root: i32, off: i32, low: i32) {
         transition is_eq {
-            1 -> return self.guard_implies_direct(OmegaGuardGoal::PlaceBool(root, off, low),
-                self.value_guard.condition, self.value_guard.truth)
-            _ -> return self.guard_implies_direct(OmegaGuardGoal::PlaceBool(root, off, 1 - low),
-                self.value_guard.condition, self.value_guard.truth)
+            1 -> return self.active_scope_goal(src, OmegaGuardGoal::PlaceBool(root, off, low), stable_only)
+            _ -> return self.active_scope_goal(src, OmegaGuardGoal::PlaceBool(root, off, 1 - low), stable_only)
         }
     }
-    machine eq_int(root: i32, off: i32, low: i32, high: i32) {
+    machine eq_int(src: i32, root: i32, off: i32, low: i32, high: i32) {
         transition is_eq {
-            0 -> return self.guard_implies_direct(OmegaGuardGoal::PlaceNotEqualWord(root, off, low, high),
-                self.value_guard.condition, self.value_guard.truth)
-            _ -> eq_int_interval(root, off, low, high)
+            0 -> return self.active_scope_goal(src, OmegaGuardGoal::PlaceNotEqualWord(root, off, low, high), stable_only)
+            _ -> eq_int_interval(src, root, off, low, high)
         }
     }
-    machine eq_int_interval(root: i32, off: i32, low: i32, high: i32) {
+    machine eq_int_interval(src: i32, root: i32, off: i32, low: i32, high: i32) {
         transition (high == 0) && (low >= 0) {
-            true -> return self.guard_implies_direct(OmegaGuardGoal::Interval(root, off, low, low),
-                self.value_guard.condition, self.value_guard.truth)
+            true -> return self.active_scope_goal(src, OmegaGuardGoal::Interval(root, off, low, low), stable_only)
             _ -> return 0
         }
     }
