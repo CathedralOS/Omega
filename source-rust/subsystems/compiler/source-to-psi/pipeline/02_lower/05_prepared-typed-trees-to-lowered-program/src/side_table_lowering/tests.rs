@@ -6740,3 +6740,97 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         "Gate<0> and Gate<Selected> specialized to 0 must reuse one canonical StructuralTypeId"
     );
 }
+
+#[test]
+fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unknown() {
+    use syntax_trees::item::TraitDefinition;
+
+    let build_case = |invoked_name: &str| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ref = make_named_type(&mut syntax, "u64");
+
+        // Non-generic boundary trait `HostIo` that is NOT otherwise referenced in `reaches`.
+        let trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
+            is_boundary: true,
+            is_public: true,
+            name: make_ident("HostIo", 1),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: HandleSpan::empty(),
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+
+        let invoke_ref = make_named_type(&mut syntax, invoked_name);
+        let invoke_slot = syntax
+            .type_references
+            .append_type_reference_handle(invoke_ref);
+        let zero = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
+        let stmt = syntax.statements.insert(StatementNode::Expression(zero));
+        let stmts = push_statements(&mut syntax, &[stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("run", 10),
+            return_type: u64_ref,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let run_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("run", 10),
+            is_public: true,
+            invokes: HandleSpan::from_parts(invoke_slot, 1),
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let trait_sym = SymbolId::new(1).unwrap();
+        let run_sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
+        resolved.bind_item_symbol(&dense_index, run_item, run_sym);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ref).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::U64);
+        prepared.register_monomorphic_specialization(
+            run_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    };
+
+    let lowered = build_case("HostIo")
+        .expect("non-generic boundary trait in `invokes` must intern its ServiceId cleanly");
+    assert_eq!(lowered.module.machines.len(), 1);
+    assert!(
+        !lowered.module.machines[0]
+            .published_synchronous_entries
+            .is_empty(),
+        "interned `invokes HostIo` service must be recorded in published_synchronous_entries"
+    );
+
+    let refusal = build_case("UndeclaredService")
+        .expect_err("undeclared service in `invokes` must fail closed");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}

@@ -849,6 +849,7 @@ fn lower_from_side_tables_internal(
             terminal_psi::TerminalCallableTermination::NotGuaranteed
         };
         let mut invocations = Vec::new();
+        let mut pending_service_invocations: Vec<String> = Vec::new();
         if let Some(plan) = context
             .machine_plans
             .iter()
@@ -912,26 +913,38 @@ fn lower_from_side_tables_internal(
                     .state_handles(machine_decl.states)
                     .get(plan.state_index)
             {
-                let state_node = context.syntax.items.state(state_handle);
-                let param_handles = context.syntax.items.state_parameters(state_node.parameters);
-                for &invoke_ref in context
+                let invoke_handles: Vec<_> = context
                     .syntax
                     .type_references
                     .type_reference_handles(machine_decl.invokes)
-                {
+                    .to_vec();
+                let state_node = context.syntax.items.state(state_handle);
+                let param_names: Vec<(String, language_core::BindingRelevance)> = context
+                    .syntax
+                    .items
+                    .state_parameters(state_node.parameters)
+                    .iter()
+                    .map(|&param_handle| {
+                        let param = context.syntax.items.state_parameter(param_handle);
+                        (
+                            param.name.as_str(context.syntax).to_owned(),
+                            param.relevance,
+                        )
+                    })
+                    .collect();
+                for invoke_ref in invoke_handles {
                     let target_name =
                         match context.syntax.type_references.type_reference(invoke_ref) {
                             syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                                Some(ident.as_str(context.syntax))
+                                Some(ident.as_str(context.syntax).to_owned())
                             }
                             _ => None,
                         };
                     let mut matched_param = false;
-                    if let Some(name) = target_name {
+                    if let Some(ref name) = target_name {
                         let mut runtime_coord = 0u32;
-                        for &param_handle in param_handles {
-                            let param = context.syntax.items.state_parameter(param_handle);
-                            if param.name.as_str(context.syntax) == name {
+                        for (param_name, relevance) in &param_names {
+                            if param_name == name {
                                 invocations.push(
                                     terminal_psi::TerminalCallableInvocation::Parameter(
                                         runtime_coord,
@@ -940,19 +953,23 @@ fn lower_from_side_tables_internal(
                                 matched_param = true;
                                 break;
                             }
-                            if param.relevance == language_core::BindingRelevance::Relevant {
+                            if *relevance == language_core::BindingRelevance::Relevant {
                                 runtime_coord += 1;
                             }
                         }
                     }
                     if !matched_param {
-                        if let Some(name) = target_name
+                        if let Some(ref name) = target_name
                             && let Some(service_id) =
                                 context.resolve_non_generic_boundary_service_id(name)
                         {
                             invocations.push(terminal_psi::TerminalCallableInvocation::Service(
                                 service_id,
                             ));
+                        } else if let Some(ref name) = target_name
+                            && let Some(leaf) = context.non_generic_boundary_trait_leaf(name)
+                        {
+                            pending_service_invocations.push(leaf.to_owned());
                         } else {
                             return Err(refuse(
                                 machine_id,
@@ -1057,6 +1074,12 @@ fn lower_from_side_tables_internal(
                     specialization: None,
                 });
             }
+        }
+        for leaf in pending_service_invocations {
+            let service_id = context.intern_service(&leaf);
+            invocations.push(terminal_psi::TerminalCallableInvocation::Service(
+                service_id,
+            ));
         }
         let mut service_reach = elaboration
             .module

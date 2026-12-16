@@ -366,10 +366,7 @@ impl<'a> SideTableContext<'a> {
     /// Resolves a non-generic `boundary trait` service name (e.g. `invokes SelectedBodyCheck`)
     /// to its interned `ServiceId`, returning `None` for generic or unknown services so callers
     /// fail closed on unlowered service terms like `invokes Sensor<17u64>`.
-    pub(crate) fn resolve_non_generic_boundary_service_id(
-        &self,
-        name: &str,
-    ) -> Option<semantic_vocabulary::ServiceId> {
+    pub(crate) fn non_generic_boundary_trait_leaf<'b>(&self, name: &'b str) -> Option<&'b str> {
         let leaf = name.rsplit("::").next().unwrap_or(name);
         if leaf.is_empty() || leaf == "none" {
             return None;
@@ -383,9 +380,14 @@ impl<'a> SideTableContext<'a> {
                         && trait_def.name.as_str(self.syntax) == leaf
             )
         });
-        if !is_non_generic_boundary_trait {
-            return None;
-        }
+        is_non_generic_boundary_trait.then_some(leaf)
+    }
+
+    pub(crate) fn resolve_non_generic_boundary_service_id(
+        &self,
+        name: &str,
+    ) -> Option<semantic_vocabulary::ServiceId> {
+        let leaf = self.non_generic_boundary_trait_leaf(name)?;
         self.service_names
             .iter()
             .position(|entry| entry == leaf)
