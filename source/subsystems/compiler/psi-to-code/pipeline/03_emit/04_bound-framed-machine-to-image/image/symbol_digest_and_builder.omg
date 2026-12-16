@@ -207,7 +207,7 @@ public machine copy_object_imports_dense(
                 true -> collect_unplanned(symbols, out_imports, 0u64, 0u64),
                 false -> {
                     let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
-                    let idx_res: IndexNormalizedOutcome = index_normalized(normalized_imports, norm_by_slot, 0u64, false);
+                    let idx_res: IndexNormalizedOutcome = index_normalized(normalized_imports, @mutable norm_by_slot[0..symbols.length], 0u64, false);
                     collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], idx_res.has_collision, out_imports, 0u64, 0u64)
                 }
             }
