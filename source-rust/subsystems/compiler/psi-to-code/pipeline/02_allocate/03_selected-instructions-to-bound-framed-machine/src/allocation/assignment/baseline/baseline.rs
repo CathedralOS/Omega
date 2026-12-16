@@ -5,10 +5,7 @@ use crate::allocation::StagedOptimizedSelectedReanalysisCustodyReceipt;
 use crate::allocation::{
     AssignedRegisterHomes, RegisterHomeError, ValidatedPostAllocationOptimizationManifest,
 };
-use crate::allocation::{
-    MaterializedFixedViewCopies, OptimizedSelectedReanalysisError,
-    StagedOptimizedSelectedReanalysis,
-};
+use crate::allocation::{MaterializedFixedViewCopies, StagedOptimizedSelectedReanalysis};
 use optimization_core::{
     OptimizationSelectionIdentity, OptimizationUnitIdentity, OptimizationWorkBudget,
 };
@@ -130,7 +127,6 @@ pub type StagedOptimizedPostCopyRegisterHomeCustodyReceipt =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizedPostCopyRegisterHomeCustodyError {
-    UpstreamReanalysis(OptimizedSelectedReanalysisError),
     Assignment(RegisterHomeError),
     Revalidation(RegisterHomeError),
     Manifest(PostAllocationOptimizationManifestError),

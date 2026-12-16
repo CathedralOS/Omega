@@ -46,7 +46,6 @@ pub enum SelectedInstructionError {
         site: compiler_check_site::CompilerCheckSite,
         reason: Option<&'static str>,
     },
-    TargetRegisterArchitectureMismatch,
     UnsupportedSourceShape {
         function: usize,
         machine: Option<semantic_vocabulary::MachineId>,
@@ -60,38 +59,9 @@ pub enum SelectedInstructionError {
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
     },
-    AmbiguousSourceShape {
-        function: usize,
-        first: &'static str,
-        second: &'static str,
-    },
     MissingConstraint(RegisterConstraintKey),
-    MissingInputRegisterView {
-        function: usize,
-    },
-    NonCanonicalVirtualRegisters {
-        function: usize,
-    },
-    NonCanonicalBlocks {
-        function: usize,
-    },
-    NonCanonicalInstructions {
-        function: usize,
-    },
     FunctionProjectionMismatch {
         function: usize,
-    },
-    VirtualRegisterProjectionMismatch {
-        function: usize,
-        register: u32,
-    },
-    BlockProjectionMismatch {
-        function: usize,
-        block: u32,
-    },
-    InstructionProjectionMismatch {
-        function: usize,
-        instruction: u32,
     },
     ConstraintOperandMismatch {
         function: usize,
@@ -101,21 +71,10 @@ pub enum SelectedInstructionError {
         function: usize,
         instruction: u32,
     },
-    SuccessorProjectionMismatch {
-        function: usize,
-        block: u32,
-    },
     UseBeforeDefinition {
         function: usize,
         instruction: u32,
         register: u32,
-    },
-    MultipleDefinitions {
-        function: usize,
-        register: u32,
-    },
-    ProvenancePartitionMismatch {
-        function: usize,
     },
 }
 

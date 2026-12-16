@@ -66,9 +66,7 @@ impl ValidatedPostAllocationMachinePlan {
 pub enum PostAllocationMachineError {
     TargetMismatch,
     SelectedRootMismatch,
-    EffectRootMismatch,
     RangeRootMismatch,
-    LegalityRootMismatch,
     HomeRootMismatch,
     RegisterEnvironmentMismatch,
     PhysicalRegisterModelMismatch,

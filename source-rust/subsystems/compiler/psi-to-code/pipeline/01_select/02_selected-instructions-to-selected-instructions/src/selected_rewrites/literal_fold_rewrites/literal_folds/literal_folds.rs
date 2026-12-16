@@ -179,7 +179,6 @@ pub enum OptimizedLiteralFoldCustodyError {
     RemainingTransitions {
         count: usize,
     },
-    EmptySequence,
     MissingSelectedLoweringOptimization,
     UnsupportedSelectedLoweringOptimization(Optimization),
     SelectedLoweringMeasureMismatch {

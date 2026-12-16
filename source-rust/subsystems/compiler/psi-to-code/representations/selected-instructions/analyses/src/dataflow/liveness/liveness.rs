@@ -63,23 +63,7 @@ pub enum LivenessError {
         function: usize,
         instruction: u32,
     },
-    SuccessorMismatch {
-        function: usize,
-        block: u32,
-        ordinal: u8,
-    },
-    NonCanonicalSet {
-        function: usize,
-        instruction: Option<u32>,
-    },
     NonDensePositions {
-        function: usize,
-    },
-    TransferMismatch {
-        function: usize,
-        instruction: u32,
-    },
-    FixedConstraintMismatch {
         function: usize,
     },
 }

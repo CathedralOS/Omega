@@ -88,8 +88,6 @@ pub enum MachineEffectError {
     WorkProvenanceMismatch {
         instruction: SelectedInstructionId,
     },
-    NonCanonicalFunction,
-    NonCanonicalBlock,
     InstructionMismatch {
         instruction: SelectedInstructionId,
     },

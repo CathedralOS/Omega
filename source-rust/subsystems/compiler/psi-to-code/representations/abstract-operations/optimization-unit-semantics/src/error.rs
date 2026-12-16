@@ -35,7 +35,6 @@ pub enum OptimizationUnitValidationError {
         operation: OperationId,
         reason: &'static str,
     },
-    FunctionResultMismatch(MachineId),
     UnorderedMachine(MachineId),
     UnknownStructuralType(StructuralTypeId),
     RecursiveStructuralType(StructuralTypeId),

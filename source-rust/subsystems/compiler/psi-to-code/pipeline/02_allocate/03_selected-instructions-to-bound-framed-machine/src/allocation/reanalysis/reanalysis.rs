@@ -10,7 +10,7 @@ pub(crate) mod invariants;
 
 use crate::allocation::StagedOptimizedFixedViewCopies;
 use crate::allocation::{
-    AllocationLegalityError, LiveRangeError, LivenessError, OptimizedFixedViewCopyCustodyError,
+    AllocationLegalityError, LiveRangeError, LivenessError,
     StagedOptimizedFixedViewCopyCustodyReceipt, ValidatedAllocationLegality,
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
 };
@@ -66,13 +66,10 @@ copy_receipt! {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizedSelectedReanalysisError {
-    UpstreamTransformation(OptimizedFixedViewCopyCustodyError),
     Liveness(LivenessError),
     LivenessRevalidation(LivenessError),
     LiveRanges(LiveRangeError),
-    LiveRangeRevalidation(LiveRangeError),
     AllocationLegality(AllocationLegalityError),
-    AllocationLegalityRevalidation(AllocationLegalityError),
     RemainingTransitions { count: usize },
     ReceiptMismatch,
 }

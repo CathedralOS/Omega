@@ -75,19 +75,6 @@ pub enum LiveRangeError {
         function: usize,
         register: u32,
     },
-    ArchitecturalUnitMismatch {
-        function: usize,
-        unit: u16,
-    },
-    InterferenceMismatch {
-        function: usize,
-    },
-    TiedPairMismatch {
-        function: usize,
-    },
-    EarlyClobberMismatch {
-        function: usize,
-    },
     NonCanonicalRows {
         function: usize,
     },
