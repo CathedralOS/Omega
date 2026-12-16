@@ -8564,3 +8564,263 @@ public machine test_mixed_width_shift_seals(
         )
     }
 }
+
+public machine test_nested_fixed_array_publication_and_refusal(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let row_type: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::unsigned_type(64u16), true, 2u64);
+    require_ok(row_type != 0u64);
+    // Negative twin 1: NominalSequence::Slice on a TAG_FIXED_ARRAY element must be refused.
+    require_ok(|canon|::nominal_sequence_type(@mutable bufs.input, row_type, |canon|::NominalSequence::Slice) == 0u64);
+    let matrix_type: u64 = |canon|::nominal_sequence_type(@mutable bufs.input, row_type, |canon|::NominalSequence::Array { length: 2u64 });
+    require_ok(matrix_type != 0u64 && matrix_type <= bufs.input.structural_type_count);
+
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 3u64,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 5u64,
+        ..
+    };
+    bufs.input.op_count = 2u64;
+    bufs.input.struct_ids[0] = 1u64;
+    bufs.input.struct_ids[1] = 2u64;
+    bufs.input.struct_id_count = 2u64;
+    let row_a: u64 = |canon|::push_fixed_array(@mutable bufs.input, 3u64, row_type, 0u64, 2u64);
+    let row_b: u64 = |canon|::push_fixed_array(@mutable bufs.input, 4u64, row_type, 0u64, 2u64);
+    require_ok(row_a != 0u64 && row_b != 0u64);
+    bufs.input.struct_ids[2] = row_a;
+    bufs.input.struct_ids[3] = row_b;
+    bufs.input.struct_id_count = 4u64;
+    let matrix_place: u64 = |canon|::push_fixed_array(@mutable bufs.input, 5u64, matrix_type, 2u64, 2u64);
+    require_ok(matrix_place != 0u64);
+
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: bufs.input.op_count,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(27u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        first_structural_place: 0u32,
+        structural_place_count: 3u32,
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= bufs.artifact.length);
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+
+    // Negative twin 2: a forged outer array element place ID must be refused.
+    bufs.input.struct_ids[3] = 999u64;
+    let forged: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!forged.ok && forged.written == 0u64);
+}
+
+public machine test_multiblock_shared_borrowed_return_origins(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let fn_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::pick");
+    let rec_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::Box");
+    let fld_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "value");
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: fld_name,
+        name_len: 5u64,
+        field_type: |sfield|::FieldType::Scalar {
+            value: |scalar|::scalar_type_to_wire(|scalar|::unsigned_type(64u16))
+        },
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    bufs.input.structural_field_count = 1u64;
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: rec_name,
+        name_len: 9u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    bufs.input.structural_type_count = 1u64;
+    let ref_type: u64 = |canon|::shared_reference_type(@mutable bufs.input, 1u64);
+    require_ok(ref_type == 2u64);
+
+    // Parameters: scalar bool (flag), @Box (a), @Box (b).
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_type() },
+        is_mutable: false
+    };
+    bufs.input.param_count = 1u64;
+    let param_a: u64 = |canon|::push_parameter_place(@mutable bufs.input, 0u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW, false);
+    let param_b: u64 = |canon|::push_parameter_place(@mutable bufs.input, 0u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW, false);
+    let res_place: u64 = |canon|::push_result_place(@mutable bufs.input);
+    require_ok(param_a != 0u64 && param_b != 0u64 && res_place != 0u64);
+    require_ok(|canon|::push_parameter_order(@mutable bufs.input, false));
+    require_ok(|canon|::push_parameter_order(@mutable bufs.input, true));
+    require_ok(|canon|::push_parameter_order(@mutable bufs.input, true));
+
+    // Block 1: branch on flag -> block 2 or block 3.
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Conditional {
+            condition: 1u64,
+            when_true: |scalar|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        },
+        ..
+    };
+    // Block 2: return @a.
+    let first_op_b2: u64 = bufs.input.op_count;
+    let ref_a: u64 = |canon|::establish_reference(
+        @mutable bufs.input,
+        1u64,
+        ref_type,
+        |canon|::PublishedStructArg {
+            place_id: param_a,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    require_ok(ref_a != 0u64);
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        first_op: first_op_b2,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 },
+        ..
+    };
+    require_ok(|canon|::push_structural_return(@mutable bufs.input, 1u64, 3u64, ref_a));
+
+    // Block 3: return @b.
+    let first_op_b3: u64 = bufs.input.op_count;
+    let ref_b: u64 = |canon|::establish_reference(
+        @mutable bufs.input,
+        2u64,
+        ref_type,
+        |canon|::PublishedStructArg {
+            place_id: param_b,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    require_ok(ref_b != 0u64);
+    bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        first_op: first_op_b3,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 },
+        ..
+    };
+    require_ok(|canon|::push_structural_return(@mutable bufs.input, 2u64, 4u64, ref_b));
+    bufs.input.blocks.count = 3u64;
+
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(28u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: fn_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        result_kind: |contract|::MACHINE_RESULT_STRUCTURAL,
+        result_place_id: res_place,
+        result_structural_type: ref_type,
+        result_multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        first_structural_param: 0u32,
+        structural_param_count: 2u32,
+        first_param_order: 0u32,
+        param_order_count: 3u32,
+        first_structural_place: 0u32,
+        structural_place_count: 5u32,
+        first_block_ext: 0u32,
+        block_ext_count: 2u32,
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= bufs.artifact.length);
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+
+    // Negative twin: forging one branch's reference source to the owned result place must be refused.
+    bufs.input.struct_args[1].place_id = res_place;
+    let forged: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!forged.ok && forged.written == 0u64);
+}
