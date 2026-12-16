@@ -13,6 +13,8 @@ and execution. Only `read_for_execution` opens the buffer to decode the
 published entry. The engine receives a module summary.
 Execution charges work against the [portable meter](../compiler/psi/semantics/work/meter.omg).
 
+[Selected replies](record_requests.omg) distinguish an opaque identity, supplied record fields and a [fresh mutable loan](memory/resident_results.omg). A loan requires a single ticket and the exact next root release. Resume verifies the artifact, sites, serial, frame cursor and meter before establishing the zeroed record. The release charges the same meter and revokes the result place before execution continues.
+
 | During execution | Follow |
 | --- | --- |
 | Enter a block, make a call or return | [Execution](instructions/execution) |

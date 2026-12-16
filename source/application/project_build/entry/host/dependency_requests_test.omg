@@ -81,6 +81,7 @@ machine stage(
         structural_count: 5,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         aggregate: false,
+        scoped_reference: false,
         result_scalar: 0,
         result_place: 3,
         result_type: 16
@@ -284,6 +285,11 @@ public machine test_reject_substituted_receiver_or_request(
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.aggregate = false;
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.call.scoped_reference = true;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.scoped_reference = false;
     check(host.registrations.count == 0 && host.used == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_UNIT;

@@ -245,7 +245,7 @@ machine issue(
     let plan: |storage|::PlaceBinding = vm.tmp_places[0];
     let slot: u64 = host.registrations.count;
     transition {
-        call.aggregate || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
+        call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
         !call.available || call.result_type == 0 || call.result_place == 0 || call.site.machine_id == 0 || call.site.operation_id == 0 || call.site.boundary_id == 0 ->
             0,
         receiver == 0 || receiver > vm.next_root_id || plan.kind != |storage|::PLACE_HOME || plan.root_id != receiver || plan.path.len != 0 -> 0,

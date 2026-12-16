@@ -111,6 +111,9 @@ public data Pending [copy] {
     structural_count: u64;
     result_tag: u8;
     aggregate: bool;
+    // A fresh mutable carrier may only be answered by executing the
+    // already indexed root release immediately following this call.
+    scoped_reference: bool;
     result_scalar: u64;
     result_place: u64;
     result_type: u64;
@@ -139,6 +142,7 @@ public data Reply [copy] {
 public data Response [copy] {
     case Opaque(reply: Reply);
     case Fields(serial: u64, result_type: u64);
+    case ScopedReference(serial: u64, result_type: u64);
     case Unsigned(serial: u64, value: u64);
     case Unit(serial: u64);
 }
@@ -148,13 +152,18 @@ machine answers(
     response: Response
 ) -> bool {
     match response {
+        Response::ScopedReference { serial, result_type } ->
+            call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
+                && call.result_type == result_type,
         Response::Fields { serial, result_type } ->
-            call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0 && result_type == call.result_type,
+            !call.scoped_reference && call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
+                && result_type == call.result_type,
         Response::Opaque { reply } ->
-            !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0 && call.result_type != 0
-                && reply.result_type == call.result_type,
-        Response::Unsigned { serial, value as _ } -> call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
-        Response::Unit { serial } -> call.result_tag == |tags|::CALL_RESULT_UNIT && serial == call.serial
+            !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0
+                && call.result_type != 0 && reply.result_type == call.result_type,
+        Response::Unsigned { serial, value as _ } ->
+            !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
+        Response::Unit { serial } -> !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_UNIT && serial == call.serial
     }
 }
 
@@ -245,22 +254,25 @@ machine accepts_result(
     result_tag: u8,
     type_id: u64
 ) -> bool {
-    result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED)
+    result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED, false)
 }
 
-// The only supported affine result is a plain, nullary record. The
-// interpreter checks its storage declaration before yielding the call.
+// A record answer is nullary. A fresh mutable loan consumes a single
+// ticket. Both need an exact structural result declaration.
 machine result_matches(
     semantic: @[u8],
     row: |calling|::BoundaryMachineRow,
     result_tag: u8,
     type_id: u64,
-    multiplicity: u8
+    multiplicity: u8,
+    scoped_reference: bool
 ) -> bool {
     transition {
         multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
-        multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.parameter_count != 0 || row.scalar_parameter_count != 0 || row.structural_parameter_count != 0) ->
-            false,
+        scoped_reference && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
+        multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.structural_parameter_count != 0) -> false,
+        scoped_reference && (row.parameter_count != 1 || row.scalar_parameter_count != 1) -> false,
+        !scoped_reference && multiplicity == |tags|::MULTIPLICITY_AFFINE && (row.parameter_count != 0 || row.scalar_parameter_count != 0) -> false,
         row.has_declaration || row.has_numeric_intrinsic || row.has_attachment || row.has_result_lifetimes -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> false,
         row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination -> false,
