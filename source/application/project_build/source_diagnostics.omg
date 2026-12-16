@@ -492,18 +492,29 @@ machine report_named(
     transition count > 0 && label.ok && tail.ok && tail.next_pos <= message.length {
         false -> false,
         true -> {
-            report_error(@message[..tail.next_pos], false);
-            match package_name.length > 0 {
-                true -> {
-                    |err|::ErrorConsole::write("    in package `");
-                    |err|::ErrorConsole::write(package_name);
-                    |err|::ErrorConsole::write("`, ");
-                },
-                false -> |err|::ErrorConsole::write("    at ")
-            };
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(location);
+            report_at(@message[..tail.next_pos], path, package_name, location);
             true
         }
     }
+}
+
+public machine report_at(
+    message: @[u8],
+    path: @[u8],
+    package_name: @[u8],
+    location: @[u8]
+)
+    reaches |process|::StandardError
+{
+    report_error(message, false);
+    match package_name.length > 0 {
+        true -> {
+            |err|::ErrorConsole::write("    in package `");
+            |err|::ErrorConsole::write(package_name);
+            |err|::ErrorConsole::write("`, ");
+        },
+        false -> |err|::ErrorConsole::write("    at ")
+    };
+    |err|::ErrorConsole::write(path);
+    |err|::ErrorConsole::write_line(location);
 }
