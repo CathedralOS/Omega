@@ -277,3 +277,431 @@ public machine region_retains_view(
         }
     }
 }
+
+public const NO_REGION_LINK: u64 = 18446744073709551615u64;
+
+public const RETAINED_INSERTED: u8 = 0u8;
+public const RETAINED_DUPLICATE: u8 = 1u8;
+public const RETAINED_SUBSUMED: u8 = 2u8;
+public const RETAINED_CAPACITY_EXCEEDED: u8 = 3u8;
+public const RETAINED_MALFORMED: u8 = 4u8;
+
+// Sorted per-identity bucket mirroring `IdentityRegions` in `retirement.rs` (#18875).
+// Uses an intrusive singly-linked chain over `next_in_bucket` instead of heap vectors.
+public data IdentityBucket [copy] {
+    opaque_identity: u64;
+    whole_identity: bool;
+    head_region: u64;
+}
+
+public data RetainedIndexState [copy] {
+    region_count: u64;
+    bucket_count: u64;
+}
+
+public data BucketLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data RetainedInsertResult [copy] {
+    status: u8;
+    state: RetainedIndexState;
+}
+
+// Mirrors `Region::is_whole_identity`.
+public machine region_is_whole_identity(
+    region: RetainedRegion
+) -> bool {
+    region.kind == REGION_SUBTREE && region.root.len == 0u64
+}
+
+machine proj_eq(
+    a: OriginProjection,
+    b: OriginProjection
+) -> bool {
+    a.kind == b.kind && (a.kind != PROJ_EXACT || seg_eq(a.seg, b.seg))
+}
+
+machine proj_prefix_eq_step(
+    a: [OriginProjection; 8],
+    b: [OriginProjection; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (proj_eq(a[idx], b[idx])) {
+                false -> false,
+                true -> proj_prefix_eq_step(a, b, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine retained_region_eq(
+    a: RetainedRegion,
+    b: RetainedRegion
+) -> bool
+    requires a.root.len <= 8u64
+    requires b.root.len <= 8u64
+    requires a.proj_len <= 8u64
+    requires b.proj_len <= 8u64
+{
+    transition (a.kind != b.kind || a.root.opaque_identity != b.root.opaque_identity || a.root.len != b.root.len) {
+        true -> false,
+        false -> {
+            transition (!prefix_matches_step(a.root.segments, b.root.segments, a.root.len, 0u64)) {
+                true -> false,
+                false -> {
+                    transition (a.kind == REGION_SUBTREE) {
+                        true -> true,
+                        false -> {
+                            transition (a.kind == REGION_ELEMENTS && (a.window_start != b.window_start || a.window_end != b.window_end)) {
+                                true -> false,
+                                false -> a.proj_len == b.proj_len && proj_prefix_eq_step(a.proj, b.proj, a.proj_len, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retained_index_empty(
+) -> RetainedIndexState {
+    RetainedIndexState { region_count: 0u64, bucket_count: 0u64 }
+}
+
+machine bucket_lower_bound(
+    buckets: @[IdentityBucket],
+    count: u64,
+    lo: u64,
+    span: u64,
+    target_id: u64
+) -> u64
+    requires count <= buckets.length
+    requires lo <= count
+    requires span <= count - lo
+    ensures result <= count
+    terminates by span
+{
+    transition (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_minus_one && half < count - lo) {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition (buckets[mid].opaque_identity < target_id) {
+                        true -> bucket_lower_bound(buckets, count, mid + 1u64, span_minus_one - half, target_id),
+                        false -> bucket_lower_bound(buckets, count, lo, half, target_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retained_index_find_bucket(
+    buckets: @[IdentityBucket],
+    bucket_count: u64,
+    opaque_identity: u64
+) -> BucketLookup {
+    transition (bucket_count > buckets.length) {
+        true -> BucketLookup { found: false, index: 0u64 },
+        false -> {
+            let pos: u64 = bucket_lower_bound(buckets, bucket_count, 0u64, bucket_count, opaque_identity);
+            transition (pos < bucket_count && pos < buckets.length && buckets[pos].opaque_identity == opaque_identity) {
+                true -> BucketLookup { found: true, index: pos },
+                false -> BucketLookup { found: false, index: pos }
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::retains_identity` in O(log I).
+public machine retained_index_retains_identity(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexState,
+    opaque_identity: u64
+) -> bool {
+    retained_index_find_bucket(buckets, state.bucket_count, opaque_identity).found
+}
+
+// Mirrors `RetainedStorage::is_whole_identity_retained` in O(log I).
+public machine retained_index_is_whole_identity(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexState,
+    opaque_identity: u64
+) -> bool {
+    transition (state.bucket_count > buckets.length) {
+        true -> false,
+        false -> {
+            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, opaque_identity);
+            hit.found && hit.index < buckets.length && buckets[hit.index].whole_identity
+        }
+    }
+}
+
+// Mirrors the BFS queue skip guard in `collect_retired_storage` (#18875).
+public machine retained_index_should_skip_queued(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexState,
+    region: RetainedRegion
+) -> bool {
+    !region_is_whole_identity(region) && retained_index_is_whole_identity(buckets, state, region.root.opaque_identity)
+}
+
+machine chain_contains_region(
+    regions: @[RetainedRegion],
+    next_in_bucket: @[u64],
+    region_count: u64,
+    cursor: u64,
+    remaining: u64,
+    target: RetainedRegion
+) -> bool
+    requires region_count <= regions.length
+    requires region_count <= next_in_bucket.length
+    requires target.root.len <= 8u64
+    requires target.proj_len <= 8u64
+    terminates by remaining
+{
+    transition (remaining == 0u64 || cursor >= region_count) {
+        true -> false,
+        false -> {
+            let existing: RetainedRegion = regions[cursor];
+            let valid_existing: bool = existing.root.len <= 8u64 && existing.proj_len <= 8u64;
+            transition (valid_existing && retained_region_eq(existing, target)) {
+                true -> true,
+                false -> chain_contains_region(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, target)
+            }
+        }
+    }
+}
+
+machine shift_buckets_right(
+    buckets: @mutable [IdentityBucket],
+    pos: u64,
+    insert_at: u64
+)
+    requires insert_at <= pos
+    requires pos < buckets.length
+    terminates by pos - insert_at
+{
+    transition (pos <= insert_at) {
+        true -> {},
+        false -> {
+            buckets[pos] = buckets[pos - 1u64];
+            shift_buckets_right(buckets, pos - 1u64, insert_at)
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::insert` with identity-bucketed deduplication and
+// O(1) whole-identity subsumption (#18875).
+public machine retained_index_insert(
+    regions: @mutable [RetainedRegion],
+    next_in_bucket: @mutable [u64],
+    buckets: @mutable [IdentityBucket],
+    state: RetainedIndexState,
+    region: RetainedRegion
+) -> RetainedInsertResult {
+    let invalid: bool = region.root.len > 8u64 || region.proj_len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length
+        || state.bucket_count > buckets.length;
+    transition (invalid) {
+        true -> RetainedInsertResult { status: RETAINED_MALFORMED, state: state },
+        false -> {
+            let id: u64 = region.root.opaque_identity;
+            let whole: bool = region_is_whole_identity(region);
+            let hit: BucketLookup = retained_index_find_bucket(@buckets[..], state.bucket_count, id);
+            transition (hit.found && hit.index < buckets.length) {
+                true -> {
+                    let b: IdentityBucket = buckets[hit.index];
+                    transition (b.whole_identity) {
+                        true -> RetainedInsertResult { status: RETAINED_SUBSUMED, state: state },
+                        false -> {
+                            transition (whole) {
+                                true -> {
+                                    transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length) {
+                                        true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
+                                        false -> {
+                                            let ridx: u64 = state.region_count;
+                                            regions[ridx] = region;
+                                            next_in_bucket[ridx] = NO_REGION_LINK;
+                                            buckets[hit.index] = IdentityBucket {
+                                                opaque_identity: id,
+                                                whole_identity: true,
+                                                head_region: NO_REGION_LINK
+                                            };
+                                            RetainedInsertResult {
+                                                status: RETAINED_INSERTED,
+                                                state: RetainedIndexState { region_count: ridx + 1u64, bucket_count: state.bucket_count }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (chain_contains_region(
+                                            @regions[..],
+                                            @next_in_bucket[..],
+                                            state.region_count,
+                                            b.head_region,
+                                            state.region_count,
+                                            region
+                                        )) {
+                                        true -> RetainedInsertResult { status: RETAINED_DUPLICATE, state: state },
+                                        false -> {
+                                            transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length) {
+                                                true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
+                                                false -> {
+                                                    let ridx: u64 = state.region_count;
+                                                    regions[ridx] = region;
+                                                    next_in_bucket[ridx] = b.head_region;
+                                                    buckets[hit.index] = IdentityBucket {
+                                                        opaque_identity: id,
+                                                        whole_identity: false,
+                                                        head_region: ridx
+                                                    };
+                                                    RetainedInsertResult {
+                                                        status: RETAINED_INSERTED,
+                                                        state: RetainedIndexState { region_count: ridx + 1u64, bucket_count: state.bucket_count }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length || state.bucket_count >= buckets.length
+                            || hit.index > state.bucket_count) {
+                        true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
+                        false -> {
+                            let ridx: u64 = state.region_count;
+                            regions[ridx] = region;
+                            next_in_bucket[ridx] = NO_REGION_LINK;
+                            shift_buckets_right(buckets, state.bucket_count, hit.index);
+                            let head: u64 = match whole {
+                                true -> NO_REGION_LINK,
+                                false -> ridx
+                            };
+                            buckets[hit.index] = IdentityBucket {
+                                opaque_identity: id,
+                                whole_identity: whole,
+                                head_region: head
+                            };
+                            RetainedInsertResult {
+                                status: RETAINED_INSERTED,
+                                state: RetainedIndexState {
+                                    region_count: ridx + 1u64,
+                                    bucket_count: state.bucket_count + 1u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine chain_retains_place(
+    regions: @[RetainedRegion],
+    next_in_bucket: @[u64],
+    region_count: u64,
+    cursor: u64,
+    remaining: u64,
+    place: RuntimePlace,
+    as_view: bool
+) -> bool
+    requires region_count <= regions.length
+    requires region_count <= next_in_bucket.length
+    requires place.len <= 8u64
+    terminates by remaining
+{
+    transition (remaining == 0u64 || cursor >= region_count) {
+        true -> false,
+        false -> {
+            let r: RetainedRegion = regions[cursor];
+            let valid_r: bool = r.root.len <= 8u64 && r.proj_len <= 8u64;
+            let hit: bool = match valid_r {
+                false -> false,
+                true ->
+                    match as_view {
+                        true -> region_retains_view(r, place),
+                        false -> region_retains_reference(r, place)
+                    }
+            };
+            transition (hit) {
+                true -> true,
+                false -> chain_retains_place(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, place, as_view)
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::reference_is_retained` with O(log I) bucket lookup
+// and O(1) whole-identity short-circuit (#18875).
+public machine retained_index_reference_is_retained(
+    regions: @[RetainedRegion],
+    next_in_bucket: @[u64],
+    buckets: @[IdentityBucket],
+    state: RetainedIndexState,
+    place: RuntimePlace
+) -> bool {
+    transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
+        true -> false,
+        false -> {
+            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, place.opaque_identity);
+            transition (!hit.found || hit.index >= buckets.length) {
+                true -> false,
+                false -> {
+                    let b: IdentityBucket = buckets[hit.index];
+                    transition (b.whole_identity) {
+                        true -> true,
+                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, place, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RetainedStorage::view_is_retained` with O(log I) bucket lookup
+// and O(1) whole-identity short-circuit (#18875).
+public machine retained_index_view_is_retained(
+    regions: @[RetainedRegion],
+    next_in_bucket: @[u64],
+    buckets: @[IdentityBucket],
+    state: RetainedIndexState,
+    place: RuntimePlace
+) -> bool {
+    transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
+        true -> false,
+        false -> {
+            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, place.opaque_identity);
+            transition (!hit.found || hit.index >= buckets.length) {
+                true -> false,
+                false -> {
+                    let b: IdentityBucket = buckets[hit.index];
+                    transition (b.whole_identity) {
+                        true -> true,
+                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, place, true)
+                    }
+                }
+            }
+        }
+    }
+}
