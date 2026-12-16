@@ -374,11 +374,83 @@ machine parse_fact_list(
                     }
                 },
                 // Only machine outcome clauses have a separate arrow grammar.
-                (owner in FactOwner::Machine) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> Result::Incomplete,
+                (owner in FactOwner::Machine) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW ->
+                    parse_outcome_group(owner, source, stream, |input|::cursor_advance(stream, rest), generation, index, page, table, remaining - 1),
                 _ -> Result::ExpectedSeparator { site: rest }
             }
         },
         _ -> parsed
+    }
+}
+
+machine parse_outcome_group(
+    owner: FactOwner,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    head_index: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    crashes? Trap
+{
+    page.fact_count = head_index;
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
+        false -> Result::Expected { site: cursor, code: |input|::PUNCT_LEFT_BRACE },
+        true -> parse_outcome_group_rows(owner, source, stream, |input|::cursor_advance(stream, cursor), generation, page, table, false, remaining)
+    }
+}
+
+machine parse_outcome_group_rows(
+    owner: FactOwner,
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    has_rows: bool,
+    remaining: u64
+) -> Result
+    terminates by remaining
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            transition has_rows {
+                true -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+                false -> Result::MissingTerminator
+            }
+        },
+        remaining == 0 -> Result::Incomplete,
+        _ -> {
+            let label: |input|::OptionalLabel = |input|::take_optional_label(stream, cursor, generation);
+            let row_start: |input|::ParserCursor = label.rest;
+            let row_index: u32 = page.fact_count;
+            let parsed: Result = parse_fact(owner, source, stream, row_start, generation, page, table);
+            transition parsed {
+                Result::Parsed { rest } -> {
+                    let row_end: u32 = page.fact_count;
+                    let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, row_start, rest);
+                    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: span.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                    };
+                    let after_code: u8 = |input|::cursor_code(stream, rest);
+                    transition {
+                        row_end <= row_index || !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
+                        after_code == |input|::PUNCT_SEMICOLON ->
+                            parse_outcome_group_rows(owner, source, stream, |input|::cursor_advance(stream, rest), generation, page, table, true, remaining - 1),
+                        after_code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        _ -> Result::ExpectedSeparator { site: rest }
+                    }
+                },
+                _ -> parsed
+            }
+        }
     }
 }
 
