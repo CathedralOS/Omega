@@ -743,12 +743,12 @@ machine emit_exact_cast(
     transition {
         instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
-        !is_fixed_integer_scalar(source_type) || !is_fixed_integer_scalar(target_type) || |storage|::fixed_storage_scalar(instruction.type_id) == |typed_table|::TYPE_NONE ->
+        !is_fixed_integer_scalar(source_type) || !is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id) == |typed_table|::TYPE_NONE ->
             block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot] -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length -> block_state_error(CANONICAL_PUB_CAPACITY),
         _ -> {
-            let carrier: u32 = |storage|::fixed_storage_scalar(program.insts[operand - 1].type_id);
+            let carrier: u32 = |storage|::fixed_cast_scalar(typed, program.insts[operand - 1].type_id);
             let fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, source, @workspace.input, state.first_op);
             transition {
                 carrier == |typed_table|::TYPE_NONE || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, carrier)) ->

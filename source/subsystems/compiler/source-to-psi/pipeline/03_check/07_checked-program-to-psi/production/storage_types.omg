@@ -120,6 +120,40 @@ public machine fixed_storage_scalar(
     }
 }
 
+public machine fixed_cast_scalar(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    element: u32
+) -> u32 {
+    let direct: u32 = fixed_storage_scalar(element);
+    transition {
+        direct != |typed_table|::TYPE_NONE -> direct,
+        element == |typed_table|::TYPE_UNTYPED_INT -> |typed_table|::TYPE_U64,
+        element == |typed_table|::TYPE_USIZE || element == |typed_table|::TYPE_ISIZE -> |typed_table|::TYPE_NONE,
+        _ -> {
+            let kind: u8 = |typed_table|::type_kind(@typed.pool, element);
+            match {
+                kind == |typed_table|::TY_KIND_UNTYPED_INT -> |typed_table|::TYPE_U64,
+                kind == |typed_table|::TY_KIND_INT -> {
+                    let is_signed: bool = |typed_table|::type_data_a(@typed.pool, element) != 0u32;
+                    let width: u32 = |typed_table|::type_data_b(@typed.pool, element);
+                    match {
+                        !is_signed && width == 8u32 -> |typed_table|::TYPE_U8,
+                        !is_signed && width == 16u32 -> |typed_table|::TYPE_U16,
+                        !is_signed && width == 32u32 -> |typed_table|::TYPE_U32,
+                        !is_signed && width == 64u32 -> |typed_table|::TYPE_U64,
+                        is_signed && width == 8u32 -> |typed_table|::TYPE_I8,
+                        is_signed && width == 16u32 -> |typed_table|::TYPE_I16,
+                        is_signed && width == 32u32 -> |typed_table|::TYPE_I32,
+                        is_signed && width == 64u32 -> |typed_table|::TYPE_I64,
+                        _ -> |typed_table|::TYPE_NONE
+                    }
+                },
+                _ -> |typed_table|::TYPE_NONE
+            }
+        }
+    }
+}
+
 public data Name [copy] {
     start: u64;
     len: u64;

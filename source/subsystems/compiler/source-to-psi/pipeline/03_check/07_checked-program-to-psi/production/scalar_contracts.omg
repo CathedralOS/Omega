@@ -72,6 +72,7 @@ machine emit_param_range(
         |ir|::EntryRange::Bounded { minimum, maximum } -> {
             let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
             transition {
+                |scalar|::is_boolean(carrier) -> minimum >= 0i128 && maximum <= 1i128 && minimum <= maximum,
                 !range.valid || minimum > maximum || minimum < range.minimum || maximum > range.maximum -> false,
                 minimum == maximum ->
                     push_unique_require(
@@ -144,7 +145,7 @@ machine emit_param_ranges(
                 false -> {
                     let val_id: u64 = local_val[slot];
                     let carrier: |scalar|::ScalarType = local_types[slot];
-                    let ok: bool = match val_id != 0u64 && is_integer_carrier(carrier) {
+                    let ok: bool = match val_id != 0u64 && (is_integer_carrier(carrier) || |scalar|::is_boolean(carrier)) {
                         false -> true,
                         true -> emit_param_range(program.locals[slot].entry_range, val_id, carrier, first_require, input)
                     };
