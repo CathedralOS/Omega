@@ -1,5 +1,5 @@
 // Checked scalar operand facts and machine-local evidence for Stage 07.
-// Trapping division carries a crash site instead of an arithmetic obligation.
+// Trapping arithmetic carries a crash site instead of an arithmetic obligation.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_codec}/integer_evidence.omg as evidence;
@@ -7,11 +7,13 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publication;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 
-public machine division_operation(
+public machine safety_operation(
     inst: |ir|::LoweredInst
 ) -> u8 {
     let remainder: bool = inst.op == |ir|::OP_MOD;
     match {
+        inst.op == |ir|::OP_SHL && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        inst.op == |ir|::OP_SHR && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT,
         !remainder && inst.op != |ir|::OP_DIV -> 0,
         inst.imm_u64 == 0 ->
             match remainder {

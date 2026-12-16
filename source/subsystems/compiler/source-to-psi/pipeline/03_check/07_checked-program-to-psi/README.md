@@ -7,3 +7,7 @@
 [Stage 06](../06_lowered-program-to-checked-program/README.md#index-bounds) records `index_minimum_length` at the zero-based slot of each proved index instruction. The selector's range belongs to its own definition. A zero minimum supplies no evidence for an index.
 
 Fixed arrays have a declared extent. For a view the minimum supplies a premise about the live length. A runtime proof must still compare the selector with the value measured from the same view in the published block. A lower bound cannot replace that value in the goal.
+
+## Exact shifts
+
+Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
