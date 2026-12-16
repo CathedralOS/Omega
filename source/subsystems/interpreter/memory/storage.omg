@@ -191,7 +191,7 @@ public data InterpreterState {
     block_offsets: [u64; 8192];
     block_total: u64;
 
-    zero_shapes: [ZeroShape; 256];
+    zero_shapes: [ZeroShape; |catalog|::MAX_STRUCTURAL_TYPES];
     field_owner_types: [u64; 2048];
     field_case_ids: [u64; 2048];
     field_zeros: [|vals|::ScalarVal; 2048];
