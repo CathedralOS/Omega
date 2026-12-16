@@ -433,14 +433,14 @@ public machine toposort_wit_records(
     }
 
     machine all_deps_emitted(
-        dep_ids: @[u64; 4],
+        dep_ids: @[u64],
         dep_count: u64,
         dep_index: u64,
         result: @WitRecordTopoResult,
         bounded_emitted: u64
     ) -> bool
         reaches none
-        requires dep_count <= 4u64
+        requires dep_count <= dep_ids.length
         requires dep_index <= dep_count
         requires bounded_emitted <= MAX_WIT_RECORDS
         terminates by dep_count - dep_index
@@ -483,7 +483,7 @@ public machine toposort_wit_records(
                                 result.status = TOPO_ERR_INVALID_DEPS;
                             },
                             true ->
-                                match all_deps_emitted(@row.dependency_ids, row.dependency_count, 0u64, result, bounded_emitted) {
+                                match all_deps_emitted(@row.dependency_ids[..], row.dependency_count, 0u64, result, bounded_emitted) {
                                     true ->
                                         match bounded_emitted < MAX_WIT_RECORDS {
                                             true -> {
