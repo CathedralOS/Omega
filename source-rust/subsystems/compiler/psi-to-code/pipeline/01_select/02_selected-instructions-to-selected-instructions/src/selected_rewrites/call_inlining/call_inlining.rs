@@ -804,6 +804,35 @@ pub(super) fn try_inline_call_site(
     Ok(true)
 }
 
+// Straight-line SIMD wrappers can carry many copies between nested
+// assembly helpers. Promotion and register coalescing can remove these,
+// but keep at least half the original cost even for a copy-only body.
+fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: usize) -> bool {
+    let fits = |cost: usize| {
+        cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
+            && cost.saturating_mul(sites.max(1)) <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+    };
+    if callee.blocks.len() > MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS {
+        return false;
+    }
+    if fits(instructions) {
+        return true;
+    }
+    if callee.blocks.len() != 1 || !fits(instructions.div_ceil(2)) {
+        return false;
+    }
+    let copies = callee
+        .instructions()
+        .filter(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg
+            )
+        })
+        .count();
+    fits(instructions.saturating_sub(copies))
+}
+
 fn callee_has_byte_literal(callee: &SelectedFunction) -> bool {
     callee.instructions().any(|inst| {
         matches!(
@@ -997,9 +1026,7 @@ fn check_inline_eligibility(
         let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
         let allowed = callee.calls.is_empty()
             && if crate::selected_rewrites::vector_promotion::function_has_packed_op(callee) {
-                callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
-                    && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS
-                    && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+                packed_literal_fits(callee, callee_inst_count, callee_call_count)
             } else {
                 callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
                     && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
