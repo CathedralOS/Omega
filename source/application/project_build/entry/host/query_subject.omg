@@ -1,0 +1,77 @@
+// The publication owns the written operand. Select its declaration in the
+// admitted Product before encoding typed identities. The final reply must
+// still recheck the waiting interpreter and original publication together.
+use host/query_requests.omg as requests;
+use product/product_imports.omg as imports;
+use product/query_answers.omg as answers;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {omega_interpreter}/record_requests.omg as calls;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {stage01_data_and_domain_declarations}/imports.omg as parsed;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Subject [copy] {
+    case Refused;
+    case Data(symbol: u32, owner: u32, root: u64);
+}
+
+public machine select(
+    publication: @|source|::Companions,
+    entry: u64,
+    sites: @[|calls|::Site],
+    waiting: @|calls|::Waiting,
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|parsed|::UseItem],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @[u8]
+) -> Subject {
+    transition |requests|::select(publication, entry, sites, waiting) {
+        |requests|::Selection::Refused -> Subject::Refused,
+        |requests|::Selection::Selected { query,.. } -> {
+            transition {
+                query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION -> Subject::Refused,
+                !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
+                    Subject::Refused,
+                _ -> {
+                    let alias: @[u8] = |imports|::query_alias(pool, build, member, generation, items, members, query.operand, @publication.service_names);
+                    let symbol: u32 = |answers|::selected(@query, @publication.service_names, alias, product);
+                    let slot: u64 = (symbol as u64) -| 1;
+                    transition {
+                        alias.length == 0 || symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_parent.length -> Subject::Refused,
+                        _ -> {
+                            let owner: u32 = product.symbol_parent[slot];
+                            let at: u64 = (owner as u64) -| 1;
+                            transition {
+                                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || at >= product.symbol_decl_index.length || at >= product.symbol_kind.length ->
+                                    Subject::Refused,
+                                product.symbol_kind[at] != |symbols|::KIND_DATA -> Subject::Refused,
+                                _ -> Subject::Data {
+                                        symbol: symbol,
+                                        owner: owner,
+                                        root: product.symbol_decl_index[at] as u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The retained entry owns the source ID. Reading its numeric component
+// belongs to build_entry, which imports the source text package directly.
+public machine matches_entry(
+    member: @|custody|::SourceFile,
+    source_id: u64,
+    length: u64
+) -> bool {
+    member.source_id.index == source_id && member.source.len == length && member.origin == |custody|::SOURCE_ORIGIN_USER && member.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT
+        && member.resolution_stratum == |custody|::STRATUM_BASE
+}
