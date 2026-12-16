@@ -420,14 +420,15 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     |tside|::init_typed_side_table(@mutable typed);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
 
-    // Positive: 4-block diamond CFG with bool branch, jump values, OP_BLOCK_PARAM, and return.
+    // Positive: 4-block diamond CFG with unrestricted bool param branch, jump values, OP_BLOCK_PARAM, and return.
     mutable prog_ok: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable prog_ok);
+    let cond_param: u32 = |lpir|::append_local(@mutable prog_ok, 10u32, |tside|::TYPE_BOOL, true, false);
     let b_entry: u32 = |lpir|::append_block(@mutable prog_ok);
     let b_then: u32 = |lpir|::append_block(@mutable prog_ok);
     let b_else: u32 = |lpir|::append_block(@mutable prog_ok);
     let b_join: u32 = |lpir|::append_block(@mutable prog_ok);
-    let cond_val: u32 = |lpir|::append_inst(@mutable prog_ok, b_entry, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let cond_val: u32 = |lpir|::append_inst(@mutable prog_ok, b_entry, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, cond_param, 0u32, 0u64);
     |lpir|::set_block_terminator(@mutable prog_ok, b_entry, |lpir|::TERM_BRANCH, cond_val, 0u32, b_then, b_else);
     |lpir|::begin_block_insts(@mutable prog_ok, b_then);
     let then_val: u32 = |lpir|::append_inst(@mutable prog_ok, b_then, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 11u64);
@@ -441,6 +442,10 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     prog_ok.machines[0] = |lpir|::LoweredMachine {
         sym_id: 1u32,
         spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
         return_type: |tside|::TYPE_U64,
         entry_block: b_entry,
         block_start: 0u32,
@@ -1877,7 +1882,7 @@ public machine test_comparison_outcomes_in_distinct_block_words()
     satisfies CheckLoweredTests::run
     crashes? Trap
 {
-    let value: |bounds|::Operand = |bounds|::Operand { local: 1, range: |bounds|::carrier(64, false) };
+    let value: |bounds|::Operand = |bounds|::Operand { local: 1, range: |bounds|::carrier(64, false), .. };
     let zero: |bounds|::Operand = |bounds|::zero();
     mutable branches: [|bounds|::Branch; 129];
     branches[0] = |bounds|::Branch { left: value, right: zero, op: |lpir|::OP_EQ, .. };
@@ -5579,4 +5584,182 @@ public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twi
     program.boundary_result_range_count = 1u64;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // Part A: IEEE-754 float branch narrowing + NaN-safe negative-edge refusal.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Callee 0: verify_window(v: f32) -> i32 requires v >= 1.0f32 && v <= 3.0f32 { 0 }
+    let p_v: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_F32, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 };
+    let b_cal: u32 = |lpir|::append_block(@mutable program);
+    let c_zero: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_cal, |lpir|::TERM_RETURN, c_zero, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b_cal,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Caller 1: guard(x: f32) -> i32 { if x >= 1.25f32 { if x <= 2.75f32 { verify_window(x) } else { 0 } } else { 0 } }
+    let p_x: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_F32, true, false);
+    let b_e: u32 = |lpir|::append_block(@mutable program);
+    let b_mid: u32 = |lpir|::append_block(@mutable program);
+    let b_ok: u32 = |lpir|::append_block(@mutable program);
+    let b_else: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, b_e);
+    let ld_x1: u32 = |lpir|::append_inst(@mutable program, b_e, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_F32, p_x, 0u32, 0u64);
+    let c_lo: u32 = |lpir|::append_inst(@mutable program, b_e, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F32, 0u32, 0u32, 1067450368u64);
+    let cmp_ge: u32 = |lpir|::append_inst(@mutable program, b_e, |lpir|::OP_GE, |tside|::TYPE_BOOL, ld_x1, c_lo, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_e, |lpir|::TERM_BRANCH, cmp_ge, 0u32, b_mid, b_else);
+
+    |lpir|::begin_block_insts(@mutable program, b_mid);
+    let ld_x2: u32 = |lpir|::append_inst(@mutable program, b_mid, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_F32, p_x, 0u32, 0u64);
+    let c_hi: u32 = |lpir|::append_inst(@mutable program, b_mid, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F32, 0u32, 0u32, 1076887552u64);
+    let cmp_le: u32 = |lpir|::append_inst(@mutable program, b_mid, |lpir|::OP_LE, |tside|::TYPE_BOOL, ld_x2, c_hi, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_mid, |lpir|::TERM_BRANCH, cmp_le, 0u32, b_ok, b_else);
+
+    |lpir|::begin_block_insts(@mutable program, b_ok);
+    let ld_x3: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_F32, p_x, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_x3));
+    let call_v: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_CALL, |tside|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, call_v, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_else);
+    let c_else: u32 = |lpir|::append_inst(@mutable program, b_else, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_else, |lpir|::TERM_RETURN, c_else, 0u32, 0u32, 0u32);
+
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b_e,
+        block_start: 1u32,
+        block_count: 4u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: widen lower guard to 0.5f32 (outside [1.0f32, 3.0f32]) -> CHECK_REFUSAL_PRECONDITION.
+    require_ok(c_lo == 3u32 && cmp_ge == 4u32);
+    program.insts[2].imm_u64 = 1056964608u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2 (NaN soundness): flip `x >= 1.25f32` to `x < 1.25f32` and take the FALSE edge -> x might be NaN, so must REFUSE!
+    program.insts[2].imm_u64 = 1067450368u64;
+    program.insts[3].op = |lpir|::OP_LT;
+    |lpir|::set_block_terminator(@mutable program, b_e, |lpir|::TERM_BRANCH, cmp_ge, 0u32, b_else, b_mid);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Part B: Dead-predecessor exclusion in `argument_bounds` (`OP_BLOCK_PARAM`) + `known_successor` on `OP_EQ` over `bool`.
+    |lpir|::init_lowered_program(@mutable program);
+    // Machine 0: choose() -> bool ensures result == true { true }
+    let b_ch: u32 = |lpir|::append_block(@mutable program);
+    let c_true: u32 = |lpir|::append_inst(@mutable program, b_ch, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_ch, |lpir|::TERM_RETURN, c_true, 0u32, 0u32, 0u32);
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 };
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_BOOL,
+        entry_block: b_ch,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 0u32
+    };
+
+    // Machine 1: read_origin(v: i64) -> i64 requires v == 17 { v }
+    let p_ro: u32 = |lpir|::append_local(@mutable program, 20u32, |tside|::TYPE_I64, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 };
+    let b_ro: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_ro);
+    let ld_ro: u32 = |lpir|::append_inst(@mutable program, b_ro, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, p_ro, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_ro, |lpir|::TERM_RETURN, ld_ro, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: b_ro,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Machine 2: main() -> i64 { let j = match choose() == true { true -> 17, false -> 5 }; read_origin(j) }
+    let b_m0: u32 = |lpir|::append_block(@mutable program);
+    let b_m1: u32 = |lpir|::append_block(@mutable program);
+    let b_m2: u32 = |lpir|::append_block(@mutable program);
+    let b_mj: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, b_m0);
+    let call_ch: u32 = |lpir|::append_inst(@mutable program, b_m0, |lpir|::OP_CALL, |tside|::TYPE_BOOL, 1u32, 0u32, 0u64);
+    let c_t2: u32 = |lpir|::append_inst(@mutable program, b_m0, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let eq_t: u32 = |lpir|::append_inst(@mutable program, b_m0, |lpir|::OP_EQ, |tside|::TYPE_BOOL, call_ch, c_t2, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_m0, |lpir|::TERM_BRANCH, eq_t, 0u32, b_m1, b_m2);
+
+    |lpir|::begin_block_insts(@mutable program, b_m1);
+    let c_17: u32 = |lpir|::append_inst(@mutable program, b_m1, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0u32, 0u32, 17u64);
+    |lpir|::set_block_terminator(@mutable program, b_m1, |lpir|::TERM_JUMP, c_17, 0u32, b_mj, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_m2);
+    let c_5: u32 = |lpir|::append_inst(@mutable program, b_m2, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0u32, 0u32, 5u64);
+    |lpir|::set_block_terminator(@mutable program, b_m2, |lpir|::TERM_JUMP, c_5, 0u32, b_mj, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_mj);
+    let joined: u32 = |lpir|::append_inst(@mutable program, b_mj, |lpir|::OP_BLOCK_PARAM, |tside|::TYPE_I64, 0u32, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, joined));
+    let call_ro: u32 = |lpir|::append_inst(@mutable program, b_mj, |lpir|::OP_CALL, |tside|::TYPE_I64, 2u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_mj, |lpir|::TERM_RETURN, call_ro, 0u32, 0u32, 0u32);
+
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 1u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: b_m0,
+        block_start: 2u32,
+        block_count: 4u32,
+        local_start: 1u32,
+        local_count: 0u32
+    };
+    program.machine_count = 3u32;
+
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: drop choose()'s `ensures result == true` -> both arms feasible -> joined is [5, 17] -> CHECK_REFUSAL_PRECONDITION.
+    program.result_ranges[0] = |lpir|::EntryRange::Unrestricted;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
