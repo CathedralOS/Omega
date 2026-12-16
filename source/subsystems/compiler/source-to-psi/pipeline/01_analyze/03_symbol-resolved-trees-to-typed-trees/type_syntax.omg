@@ -2336,8 +2336,7 @@ machine field_type(
                 !|tside|::valid_data_application(typed, receiver) -> {},
                 slot >= typed.field_applications.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, field, receiver),
                 _ -> {
-                    typed.field_applications[slot] = |tside|::FieldApplication { receiver: receiver, symbol: field, type_id: result };
-                    typed.field_application_count = slot + 1;
+                    _ = |tside|::append_field_application(typed, receiver, field, result);
                 }
             };
             result
