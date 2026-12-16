@@ -3,10 +3,10 @@ use {omega_interpreter}/engine.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
-use dependency_requests.omg as dependencies;
-use installed_requests.omg as installed;
-use receiver_inputs.omg as receiver;
-use receiver_inputs_test.omg as fixtures;
+use host/dependency_requests.omg as dependencies;
+use host/installed_requests.omg as installed;
+use activation/receiver_inputs.omg as receiver;
+use activation/receiver_inputs_test.omg as fixtures;
 
 public trait InstalledRequestTests {
     machine run(

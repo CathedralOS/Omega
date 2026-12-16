@@ -26,5 +26,5 @@ The name includes the directory that owns the test trait.
 | --- | --- |
 | [Entry](build_entry_test.omg) | `BuildEntryTests::run` |
 | [activation](activation) | `activation::ReceiverInputTests::run`, `activation::ReturnedProductTests::run` |
-| [host](host) | `host::DependencyRequestTests::run`, `host::GroupRequestTests::run`, `host::ProviderRequestTests::run`, `host::StagedChildrenTests::run` |
+| [host](host) | `host::DependencyRequestTests::run`, `host::GroupRequestTests::run`, `host::InstalledRequestTests::run`, `host::PathRequestTests::run`, `host::ProviderRequestTests::run`, `host::ServiceRequestTests::run`, `host::StagedChildrenTests::run` |
 | [product](product) | `product::ImportedMemberTests::run`, `product::ProductImportTests::run` |

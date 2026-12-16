@@ -6,7 +6,7 @@ use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
-use dependency_requests.omg as dependencies;
+use host/dependency_requests.omg as dependencies;
 
 public data Session {
     last_activation: u64;
