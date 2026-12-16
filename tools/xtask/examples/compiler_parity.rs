@@ -1,5 +1,7 @@
 //! Linux x86-64. Run with mbx run -p xtask --example compiler_parity -- [--interchange] <rust-cli> <hosted-cli>.
 //! Use --interchange to test saved Psi in both directions instead of source calls and proofs.
+//! From the repository root, use --self-host <stage-1-cli> <new-directory> to
+//! build and launch the next two generations, keeping the binaries for replay.
 //! A generic rejection does not establish that a proof obligation failed.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn main() {
@@ -171,7 +173,73 @@ fn main() {
         failures
     }
 
+    fn self_host(stage_one: &Path, destination: &Path) {
+        use sha2::{Digest, Sha256};
+        use std::process::Stdio;
+
+        fn launch(compiler: &Path, root: &Path, stage: u8) -> Vec<u8> {
+            let version = run(root, compiler, &["--version"]);
+            assert!(
+                version.status.success()
+                    && version.stdout.starts_with(b"omega ")
+                    && String::from_utf8_lossy(&version.stdout).contains("; hosted)"),
+                "Stage {stage} did not launch as a hosted compiler: {version:?}"
+            );
+            let bytes = fs::read(compiler).unwrap();
+            println!(
+                "Stage {stage} {compiler:?} sha256={:x}",
+                Sha256::digest(&bytes)
+            );
+            bytes
+        }
+
+        // Refuse reuse so a successful exit without a new executable fails.
+        let first = fs::canonicalize(stage_one).expect("Stage 1 compiler");
+        let library = fs::canonicalize("source/library").expect("run from the repository root");
+        fs::create_dir(destination).expect("supply a new output directory");
+        let root = fs::canonicalize(destination).unwrap();
+        let rebuild = |compiler: &Path, stage: u8| {
+            let build = root.join(format!("stage-{stage}"));
+            let status = Command::new("timeout")
+                .arg("7200")
+                .arg(compiler)
+                .args(["build", "--target", "linux_x86_64", "--build-dir"])
+                .arg(&build)
+                .arg("source/application/build.omg")
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .stdin(Stdio::null())
+                .status()
+                .expect("run hosted compiler");
+            assert!(
+                status.success(),
+                "{compiler:?} failed to build Stage {stage} ({status})"
+            );
+            let next = build.join("omega-program");
+            assert!(next.is_file(), "Stage {stage} missing at {next:?}");
+            let bytes = launch(&next, &root, stage);
+            let probe = root.join(format!("probe-{stage}"));
+            fs::create_dir(&probe).unwrap();
+            write_chain(&probe, 4, false);
+            calls(&probe, &next, 4, false);
+            (next, bytes)
+        };
+        launch(&first, &root, 1);
+        let (second, bytes) = rebuild(&first, 2);
+        let (_, repeated) = rebuild(&second, 3);
+        assert!(bytes == repeated, "Stage 2 and Stage 3 executables differ");
+        println!("Stage 2 and Stage 3 are byte-identical and passed Psi and native execution");
+    }
+
     let mut paths = env::args_os().skip(1).peekable();
+    if paths.next_if(|arg| arg == "--self-host").is_some() {
+        let args: Vec<_> = paths.map(PathBuf::from).collect();
+        assert_eq!(
+            args.len(),
+            2,
+            "supply the Stage 1 compiler and a new output directory"
+        );
+        return self_host(&args[0], &args[1]);
+    }
     let saved = paths.next_if(|arg| arg == "--interchange").is_some();
     let args: Vec<_> = paths.map(|p| fs::canonicalize(p).unwrap()).collect();
     assert_eq!(args.len(), 2, "supply Rust and hosted compiler paths");
