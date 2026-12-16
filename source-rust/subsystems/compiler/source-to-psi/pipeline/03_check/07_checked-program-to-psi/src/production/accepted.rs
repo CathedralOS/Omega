@@ -477,10 +477,155 @@ pub struct DeclaredBoundaryRequirement {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DeclaredRequirementApplication {
+pub struct DeclaredRequirementApplication {
     pub template: symbols::SymbolHandle,
     pub receiving_trait: String,
     pub callable: String,
+}
+
+/// Source-free summary of one boundary requirement's owning slot, display name,
+/// and optional closed trait application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundaryRequirementSourceSummary {
+    pub slot: symbols::SymbolHandle,
+    pub application: Option<DeclaredRequirementApplication>,
+    pub name: String,
+}
+
+/// Source context for resolving declared boundary requirements without walking
+/// `FrozenTypedTrees` directly.
+pub trait BoundaryRequirementSourceContext {
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str>;
+}
+
+impl<T: BoundaryRequirementSourceContext + ?Sized> BoundaryRequirementSourceContext
+    for std::sync::Arc<T>
+{
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        (**self).describe_boundary_requirement(symbol, boundary_owner)
+    }
+}
+
+impl BoundaryRequirementSourceContext for crate::source_state::TypedTrees {
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        if let Some(operator) = self
+            .operator_definition_by_symbol(symbol)
+            .filter(|operator| operator.is_boundary)
+        {
+            return Ok(BoundaryRequirementSourceSummary {
+                slot: operator.symbol,
+                application: None,
+                name: self.symbols.display_path(operator.symbol, "::"),
+            });
+        }
+        if let Some(machine) = self.machine_by_symbol(symbol).filter(|machine| {
+            !machine.body_is_present
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+        }) {
+            return Ok(BoundaryRequirementSourceSummary {
+                slot: machine.symbol,
+                application: None,
+                name: self.symbols.display_path(machine.symbol, "::"),
+            });
+        }
+        let (declaring_owner, requirement) = self
+            .trait_machine_signature(symbol)
+            .filter(|(_, requirement)| requirement.symbol == symbol)
+            .ok_or("lost the boundary trait that owns a requirement")?;
+        let slot_owner = boundary_owner
+            .and_then(|owner| self.trait_definition_by_symbol(owner))
+            .filter(|owner| owner.is_boundary)
+            .or_else(|| declaring_owner.is_boundary.then_some(declaring_owner))
+            .ok_or("lost the boundary trait that owns a requirement")?;
+        let application = self
+            .closed_requirement_application(symbol)
+            .map(|closed| {
+                let receiving_trait = self
+                    .type_identity_text(closed.portable_trait_application_identity)
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or("lost the complete application of a boundary trait")?;
+                let callable =
+                    self.trait_requirement_callable_identity_text(declaring_owner, requirement);
+                if callable.is_empty() {
+                    return Err("lost the complete application of a boundary requirement");
+                }
+                Ok(DeclaredRequirementApplication {
+                    template: closed.template,
+                    receiving_trait,
+                    callable,
+                })
+            })
+            .transpose()?;
+        Ok(BoundaryRequirementSourceSummary {
+            slot: slot_owner.symbol,
+            application,
+            name: format!(
+                "{}::{}",
+                slot_owner.name.as_str(),
+                requirement.name.as_str()
+            ),
+        })
+    }
+}
+
+impl BoundaryRequirementSourceContext for FrozenTypedTrees {
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        let typed: &crate::source_state::TypedTrees = self;
+        typed.describe_boundary_requirement(symbol, boundary_owner)
+    }
+}
+
+/// Fail-closed [`BoundaryRequirementSourceContext`] for source-free
+/// publications that carry no boundary-requirement metadata.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SourceFreeBoundaryRequirementContext;
+
+impl BoundaryRequirementSourceContext for SourceFreeBoundaryRequirementContext {
+    fn describe_boundary_requirement(
+        &self,
+        _symbol: symbols::SymbolHandle,
+        _boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        Err("boundary requirement metadata is unavailable in source-free context")
+    }
+}
+
+/// Pre-populated [`BoundaryRequirementSourceContext`] backed by flat summaries
+/// rather than `FrozenTypedTrees`.
+#[derive(Debug, Default, Clone)]
+pub struct StaticBoundaryRequirementContext {
+    pub requirements: Vec<(symbols::SymbolHandle, BoundaryRequirementSourceSummary)>,
+}
+
+impl BoundaryRequirementSourceContext for StaticBoundaryRequirementContext {
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        _boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        self.requirements
+            .iter()
+            .find(|(candidate, _)| *candidate == symbol)
+            .map(|(_, summary)| summary.clone())
+            .ok_or("lost the boundary trait that owns a requirement")
+    }
 }
 
 impl AcceptedTerminalSource {
@@ -629,7 +774,7 @@ impl AcceptedTerminalSource {
     pub(crate) fn dependency_calls(
         &self,
     ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        dependency_calls_for(self.source(), self.emitted_source_calls())
+        dependency_calls_from_summaries(&self.correspondence().dependency_calls)
     }
 
     pub(crate) fn correspondence_set(&self) -> &lowered_source_publication::SourceCorrespondence {
@@ -1201,6 +1346,15 @@ pub fn boundary_requirements_declared_for(
     source: &FrozenTypedTrees,
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
+    boundary_requirements_declared_with_context(source, elaboration)
+}
+
+/// Resolve declared boundary requirements from an [`Elaboration`] via
+/// [`BoundaryRequirementSourceContext`] without walking `FrozenTypedTrees`.
+pub fn boundary_requirements_declared_with_context(
+    source: &dyn BoundaryRequirementSourceContext,
+    elaboration: &terminal_check_tables::program::Elaboration,
+) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
     let lost = |detail: &str| {
         Diagnostic::error(format!(
             "cannot determine executable boundary supply: {detail}"
@@ -1242,161 +1396,42 @@ pub fn boundary_requirements_declared_for(
             })?;
             continue;
         }
-        if let Some(operator) = source
-            .operator_definition_by_symbol(*symbol)
-            .filter(|operator| operator.is_boundary)
-        {
-            declared.push(DeclaredBoundaryRequirement {
-                boundary,
-                requirement: *symbol,
-                slot: operator.symbol,
-                application: None,
-                name: source.symbols.display_path(operator.symbol, "::"),
-            });
-            continue;
-        }
-        if let Some(machine) = source.machine_by_symbol(*symbol).filter(|machine| {
-            !machine.body_is_present
-                && machine.supply_mode
-                    == source_declarations::MachineSupplyMode::TopLevelRequirement
-        }) {
-            declared.push(DeclaredBoundaryRequirement {
-                boundary,
-                requirement: *symbol,
-                slot: machine.symbol,
-                application: None,
-                name: source.symbols.display_path(machine.symbol, "::"),
-            });
-            continue;
-        }
-        let (declaring_owner, requirement) = source
-            .trait_machine_signature(*symbol)
-            .filter(|(_, requirement)| requirement.symbol == *symbol)
-            .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
-        let slot_owner = elaboration
-            .boundary_owners
-            .get(boundary)
-            .copied()
-            .and_then(|owner| source.trait_definition_by_symbol(owner))
-            .filter(|owner| owner.is_boundary)
-            .or_else(|| declaring_owner.is_boundary.then_some(declaring_owner))
-            .ok_or_else(|| lost("lost the boundary trait that owns a requirement"))?;
-        let owner = slot_owner;
-        let application = source
-            .closed_requirement_application(*symbol)
-            .map(|closed| {
-                let receiving_trait = source
-                    .type_identity_text(closed.portable_trait_application_identity)
-                    .filter(|identity| !identity.is_empty())
-                    .ok_or_else(|| lost("lost the complete application of a boundary trait"))?;
-                let callable =
-                    source.trait_requirement_callable_identity_text(declaring_owner, requirement);
-                if callable.is_empty() {
-                    return Err(lost(
-                        "lost the complete application of a boundary requirement",
-                    ));
-                }
-                Ok(DeclaredRequirementApplication {
-                    template: closed.template,
-                    receiving_trait,
-                    callable,
-                })
-            })
-            .transpose()?;
+        let boundary_owner = elaboration.boundary_owners.get(boundary).copied();
+        let summary = source
+            .describe_boundary_requirement(*symbol, boundary_owner)
+            .map_err(lost)?;
         declared.push(DeclaredBoundaryRequirement {
             boundary,
             requirement: *symbol,
-            slot: owner.symbol,
-            application,
-            name: format!("{}::{}", owner.name.as_str(), requirement.name.as_str()),
+            slot: summary.slot,
+            application: summary.application,
+            name: summary.name,
         });
     }
     Ok(declared)
 }
 
-pub(crate) fn dependency_calls_for(
-    typed: &crate::source_state::TypedTrees,
-    calls: &[crate::source_state::SourceCallCorrespondence],
+/// Build [`DependencyCallOrigins`](semantic_vocabulary::dependency_reach::DependencyCallOrigins)
+/// directly from Stage 05's pre-extracted [`SourceDependencyCallSummary`](lowered_source_publication::SourceDependencyCallSummary)
+/// rows without reading `FrozenTypedTrees` expression or statement tables.
+pub fn dependency_calls_from_summaries(
+    summaries: &[lowered_source_publication::SourceDependencyCallSummary],
 ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-    use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
-    let mut entries = Vec::new();
-    for call in calls {
-        let Some((path, span)) = dependency_call_path(typed, call.source) else {
-            continue;
-        };
-        if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path) {
-            entries.push((
-                (call.machine, CallableInvocationSite::Invocation(call.site)),
-                DependencyCallOrigin {
-                    alias: alias.to_owned(),
-                    package,
-                },
-            ));
-        }
-    }
+    use semantic_vocabulary::CallableInvocationSite;
+    let entries = summaries
+        .iter()
+        .filter_map(|summary| {
+            let origin = summary.origin.clone()?;
+            Some((
+                (
+                    summary.machine,
+                    CallableInvocationSite::Invocation(summary.site),
+                ),
+                origin,
+            ))
+        })
+        .collect();
     semantic_vocabulary::dependency_reach::DependencyCallOrigins::from_entries(entries)
-}
-
-fn dependency_call_path(
-    typed: &crate::source_state::TypedTrees,
-    source: crate::source_state::SourceNode,
-) -> Option<(&str, source_text::SourceSpan)> {
-    use crate::source_state::{
-        SourceNode,
-        expression::ExpressionNode,
-        statement::{StatementNode, TransitionTargetNode},
-    };
-    match source {
-        SourceNode::Expression(expression) => {
-            let ExpressionNode::Call(node) = typed.expression_table.expression(expression) else {
-                return None;
-            };
-            let path = if node.target.as_str().starts_with('|') {
-                node.target.as_str()
-            } else if node.receiver.is_valid()
-                && let Some(receiver) = typed.expression_table.name_path_node(node.receiver)
-                && let Some(first) = typed
-                    .expression_table
-                    .name_path_members(receiver.members)
-                    .first()
-            {
-                first.as_str()
-            } else {
-                node.target.as_str()
-            };
-            Some((path, typed.expression_table.source_span(expression)))
-        }
-        SourceNode::Statement(statement) => match typed.statement_table.statement(statement) {
-            StatementNode::Call(node) => {
-                let path = if node.target.as_str().starts_with('|') {
-                    node.target.as_str()
-                } else if let Some(first) = typed
-                    .statement_table
-                    .name_path_members(node.receiver)
-                    .first()
-                {
-                    first.as_str()
-                } else {
-                    node.target.as_str()
-                };
-                Some((path, node.source_span))
-            }
-            StatementNode::Transition(transition) => {
-                let TransitionTargetNode::Named {
-                    path, source_span, ..
-                } = typed.statement_table.transition_target(transition.target)
-                else {
-                    return None;
-                };
-                let first = typed
-                    .statement_table
-                    .name_path_members(path.members)
-                    .first()?;
-                Some((first.as_str(), *source_span))
-            }
-            _ => None,
-        },
-    }
 }
 
 #[cfg(test)]
@@ -1601,5 +1636,157 @@ mod tests {
         })
         .expect("source-free target supply");
         assert!(supply.requirements().is_empty());
+    }
+
+    #[test]
+    fn dependency_calls_from_summaries_works_without_frozen_typed_trees() {
+        use lowered_source_publication::SourceDependencyCallSummary;
+        use semantic_vocabulary::{
+            CallableInvocationSite, InvocationSite, MachineId, OperationId, PackageKeyIdentity,
+            dependency_reach::DependencyCallOrigin,
+        };
+
+        let machine = MachineId::new(1).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let package = PackageKeyIdentity::from_digest([11u8; 32]).unwrap();
+        let summaries = vec![
+            SourceDependencyCallSummary {
+                machine,
+                site: InvocationSite::Operation(op1),
+                path: "dep::call".into(),
+                span: source_text::SourceSpan::new(
+                    source_text::SourceId(1),
+                    source_text::Span::new(0, 9),
+                ),
+                origin: Some(DependencyCallOrigin {
+                    alias: "dep".into(),
+                    package,
+                }),
+            },
+            SourceDependencyCallSummary {
+                machine,
+                site: InvocationSite::Operation(op2),
+                path: "local_call".into(),
+                span: source_text::SourceSpan::new(
+                    source_text::SourceId(1),
+                    source_text::Span::new(10, 20),
+                ),
+                origin: None,
+            },
+        ];
+
+        let origins = super::dependency_calls_from_summaries(&summaries);
+        let found = origins
+            .get(&(
+                machine,
+                CallableInvocationSite::Invocation(InvocationSite::Operation(op1)),
+            ))
+            .and_then(|list| list.iter().next())
+            .expect("dependency call origin should be preserved");
+        assert_eq!(found.alias, "dep");
+        assert_eq!(found.package, package);
+        assert!(
+            origins
+                .get(&(
+                    machine,
+                    CallableInvocationSite::Invocation(InvocationSite::Operation(op2)),
+                ))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn boundary_requirements_declared_with_context_works_without_frozen_typed_trees() {
+        use super::{
+            BoundaryRequirementSourceSummary, SourceFreeBoundaryRequirementContext,
+            StaticBoundaryRequirementContext, boundary_requirements_declared_with_context,
+        };
+        use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind};
+        use terminal_psi::{
+            BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            NominalDeclarationIdentity, TerminalIdentityTableBuilder, TerminalModule,
+        };
+
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let req_symbol = symbols::SymbolHandle::from_parts(3, 1);
+        let slot_symbol = symbols::SymbolHandle::from_parts(2, 1);
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let boundary_identity = identities.intern("pkg::Service::op");
+        let owner_identity = identities.intern("pkg::Service");
+
+        let mut module = TerminalModule {
+            identities: identities.build(),
+            ..TerminalModule::declarations()
+        };
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: None,
+                numeric_intrinsic: None,
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Trait,
+                completion: BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: boundary_identity,
+                owner: NominalDeclarationIdentity::new(owner_identity),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            });
+
+        let mut elaboration = crate::empty_test_elaboration(module);
+        let pushed = elaboration.boundaries.push(req_symbol);
+        assert_eq!(pushed, boundary_id);
+
+        // Fail closed when source-free context has no boundary metadata.
+        let err = boundary_requirements_declared_with_context(
+            &SourceFreeBoundaryRequirementContext,
+            &elaboration,
+        )
+        .unwrap_err();
+        assert!(err.message.contains("source-free"));
+
+        // Succeed with flat StaticBoundaryRequirementContext (zero FrozenTypedTrees).
+        let static_context = StaticBoundaryRequirementContext {
+            requirements: vec![(
+                req_symbol,
+                BoundaryRequirementSourceSummary {
+                    slot: slot_symbol,
+                    application: None,
+                    name: "Service::op".into(),
+                },
+            )],
+        };
+        let declared = boundary_requirements_declared_with_context(&static_context, &elaboration)
+            .expect("static boundary requirement context must resolve without FrozenTypedTrees");
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].boundary, boundary_id);
+        assert_eq!(declared[0].requirement, req_symbol);
+        assert_eq!(declared[0].slot, slot_symbol);
+        assert_eq!(declared[0].name, "Service::op");
     }
 }

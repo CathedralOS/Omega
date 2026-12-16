@@ -2,7 +2,8 @@
 use crate::{AcceptedTerminalSource, ProducedTerminalProgram};
 use published_source_invocation::issuer::PUBLICATION;
 use published_source_invocation::{
-    PublishedInvocationProgram, PublishedSourceInvocation, SourceInvocationSite,
+    PublishedInvocationProgram, PublishedSourceFreeInvocation, PublishedSourceInvocation,
+    SourceFreeInvocationSite, SourceInvocationSite,
 };
 use semantic_vocabulary::{InvocationSite, MachineId};
 use symbols::SymbolHandle;
@@ -154,6 +155,24 @@ impl AcceptedTerminalSource {
             template,
         ))
     }
+}
+
+/// Authenticate and issue a [`PublishedSourceFreeInvocation`] without
+/// `FrozenTypedTrees` or `ExpressionHandle`, delegating to
+/// [`check_invocation_with_context`].
+pub fn issue_source_free_invocation<'a>(
+    context: &dyn InvocationSiteSourceContext,
+    site: SourceFreeInvocationSite,
+    program: &'a ProducedTerminalProgram,
+) -> Result<PublishedSourceFreeInvocation<'a>, String> {
+    check_invocation_with_context(
+        context,
+        program.view().module(),
+        program.evidence().is_some(),
+        site.caller,
+        site.emitted,
+    )?;
+    Ok(site.issue(PUBLICATION, program.invocation_program()))
 }
 
 /// Authenticate a generated invocation site against a published [`TerminalModule`]
