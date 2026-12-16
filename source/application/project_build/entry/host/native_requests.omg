@@ -111,7 +111,7 @@ machine read_import(
                         !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
                         _ -> {
                             let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
-                            let cell: |storage|::ScalarLookupResult = number(vm, home, active.case_id, field);
+                            let cell: |storage|::ScalarLookupResult = number(vm, home, field);
                             transition {
                                 !cell.found || !|binding|::unsigned(cell.val) -> invalid,
                                 _ -> {
@@ -131,7 +131,6 @@ machine read_import(
 machine number(
     vm: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
-    active: u64,
     field: |catalog|::NamedField
 ) -> |storage|::ScalarLookupResult {
     let absent: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { .. };
@@ -145,8 +144,9 @@ machine number(
                             transition {
                                 scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag != |places|::INT_WIRE_UNSIGNED || scalar.width_bits != 64 -> absent,
                                 _ -> {
-                                    let path: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_CASE, active);
-                                    let member: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                                    // Both case constructors store a scalar directly on
+                                    // the owner. The active case selected the field above.
+                                    let member: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
                                     |storage|::cell_get(vm, home.root_id, member)
                                 }
                             }

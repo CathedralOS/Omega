@@ -20,7 +20,8 @@ public data Pool {
 
 data Payload [copy] {
     root: u64;
-    path: |storage|::PathKey;
+    owner: |storage|::PathKey;
+    case_id: u64;
     selected: |catalog|::CaseLookup;
 }
 
@@ -121,7 +122,9 @@ machine part(
                 id == 0 || shape.extent != span.len || !byte_type(semantic, records, shape.element, 0) -> false,
                 span.offset > bytes.length || span.len > bytes.length - span.offset -> false,
                 _ -> {
-                    let path: |storage|::PathKey = |storage|::path_append(payload.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                    // Structural children include the case in their path.
+                    let base: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_CASE, payload.case_id);
+                    let path: |storage|::PathKey = |storage|::path_append(base, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
                     copy(vm, payload.root, path, @mutable bytes[span.offset..span.offset + span.len], 0)
                 }
             }
@@ -138,7 +141,8 @@ machine ordinal(
 ) -> u64 {
     transition |catalog|::find_case_field(semantic, identities, payload.selected, "ordinal") {
         |catalog|::NamedField::Found { value } -> {
-            let member: |storage|::PathKey = |storage|::path_append(payload.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+            // The ordinal is a scalar on the selected import itself.
+            let member: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, payload.root, member);
             transition {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || !cell.found || !unsigned(cell.val, 16) -> 0,
@@ -203,7 +207,8 @@ public machine read(
                 _ -> {
                     let payload: Payload = Payload {
                         root: root,
-                        path: |storage|::path_append(child, |storage|::SEG_KIND_CASE, active.case_id),
+                        owner: child,
+                        case_id: active.case_id,
                         selected: |catalog|::find_case(semantic, records, id, active.case_id)
                     };
                     parts(semantic, identities, records, vm, payload, widths, bytes, start)
