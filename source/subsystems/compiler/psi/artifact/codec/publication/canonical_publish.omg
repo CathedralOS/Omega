@@ -4108,7 +4108,7 @@ machine intern_policy(
             let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[ordinal];
             let instance: |policies|::Instance = input.interfaces.calling.instances[ordinal];
             transition {
-                schema.custody.kind != |pub_entry|::CUSTODY_TOOLCHAIN_CONTRACT || schema.policy_body != index + 1 -> false,
+                schema.policy_body != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
                 instance.machine_id != schema.policy_body || instance.declaration as u64 != schema.policy_body -> false,
                 instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
                 instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,

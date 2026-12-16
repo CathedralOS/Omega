@@ -60,6 +60,37 @@ machine valid_span(
     span.len != 0 && span.start <= size && span.len <= size - span.start
 }
 
+// Recheck the selected declaration and ABI references when sealing. The
+// callable is the last argument of the exact declaration, immediately
+// before its closing parenthesis.
+public machine valid_policy(
+    interfaces: @ProgramInterfaces,
+    pool_size: u64,
+    index: u64
+) -> bool {
+    transition {
+        interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
+        _ -> {
+            let schema: ServiceSchema = interfaces.schemas[index];
+            let proof: |wire|::ByteSpan = schema.policy_declaration;
+            let callable: |wire|::ByteSpan = schema.policy_callable;
+            let first: u64 = index * 2;
+            transition {
+                schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
+                !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
+                !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
+                !valid_span(proof, pool_size) || !valid_span(callable, pool_size) || callable.start <= proof.start -> false,
+                callable.len >= proof.len || callable.start - proof.start != proof.len - callable.len - 1 -> false,
+                interfaces.calling.signature_count != interfaces.schema_count * 2 || first >= interfaces.calling.signatures.length - 1 -> false,
+                schema.entry_signatures.first.id == 0 || schema.entry_signatures.second.id == 0 -> false,
+                schema.entry_signatures.first.id == schema.entry_signatures.second.id -> false,
+                _ ->
+                    interfaces.calling.signatures[first] == schema.entry_signatures.first.id && interfaces.calling.signatures[first + 1] == schema.entry_signatures.second.id
+            }
+        }
+    }
+}
+
 // An installed target contributes one policy instance in schema order.
 // Its two signatures are references into the shared ABI catalog. The
 // checked machine and its proof declaration have the same module ordinal.
@@ -82,14 +113,7 @@ public machine bind_policy(
             let schema: ServiceSchema = interfaces.schemas[index];
             let first: u64 = index * 2;
             transition {
-                schema.policy_body != 0 || schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
-                !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
-                !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
-                !valid_span(schema.policy_declaration, pool_size) || !valid_span(schema.policy_callable, pool_size) -> false,
-                interfaces.calling.signature_count != interfaces.schema_count * 2 || first >= interfaces.calling.signatures.length - 1 -> false,
-                schema.entry_signatures.first.id == 0 || schema.entry_signatures.second.id == 0 -> false,
-                interfaces.calling.signatures[first] != schema.entry_signatures.first.id -> false,
-                interfaces.calling.signatures[first + 1] != schema.entry_signatures.second.id -> false,
+                schema.policy_body != 0 || !valid_policy(interfaces, pool_size, index) -> false,
                 _ -> {
                     interfaces.calling.requests[index] = |policies|::Request {
                         declaration: schema.declaration,
