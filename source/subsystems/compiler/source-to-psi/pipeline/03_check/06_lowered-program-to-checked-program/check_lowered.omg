@@ -4016,12 +4016,12 @@ machine scan_for_cyclic_block(
 // fact is an obligation for which this checker has no proof.
 machine proves_result(
     program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
     machine_id: u32,
     value_id: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool {
     let owner: u64 = machine_id as u64;
-    let value: u64 = value_id as u64;
     transition {
         owner == 0 || owner > program.result_ranges.length || owner > program.residual_ensures.length -> false,
         program.impossible_return[owner - 1] || program.residual_ensures[owner - 1] -> false,
@@ -4029,7 +4029,9 @@ machine proves_result(
             match program.result_ranges[owner - 1] {
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
-                    value > 0 && value <= |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(verdict.ranges[value - 1], minimum, maximum)
+                    // A well-typed scalar is bounded by its own carrier even
+                    // when no premise or branch further limits its range.
+                    |integer_bounds|::within(|branch_bounds|::operand(program, typed, verdict, value_id).range, minimum, maximum)
             }
     }
 }
@@ -4130,7 +4132,7 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
-                    match workspace.normal_path && (!proves_result(program, machine_idx, blk.term_val_a, verdict) || machine_idx == 0 || !|result_fields|::proves(
+                    match workspace.normal_path && (!proves_result(program, typed, machine_idx, blk.term_val_a, verdict) || machine_idx == 0 || !|result_fields|::proves(
                             program,
                             typed,
                             (machine_idx as u64) - 1,

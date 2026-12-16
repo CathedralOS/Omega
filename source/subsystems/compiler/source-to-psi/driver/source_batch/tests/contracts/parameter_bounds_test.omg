@@ -503,6 +503,38 @@ public machine test_result_bounded_input()
     expect("machine pick(number: u64) -> u64 requires number < 69u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
 }
 
+public machine test_returned_parameter_carrier_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    mutable output: |pipeline|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    expect(
+        "machine pick(a: u32, x: u8) -> u8 ensures result <= 255u8 { x } machine main() { let n: u8 = pick(1u32, 255u8); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let high: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(high.ok && high.entry_machine_id == 2 && high.written > 0);
+
+    // Keep the clause and its interval consistent while excluding the
+    // maximum. Publication must independently reject this stronger promise.
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, literal: 255 };
+    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 0, maximum: 254 };
+    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0);
+    expect(
+        "machine pick(x: u64) -> u64 ensures result >= 0u64 { x } machine main() { let n: u64 = pick(0u64); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let low: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(low.ok && low.entry_machine_id == 2 && low.written > 0);
+    expect("machine pick(x: u8) -> u8 ensures result < 255u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect("machine pick(x: u8) -> u8 ensures result > 0u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
 public machine test_result_unbounded_input()
     satisfies ParameterBoundsTests::run
     crashes? Trap
