@@ -2412,24 +2412,23 @@ machine publish_selected(
                                     false -> increment_u64_clamped(value)
                                 };
                                 mutable next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
-                                let released: u64 = match
-                                state.pending_views == 0 {
-                                    true -> 0, false -> |collection_views|::release_arguments(
-                                        program,
-                                        instruction.arg_b as u64,
-                                        instruction.imm_u64,
-                                        @mutable workspace.value_places[..],
-                                        @mutable workspace.input,
-                                        next.next_op_id,
-                                        0
-                                    )
-                                }
-                                ;
-                                transition released > state.pending_views || (released != 0 && emitted.place != 0) {
+                                let after: u64 = |collection_views|::after_call(
+                                    program,
+                                    instruction,
+                                    @mutable workspace.value_places[..],
+                                    @mutable workspace.input,
+                                    next.next_op_id,
+                                    state.pending_views
+                                );
+                                let released: u64 = after -| next.next_op_id;
+                                transition after == 0 || released > state.pending_views || (released != 0 && |typed_table|::type_kind(
+                                        @typed.pool,
+                                        instruction.type_id
+                                    ) == |typed_table|::TY_KIND_REFERENCE) {
                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                     false -> {
                                         next.pending_views = state.pending_views - released;
-                                        next.next_op_id = next.next_op_id +| released;
+                                        next.next_op_id = after;
                                         emit_block_ops(
                                             resolved,
                                             typed,

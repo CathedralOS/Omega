@@ -777,8 +777,16 @@ public machine test_whole_array_view_borrows_until_the_consuming_call(
     require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_CALL_UNIT && bufs.workspace.input.struct_args[1].place_id == 4);
     require_ok(bufs.workspace.input.struct_args[1].access == |declaration|::ACCESS_SHARED_BORROW);
     require_ok(bufs.workspace.input.struct_ops[5].op_tag == |structural|::OP_RELEASE_REFERENCE && bufs.workspace.input.struct_ops[5].id_a == 4);
+    // Like a dependency registration, an owned result survives the end of the borrow.
+    require_ok(loan == 7 && program.inst_count == 8);
+    program.insts[7].type_id = element;
+    program.machines[1].return_type = element;
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, observe, |lowered_ir|::OP_STRUCT_INIT, element, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, observe, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_CALL_STRUCTURAL && bufs.workspace.input.struct_op_results[4].place_id == 5);
+    require_ok(bufs.workspace.input.struct_ops[5].op_tag == |structural|::OP_RELEASE_REFERENCE && bufs.workspace.input.struct_ops[5].id_a == 4);
     // A nonempty range operand needs bounds evidence. A record is not an array.
-    require_ok(loan == 7);
     program.insts[6].imm_u64 = 1;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[6].imm_u64 = 0;
