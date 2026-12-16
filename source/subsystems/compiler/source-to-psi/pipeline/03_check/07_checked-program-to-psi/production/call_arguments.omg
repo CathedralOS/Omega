@@ -274,6 +274,7 @@ public data Emitted [copy] {
 public machine direct(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
+    program_base: u64,
     slot: u64,
     op: u64,
     result: |scalar|::ScalarValue,
@@ -309,7 +310,8 @@ public machine direct(
             transition {
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
-                _ -> finish(input, rows, start, op, id, result, storage_id)
+                // Resolve the signature locally. Only the emitted target is module-relative.
+                _ -> finish(input, rows, start, op, program_base +| id, result, storage_id)
             }
         }
     }

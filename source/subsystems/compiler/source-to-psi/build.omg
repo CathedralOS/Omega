@@ -13,6 +13,7 @@ use driver/source_batch/entry/root_bindings_test.omg;
 use driver/source_batch/type_source_batch_test.omg;
 use driver/source_batch/prepare_source_batch_test.omg;
 use driver/source_batch/entry/build_receiver_test.omg;
+use driver/source_batch/entry/retained_program_test.omg;
 use driver/source_batch/lower_source_batch_test.omg;
 use driver/source_batch/stream_source_batch_test.omg;
 use driver/source_batch/mark3_end_to_end_test.omg;
@@ -217,6 +218,7 @@ machine build(
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
     _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
     _ = builder.tests.group::<|build_selection_protocol_test|::ProductDescriptionTests::run>();
+    _ = builder.tests.group::<|retained_program_test|::RetainedProgramTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
