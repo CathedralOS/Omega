@@ -1873,7 +1873,7 @@ machine declared_crash_mask(
         _ -> {
             let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
             transition {
-                route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional || route.guaranteed -> INVALID_CRASH_MASK,
+                route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional -> INVALID_CRASH_MASK,
                 route.machine_id as u64 != machine_id -> declared_crash_mask(program, machine_id, index + 1, mask),
                 route.cause == |lowered_ir|::CRASH_TRAP -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_TRAP),
                 route.cause == |lowered_ir|::CRASH_ABORT -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_ABORT),
