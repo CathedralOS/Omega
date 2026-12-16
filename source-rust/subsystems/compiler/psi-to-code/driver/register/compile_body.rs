@@ -112,6 +112,7 @@ fn architecture_target_label(architecture: target::Architecture) -> &'static str
     match architecture {
         target::Architecture::X86_64 => "x86_64",
         target::Architecture::Aarch64 => "arm64",
+        target::Architecture::Alpha => "alpha",
         target::Architecture::Wasm32 => "wasm32",
         target::Architecture::Wasm64 => "wasm64",
     }
@@ -553,6 +554,10 @@ mod refusal_kind_tests {
         assert_eq!(
             architecture_target_label(target::Architecture::Aarch64),
             "arm64"
+        );
+        assert_eq!(
+            architecture_target_label(target::Architecture::Alpha),
+            "alpha"
         );
         assert_eq!(
             architecture_target_label(target::Architecture::Wasm32),
