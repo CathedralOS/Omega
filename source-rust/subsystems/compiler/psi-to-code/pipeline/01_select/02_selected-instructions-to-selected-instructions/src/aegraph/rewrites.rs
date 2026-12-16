@@ -216,11 +216,16 @@ fn bypass_inner_extension(
     alternatives: &mut Vec<(EClassId, ENode)>,
 ) {
     for &child in graph.class_nodes(source) {
-        if let ENode::Zext(original, preserved)
-        | ENode::Sext(original, preserved)
-        | ENode::AndMask(original, preserved) = graph.node(child)
-            && width <= preserved
-        {
+        let (original, preserved) = match graph.node(child) {
+            ENode::Zext(original, bits) | ENode::Sext(original, bits)
+                if super::egraph::valid_extension_width(bits) =>
+            {
+                (original, bits)
+            }
+            ENode::AndMask(original, bits) => (original, bits),
+            _ => continue,
+        };
+        if width <= preserved {
             alternatives.push((class, extend(original, width)));
         }
     }
@@ -239,6 +244,8 @@ fn collect_node_rewrites(
 ) {
     match node {
         ENode::External(_) | ENode::Const(_) => {}
+        ENode::Zext(_, width) | ENode::Sext(_, width)
+            if !super::egraph::valid_extension_width(width) => {}
         // Wrapping shifts mask the count. An invalid immediate cannot justify a rewrite.
         ENode::ShlImm(_, 64..)
         | ENode::ShrUImm(_, 64..)
@@ -881,7 +888,7 @@ fn collect_node_rewrites(
                         // Zero-extension preserves flags even where an AND
                         // would clobber them. The x86-64 mask immediate also
                         // sign-extends, so it cannot express a low 32-bit mask.
-                        if matches!(w, 8 | 16 | 32) {
+                        if super::egraph::valid_extension_width(w) {
                             equivs.push((class, ENode::Zext(var, w)));
                         }
                         if (1..=63).contains(&w) && caps.can_introduce_shift_or_mask {
@@ -988,7 +995,7 @@ fn collect_node_rewrites(
                 }
             }
             // An incoming immediate mask can also be a zero-extension.
-            if matches!(node, ENode::AndMask(_, 8 | 16 | 32)) {
+            if matches!(node, ENode::AndMask(..)) && super::egraph::valid_extension_width(bits) {
                 equivs.push((class, ENode::Zext(a, bits)));
             }
             bypass_inner_extension(
@@ -1557,6 +1564,74 @@ mod tests {
         VirtualRegisterId, verify_selected_function_invariants,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn extension_rewrites_require_encodable_widths() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let extensions: [fn(EClassId, u8) -> ENode; 2] = [ENode::Zext, ENode::Sext];
+        for extend in extensions {
+            for width in 0..=u8::MAX {
+                let mut graph = AeGraph::with_capacity(12);
+                let original = graph.add(ENode::External(VirtualRegisterId(1)));
+                let inner = graph.add(extend(original, width));
+                let value = 0xdead_beef_8000_8080u64;
+                let constant = graph.add(ENode::Const(value));
+                let mut check = |node: ENode, expected: Option<ENode>| {
+                    let class = graph.add(node);
+                    let mut alternatives = Vec::new();
+                    let mut unions = Vec::new();
+                    collect_node_rewrites(
+                        &mut graph,
+                        class,
+                        node,
+                        caps,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        &mut alternatives,
+                        &mut unions,
+                    );
+                    if expected.is_none() {
+                        assert!(unions.is_empty(), "{node:?} at width {width}");
+                    }
+                    assert_eq!(
+                        alternatives,
+                        expected.map(|result| (class, result)).as_slice(),
+                        "{node:?} at width {width}"
+                    );
+                };
+                for outer in extensions {
+                    check(
+                        outer(inner, 8),
+                        matches!(width, 8 | 16 | 32).then(|| outer(original, 8)),
+                    );
+                }
+                let direct = extend(constant, width);
+                let folded = match direct {
+                    ENode::Zext(_, 8) => Some(u64::from(value as u8)),
+                    ENode::Zext(_, 16) => Some(u64::from(value as u16)),
+                    ENode::Zext(_, 32) => Some(u64::from(value as u32)),
+                    ENode::Sext(_, 8) => Some(value as i8 as u64),
+                    ENode::Sext(_, 16) => Some(value as i16 as u64),
+                    ENode::Sext(_, 32) => Some(value as i32 as u64),
+                    _ => None,
+                };
+                assert_eq!(
+                    rows.can_emit_node(direct, &[]),
+                    folded.is_some(),
+                    "{direct:?}"
+                );
+                check(direct, folded.map(ENode::Const));
+            }
+        }
+    }
 
     #[test]
     fn nested_shift_rewrites_require_two_valid_counts() {
