@@ -54,10 +54,11 @@ public machine closed(
                     _ -> {
                         let parameter: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
                         let value: u32 = argument(@typed.pool, receiver, offset);
-                        parameter > 0 && parameter <= typed.sym_types.length && typed.sym_types[parameter - 1] == |types|::TYPE_U64 && (|types|::argument_extent(
-                            @typed.pool,
-                            value
-                        ) in |types|::FixedArrayLength::Literal) && check(resolved, typed, receiver, owner, start, remaining - 1)
+                        transition {
+                            parameter == 0 || parameter > typed.sym_types.length || typed.sym_types[parameter - 1] != |types|::TYPE_U64 -> false,
+                            !(|types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal) -> false,
+                            _ -> check(resolved, typed, receiver, owner, start, remaining - 1)
+                        }
                     }
                 }
             }
@@ -142,7 +143,10 @@ public machine substitution(
                     |types|::TY_KIND_GENERIC_PARAM -> bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, parameter)),
                     _ -> parameter
                 };
-                expected != 0 && expected == argument(@typed.pool, applied, offset) && nested(resolved, typed, receiver, declared, applied, remaining - 1)
+                transition expected != 0 && expected == argument(@typed.pool, applied, offset) {
+                    false -> false,
+                    true -> nested(resolved, typed, receiver, declared, applied, remaining - 1)
+                }
             }
         }
     }
@@ -175,8 +179,11 @@ public machine append_arguments(
                         |identity|::append(@mutable bytes[..], @mutable writer, ",integer(");
                         |identity|::decimal(@mutable bytes[..], @mutable writer, value);
                         |identity|::append(@mutable bytes[..], @mutable writer, ")");
-                        writer.ok && writer.length <= bytes.length && |publish|::push_name_bytes(input, @bytes[0..writer.length]) < |publish|::CANONICAL_MAX_NAMES
-                            && append(pool, receiver, input, index + 1, count)
+                        transition {
+                            !writer.ok || writer.length > bytes.length -> false,
+                            |publish|::push_name_bytes(input, @bytes[0..writer.length]) >= |publish|::CANONICAL_MAX_NAMES -> false,
+                            _ -> append(pool, receiver, input, index + 1, count)
+                        }
                     },
                     _ -> false
                 }
