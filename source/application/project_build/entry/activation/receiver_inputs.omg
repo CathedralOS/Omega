@@ -4,6 +4,8 @@
 use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/proof_policy.omg as policy;
 use {omega_interpreter}/engine.omg;
+use host/binding_sites.omg as bindings;
+use host/binding_requests.omg as binding_response;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -204,6 +206,7 @@ public machine invoke_compiled_build(
                 artifact,
                 fingerprint,
                 selected,
+                companion,
                 session,
                 spans,
                 bytes,
@@ -228,6 +231,7 @@ machine launch(
     artifact: @[u8],
     fingerprint: [u8; 32],
     selected: u64,
+    companion: @|source|::Companions,
     session: @mutable |installed|::Session,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
@@ -276,9 +280,9 @@ machine launch(
                             initial.fields.sequence_field_id = field_id;
                             transition {
                                 receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
-                                session.host.site_count > session.calls.length -> Invocation::Capacity,
+                                session.call_count > session.calls.length -> Invocation::Capacity,
                                 _ -> {
-                                    let request_count: u64 = session.host.site_count;
+                                    let request_count: u64 = session.call_count;
                                     session.host.receiver_type = receiver;
                                     let step: |engine|::RecordStart = |engine|::start_record_with_requests(
                                         artifact,
@@ -296,11 +300,33 @@ machine launch(
                                         tables,
                                         vm
                                     );
+                                    // Only the interpreter knows the receiver root, even
+                                    // if the first pause belongs to a helper. Consume a
+                                    // refused pause before retiring this activation.
+                                    let started: bool = |bindings|::start(
+                                        @companion.roots,
+                                        @mutable session.host.roots,
+                                        session.host.registrations.owner.activation_id,
+                                        fingerprint,
+                                        receiver,
+                                        step
+                                    );
+                                    let ready: |engine|::RecordStart = match started {
+                                        true -> step,
+                                        false ->
+                                            |engine|::resume_record_response(
+                                                artifact,
+                                                @session.calls[..request_count],
+                                                |binding_response|::refuse(),
+                                                tables,
+                                                vm
+                                            )
+                                    };
                                     let result: |engine|::RecordInvocation = |dependencies|::finish(
                                         @mutable session.host,
                                         artifact,
                                         @session.calls[..request_count],
-                                        step,
+                                        ready,
                                         tables,
                                         vm
                                     );

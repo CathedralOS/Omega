@@ -5,6 +5,8 @@ use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
 use host/dependency_requests.omg as dependencies;
 use host/installed_requests.omg as installed;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use activation/receiver_inputs.omg as receiver;
 use activation/receiver_inputs_test.omg as fixtures;
 
@@ -69,6 +71,45 @@ public machine test_checked_sites_follow_the_publication_and_expire_between_buil
     buffers.companion.count = 0;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.owner.activation_id == 0);
+}
+
+public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    let slot: u32 = |symbols|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |symbols|::intern_name(@mutable buffers.companion.roots.names, "main");
+    buffers.companion.roots.count = 1;
+    buffers.companion.roots.rows[0].request.slot = slot;
+    buffers.companion.roots.rows[0].request.implementation = implementation;
+    buffers.companion.roots.rows[0].request.source_span.span.end = 8;
+    buffers.companion.roots.rows[0].prepare = |roots|::Site { machine_id: 8, operation_id: 2, boundary_id: 7 };
+    buffers.companion.roots.rows[0].bind = |roots|::Site { machine_id: 8, operation_id: 4, boundary_id: 8 };
+    // A collision with the second dependency must expose neither prefix.
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
+    buffers.companion.calls[1].operation_id = 3;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 5 && buffers.session.host.site_count == 3);
+    |fixtures|::check(buffers.session.calls[0].boundary_id == 4 && buffers.session.calls[1].boundary_id == 7);
+    |fixtures|::check(buffers.session.calls[2].boundary_id == 5 && buffers.session.calls[3].boundary_id == 8 && buffers.session.calls[4].machine_id == 9);
+    |fixtures|::check(buffers.session.host.sites[1].call.operation_id == 3 && buffers.session.host.sites[1].source in |dependencies|::Source::Bundled);
+    let first: u64 = buffers.session.last_activation;
+    buffers.companion.count = 0;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 2 && buffers.session.host.site_count == 0);
+    |fixtures|::check(buffers.session.host.registrations.owner.activation_id > first);
+    |fixtures|::check(buffers.session.calls[0].operation_id == 2 && buffers.session.calls[1].operation_id == 4);
+    buffers.session.host.roots.returned = true;
+    buffers.session.host.roots.committed = 1;
+    buffers.companion.roots.rows[0].request.slot = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!buffers.session.host.roots.returned && buffers.session.host.roots.committed == 0 && buffers.session.call_count == 0);
 }
 
 public machine test_invalid_last_site_never_installs_a_prefix(

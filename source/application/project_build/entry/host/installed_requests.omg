@@ -7,10 +7,15 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use host/dependency_requests.omg as dependencies;
+use host/binding_sites.omg as bindings;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
     last_activation: u64;
     host: |dependencies|::Host;
+    // The interpreter indexes every published operation in order. The
+    // dependency adapter only indexes actual registration calls.
+    call_count: u64;
     calls: [|requests|::Site; |publish|::CANONICAL_MAX_STRUCT_OPS];
 }
 
@@ -19,6 +24,8 @@ public data Session {
 public machine clear(
     session: @mutable Session
 ) {
+    session.call_count = 0;
+    |tickets|::begin(@mutable session.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     session.host.receiver_type = 0;
     session.host.site_count = 0;
     session.host.used = 0;
@@ -48,24 +55,27 @@ public machine install(
 ) -> bool {
     clear(session);
     let count: u64 = companion.count;
+    let roots: u64 = companion.roots.count;
     let last: u64 = session.last_activation;
     transition {
-        // Paired root and provider bindings need their own activation
-        // tickets. Neither contributes a dependency registration row.
-        companion.refused || companion.roots.count != 0 || companion.providers.count != 0 -> false,
+        companion.refused || companion.providers.count != 0 -> false,
         entry == 0 || companion.entry_id != entry -> false,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
         // A registration pair needs a settings loan, including when the
         // ordinary dependency call table is empty.
         companion.groups.count != 0 -> false,
         count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
-        count == 0 -> true,
+        roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> false,
+        roots >(session.calls.length - count) / 2 -> false,
+        count == 0 && roots == 0 -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..count], 0) -> false,
+        !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
         _ -> {
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
             session.host.site_count = count;
+            session.call_count = count + roots * 2;
             true
         }
     }
@@ -99,6 +109,8 @@ machine collect(
             };
             transition {
                 row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || kind in |dependencies|::Source::Unknown -> false,
+                index > 0 && calls[index - 1].machine_id > row.machine_id -> false,
+                index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
                 _ -> {
                     calls[index] = site;
                     sites[index] = |dependencies|::Site { call: site, source: kind };
