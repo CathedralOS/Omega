@@ -52,7 +52,7 @@ interface. The hosted runner also calls individual stage packages directly.
 For a scalar bootstrap program, follow [the Alpha ISA encoder](psi-to-code/targets/isa-alpha/README.md)
 to see how the compiler emits a tape for `alpha_bootstrap`.
 
-The [compiler foundation](foundation) holds identities and vocabulary shared
+The [compiler foundation](foundation/README.md) holds identities and vocabulary shared
 by these areas. Cross-subsystem facilities live in [foundation](../../foundation).
 For the corresponding Rust entry points, see the [paired source map](../../README.md).
 
