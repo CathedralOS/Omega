@@ -1750,6 +1750,24 @@ machine concrete_type_symbol(
     }
 }
 
+machine applied_template_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+        false -> |rside|::SYMBOL_NONE,
+        true -> {
+            let kind: u8 = resolved.symbol_kind[id - 1];
+            match (kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE)
+                    && resolved.type_parameters[id - 1].count > 0 {
+                true -> symbol,
+                false -> |rside|::SYMBOL_NONE
+            }
+        }
+    }
+}
+
 machine resolve_callable_machine_type(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32,
@@ -1921,20 +1939,25 @@ machine extract_call_static_type_args(
                             false -> |rside|::SYMBOL_NONE
                         },
                     |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match path.count >= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
+                        match path.count >= 1 && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
                             true -> {
                                 let raw_sym: u32 = resolved.static_syms[base_slot + offset];
-                                let concrete: u32 = concrete_type_symbol(resolved, raw_sym);
-                                match {
-                                    concrete != |rside|::SYMBOL_NONE -> concrete,
-                                    target_generic_param_is_value(tables, resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS -> {
-                                        let raw_kind: u8 = resolved.symbol_kind[(raw_sym - 1u32) as u64];
-                                        match raw_kind == |rside|::KIND_LOCAL || raw_kind == |rside|::KIND_PARAMETER || raw_kind == |rside|::KIND_PATTERN_BINDING {
-                                            true -> raw_sym,
-                                            false -> |rside|::SYMBOL_NONE
+                                match |exprs|::has_application(application) {
+                                    true -> applied_template_symbol(resolved, raw_sym),
+                                    false -> {
+                                        let concrete: u32 = concrete_type_symbol(resolved, raw_sym);
+                                        match {
+                                            concrete != |rside|::SYMBOL_NONE -> concrete,
+                                            target_generic_param_is_value(tables, resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS -> {
+                                                let raw_kind: u8 = resolved.symbol_kind[(raw_sym - 1u32) as u64];
+                                                match raw_kind == |rside|::KIND_LOCAL || raw_kind == |rside|::KIND_PARAMETER || raw_kind == |rside|::KIND_PATTERN_BINDING {
+                                                    true -> raw_sym,
+                                                    false -> |rside|::SYMBOL_NONE
+                                                }
+                                            },
+                                            _ -> |rside|::SYMBOL_NONE
                                         }
-                                    },
-                                    _ -> |rside|::SYMBOL_NONE
+                                    }
                                 }
                             },
                             false -> |rside|::SYMBOL_NONE
@@ -4459,6 +4482,11 @@ machine defer_open_call(
                 false,
             _ -> {
                 let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[index];
+                let applied: bool = match argument {
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        path.count >= 1 && |exprs|::has_application(application) && application.member.arena_index == 0,
+                    _ -> false
+                };
                 let plain: bool = match argument {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         path.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
@@ -4467,10 +4495,14 @@ machine defer_open_call(
                 let symbol: u32 = resolved.static_syms[index];
                 let id: u64 = symbol as u64;
                 transition {
-                    !plain || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> false,
+                    (!plain && !applied) || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> false,
                     _ -> {
-                        let parameter: bool = caller_binder(resolved, caller, symbol);
-                        transition !parameter && concrete_type_symbol(resolved, symbol) == 0 {
+                        let parameter: bool = plain && caller_binder(resolved, caller, symbol);
+                        let valid_head: bool = match applied {
+                            true -> applied_template_symbol(resolved, symbol) != 0,
+                            false -> parameter || concrete_type_symbol(resolved, symbol) != 0
+                        };
+                        transition !valid_head {
                             true -> false,
                             false -> {
                                 symbols[offset] = symbol;
