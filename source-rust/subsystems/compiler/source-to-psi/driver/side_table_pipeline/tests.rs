@@ -3572,3 +3572,30 @@ machine main() -> u64 { 0 }
         neg_typed.refusals()
     );
 }
+
+#[test]
+fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/spec/language/transparent_generic_aliases/rhs_const_expression/main.omg",
+        "samples/spec/language/transparent_generic_aliases/rhs_const_scope/main.omg",
+    ] {
+        let _ =
+            publish_sample_entry_with_imports(&root, rel, &library_root).unwrap_or_else(|errs| {
+                panic!(
+                    "expected transparent generic alias sample `{rel}` to publish cleanly: {errs:?}"
+                )
+            });
+    }
+    for rel in [
+        "samples/spec/language/transparent_generic_aliases/invalid_rhs_const_expression/main.omg",
+        "samples/spec/language/transparent_generic_aliases/invalid_rhs_const_scope/main.omg",
+        "samples/spec/language/transparent_generic_aliases/invalid_rhs_captured_supplier/main.omg",
+    ] {
+        assert!(
+            publish_sample_entry_with_imports(&root, rel, &library_root).is_err(),
+            "expected invalid transparent generic alias sample `{rel}` to fail closed"
+        );
+    }
+}
