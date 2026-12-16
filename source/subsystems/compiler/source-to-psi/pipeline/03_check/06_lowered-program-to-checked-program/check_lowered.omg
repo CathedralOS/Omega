@@ -1125,16 +1125,34 @@ machine check_preconditions(
     let index: u64 = callee_id as u64;
     transition {
         !|cverdict|::is_ok(verdict) -> {},
-        index == 0 || index > program.machines.length || index > program.residual_requires.length || program.residual_requires[index - 1] ->
+        index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
+        program.residual_requires[index - 1] -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
-                    prove(program, base, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, verdict);
+                    prove(program, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, verdict);
                     prove_identities(program, typed, base, index - 1, machine_idx, block_idx, inst_id, program.identity_count, verdict)
                 }
+            }
+        }
+    }
+
+    machine refuse(
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        caller: u32,
+        block: u32,
+        instruction: u32,
+        callee: u32,
+        related: u32
+    ) {
+        transition |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, caller, block, instruction, related);
+                verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee };
             }
         }
     }
@@ -1167,7 +1185,7 @@ machine check_preconditions(
                         let right: u32 = actual(program, target, pair.right, pair.carrier, base);
                         match same_value(program, typed, pair.carrier, left, right, verdict) {
                             true -> record_discharged_obligation(verdict),
-                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, left)
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
                         };
                     },
                     _ -> {}
@@ -1251,6 +1269,7 @@ machine check_preconditions(
     machine prove(
         program: @|lpir|::LoweredProgram,
         base: u32,
+        callee: u32,
         first: u32,
         count: u32,
         offset: u32,
@@ -1279,11 +1298,11 @@ machine check_preconditions(
                     |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                         match slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum) {
                             true -> record_discharged_obligation(verdict),
-                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual)
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual)
                         };
                     }
                 };
-                prove(program, base, first, count, offset + 1, machine_idx, block_idx, inst_id, verdict)
+                prove(program, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, verdict)
             }
         }
     }
@@ -1683,7 +1702,10 @@ machine check_index_bounds(
                             match first && index.known && index.minimum == index.maximum && length.minimum == length.maximum && length.minimum >= 0
                                     && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128 {
                                 true -> {
-                                    verdict.refusal.subscript = |cverdict|::RefusedIndex::Exact { index: index.minimum as u64, length: length.minimum as u64 };
+                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex {
+                                        index: index.minimum as u64,
+                                        length: length.minimum as u64
+                                    };
                                 },
                                 false -> {}
                             };

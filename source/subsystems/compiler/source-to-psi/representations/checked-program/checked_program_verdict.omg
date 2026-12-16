@@ -39,11 +39,13 @@ public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = 22;
 public const CHECK_REFUSAL_MUST_SUSPEND: u8 = 23;
 public const CHECK_REFUSAL_MUST_BLOCK: u8 = 24;
 
-// A minimum extent or a range of possible indices is not an exact
-// diagnostic. The refusal owns these facts independently of proof slots.
-public data RefusedIndex [copy] {
+// Evidence belongs to the first refusal, independently of reused proof slots.
+// A range or minimum extent is not an exact index. A reach or entry ceiling
+// can also refuse a call, but only a failed requires proof names its callee here.
+public data RefusalEvidence [copy] {
     case Unknown;
-    case Exact(index: u64, length: u64);
+    case ExactIndex(index: u64, length: u64);
+    case Requires(callee: u32);
 }
 
 public data CheckRefusal [copy] {
@@ -52,7 +54,7 @@ public data CheckRefusal [copy] {
     block_index: u32;
     inst_index: u32;
     related_id: u32;
-    subscript: RefusedIndex;
+    evidence: RefusalEvidence;
 }
 
 // Mathematical endpoints for single-word signed and unsigned values.
@@ -138,7 +140,7 @@ public machine record_refusal(
                 block_index: block_index,
                 inst_index: inst_index,
                 related_id: related_id,
-                subscript: RefusedIndex::Unknown
+                evidence: RefusalEvidence::Unknown
             };
         },
         false -> {}
@@ -170,7 +172,7 @@ public machine init_checked_verdict(
         block_index: 0u32,
         inst_index: 0u32,
         related_id: 0u32,
-        subscript: RefusedIndex::Unknown
+        evidence: RefusalEvidence::Unknown
     };
 }
 
