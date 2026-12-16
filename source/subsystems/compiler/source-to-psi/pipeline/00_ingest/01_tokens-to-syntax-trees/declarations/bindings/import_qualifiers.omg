@@ -1,7 +1,6 @@
 // parser.rs::parse_input_items and declarations/imports.rs::mark_product_operand_imports.
 // Collect only committed heads, type references and expressions.
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
-use {compiler_driver_parsed_files}/parsed_files.omg as files;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/import_qualifiers.omg as page;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -304,7 +303,7 @@ public machine product_only(
     let first: u64 = item.qualifiers.start.arena_index as u64;
     let count: u64 = item.qualifiers.count as u64;
     transition first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
-        true -> !|files|::import_used_in_scope(item.root.kind != |ids|::IDENT_KIND_MISSING, @page.rows[first - 1..first - 1 + count], |files|::SCOPE_BUILD),
+        true -> !|page|::used_in_build(item.root.kind != |ids|::IDENT_KIND_MISSING, @page.rows[first - 1..first - 1 + count]),
         false -> false
     }
 }

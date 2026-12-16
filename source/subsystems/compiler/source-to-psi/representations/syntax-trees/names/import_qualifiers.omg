@@ -77,3 +77,37 @@ public machine insert_file_qualifiers(
         }
     }
 }
+
+// The parser and the batch driver both classify uses from the syntax page.
+// Describing a local Product declaration need not bind its file in Build.
+// A target root makes the same description visible to Build.
+public machine used_in_build(
+    has_target_root: bool,
+    qualifiers: @[FileQualifier]
+) -> bool
+    reaches none
+{
+    scan(has_target_root, qualifiers, 0u64)
+
+    machine scan(
+        has_target_root: bool,
+        qualifiers: @[FileQualifier],
+        qualifier_index: u64
+    ) -> bool
+        reaches none
+        requires qualifier_index <= qualifiers.length
+        terminates by qualifiers.length - qualifier_index
+    {
+        match qualifier_index == qualifiers.length {
+            true -> false,
+            false -> {
+                let role: FileQualifierRole = qualifiers[qualifier_index].role;
+                let counts: bool = role in FileQualifierRole::Code || (role in FileQualifierRole::Description && has_target_root);
+                match counts {
+                    true -> true,
+                    false -> scan(has_target_root, qualifiers, qualifier_index + 1u64)
+                }
+            }
+        }
+    }
+}

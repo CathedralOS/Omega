@@ -1,5 +1,5 @@
 /*
-source-to-psi/driver/parsed_files/parsed_files.omg:
+source-to-psi/driver/parse_source_batch/parsed_files/parsed_files.omg:
 1:1 Omega port of source-import qualifier usage classification, selected
 parsed-file verification, and canonical file-order ranking from:
 - `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs`
@@ -64,29 +64,7 @@ public machine import_used_in_scope(
 {
     match scope == SCOPE_PRODUCT {
         true -> qualifiers.length > 0u64,
-        false -> used_in_build(has_target_root, qualifiers, 0u64)
-    }
-
-    machine used_in_build(
-        has_target_root: bool,
-        qualifiers: @[|imports|::FileQualifier],
-        qualifier_index: u64
-    ) -> bool
-        reaches none
-        requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index
-    {
-        match qualifier_index == qualifiers.length {
-            true -> false,
-            false -> {
-                let role: |imports|::FileQualifierRole = qualifiers[qualifier_index].role;
-                let counts: bool = role in |imports|::FileQualifierRole::Code || (role in |imports|::FileQualifierRole::Description && has_target_root);
-                match counts {
-                    true -> true,
-                    false -> used_in_build(has_target_root, qualifiers, qualifier_index + 1u64)
-                }
-            }
-        }
+        false -> |imports|::used_in_build(has_target_root, qualifiers)
     }
 }
 
