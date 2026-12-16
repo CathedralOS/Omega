@@ -1,3 +1,4 @@
+use product/query_applications.omg as applications;
 use product/query_nominal.omg as nominal_type;
 use {psi_application_identity}/encoding.omg;
 use product/query_signatures.omg as signatures;
@@ -554,4 +555,331 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     product.type_syms[0] = record;
     file.has_package_identity = false;
     check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
+}
+
+// Product declarations may live in different files from their attachments.
+// The reference sorts Small before Valid and collapses repeated domains.
+public machine test_checked_parameter_domains_use_the_attachment_file(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    check_domains(product, false);
+}
+
+public machine test_closed_alias_parameter_retains_its_installed_provider(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    check_domains(product, true);
+}
+
+machine check_domains(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    wrapped: bool
+)
+    crashes? Trap
+{
+    let source: @[u8] = match wrapped {
+        true -> "|doc|::Stored in |view|::Valid & |view|::Small",
+        false -> "|doc|::Header in |view|::Valid & |view|::Small"
+    };
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source.len = source.length;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    tables.type_references.used = 3;
+    tables.type_references.names[0] = name(7, 13);
+    tables.type_references.names[1] = name(25, 30);
+    tables.type_references.names[2] = name(41, 46);
+    let basic: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named {
+            name: |types|::StaticName { qualifier: name(1, 4), path: first, .. }
+        }
+    );
+    mutable second: |syntax|::PageHandleSpan = first;
+    second.start.arena_index = 2;
+    mutable third: |syntax|::PageHandleSpan = first;
+    third.start.arena_index = 3;
+    tables.type_references.constraint_count = 3;
+    tables.type_references.constraints[0] = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: name(18, 22), path: second, .. },
+        ..
+    };
+    tables.type_references.constraints[1] = |types|::DomainConstraint {
+        name: |types|::StaticName { qualifier: name(34, 38), path: third, .. },
+        ..
+    };
+    tables.type_references.constraints[2] = tables.type_references.constraints[0];
+    mutable span: |syntax|::PageHandleSpan = first;
+    span.count = 3;
+    let reference: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: basic, constraints: span }
+    );
+    let data_scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let view_scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let record: u32 = insert(product, "Header", data_scope, |symbols|::KIND_DATA, 0, 12);
+    let valid: u32 = insert(product, "Header::Valid", view_scope, |symbols|::KIND_DOMAIN, 0, 14);
+    let small: u32 = insert(product, "Header::Small", view_scope, |symbols|::KIND_DOMAIN, 1, 40);
+    let owner: u32 = |symbols|::lookup_name_id(@product.names, "Header");
+    let doc: u32 = |symbols|::intern_name(@mutable product.names, "doc");
+    let view: u32 = |symbols|::intern_name(@mutable product.names, "view");
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    product.has_file_selection = true;
+    product.file_alias_count = 2;
+    product.file_aliases[0] = |symbols|::FileAlias {
+        importer: 4,
+        name: doc,
+        scope: data_scope,
+        same_instance: true,
+        ..
+    };
+    product.file_aliases[1] = |symbols|::FileAlias {
+        importer: 4,
+        name: view,
+        scope: view_scope,
+        same_instance: true,
+        ..
+    };
+    check(data_scope > |symbols|::ROOT_SYMBOL && (data_scope as u64) <= product.module_filename.length);
+    check(view_scope > data_scope && (view_scope as u64) <= product.module_filename.length);
+    product.module_filename[(data_scope - 1) as u64] = |symbols|::intern_name(@mutable product.names, "types/header.omg");
+    product.module_filename[(view_scope - 1) as u64] = |symbols|::intern_name(@mutable product.names, "checks/views.omg");
+    product.domain_count = 2;
+    product.domains[0] = |symbols|::MembershipDomain {
+        symbol: valid,
+        owner_name: owner,
+        owner_scope: data_scope,
+        leaf_name: |symbols|::intern_name(@mutable product.names, "Valid"),
+        ..
+    };
+    product.domains[1] = |symbols|::MembershipDomain {
+        symbol: small,
+        owner_name: owner,
+        owner_scope: data_scope,
+        leaf_name: |symbols|::intern_name(@mutable product.names, "Small"),
+        ..
+    };
+    mutable typed: |typing|::TypedSyntaxSideTable;
+    |typing|::init_typed_side_table(@mutable typed);
+    check(record > 0 && (record as u64) <= typed.sym_types.length && basic.arena_index == 1 && reference.arena_index == 2);
+    let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
+    product.type_syms[0] = record;
+    typed.type_ref_types[0] = value;
+    typed.type_ref_types[1] = value;
+    typed.sym_types[(record - 1) as u64] = value;
+
+    transition wrapped {
+        true -> check_provider(@file, source, basic, reference, @tables, product, @mutable typed, data_scope, value),
+        false -> {
+            mutable output: [u8; 2048];
+            mutable writer: |encoding|::Writer = |encoding|::start();
+            let qualified: |records|::ByteSpan = |applications|::parameter(
+                @file,
+                source,
+                reference,
+                7,
+                true,
+                @tables,
+                product,
+                @typed,
+                value,
+                @mutable output[..],
+                @mutable writer
+            );
+            check(equal(
+                @output[..],
+                qualified,
+                "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(checks/views.omg::Header::Small\\\\\\)\\\\\\)\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(checks/views.omg::Header::Valid\\\\\\)\\\\\\)\\)\\))))"
+            ));
+            writer = |encoding|::start();
+            let callable: |records|::ByteSpan = |applications|::parameter(
+                @file,
+                source,
+                reference,
+                7,
+                false,
+                @tables,
+                product,
+                @typed,
+                value,
+                @mutable output[..],
+                @mutable writer
+            );
+            check(equal(
+                @output[..],
+                callable,
+                "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
+            ));
+            writer = |encoding|::start();
+            product.domains[1].owner_scope = view_scope;
+            check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
+            writer = |encoding|::start();
+            product.domains[1].owner_scope = data_scope;
+            product.file_aliases[1].same_instance = false;
+            check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
+            writer = |encoding|::start();
+            product.file_aliases[1].same_instance = true;
+            tables.type_references.constraints[1].name.qualifier.source_gen = 6;
+            check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
+        }
+    }
+}
+
+// Model the installed template CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>.
+// The Product retains a closed alias and a separate domain attachment.
+machine check_provider(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    basic: |syntax|::PageHandle,
+    reference: |syntax|::PageHandle,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typing|::TypedSyntaxSideTable,
+    data_scope: u32,
+    value: u32
+)
+    crashes? Trap
+{
+    let library: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let policy: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let owner: u32 = insert(product, "LayoutStorage", library, |symbols|::KIND_DATA, 0, 10);
+    let required: u32 = insert(product, "FixedLayout", library, |symbols|::KIND_TRAIT, 0, 25);
+    let template: u32 = insert(product, "CLayout", policy, |symbols|::KIND_TYPE_ALIAS, 0, 10);
+    let provider: u32 = insert(product, "CAbiPolicy", policy, |symbols|::KIND_CONFORMANCE, 0, 25);
+    let alias: u32 = insert(product, "Stored", data_scope, |symbols|::KIND_TYPE_ALIAS, 1, 62);
+    check(library > |symbols|::ROOT_SYMBOL && (library as u64) <= product.module_is_toolchain.length);
+    check(policy > |symbols|::ROOT_SYMBOL && (policy as u64) <= product.module_is_toolchain.length);
+    product.module_is_toolchain[(library -1) as u64] = true;
+    product.module_is_toolchain[(policy - 1) as u64] = true;
+    check(owner > 0 && (owner as u64) <= product.type_parameters.length);
+    check(required > 0 && (required as u64) <= product.type_parameters.length);
+    check(template > 0 && (template as u64) <= product.type_parameters.length && (template as u64) <= product.provider_aliases.length);
+    check(provider > 0 && (provider as u64) <= product.type_parameters.length);
+    check(alias > 0 && (alias as u64) <= typed.sym_types.length && (alias as u64) <= typed.provider_alias_targets.length && (alias as u64) <= typed.direct_provider_targets.length);
+    product.type_parameters[(owner - 1) as u64].count = 2;
+    product.type_parameters[(required - 1) as u64].count = 1;
+    product.type_parameters[(template - 1) as u64].count = 1;
+    product.type_parameters[(provider - 1) as u64].count = 1;
+    product.provider_aliases[(template - 1) as u64] = |symbols|::ProviderAlias { owner: owner, provider: provider, requirement: required };
+    let implementation: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_CONST_IMPLEMENTATION, provider, required, value);
+    let start: u32 = typed.pool.args_count;
+    check(|typing|::append_type_arg(@mutable typed.pool, value));
+    check(|typing|::append_type_arg(@mutable typed.pool, implementation));
+    let instance: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, owner, start, 2);
+    product.type_syms[0] = alias;
+    typed.type_ref_types[0] = instance;
+    typed.type_ref_types[1] = instance;
+    typed.sym_types[(alias - 1) as u64] = instance;
+    typed.provider_alias_targets[(alias - 1) as u64] = template;
+
+    mutable output: [u8; 2048];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let plain: |records|::ByteSpan = |applications|::parameter(
+        file,
+        source,
+        basic,
+        7,
+        true,
+        tables,
+        product,
+        typed,
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(
+        @output[..],
+        plain,
+        "generic(name(nominal\\(toolchain-owner\\,path\\(LayoutStorage\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),static-application(const-name(nominal\\(toolchain-owner\\,path\\(CAbiPolicy\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))))"
+    ));
+    writer = |encoding|::start();
+    let callable: |records|::ByteSpan = |applications|::parameter(
+        file,
+        source,
+        basic,
+        7,
+        false,
+        tables,
+        product,
+        typed,
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(
+        @output[..],
+        callable,
+        "generic(name(nominal\\(toolchain-owner\\,path\\(LayoutStorage\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),generic(name(nominal\\(toolchain-owner\\,path\\(CAbiPolicy\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))))"
+    ));
+    writer = |encoding|::start();
+    let qualified_domain: |records|::ByteSpan = |applications|::parameter(
+        file,
+        source,
+        reference,
+        7,
+        true,
+        tables,
+        product,
+        typed,
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(
+        @output[..],
+        qualified_domain,
+        "constrained(generic(name(nominal\\(toolchain-owner\\,path\\(LayoutStorage\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),static-application(const-name(nominal\\(toolchain-owner\\,path\\(CAbiPolicy\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(checks/views.omg::Header::Small\\\\\\)\\\\\\)\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(checks/views.omg::Header::Valid\\\\\\)\\\\\\)\\)\\))))"
+    ));
+    writer = |encoding|::start();
+    let callable_domain: |records|::ByteSpan = |applications|::parameter(
+        file,
+        source,
+        reference,
+        7,
+        false,
+        tables,
+        product,
+        typed,
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(
+        @output[..],
+        callable_domain,
+        "constrained(generic(name(nominal\\(toolchain-owner\\,path\\(LayoutStorage\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),generic(name(nominal\\(toolchain-owner\\,path\\(CAbiPolicy\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
+    ));
+
+    typed.direct_provider_targets[(alias - 1) as u64] = owner;
+    writer = |encoding|::start();
+    check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
+    typed.direct_provider_targets[(alias - 1) as u64] = 0;
+    typed.provider_alias_targets[(alias - 1) as u64] = 0;
+    writer = |encoding|::start();
+    check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
+    typed.provider_alias_targets[(alias - 1) as u64] = template;
+    product.module_is_toolchain[(policy - 1) as u64] = false;
+    writer = |encoding|::start();
+    check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
+    product.module_is_toolchain[(policy - 1) as u64] = true;
+    product.provider_aliases[(template - 1) as u64].provider = owner;
+    writer = |encoding|::start();
+    check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
 }

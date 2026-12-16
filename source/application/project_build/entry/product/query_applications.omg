@@ -1,0 +1,257 @@
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+// The Stage 03 carrier is shared by constrained and ordinary parameters.
+// A declaration identity must also include the selected domains.
+use product/query_domains.omg as domains;
+use product/query_nominal.omg as nominal_type;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {psi_application_identity}/encoding.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+public machine parameter(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> |records|::ByteSpan {
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    let index: u64 = (reference.arena_index as u64) -| 1;
+    transition {
+        reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+            empty,
+        index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> empty,
+        _ -> {
+            transition tables.type_references.nodes[index] {
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    let start: u64 = writer.length;
+                    |encoding|::append(output, writer, "constrained(");
+                    let base: Base = simple(file, base_type, generation, qualified, tables, product, typed, expected, output, writer);
+                    let carrier: u32 = base.carrier;
+                    transition {
+                        base.spelling.len == 0 || carrier == 0 -> empty,
+                        !|domains|::append(file, source, product, @tables.type_references, generation, carrier, qualified, constraints, output, writer) -> empty,
+                        _ -> {
+                            |encoding|::append(output, writer, ")");
+                            match writer.ok {
+                                true -> |records|::ByteSpan { start: start, len: writer.length -| start },
+                                false -> empty
+                            }
+                        }
+                    }
+                },
+                _ -> simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer).spelling
+            }
+        }
+    }
+}
+
+// An installed alias expands into a data application and one constant
+// implementation. Recheck the two arguments against the retained proof
+// of the user's direct alias. A carrier match cannot recover its spelling.
+machine installed(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    kind: u8,
+    arity: u32
+) -> bool {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        product.symbol_kind[slot] != kind || product.type_parameters[slot].count != arity || product.generic_binders[slot].lifetimes != 0 -> false,
+        _ -> {
+            let scope: u32 = product.symbol_parent[slot];
+            let at: u64 = (scope as u64) -| 1;
+            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::MAX_SYMBOLS && product.symbol_kind[at] == |symbols|::KIND_MODULE
+                && product.module_is_toolchain[at] && !product.module_in_build_scope[at] && !product.module_contract[at]
+        }
+    }
+}
+
+machine checked_subject(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    instance: u32,
+    template: u32
+) -> u32 {
+    let slot: u64 = (template as u64) -| 1;
+    let start: u64 = |typing|::type_data_b(@typed.pool, instance) as u64;
+    let count: u64 = typed.pool.args_count as u64;
+    transition {
+        slot >= |symbols|::MAX_SYMBOLS || slot >= product.provider_aliases.length || !installed(product, template, |symbols|::KIND_TYPE_ALIAS, 1) -> 0,
+        |typing|::type_kind(@typed.pool, instance) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(@typed.pool, instance) != 2 -> 0,
+        count > typed.pool.args.length || start >= count || start +| 1 >= count || start +| 1 >= typed.pool.args.length -> 0,
+        _ -> {
+            let proof: |symbols|::ProviderAlias = product.provider_aliases[slot];
+            let at: u64 = (proof.provider as u64) -| 1;
+            let argument: u32 = typed.pool.args[start];
+            let implementation: u32 = typed.pool.args[start +| 1];
+            let subject: u32 = |typing|::type_data_a(@typed.pool, argument);
+            let id: u64 = (subject as u64) -| 1;
+            transition {
+                !installed(product, proof.owner, |symbols|::KIND_DATA, 2) || !installed(product, proof.provider, |symbols|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |symbols|::KIND_TRAIT, 1) ->
+                    0,
+                at >= |symbols|::MAX_SYMBOLS || product.symbol_parent[at] != product.symbol_parent[slot] || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
+                    0,
+                |typing|::type_kind(@typed.pool, implementation) != |typing|::TY_KIND_CONST_IMPLEMENTATION || |typing|::type_data_a(@typed.pool, implementation) != proof.provider ->
+                    0,
+                |typing|::type_data_b(@typed.pool, implementation) != proof.requirement || |typing|::type_data_c(@typed.pool, implementation) != argument -> 0,
+                |typing|::type_kind(@typed.pool, argument) != |typing|::TY_KIND_DATA || subject <= |symbols|::ROOT_SYMBOL || subject > product.symbol_count || id >= |symbols|::MAX_SYMBOLS ->
+                    0,
+                id >= typed.sym_types.length || id >= typed.data_parameters.length || typed.sym_types[id] != argument || product.symbol_kind[id] != |symbols|::KIND_DATA || product.symbol_decl_index[id] == |symbols|::NO_ROOT_DECLARATION ->
+                    0,
+                product.type_parameters[id].count != 0 || product.data_lifetime_count[id] != 0 || typed.data_parameters[id].arguments != 0 || typed.data_parameters[id].lifetimes != 0 ->
+                    0,
+                _ -> subject
+            }
+        }
+    }
+}
+
+machine begin_application(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    static_value: bool,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_name.length -> false,
+        _ -> {
+            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            mutable nominal: [u8; 4096];
+            mutable value: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable nominal[..], @mutable value, "nominal(toolchain-owner,");
+            |encoding|::atom(@mutable nominal[..], @mutable value, "path", label);
+            |encoding|::append(@mutable nominal[..], @mutable value, ")");
+            transition {
+                label.length == 0 || !value.ok || value.length > nominal.length -> false,
+                _ -> {
+                    match static_value {
+                        true -> {
+                            |encoding|::append(output, writer, "static-application(");
+                            |encoding|::atom(output, writer, "const-name", @nominal[..value.length]);
+                        },
+                        false -> {
+                            |encoding|::append(output, writer, "generic(");
+                            |encoding|::atom(output, writer, "name", @nominal[..value.length]);
+                        }
+                    };
+                    |encoding|::append(output, writer, ",");
+                    writer.ok
+                }
+            }
+        }
+    }
+}
+
+machine expansion(
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    proof: |symbols|::ProviderAlias,
+    subject: u32,
+    qualified: bool,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    let slot: u64 = (subject as u64) -| 1;
+    transition {
+        subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
+        _ -> {
+            let id: u32 = |nominal_type|::filename(file, product, product.symbol_parent[slot]);
+            let path: @[u8] = |executed|::path(@product.names, id);
+            let label: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
+            transition {
+                !begin_application(product, proof.owner, false, output, writer) -> false,
+                |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
+                _ -> {
+                    |encoding|::append(output, writer, ",");
+                    transition {
+                        !begin_application(product, proof.provider, qualified, output, writer) -> false,
+                        |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
+                        _ -> {
+                            |encoding|::append(output, writer, "))");
+                            writer.ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Base [copy] {
+    carrier: u32;
+    spelling: |records|::ByteSpan;
+}
+
+machine simple(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> Base {
+    let index: u64 = (reference.arena_index as u64) -| 1;
+    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
+    let absent: Base = Base { .. };
+    transition {
+        kind != |typing|::TY_KIND_GENERIC_INSTANCE -> {
+            let value: |records|::ByteSpan = |nominal_type|::parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
+            let carrier: u32 = match kind == |typing|::TY_KIND_DATA {
+                true -> |typing|::type_data_a(@typed.pool, expected),
+                false -> 0
+            };
+            Base { carrier: carrier, spelling: value }
+        },
+        !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
+            absent,
+        reference.arena_index == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+            absent,
+        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) || index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected ->
+            absent,
+        _ -> {
+            let alias: u32 = product.type_syms[index];
+            let slot: u64 = (alias as u64) -| 1;
+            transition {
+                alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
+                    absent,
+                typed.direct_provider_targets[slot] != 0 || product.symbol_kind[slot] != |symbols|::KIND_TYPE_ALIAS || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION || typed.sym_types[slot] != expected ->
+                    absent,
+                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 || |nominal_type|::filename(file, product, product.symbol_parent[slot]) == 0 ->
+                    absent,
+                _ -> {
+                    let template: u32 = typed.provider_alias_targets[slot];
+                    let at: u64 = (template as u64) -| 1;
+                    let subject: u32 = checked_subject(product, typed, expected, template);
+                    let start: u64 = writer.length;
+                    transition {
+                        subject == 0 || at >= product.provider_aliases.length || !expansion(file, product, product.provider_aliases[at], subject, qualified, output, writer) ->
+                            absent,
+                        _ -> Base {
+                                carrier: subject,
+                                spelling: |records|::ByteSpan { start: start, len: writer.length -| start }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
