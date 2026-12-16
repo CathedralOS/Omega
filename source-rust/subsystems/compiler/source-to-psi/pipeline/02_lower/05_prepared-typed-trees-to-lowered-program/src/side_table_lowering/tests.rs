@@ -2635,7 +2635,13 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
 
     let rank_subject = make_name_expr(&mut syntax, &["remaining"]);
     let rank_subjects = syntax.expressions.insert_expression_handles([rank_subject]);
-    let rank_view = make_ident_path(&mut syntax, &["Nat", "Descending"]);
+    let rank_view_first = syntax
+        .items
+        .append_identifier_path_member(make_ident("Nat", 1));
+    let _rank_view_second = syntax
+        .items
+        .append_identifier_path_member(make_ident("Descending", 5));
+    let rank_view = HandleSpan::from_parts(rank_view_first, 2);
 
     let state = syntax.items.insert_state(&State {
         name: make_ident("entry", 1),
@@ -3482,4 +3488,128 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
     .expect("u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn emits_domain_entry_obligation_on_add_domain_cast() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_carrier = make_named_type(&mut syntax, "u64");
+    let u64_ret = make_named_type(&mut syntax, "u64");
+
+    // domain u64::Small requires self <= 5;
+    let self_ref = make_name_expr(&mut syntax, &["self"]);
+    let lit_5 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+    let pred = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::LessOrEqual,
+            left: self_ref,
+            right: lit_5,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let domain_fact = syntax
+        .items
+        .append_proof_fact(syntax_trees::item::ProofFact::Expression(pred));
+    let domain_item = syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
+        name: make_ident("Small", 1),
+        is_public: true,
+        target_type: u64_carrier,
+        facts: HandleSpan::from_parts(domain_fact, 1),
+        ..Default::default()
+    }));
+
+    // machine main() -> u64 { 4u64 as +Small }
+    let lit_4 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
+    let small_path = make_ident_path(&mut syntax, &["Small"]);
+    let entry_cast = syntax.expressions.insert(ExpressionNode::Cast(
+        syntax_trees::expression::TableCastExpression {
+            value: lit_4,
+            target_type: Default::default(),
+            target_label: Default::default(),
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            semantic_domain: small_path,
+            semantic_domain_arguments: Default::default(),
+            form: language_core::cast_form::CastForm::Entry(language_core::cast_form::CastEntry {
+                kind: language_core::cast_form::CastEntryKind::Add,
+                first: true,
+                after_carrier: false,
+                slice_element: false,
+            }),
+        },
+    ));
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(entry_cast));
+    let stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(20, 30),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("main", 10),
+        return_type: u64_ret,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 10),
+        is_public: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let domain_sym = SymbolId::new(2).unwrap();
+    let main_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
+    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+    for ty_ref in [u64_carrier, u64_ret] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [lit_4, entry_cast] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    prepared.register_monomorphic_specialization(
+        main_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("as +Small domain entry cast should lower cleanly");
+
+    let main_tables = elaboration
+        .tables
+        .machines
+        .get(semantic_vocabulary::MachineId::new(1).unwrap())
+        .unwrap();
+    assert!(
+        !main_tables.obligations.is_empty(),
+        "as +Small must emit a domain-entry obligation for Stage 06 checking"
+    );
 }

@@ -143,7 +143,7 @@ pub(crate) fn lower_machine_bodies(
 #[derive(Default)]
 pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
-    borrowed_slots: Vec<bool>,
+    borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
@@ -154,11 +154,10 @@ impl SlotScope {
         self.slots.clear();
         self.slots.extend_from_slice(&signature.parameters);
         self.borrowed_slots.clear();
-        self.borrowed_slots
-            .resize(signature.parameters.len(), false);
+        self.borrowed_slots.resize(signature.parameters.len(), None);
         for borrowed in &signature.borrowed {
             if borrowed.position < self.borrowed_slots.len() {
-                self.borrowed_slots[borrowed.position] = true;
+                self.borrowed_slots[borrowed.position] = Some(borrowed.access);
             }
         }
         self.homed_slots.clear();
@@ -179,7 +178,7 @@ impl SlotScope {
     fn push_local(&mut self, value_type: ValueType, symbol_id: Option<u32>, name: String) -> usize {
         let slot = self.slots.len();
         self.slots.push(value_type);
-        self.borrowed_slots.push(false);
+        self.borrowed_slots.push(None);
         self.homed_slots.push(false);
         self.bind_formal(slot, symbol_id, name);
         slot
@@ -192,7 +191,11 @@ impl SlotScope {
     }
 
     fn is_borrowed(&self, slot: usize) -> bool {
-        self.borrowed_slots.get(slot).copied().unwrap_or(false)
+        self.borrowed_slots.get(slot).copied().flatten().is_some()
+    }
+
+    fn borrowed_access(&self, slot: usize) -> Option<language_core::ReferenceAccess> {
+        self.borrowed_slots.get(slot).copied().flatten()
     }
 
     fn is_homed(&self, slot: usize) -> bool {
@@ -282,7 +285,7 @@ fn lower_single_machine(
     );
     let ranking_view_name: Option<String> = context
         .syntax
-        .expressions
+        .items
         .identifier_path_members(machine_decl.ranking_view)
         .last()
         .map(|ident| ident.as_str(context.syntax).to_owned());
@@ -1304,7 +1307,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                     })?;
 
-                // Range indexing: `collection[start..end]` -> CollectionSubslice.
+                // Range indexing: `collection[start..end]` -> CollectionView (for FixedArray)
+                // followed by CollectionSubslice when bounds are present.
                 if let ExpressionNode::Range(range) =
                     *self.context.syntax.expressions.expression(indexed.index)
                 {
@@ -1318,16 +1322,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         None
                     };
+                    let slice_result = result_type.or(Some(ValueType::record(base_record_id)));
+                    let view_base = if let StorageShape::FixedArray { element, .. } = base_shape {
+                        let view_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::CollectionView {
+                                base: Box::new(base),
+                                access: language_core::ReferenceAccess::Shared,
+                                element,
+                                contract: None,
+                            },
+                            result: slice_result,
+                            source,
+                        };
+                        if start.is_none() && end.is_none() {
+                            return Ok(view_expr);
+                        }
+                        view_expr
+                    } else {
+                        base
+                    };
                     let contract = Box::new(default_range_contract());
                     return Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::CollectionSubslice {
-                            base: Box::new(base),
+                            base: Box::new(view_base),
                             start,
                             end,
                             contract,
                         },
-                        result: result_type.or(Some(ValueType::record(base_record_id))),
+                        result: slice_result,
                         source,
                     });
                 }
@@ -1358,13 +1382,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     StorageShape::FixedArray {
                         element,
                         qualification,
-                        ..
+                        length,
                     } => {
                         let elem_result = result_type.or_else(|| {
                             element_value_type_for_record(self.context, element, qualification)
                         });
-                        let contract =
-                            Box::new(default_index_contract(CollectionPrimitive::ReadArray));
+                        let mut contract = default_index_contract(CollectionPrimitive::ReadArray);
+                        if let terminal_psi::ArrayExtent::Literal(array_len) = length {
+                            let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                            contract.extent = ScalarTerm::integer_literal(
+                                u64_ty,
+                                bignum::BigInt::from(array_len),
+                            )
+                            .ok();
+                        }
+                        let contract = Box::new(contract);
                         Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Index {
@@ -1788,8 +1820,89 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     || !cast.semantic_domain.is_empty()
                     || target_type == operand.result
                 {
-                    // Domain entry/exit cast (`as +Small`, `as -Small`) or identity carrier cast
-                    // preserves the carrier value.
+                    // Domain entry cast (`as +Domain`) must establish the domain's predicates
+                    // on the operand so Stage 06 proves or refuses membership (wiki/spec/language/domains.md).
+                    if matches!(
+                        cast.form,
+                        language_core::cast_form::CastForm::Entry(entry)
+                            if entry.kind == language_core::cast_form::CastEntryKind::Add
+                    ) && !cast.semantic_domain.is_empty()
+                        && let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
+                    {
+                        let domain_name = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(cast.semantic_domain)
+                            .last()
+                            .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                            .unwrap_or_default();
+                        if let Some(domain_def) =
+                            self.context.domain_definition_by_name(&domain_name)
+                        {
+                            let mut const_bindings = Vec::new();
+                            let type_params = self
+                                .context
+                                .syntax
+                                .items
+                                .type_parameters(domain_def.type_parameters);
+                            let domain_args = self
+                                .context
+                                .syntax
+                                .type_references
+                                .type_reference_handles(cast.semantic_domain_arguments);
+                            for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+                                if let syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                    expr_handle,
+                                ) = self.context.syntax.type_references.type_reference(arg_ref)
+                                    && let ExpressionNode::Integer(literal) =
+                                        self.context.syntax.expressions.expression(*expr_handle)
+                                    && let Some(bignum_val) = literal.value_bignum()
+                                {
+                                    let int_ty = match scalar_type {
+                                        ScalarType::Integer(int_type) => int_type,
+                                        _ => IntegerType::new(IntegerSign::Unsigned, 64)
+                                            .expect("u64"),
+                                    };
+                                    if let Ok(term) =
+                                        ScalarTerm::integer_literal(int_ty, bignum_val)
+                                    {
+                                        const_bindings.push((
+                                            param.name.as_str(self.context.syntax).to_owned(),
+                                            term,
+                                            ScalarType::Integer(int_ty),
+                                        ));
+                                    }
+                                }
+                            }
+                            let clauses = super::contracts::lower_domain_entry_clauses(
+                                self.context,
+                                self.machine_id,
+                                self.spec_type_args,
+                                domain_def,
+                                scalar_type,
+                                const_bindings,
+                            )?;
+                            if !clauses.is_empty() {
+                                let effective = operand.result;
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Establish {
+                                        operand: Box::new(operand),
+                                        clauses,
+                                        const_values: Vec::new(),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                            format!("domain `{domain_name}`"),
+                                        ),
+                                    },
+                                    result: effective,
+                                    source,
+                                });
+                            }
+                        }
+                    }
+                    // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
+                    // carrier cast preserves the carrier value.
                     return Ok(operand);
                 } else {
                     (ExpressionKind::Cast(Box::new(operand)), target_type)
@@ -1863,7 +1976,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expression_handles(call.arguments)
                     .to_vec();
                 for arg_handle in arg_handles {
-                    arguments.push(self.lower_expression(arg_handle)?);
+                    let arg_expr = self.lower_expression(arg_handle)?;
+                    // Forwarding a borrowed formal directly (e.g. `selector(a, b, observation)`
+                    // or `observe(tallies, 0)`) must present an explicit `ExpressionKind::Borrow`
+                    // so `lower/calls.rs` emits the matching `StructuralArgument` loan.
+                    let arg_expr = if let ExpressionKind::Slot(slot) = arg_expr.kind
+                        && let Some(access) = self.scope.borrowed_access(slot)
+                    {
+                        let arg_result = arg_expr.result;
+                        let arg_source = arg_expr.source;
+                        let home = match arg_result {
+                            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+                            _ => None,
+                        };
+                        Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Borrow {
+                                access,
+                                place: Box::new(arg_expr),
+                                home,
+                                window: None,
+                            },
+                            result: arg_result,
+                            source: arg_source,
+                        }
+                    } else {
+                        arg_expr
+                    };
+                    arguments.push(arg_expr);
                 }
                 let call_context = Some(terminal_psi::CallAcknowledgement {
                     origin: terminal_psi::CallOrigin::Authored,
@@ -2133,7 +2273,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             ExpressionNode::Borrow(borrow) => {
                 let mut place = self.lower_expression(borrow.target)?;
-                if matches!(place.kind, ExpressionKind::CollectionSubslice { .. }) {
+                if matches!(
+                    place.kind,
+                    ExpressionKind::CollectionSubslice { .. }
+                        | ExpressionKind::CollectionView { .. }
+                ) {
                     if let Some(ty) = result_type {
                         place.result = Some(ty);
                     }

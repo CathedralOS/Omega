@@ -420,7 +420,9 @@ impl<'a> SideTableContext<'a> {
                 invocations: Vec::new(),
                 suspends: false,
                 blocks: false,
-                termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                termination: terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
             },
         );
         self.machine_to_descriptor
@@ -1340,7 +1342,7 @@ impl<'a> SideTableContext<'a> {
                     crashes: CrashCeiling::Authored(Vec::new()),
                     reaches: Ceiling::Authored(Vec::new()),
                     invokes: Ceiling::Authored(Vec::new()),
-                    termination: Termination::Silent,
+                    termination: Termination::Promised,
                     ranking: None,
                 };
                 if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
@@ -1362,7 +1364,9 @@ impl<'a> SideTableContext<'a> {
                         invocations: Vec::new(),
                         suspends: false,
                         blocks: false,
-                        termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                        termination: terminal_psi::TerminalCallableTermination::Terminates {
+                            premises: Vec::new(),
+                        },
                     },
                 });
                 self.bind_type_callable_contract(type_id, contract_id);
