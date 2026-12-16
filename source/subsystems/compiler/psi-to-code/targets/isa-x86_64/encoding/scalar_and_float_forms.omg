@@ -454,33 +454,89 @@ public machine encode_trapping_binary(
                 false -> |sizes|::INT_CARRIER_U64
             }
     };
-    let shape: |effects|::TrappingShape = |effects|::trapping_shape_of(primitive, carrier, signed);
     let regs: [u8; 4] = [lhs, rhs, dst, scratch];
-    let size: u64 = |effects|::trapping_shape_byte_count(shape) as u64;
+    match primitive != |effects|::TRAP_OP_CONVERT && |effects|::carrier_bits(carrier) == bits {
+        true -> encode_trapping_integer_form(primitive, carrier, signed, @regs[..], out),
+        false -> |sfe|::AppendResult { ok: false, next_len: 0 }
+    }
+}
+
+// The carrier describes the result. Convert also depends on how the input
+// was extended, even when source and destination have the same width.
+public machine encode_trapping_integer_form(
+    primitive: u8,
+    carrier: u8,
+    source_signed: bool,
+    regs: @[u8],
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
     let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
-    transition {
-        primitive < |effects|::TRAP_OP_ADD || primitive > |effects|::TRAP_OP_SHIFT_RIGHT -> refused,
-        lhs >= 16 || rhs >= 16 || dst >= 16 || scratch >= 16 || dst == 4 || scratch == 4 -> refused,
-        !|effects|::trapping_shape_accepts_registers(shape, @regs[..]) || size > out.length || (shape.width as u16) != bits -> refused,
-        _ -> {
-            let end: |sfe|::AppendResult = match |effects|::trapping_shape_row(shape) {
-                |effects|::TRAP_ROW_BINARY -> append_trapping_arithmetic(out, shape, lhs, rhs, dst, scratch),
-                |effects|::TRAP_ROW_SHIFT -> append_trapping_shift(out, shape, lhs, rhs, dst, scratch),
-                |effects|::TRAP_ROW_FIXED_PAIR ->
-                    match shape.kind == |effects|::TRAP_SHAPE_DIVISION {
-                        true -> append_trapping_division(out, shape, rhs),
-                        false -> {
-                            let mul: |sfe|::AppendResult = p3(out, 0, |sfe|::rex64(0, 0, rhs), 247, |sfe|::modrm(3, 4, rhs));
-                            p4(out, mul.next_len, 113, 2, 15, 11)
-                        }
-                    },
-                _ -> refused
-            };
-            match end.ok && end.next_len == size {
-                true -> end,
-                false -> refused
+    transition primitive > |effects|::TRAP_OP_SHIFT_RIGHT || carrier > |sizes|::INT_CARRIER_U64 {
+        true -> refused,
+        false -> {
+            let shape: |effects|::TrappingShape = |effects|::trapping_shape_of(primitive, carrier, source_signed);
+            let size: u64 = |effects|::trapping_shape_byte_count(shape) as u64;
+            transition size > out.length || !|effects|::trapping_shape_accepts_registers(shape, regs) {
+                true -> refused,
+                false -> {
+                    let end: |sfe|::AppendResult = append_trapping(out, shape, regs);
+                    match end.ok && end.next_len == size {
+                        true -> end,
+                        false -> refused
+                    }
+                }
             }
         }
+    }
+}
+
+machine append_trapping(
+    out: @mutable [u8],
+    shape: |effects|::TrappingShape,
+    regs: @[u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
+    transition {
+        regs.length == 3 -> {
+            let src: u8 = regs[0];
+            let dst: u8 = regs[1];
+            let scratch: u8 = regs[2];
+            transition src >= 16 || dst >= 16 || scratch >= 16 || dst == 4 || scratch == 4 {
+                true -> refused,
+                false -> {
+                    let checked: |sfe|::AppendResult = match shape.range_kind == |effects|::RANGE_NONE {
+                        true -> |sfe|::AppendResult { ok: true, next_len: 0 },
+                        false -> append_range_check(out, 0, shape, src, scratch)
+                    };
+                    match checked.ok {
+                        true -> |sfe|::append_rr64(out, checked.next_len, 137, src, dst),
+                        false -> checked
+                    }
+                }
+            }
+        },
+        regs.length == 4 -> {
+            let lhs: u8 = regs[0];
+            let rhs: u8 = regs[1];
+            let dst: u8 = regs[2];
+            let scratch: u8 = regs[3];
+            let row: u8 = |effects|::trapping_shape_row(shape);
+            transition {
+                lhs >= 16 || rhs >= 16 || dst >= 16 || scratch >= 16 || dst == 4 || scratch == 4 -> refused,
+                row == |effects|::TRAP_ROW_BINARY -> append_trapping_arithmetic(out, shape, lhs, rhs, dst, scratch),
+                row == |effects|::TRAP_ROW_SHIFT -> append_trapping_shift(out, shape, lhs, rhs, dst, scratch),
+                shape.kind == |effects|::TRAP_SHAPE_DIVISION -> append_trapping_division(out, shape, rhs),
+                _ -> {
+                    let mul: |sfe|::AppendResult = p3(out, 0, |sfe|::rex64(0, 0, rhs), 247, |sfe|::modrm(3, 4, rhs));
+                    p4(out, mul.next_len, 113, 2, 15, 11)
+                }
+            }
+        },
+        _ -> refused
     }
 }
 
@@ -606,13 +662,18 @@ machine append_range_check(
 {
     let checked: |sfe|::AppendResult = match shape.range_kind {
         |effects|::RANGE_HIGH_BITS -> {
-            let keep: |sfe|::AppendResult = |sfe|::append_rr64(out, pos, 137, dst, scratch);
-            append_immediate_shift(out, keep.next_len, true, scratch, 5, shape.width)
+            match shape.range_param < 64 {
+                true -> {
+                    let keep: |sfe|::AppendResult = |sfe|::append_rr64(out, pos, 137, dst, scratch);
+                    append_immediate_shift(out, keep.next_len, true, scratch, 5, shape.range_param as u8)
+                },
+                false -> |sfe|::AppendResult { ok: false, next_len: 0 }
+            }
         },
         |effects|::RANGE_SIGN_EXT -> {
             let rex: u8 = |sfe|::rex64(scratch, 0, dst);
             let operand: u8 = |sfe|::modrm(3, scratch, dst);
-            let ext: |sfe|::AppendResult = match shape.width {
+            let ext: |sfe|::AppendResult = match shape.range_param {
                 8 -> p4(out, pos, rex, 15, 190, operand),
                 16 -> p4(out, pos, rex, 15, 191, operand),
                 _ -> p3(out, pos, rex, 99, operand)
@@ -621,7 +682,10 @@ machine append_range_check(
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0 }
     };
-    p4(out, checked.next_len, 116, 2, 15, 11)
+    match checked.ok {
+        true -> p4(out, checked.next_len, 116, 2, 15, 11),
+        false -> checked
+    }
 }
 
 public machine encode_copy_i64(
