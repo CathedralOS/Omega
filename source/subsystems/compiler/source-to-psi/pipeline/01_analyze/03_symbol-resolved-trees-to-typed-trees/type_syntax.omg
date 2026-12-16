@@ -1386,14 +1386,16 @@ machine indexed_type(
                         false -> |tside|::TYPE_NONE
                     }
                 },
-                _ ->
-                    match |tside|::is_int_type(@typed.pool, selector) {
+                _ -> {
+                    let selector_kind: u8 = |tside|::type_kind(@typed.pool, selector);
+                    match |tside|::is_int_type(@typed.pool, selector) || selector_kind == |tside|::TY_KIND_CONST_INTEGER || selector_kind == |tside|::TY_KIND_GENERIC_PARAM {
                         true -> element,
                         false -> {
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, |tside|::TYPE_U64, selector);
                             |tside|::TYPE_NONE
                         }
                     }
+                }
             }
         }
     }
@@ -3284,6 +3286,23 @@ machine view_recast_admitted(
     shared_scalar_view(pool, cast, source, target) || (is_ref && access_ok && structural_view)
 }
 
+machine types_compatible_with_generic(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let ek: u8 = |tside|::type_kind(pool, expected);
+    let ak: u8 = |tside|::type_kind(pool, actual);
+    match {
+        |tside|::types_compatible(pool, expected, actual) -> true,
+        expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
+        ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+        (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) && |tside|::type_data_a(pool, expected) == |tside|::type_data_a(pool, actual) ->
+            true,
+        _ -> false
+    }
+}
+
 machine shared_scalar_view(
     pool: @|tside|::TypePool,
     cast: |exprs|::TableCastExpression,
@@ -3651,6 +3670,8 @@ machine finish_expression_type(
                                     type_build_selection(source, tables, resolved, value, slot, span_start, span_end, typed),
                                 |projections|::selected(typed, resolved.expr_syms[slot]) || (contract_embed != 0 && resolved.expr_syms[slot] == contract_embed) ->
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
+                                |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
+                                    |tside|::TYPE_U64,
                                 _ -> {
                                     let group: u32 = resolved.expr_syms[slot];
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
@@ -3722,9 +3743,13 @@ machine finish_expression_type(
                                                 span_end,
                                                 typed
                                             );
-                                            match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {
+                                            match (value.target_is_static && callee_sym_kind == |rside|::KIND_STATE) || ((callee_sym_kind == |rside|::KIND_MACHINE
+                                                    || callee_sym_kind == |rside|::KIND_STATE) && |tside|::boundary_signature(typed, callee_sym) != |tside|::TYPE_NONE) {
                                                 true -> {
-                                                    let applied: u32 = get_expr_type(typed, value.receiver);
+                                                    let applied: u32 = match value.receiver.arena_index != 0u32 {
+                                                        true -> get_expr_type(typed, value.receiver),
+                                                        false -> |tside|::TYPE_NONE
+                                                    };
                                                     _ = |tside|::retain_boundary_application(typed, callee_sym, applied, 0, callee_ty, span_start, span_end);
                                                 },
                                                 false -> {}
@@ -4174,7 +4199,7 @@ machine drain_expr_worklist(
                             let ann_ty: u32 = work.expected_type;
                             let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                 true -> {
-                                    match |tside|::types_compatible(@typed.pool, ann_ty, init_ty) {
+                                    match types_compatible_with_generic(@typed.pool, ann_ty, init_ty) {
                                         true -> ann_ty,
                                         false -> {
                                             |tside|::record_refusal(
@@ -4237,7 +4262,7 @@ machine drain_expr_worklist(
                                 false -> {}
                             };
                             let actual_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
-                            match |tside|::types_compatible(@typed.pool, work.expected_type, actual_ty) {
+                            match types_compatible_with_generic(@typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
                                 false ->
                                     |tside|::record_refusal(
