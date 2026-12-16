@@ -1469,6 +1469,47 @@ public data ProjectBuildPhaseResult [copy] {
     test_engine_row_count: u64;
 }
 
+// The host ABI and the planner use different numeric tags. Convert at
+// the handoff and let planning reject an invalid engine row.
+machine planner_policy(
+    policy: u8
+) -> u8 {
+    match {
+        policy == |host_test_groups|::ENGINE_POLICY_DISABLED -> |test_plan|::ENGINE_POLICY_DISABLED,
+        policy == |host_test_groups|::ENGINE_POLICY_REQUIRED -> |test_plan|::ENGINE_POLICY_REQUIRED,
+        policy == |host_test_groups|::ENGINE_POLICY_IF_AVAILABLE -> |test_plan|::ENGINE_POLICY_IF_AVAILABLE,
+        _ -> 255u8
+    }
+}
+
+machine stage_planned_test(
+    request: @ProjectBuildPhaseRequest,
+    row: |host_test_groups|::TestTargetEngineRow,
+    stored: bool,
+    plan: |test_plan|::PlannedEnginesResult
+) -> |test_orchestration|::StagedTestOutcome {
+    let compare: bool = request.test_execution_mode == |test_plan|::EXECUTION_MODE_COMPARE;
+    let need_psi: bool = compare || row.psi_policy == |host_test_groups|::ENGINE_POLICY_REQUIRED;
+    let need_native: bool = compare || row.native_policy == |host_test_groups|::ENGINE_POLICY_REQUIRED;
+    transition {
+        !stored || row.target_code != request.test_target_code || (!plan.psi_scheduled && !plan.native_scheduled) || (need_psi && !plan.psi_scheduled) || (need_native && !plan.native_scheduled) ->
+            |test_orchestration|::StagedTestOutcome { engine_status: |test_assessment|::ENGINE_INCOMPLETE, .. },
+        !plan.native_scheduled -> |test_orchestration|::StagedTestOutcome { engine_status: |test_assessment|::ENGINE_OK, .. },
+        _ ->
+            |test_orchestration|::stage_native_or_wasm_test(
+                request.has_retained_wasm_test,
+                request.has_retained_native_test,
+                request.test_can_exit,
+                false,
+                0u64,
+                request.test_temp_dir_ok,
+                request.test_publish_ok,
+                request.test_has_checked_executable,
+                true
+            )
+    }
+}
+
 public machine plan_project_build_and_tests(
     test_group_tag: @[u8],
     wasi_private_relative_path: @[u8],
@@ -1742,8 +1783,8 @@ public machine plan_project_build_and_tests(
                                                                                                 request.host_profile,
                                                                                                 request.is_windows_host,
                                                                                                 request.test_private_filesystem,
-                                                                                                |test_plan|::ENGINE_POLICY_IF_AVAILABLE,
-                                                                                                |test_plan|::ENGINE_POLICY_IF_AVAILABLE,
+                                                                                                planner_policy(engine_rows[0].psi_policy),
+                                                                                                planner_policy(engine_rows[0].native_policy),
                                                                                                 request.test_execution_mode
                                                                                             );
                                                                                             let wasi_path_status: u8 = match wasi_private_relative_path.length > 0u64 {
@@ -1751,16 +1792,11 @@ public machine plan_project_build_and_tests(
                                                                                                     |test_orchestration|::validate_wasi_private_relative_path(wasi_private_relative_path),
                                                                                                 false -> |test_orchestration|::WASI_PATH_OK
                                                                                             };
-                                                                                            let staged_outcome: |test_orchestration|::StagedTestOutcome = |test_orchestration|::stage_native_or_wasm_test(
-                                                                                                request.has_retained_wasm_test,
-                                                                                                request.has_retained_native_test,
-                                                                                                request.test_can_exit,
-                                                                                                false,
-                                                                                                0u64,
-                                                                                                request.test_temp_dir_ok,
-                                                                                                request.test_publish_ok,
-                                                                                                request.test_has_checked_executable,
-                                                                                                true
+                                                                                            let staged_outcome: |test_orchestration|::StagedTestOutcome = stage_planned_test(
+                                                                                                request,
+                                                                                                engine_rows[0],
+                                                                                                upsert_res.ok,
+                                                                                                planned_engines
                                                                                             );
                                                                                             transition wasi_path_status != |test_orchestration|::WASI_PATH_OK
                                                                                                     || staged_outcome.engine_status != |test_assessment|::ENGINE_OK {

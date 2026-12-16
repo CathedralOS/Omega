@@ -576,6 +576,24 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
         |ra|::OBS_CMP_AGREES
     );
     require_true(!a_ok.failed && a_ok.psi_passed && a_ok.native_passed && !a_ok.has_unavailable);
+    let missing_native: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        false,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_COMPARE,
+        true,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(missing_native.failed && missing_native.compare_verdict == |ra|::OBS_CMP_MISSING_OBSERVATION);
+    let missing_psi: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_UNAVAILABLE,
+        true,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_COMPARE,
+        true,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(missing_psi.failed && missing_psi.compare_verdict == |ra|::OBS_CMP_MISSING_OBSERVATION);
     let a_cmp_fail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
         |ra|::ENGINE_OK,
         true,

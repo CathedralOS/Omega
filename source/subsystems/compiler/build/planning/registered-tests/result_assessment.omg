@@ -6,6 +6,8 @@
 // - `source-rust/subsystems/compiler/build/planning/registered_tests/result/streams.rs`
 // - `source-rust/subsystems/compiler/build/planning/registered_tests/result.rs`
 
+use {build_planning}/observations.omg as obs;
+use {build_planning}/registered_tests.omg as rt;
 use file_observations.omg as fo;
 use plan_and_wasm.omg as pw;
 
@@ -17,23 +19,23 @@ public const EXIT_OBS_TERMINATED: u8 = 3u8;
 public const EXIT_OBS_WASM_TRAP: u8 = 4u8;
 
 // `CrashCause` tags (`observations.rs`).
-public const CRASH_CAUSE_TRAP: u8 = 1u8;
-public const CRASH_CAUSE_ABORT: u8 = 2u8;
+public const CRASH_CAUSE_TRAP: u8 = |obs|::CRASH_TRAP;
+public const CRASH_CAUSE_ABORT: u8 = |obs|::CRASH_ABORT;
 
 // Tri-state comparison outcome (`Option<bool>` in Rust).
-public const MATCH_UNVERIFIED: u8 = 0u8;
-public const MATCH_AGREES: u8 = 1u8;
-public const MATCH_DIFFERS: u8 = 2u8;
+public const MATCH_UNVERIFIED: u8 = |obs|::MATCH_UNVERIFIED;
+public const MATCH_AGREES: u8 = |obs|::MATCH_TRUE;
+public const MATCH_DIFFERS: u8 = |obs|::MATCH_FALSE;
 
 // `PsiTermination` kinds (`observation.rs`).
-public const PSI_TERM_RETURNED: u8 = 1u8;
-public const PSI_TERM_CRASHED: u8 = 2u8;
-public const PSI_TERM_EXITED: u8 = 3u8;
+public const PSI_TERM_RETURNED: u8 = |rt|::PSI_TERM_RETURNED;
+public const PSI_TERM_CRASHED: u8 = |rt|::PSI_TERM_CRASHED;
+public const PSI_TERM_EXITED: u8 = |rt|::PSI_TERM_EXITED;
 
 // `EngineError` / `EngineRun` status (`observation.rs`, `result.rs`).
-public const ENGINE_OK: u8 = 0u8;
-public const ENGINE_FAILED: u8 = 1u8;
-public const ENGINE_INCOMPLETE: u8 = 2u8;
+public const ENGINE_OK: u8 = |rt|::EXPECT_OK;
+public const ENGINE_FAILED: u8 = |rt|::EXPECT_FAILED;
+public const ENGINE_INCOMPLETE: u8 = |rt|::EXPECT_INCOMPLETE;
 public const ENGINE_UNAVAILABLE: u8 = 3u8;
 
 // `ProgramStream` tags (`result/streams.rs`).
@@ -93,236 +95,119 @@ public data AssessmentOutcome [copy] {
     compare_verdict: u8;
 }
 
-machine obs_eq(
-    a: ProcessExitObservation,
-    b: ProcessExitObservation
-) -> bool {
-    match a.kind == b.kind {
-        true ->
-            match a.kind == EXIT_OBS_EXITED || a.kind == EXIT_OBS_SIGNALED {
-                true -> a.code_or_signal == b.code_or_signal,
-                _ -> true
-            },
-        _ -> false
-    }
+// The execution adapters reserve zero for an absent observation. Convert
+// those tags at the boundary and use the common wait-status rules.
+machine observed(
+    status: ProcessExitObservation
+) -> |obs|::ProcessExitObservation {
+    let kind: u8 = match {
+        status.kind == EXIT_OBS_EXITED -> |obs|::EXIT_OBS_EXITED,
+        status.kind == EXIT_OBS_SIGNALED -> |obs|::EXIT_OBS_SIGNALED,
+        status.kind == EXIT_OBS_TERMINATED -> |obs|::EXIT_OBS_TERMINATED,
+        status.kind == EXIT_OBS_WASM_TRAP -> |obs|::EXIT_OBS_WASM_TRAP,
+        _ -> 255u8
+    };
+    |obs|::ProcessExitObservation { kind: kind, value: status.code_or_signal }
 }
 
-machine profile_is_wasm(
-    target_profile: u8
-) -> bool {
-    target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2
-        || target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING
-}
-
-// Mirrors `observations.rs::trap_presentation`.
 public machine trap_presentation(
     profile: u8
 ) -> ProcessExitObservation {
-    match profile {
-        2u8 -> ProcessExitObservation { kind: EXIT_OBS_SIGNALED, code_or_signal: 5i32 },
-        1u8 -> ProcessExitObservation { kind: EXIT_OBS_SIGNALED, code_or_signal: 5i32 },
-        3u8 -> ProcessExitObservation { kind: EXIT_OBS_SIGNALED, code_or_signal: 4i32 },
-        0u8 -> ProcessExitObservation { kind: EXIT_OBS_SIGNALED, code_or_signal: 4i32 },
-        4u8 -> ProcessExitObservation { kind: EXIT_OBS_EXITED, code_or_signal: -1073741795i32 },
-        5u8 -> ProcessExitObservation { kind: EXIT_OBS_EXITED, code_or_signal: -2147483645i32 },
-        6u8 -> ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
-        7u8 -> ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
-        8u8 -> ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
-        9u8 -> ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
-        10u8 -> ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
-        _ -> ProcessExitObservation { kind: EXIT_OBS_NONE, code_or_signal: 0i32 }
-    }
+    let trap: |obs|::OptExitObservation = |obs|::trap_presentation(profile);
+    let kind: u8 = match {
+        !trap.some -> EXIT_OBS_NONE,
+        trap.obs.kind == |obs|::EXIT_OBS_SIGNALED -> EXIT_OBS_SIGNALED,
+        trap.obs.kind == |obs|::EXIT_OBS_EXITED -> EXIT_OBS_EXITED,
+        trap.obs.kind == |obs|::EXIT_OBS_WASM_TRAP -> EXIT_OBS_WASM_TRAP,
+        _ -> EXIT_OBS_NONE
+    };
+    ProcessExitObservation { kind: kind, code_or_signal: trap.obs.value }
 }
 
-// Mirrors `observations.rs::ProcessExitObservation::matches_host_presentation`.
 public machine matches_host_presentation(
-    obs: ProcessExitObservation,
+    status: ProcessExitObservation,
     semantic_status: i32,
     host_is_unix: bool
 ) -> u8 {
-    let presented: i32 = match host_is_unix {
-        true -> semantic_status & 255i32,
-        _ -> semantic_status
-    };
-    match obs.kind != EXIT_OBS_EXITED || obs.code_or_signal != presented {
-        true -> MATCH_DIFFERS,
-        _ ->
-            match presented == semantic_status {
-                true -> MATCH_AGREES,
-                _ -> MATCH_UNVERIFIED
-            }
-    }
+    |obs|::matches_host_presentation(observed(status), semantic_status, host_is_unix)
 }
 
-// Mirrors `observations.rs::ProcessExitObservation::matches_crash_presentation_for_target`.
 public machine matches_crash_presentation_for_target(
-    obs: ProcessExitObservation,
+    status: ProcessExitObservation,
     target_profile: u8,
     host_profile: u8,
     crash_cause: u8
 ) -> u8 {
-    match crash_cause != CRASH_CAUSE_TRAP {
-        true -> MATCH_UNVERIFIED,
-        _ -> {
-            let effective: u8 = match profile_is_wasm(target_profile) {
-                true -> target_profile,
-                _ -> host_profile
-            };
-            let expected: ProcessExitObservation = trap_presentation(effective);
-            match expected.kind == EXIT_OBS_NONE {
-                true -> MATCH_UNVERIFIED,
-                _ ->
-                    match obs_eq(obs, expected) {
-                        true -> MATCH_AGREES,
-                        _ -> MATCH_DIFFERS
-                    }
-            }
-        }
+    |obs|::matches_crash_presentation_for_target(observed(status), target_profile, host_profile, crash_cause)
+}
+
+machine psi_termination(
+    term: PsiTermination
+) -> |rt|::PsiTermination {
+    |rt|::PsiTermination {
+        kind: term.kind,
+        crash_cause: term.crash_cause,
+        exit_code: term.exit_code
     }
 }
 
-// ---------------------------------------------------------------------------
-// 2. Registered-test termination matching (`observation.rs`)
-// ---------------------------------------------------------------------------
+machine native_termination(
+    term: NativeTermination,
+    host_profile: u8,
+    host_is_unix: bool
+) -> |rt|::NativeTermination {
+    |rt|::NativeTermination {
+        target_profile: term.target_profile,
+        host_profile: host_profile,
+        is_unix_host: host_is_unix,
+        status: observed(term.status),
+        can_exit: term.can_exit
+    }
+}
 
-// Mirrors `observation.rs::PsiTermination::expect_return`.
 public machine psi_expect_return(
     term: PsiTermination
 ) -> u8 {
-    match term.kind == PSI_TERM_RETURNED {
-        true -> ENGINE_OK,
-        _ -> ENGINE_FAILED
-    }
+    |rt|::psi_termination_expect_return(psi_termination(term))
 }
 
-// Mirrors `observation.rs::NativeTermination::expect_return`.
 public machine native_expect_return(
     term: NativeTermination
 ) -> u8 {
-    match term.status.kind == EXIT_OBS_EXITED && term.status.code_or_signal == 0i32 {
-        true ->
-            match term.can_exit {
-                true -> ENGINE_INCOMPLETE,
-                _ -> ENGINE_OK
-            },
-        _ -> ENGINE_FAILED
-    }
+    |rt|::native_termination_expect_return(native_termination(term, term.target_profile, false))
 }
 
-// Mirrors `observation.rs::NativeTermination::matches`.
 public machine native_matches_psi_termination(
     native_term: NativeTermination,
     psi_term: PsiTermination,
     host_profile: u8,
     host_is_unix: bool
 ) -> u8 {
-    let returned: bool = native_term.status.kind == EXIT_OBS_EXITED && native_term.status.code_or_signal == 0i32;
-    match psi_term.kind {
-        1u8 -> {
-            let m: u8 = match returned {
-                true -> MATCH_AGREES,
-                _ -> MATCH_DIFFERS
-            };
-            match m == MATCH_AGREES && native_term.can_exit {
-                true -> MATCH_UNVERIFIED,
-                _ -> m
-            }
-        },
-        2u8 -> {
-            let m: u8 = matches_crash_presentation_for_target(native_term.status, native_term.target_profile, host_profile, psi_term.crash_cause);
-            let ambiguous: bool = native_term.can_exit && native_term.status.kind == EXIT_OBS_EXITED;
-            match m == MATCH_AGREES && ambiguous {
-                true -> MATCH_UNVERIFIED,
-                _ -> m
-            }
-        },
-        3u8 ->
-            match native_term.can_exit {
-                true -> {
-                    let m: u8 = matches_host_presentation(native_term.status, psi_term.exit_code, host_is_unix);
-                    let trap_match: u8 = matches_crash_presentation_for_target(native_term.status, native_term.target_profile, host_profile, CRASH_CAUSE_TRAP);
-                    let ambiguous: bool = host_is_unix || returned || trap_match == MATCH_AGREES;
-                    match m == MATCH_AGREES && ambiguous {
-                        true -> MATCH_UNVERIFIED,
-                        _ -> m
-                    }
-                },
-                _ -> MATCH_DIFFERS
-            },
-        _ -> MATCH_DIFFERS
-    }
+    |rt|::native_termination_matches(native_termination(native_term, host_profile, host_is_unix), psi_termination(psi_term))
 }
 
-// ---------------------------------------------------------------------------
-// 3. Stream byte-diff scanning (`result/streams.rs`)
-// ---------------------------------------------------------------------------
-
-// Mirrors `result/streams.rs::first_byte_difference`.
 public machine first_byte_difference(
     left: @[u8],
     right: @[u8]
 ) -> |fo|::ByteDiff {
-    let min_len: u64 = match left.length <= right.length {
-        true -> left.length,
-        _ -> right.length
-    };
-    scan(left, right, 0u64, min_len)
-
-    machine scan(
-        a: @[u8],
-        b: @[u8],
-        i: u64,
-        limit: u64
-    ) -> |fo|::ByteDiff
-        requires i <= limit && limit <= a.length && limit <= b.length
-        terminates by limit - i
-    {
-        transition i < limit {
-            true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64, limit),
-                    _ -> |fo|::ByteDiff { differs: true, offset: i }
-                },
-            _ ->
-                match a.length == b.length {
-                    true -> |fo|::ByteDiff { differs: false, offset: 0u64 },
-                    _ -> |fo|::ByteDiff { differs: true, offset: limit }
-                }
-        }
-    }
+    let diff: |rt|::ByteDiff = |rt|::first_byte_difference(left, right);
+    |fo|::ByteDiff { differs: diff.differs, offset: diff.offset }
 }
 
-// Mirrors `result/streams.rs::ProgramStreams::first_difference`.
 public machine first_stream_difference(
     left_stdout: @[u8],
     left_stderr: @[u8],
     right_stdout: @[u8],
     right_stderr: @[u8]
 ) -> StreamDiff {
-    let out_diff: |fo|::ByteDiff = first_byte_difference(left_stdout, right_stdout);
-    match out_diff.differs {
-        true -> StreamDiff {
-                differs: true,
-                stream: STREAM_STDOUT,
-                offset: out_diff.offset
-            },
-        _ -> {
-            let err_diff: |fo|::ByteDiff = first_byte_difference(left_stderr, right_stderr);
-            match err_diff.differs {
-                true -> StreamDiff {
-                        differs: true,
-                        stream: STREAM_STDERR,
-                        offset: err_diff.offset
-                    },
-                _ -> StreamDiff { differs: false, stream: STREAM_NONE, offset: 0u64 }
-            }
-        }
-    }
+    let diff: |rt|::StreamDiff = |rt|::streams_first_difference(left_stdout, left_stderr, right_stdout, right_stderr);
+    let stream: u8 = match {
+        !diff.differs -> STREAM_NONE,
+        diff.stream == |rt|::STREAM_STDOUT -> STREAM_STDOUT,
+        _ -> STREAM_STDERR
+    };
+    StreamDiff { differs: diff.differs, stream: stream, offset: diff.offset }
 }
-
-// ---------------------------------------------------------------------------
-// 4. Full observation comparison and dual-engine assessment (`result.rs`)
-// ---------------------------------------------------------------------------
 
 // Mirrors `result.rs::compare_observations`:
 // Checks termination mismatch first, then stdout/stderr byte diffs, then
@@ -426,7 +311,7 @@ public machine assess_registered_test(
 
     match execution_mode == |pw|::EXECUTION_MODE_COMPARE {
         true -> {
-            let eff_cmp: u8 = match both_observed {
+            let eff_cmp: u8 = match both_observed && has_native && !has_unavailable {
                 true -> comparison_verdict,
                 _ -> OBS_CMP_MISSING_OBSERVATION
             };

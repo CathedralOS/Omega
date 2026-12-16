@@ -973,3 +973,48 @@ public machine test_multistage_successor_and_additional_refusal_twins()
     );
     require_true(mismatched_dir_res.status == |drv|::DRIVER_ERR_OUTPUT_DIR_IDENTITY_MISMATCH);
 }
+
+public machine test_project_build_honors_engine_policy_before_staging()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
+    // Host ABI inputs for Native and Disabled. Keeping a native executable
+    // around must not allow staging it after the group disables that engine.
+    request.test_engine_code = 1;
+    request.test_policy_code = 2;
+    let psi_only: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit", "", @request);
+    require_true(psi_only.status == |drv|::DRIVER_OK && psi_only.psi_tests_scheduled && !psi_only.native_tests_scheduled);
+    require_true(psi_only.staged_test_kind == |test_orchestration|::STAGED_KIND_NONE);
+    request.has_retained_native_test = false;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status == |drv|::DRIVER_OK);
+
+    request.has_retained_native_test = true;
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_COMPARE;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status != |drv|::DRIVER_OK);
+    request.test_engine_code = 0;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status != |drv|::DRIVER_OK);
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
+    let native_only: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit", "", @request);
+    require_true(native_only.status == |drv|::DRIVER_OK && !native_only.psi_tests_scheduled && native_only.native_tests_scheduled);
+    require_true(native_only.staged_test_kind == |test_orchestration|::STAGED_KIND_NATIVE);
+
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_INTERPRET;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status != |drv|::DRIVER_OK);
+    request.test_engine_code = 1;
+    request.test_policy_code = 1;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status != |drv|::DRIVER_OK);
+    request.test_policy_code = 0;
+    let interpreted: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit", "", @request);
+    require_true(interpreted.status == |drv|::DRIVER_OK && interpreted.psi_tests_scheduled && !interpreted.native_tests_scheduled);
+
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_AVAILABLE;
+    request.host_profile = |test_plan|::TARGET_PROFILE_MACOS_ARM64;
+    let cross: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit", "", @request);
+    require_true(cross.status == |drv|::DRIVER_OK && cross.psi_tests_scheduled && !cross.native_tests_scheduled);
+    request.test_policy_code = 1;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status != |drv|::DRIVER_OK);
+    request.test_policy_code = 3;
+    require_true(|drv|::plan_project_build_and_tests("unit", "", @request).status == |drv|::DRIVER_ERR_TEST_ENGINE_CONFIG);
+}
