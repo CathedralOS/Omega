@@ -3,6 +3,7 @@
 // `address-mode-fold`, `address-fold-and-state`, `ccmp`, `cleanup-passes`, and
 // `dead-compare-admission` to transform `representations/selected-instructions` in place.
 
+use pack_selected_blocks.omg as packing;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {cleanup_passes}/cleanup_passes.omg as clean_pass;
 use {dead_compare_admission}/dead_compare_admission.omg as dead_cmp;
@@ -5327,7 +5328,7 @@ machine insert_instruction_at_block_end(
         transition cursor < limit {
             false -> {},
             true -> {
-                match cursor != owner_block && prog.blocks[cursor].instructions_start >= pos {
+                match cursor > owner_block && prog.blocks[cursor].instructions_start >= pos {
                     true -> {
                         prog.blocks[cursor].instructions_start = prog.blocks[cursor].instructions_start +% 1u64;
                     },
@@ -5892,46 +5893,63 @@ machine if_convert_return_branches_all(
     }
 }
 
+machine pack_instructions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    let count: u64 = program.instruction_count;
+    let blocks: u64 = program.block_count;
+    transition count <= program.instructions.length && blocks <= program.blocks.length {
+        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+        true ->
+            match |packing|::pack(@mutable program.blocks[..blocks], @mutable program.instructions[..count]) {
+                |packing|::Result::Invalid { block } -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block),
+                |packing|::Result::Packed { count as live } -> {
+                    program.instruction_count = live;
+                    |selected_ir|::REWRITE_OK
+                }
+            }
+    }
+}
+
 public machine rewrite_selected_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
-    match program.admitted {
-        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0u64),
-        true -> {
-            let target_arch: u8 = program.target_arch;
-            let valid_arch: bool = target_arch == |selected_ir|::SEL_ARCH_ALPHA || target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64;
-            match valid_arch {
-                false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
+    let arch: u8 = program.target_arch;
+    let alpha: bool = arch == |selected_ir|::SEL_ARCH_ALPHA;
+    let blocks: u64 = program.block_count;
+    transition {
+        !program.admitted -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0),
+        !alpha && arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 ->
+            record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, arch as u64),
+        blocks > |selected_ir|::MAX_SELECTED_BLOCKS -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+        pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
+        _ -> {
+            mutable constants: ConstantTrackTable;
+            // Alpha shares control flow and liveness but has no hosted
+            // addressing modes, flags or conditional selects.
+            let status: u32 = match alpha {
+                true -> |selected_ir|::REWRITE_OK,
+                false -> rewrite_blocks_loop(program, to_addr_arch(arch), 0, blocks, @mutable constants)
+            };
+            transition status == |selected_ir|::REWRITE_OK {
+                false -> status,
                 true -> {
-                    let block_limit: u64 = program.block_count;
-                    transition block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_limit),
+                    prune_unreachable_blocks_all(program, blocks);
+                    let dce: u32 = eliminate_dead_pure_instructions(program);
+                    transition dce == |selected_ir|::REWRITE_OK {
+                        false -> dce,
                         true -> {
-                            let addr_arch: u8 = to_addr_arch(target_arch);
-                            mutable constants: ConstantTrackTable;
-                            // Alpha uses the shared control-flow and liveness passes. Its instructions
-                            // do not use the hosted address modes, flags or conditional selects.
-                            let rewrite_status: u32 = match target_arch == |selected_ir|::SEL_ARCH_ALPHA {
-                                true -> |selected_ir|::REWRITE_OK,
-                                false -> rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants)
-                            };
-                            match rewrite_status != |selected_ir|::REWRITE_OK {
-                                true -> rewrite_status,
-                                false -> {
-                                    prune_unreachable_blocks_all(program, block_limit);
-                                    let dce_status: u32 = eliminate_dead_pure_instructions(program);
-                                    match dce_status != |selected_ir|::REWRITE_OK {
-                                        true -> dce_status,
-                                        false -> {
-                                            thread_empty_jump_trampolines_all(program, block_limit);
-                                            match target_arch != |selected_ir|::SEL_ARCH_ALPHA {
-                                                true -> if_convert_return_branches_all(program, block_limit),
-                                                false -> {}
-                                            };
-                                            prune_unreachable_blocks_all(program, block_limit);
-                                            |selected_ir|::REWRITE_OK
-                                        }
-                                    }
+                            thread_empty_jump_trampolines_all(program, blocks);
+                            // Return the space freed by DCE to if-conversion.
+                            transition {
+                                pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
+                                _ -> {
+                                    match alpha {
+                                        true -> {},
+                                        false -> if_convert_return_branches_all(program, blocks)
+                                    };
+                                    prune_unreachable_blocks_all(program, blocks);
+                                    pack_instructions(program)
                                 }
                             }
                         }
