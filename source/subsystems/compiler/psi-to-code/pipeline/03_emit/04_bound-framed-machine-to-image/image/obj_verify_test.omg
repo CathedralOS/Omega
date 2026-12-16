@@ -1,0 +1,325 @@
+// Unit tests for zero-allocation in-place binary image verifier (`obj_verify.omg`).
+// Mirrors `image/src/obj_verify.rs::tests`.
+
+use obj_verify.omg as ov;
+use {backend_target}/target_profile.omg as tp;
+
+public data ObjVerifyTestBufs {
+    elf_buf: [u8; 8192];
+    pe_buf: [u8; 1536];
+    macho_buf: [u8; 32768];
+}
+
+public trait ObjVerifyTests {
+    machine run(
+        bufs: @mutable ObjVerifyTestBufs
+    )
+        crashes? Trap;
+}
+
+public data ObjVerifyTestFn = machine(bufs: @mutable ObjVerifyTestBufs) crashes? Trap;
+
+public machine with_obj_verify_bufs<const Test: ObjVerifyTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ObjVerifyTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero_bytes_loop(
+    buf: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = 0u8;
+            zero_bytes_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine write_u16_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u16
+)
+    requires buf.length >= 2u64 && off <= buf.length - 2u64
+{
+    buf[off] = (val & 255u16) as u8;
+    buf[off + 1u64] = ((val >> 8u16) & 255u16) as u8;
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u32
+)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{
+    buf[off] = (val & 255u32) as u8;
+    buf[off + 1u64] = ((val >> 8u32) & 255u32) as u8;
+    buf[off + 2u64] = ((val >> 16u32) & 255u32) as u8;
+    buf[off + 3u64] = ((val >> 24u32) & 255u32) as u8;
+}
+
+machine write_u32_be(
+    buf: @mutable [u8],
+    off: u64,
+    val: u32
+)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{
+    buf[off] = ((val >> 24u32) & 255u32) as u8;
+    buf[off + 1u64] = ((val >> 16u32) & 255u32) as u8;
+    buf[off + 2u64] = ((val >> 8u32) & 255u32) as u8;
+    buf[off + 3u64] = (val & 255u32) as u8;
+}
+
+machine write_u64_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u64
+)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+{
+    buf[off] = (val & 255u64) as u8;
+    buf[off + 1u64] = ((val >> 8u64) & 255u64) as u8;
+    buf[off + 2u64] = ((val >> 16u64) & 255u64) as u8;
+    buf[off + 3u64] = ((val >> 24u64) & 255u64) as u8;
+    buf[off + 4u64] = ((val >> 32u64) & 255u64) as u8;
+    buf[off + 5u64] = ((val >> 40u64) & 255u64) as u8;
+    buf[off + 6u64] = ((val >> 48u64) & 255u64) as u8;
+    buf[off + 7u64] = ((val >> 56u64) & 255u64) as u8;
+}
+
+machine fill_minimal_elf64_x64(
+    bytes: @mutable [u8]
+)
+    requires bytes.length >= 8192u64
+{
+    zero_bytes_loop(bytes, 8192u64, 0u64);
+    bytes[0u64] = 127u8;
+    bytes[1u64] = 69u8;
+    bytes[2u64] = 76u8;
+    bytes[3u64] = 70u8;
+    bytes[4u64] = 2u8;
+    bytes[5u64] = 1u8;
+    bytes[6u64] = 1u8;
+    write_u16_le(bytes, 16u64, 2u16); // ET_EXEC
+    write_u16_le(bytes, 18u64, 62u16); // EM_X86_64
+    write_u32_le(bytes, 20u64, 1u32);
+    write_u64_le(bytes, 24u64, 4198400u64); // 0x401000
+    write_u64_le(bytes, 32u64, 64u64); // e_phoff
+    write_u16_le(bytes, 52u64, 64u64 as u16); // e_ehsize
+    write_u16_le(bytes, 54u64, 56u16); // e_phentsize
+    write_u16_le(bytes, 56u64, 2u16); // e_phnum
+    // PT_LOAD[0]: RX at 0x1000..0x2000 -> 0x401000
+    write_u32_le(bytes, 64u64, 1u32);
+    write_u32_le(bytes, 68u64, 5u32); // PF_R | PF_X
+    write_u64_le(bytes, 72u64, 4096u64);
+    write_u64_le(bytes, 80u64, 4198400u64);
+    write_u64_le(bytes, 88u64, 4198400u64);
+    write_u64_le(bytes, 96u64, 4096u64);
+    write_u64_le(bytes, 104u64, 4096u64);
+    write_u64_le(bytes, 112u64, 4096u64);
+    // PT_LOAD[1]: RW BSS-only at 0x402000
+    write_u32_le(bytes, 120u64, 1u32);
+    write_u32_le(bytes, 124u64, 6u32); // PF_R | PF_W
+    write_u64_le(bytes, 128u64, 8192u64);
+    write_u64_le(bytes, 136u64, 4202496u64);
+    write_u64_le(bytes, 144u64, 4202496u64);
+    write_u64_le(bytes, 152u64, 0u64);
+    write_u64_le(bytes, 160u64, 4096u64);
+    write_u64_le(bytes, 168u64, 4096u64);
+}
+
+machine fill_minimal_pe64_x64(
+    bytes: @mutable [u8]
+)
+    requires bytes.length >= 1536u64
+{
+    zero_bytes_loop(bytes, 1536u64, 0u64);
+    bytes[0u64] = 77u8; // 'M'
+    bytes[1u64] = 90u8; // 'Z'
+    write_u32_le(bytes, 60u64, 128u32); // 0x80
+    bytes[128u64] = 80u8; // 'P'
+    bytes[129u64] = 69u8; // 'E'
+    bytes[130u64] = 0u8;
+    bytes[131u64] = 0u8;
+    write_u16_le(bytes, 132u64, 34404u16); // 0x8664
+    write_u16_le(bytes, 134u64, 2u16); // 2 sections
+    write_u16_le(bytes, 148u64, 240u16); // SizeOfOptionalHeader
+    // opt = 0x98 = 152
+    write_u16_le(bytes, 152u64, 523u16); // 0x020b
+    write_u32_le(bytes, 168u64, 4096u32); // entry RVA 0x1000
+    write_u32_le(bytes, 184u64, 4096u32); // SectionAlignment 0x1000
+    write_u32_le(bytes, 188u64, 512u32); // FileAlignment 0x200
+    write_u32_le(bytes, 208u64, 12288u32); // SizeOfImage 0x3000
+    write_u32_le(bytes, 212u64, 512u32); // SizeOfHeaders 0x200
+    // sect0 = 152 + 240 = 392
+    write_u32_le(bytes, 400u64, 512u32);
+    write_u32_le(bytes, 404u64, 4096u32);
+    write_u32_le(bytes, 408u64, 512u32);
+    write_u32_le(bytes, 412u64, 512u32);
+    write_u32_le(bytes, 428u64, 1610612768u32); // 0x6000_0020 (RX)
+    // sect1 = 392 + 40 = 432
+    write_u32_le(bytes, 440u64, 512u32);
+    write_u32_le(bytes, 444u64, 8192u32);
+    write_u32_le(bytes, 448u64, 512u32);
+    write_u32_le(bytes, 452u64, 1024u32);
+    write_u32_le(bytes, 468u64, 3221225536u32); // 0xc000_0040 (RW)
+}
+
+machine fill_minimal_macho64_arm64(
+    bytes: @mutable [u8]
+)
+    requires bytes.length >= 32768u64
+{
+    zero_bytes_loop(bytes, 32768u64, 0u64);
+    write_u32_le(bytes, 0u64, 4277009103u32); // 0xfeed_facf
+    write_u32_le(bytes, 4u64, 16777228u32); // ARM64 0x0100_000c
+    write_u32_le(bytes, 12u64, 2u32); // MH_EXECUTE
+    write_u32_le(bytes, 16u64, 3u32); // 3 load commands
+    write_u32_le(bytes, 20u64, 112u32); // 72 + 24 + 16
+    // LC_SEGMENT_64 (__TEXT) at 32
+    write_u32_le(bytes, 32u64, 25u32); // 0x19
+    write_u32_le(bytes, 36u64, 72u32);
+    write_u64_le(bytes, 56u64, 4294967296u64); // 0x1_0000_0000
+    write_u64_le(bytes, 64u64, 16384u64); // 0x4000
+    write_u64_le(bytes, 72u64, 0u64);
+    write_u64_le(bytes, 80u64, 16384u64); // 0x4000
+    write_u32_le(bytes, 88u64, 5u32); // maxprot R | X
+    write_u32_le(bytes, 92u64, 5u32); // initprot R | X
+    // LC_MAIN at 104
+    write_u32_le(bytes, 104u64, 2147483688u32); // 0x8000_0028
+    write_u32_le(bytes, 108u64, 24u32);
+    write_u64_le(bytes, 112u64, 512u64); // 0x200
+    // LC_CODE_SIGNATURE at 128
+    write_u32_le(bytes, 128u64, 29u32); // 0x1d
+    write_u32_le(bytes, 132u64, 16u32);
+    write_u32_le(bytes, 136u64, 16384u32); // 0x4000
+    write_u32_le(bytes, 140u64, 256u32); // 0x100
+    write_u32_be(bytes, 16384u64, 4208856256u32); // 0xfade_0cc0
+    write_u32_be(bytes, 16388u64, 256u32); // 0x100
+}
+
+public machine test_verify_elf64_valid_and_tampered_twins(
+    bufs: @mutable ObjVerifyTestBufs
+)
+    satisfies ObjVerifyTests::run
+    crashes? Trap
+{
+    fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
+    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.elf_buf[..]);
+    require_true(summary.error == |ov|::VERIFY_OK);
+    require_true(summary.format == |ov|::VERIFIED_FORMAT_ELF64);
+    require_true(summary.architecture == |tp|::ARCH_X86_64);
+    require_true(summary.region_count == 2u64);
+    require_true(summary.entry_point == 4198400u64);
+    require_true(summary.image_byte_count == 8192u64);
+
+    // W^X violation (PF_R | PF_W | PF_X = 7) is rejected.
+    write_u32_le(@mutable bufs.elf_buf[..], 68u64, 7u32);
+    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
+
+    // Entry point in uninitialized zero-fill tail (p_filesz < offset < p_memsz) is rejected.
+    fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
+    write_u64_le(@mutable bufs.elf_buf[..], 96u64, 256u64); // p_filesz = 0x100
+    write_u64_le(@mutable bufs.elf_buf[..], 24u64, 4198912u64); // e_entry = 0x401200
+    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ENTRY_POINT);
+
+    // Truncated and bad-magic headers fail closed.
+    require_true(|ov|::verify_binary_image(@bufs.elf_buf[0u64..3u64]).error == |ov|::VERIFY_ERR_TRUNCATED_HEADER);
+    bufs.elf_buf[0u64] = 0u8;
+    require_true(|ov|::verify_binary_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_MAGIC);
+}
+
+public machine test_verify_pe64_valid_and_tampered_twins(
+    bufs: @mutable ObjVerifyTestBufs
+)
+    satisfies ObjVerifyTests::run
+    crashes? Trap
+{
+    fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
+    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.pe_buf[..]);
+    require_true(summary.error == |ov|::VERIFY_OK);
+    require_true(summary.format == |ov|::VERIFIED_FORMAT_PE64);
+    require_true(summary.architecture == |tp|::ARCH_X86_64);
+    require_true(summary.region_count == 2u64);
+    require_true(summary.entry_point == 4096u64);
+
+    // Overlapping section RVA is rejected.
+    write_u32_le(@mutable bufs.pe_buf[..], 444u64, 4096u32);
+    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_OVERLAPPING_REGIONS);
+
+    // Non-DLL PE with entry_rva == 0 is rejected; DLL (IMAGE_FILE_DLL) with entry_rva == 0 passes.
+    fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
+    write_u32_le(@mutable bufs.pe_buf[..], 168u64, 0u32);
+    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ENTRY_POINT);
+    write_u16_le(@mutable bufs.pe_buf[..], 150u64, 8192u16); // IMAGE_FILE_DLL = 0x2000
+    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_OK);
+
+    // PE section mapped inside header virtual range (RVA 0 < SizeOfHeaders) is rejected.
+    fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
+    write_u32_le(@mutable bufs.pe_buf[..], 404u64, 0u32);
+    require_true(|ov|::verify_pe64_image(@bufs.pe_buf[..]).error == |ov|::VERIFY_ERR_OUT_OF_BOUNDS_REGION);
+}
+
+public machine test_verify_macho64_valid_and_tampered_twins(
+    bufs: @mutable ObjVerifyTestBufs
+)
+    satisfies ObjVerifyTests::run
+    crashes? Trap
+{
+    fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
+    let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.macho_buf[..]);
+    require_true(summary.error == |ov|::VERIFY_OK);
+    require_true(summary.format == |ov|::VERIFIED_FORMAT_MACHO64);
+    require_true(summary.architecture == |tp|::ARCH_AARCH64);
+    require_true(summary.region_count == 1u64);
+    require_true(summary.entry_point == 512u64);
+
+    // Bad embedded signature SuperBlob magic is rejected.
+    write_u32_be(@mutable bufs.macho_buf[..], 16384u64, 3735928559u32); // 0xdead_beef
+    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+
+    // Mach-O maxprot W^X violation is rejected even when initprot is RX.
+    fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
+    write_u32_le(@mutable bufs.macho_buf[..], 88u64, 7u32);
+    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_WRITE_EXECUTE_VIOLATION);
+
+    // Trailing unread bytes inside sizeofcmds are rejected.
+    fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
+    write_u32_le(@mutable bufs.macho_buf[..], 20u64, 120u32);
+    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_HEADER_LAYOUT);
+
+    // Mach-O ARM64 without LC_CODE_SIGNATURE is rejected.
+    fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
+    write_u32_le(@mutable bufs.macho_buf[..], 16u64, 2u32);
+    write_u32_le(@mutable bufs.macho_buf[..], 20u64, 96u32);
+    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+
+    // SuperBlob length exceeding LC_CODE_SIGNATURE datasize is rejected.
+    fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
+    write_u32_be(@mutable bufs.macho_buf[..], 16388u64, 512u32); // 0x200 > 0x100
+    require_true(|ov|::verify_macho64_image(@bufs.macho_buf[..]).error == |ov|::VERIFY_ERR_INVALID_CODE_SIGNATURE);
+}
