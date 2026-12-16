@@ -9,6 +9,7 @@ mod literals {
     mod numbers;
     mod quoted_bytes;
 }
+mod pull_cursor;
 
 #[allow(unsafe_code)]
 mod simd;
@@ -18,13 +19,13 @@ pub use bitmask_index::{
     BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
     index_unit_bitmask_reusing, index_units_bitmask_parallel, index_units_bitmask_parallel_reusing,
 };
+pub use pull_cursor::{LOOKAHEAD_RING_CAPACITY, PullToken, PullTokenCursor};
 pub use simd_compact::{
     ParallelSimdCompactOffsetsScratch, SimdCompactOffsets, SimdCompactOffsetsScratch,
     lex_unit_simd_compact_offsets_reusing, lex_units_simd_compact_offsets_parallel,
     lex_units_simd_compact_offsets_parallel_reusing,
 };
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use diagnostics::{Diagnostic, LexRefusalKind};
@@ -156,22 +157,30 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         work_order.sort_unstable_by(|&left, &right| sources[right].len().cmp(&sources[left].len()));
     }
 
-    let slot_mutexes: Vec<Mutex<TokenScratch>> =
-        scratch.slots.drain(..count).map(Mutex::new).collect();
+    // Lock-free thread-local parallel lexing: each worker owns a disjoint slice of
+    // retained `TokenScratch` slots and steals file indices via a single `AtomicUsize`,
+    // with zero `Mutex` locks in the hot loop.
+    let mut worker_scratch_pools: Vec<Vec<TokenScratch>> =
+        (0..worker_count).map(|_| Vec::new()).collect();
+    for (slot_index, slot) in scratch.slots.drain(..count).enumerate() {
+        worker_scratch_pools[slot_index % worker_count].push(slot);
+    }
     let next_work_order_index = AtomicUsize::new(0);
     let earliest_error_source_index = AtomicUsize::new(usize::MAX);
-    let earliest_source_error: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
 
-    let streams_by_worker: Vec<Vec<(usize, TokenStream<'source>)>> = std::thread::scope(|scope| {
+    let worker_results: Vec<(
+        Vec<(usize, TokenStream<'source>)>,
+        Option<(usize, LexError)>,
+        Vec<TokenScratch>,
+    )> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(worker_count);
-        for _ in 0..worker_count {
-            let slot_mutexes = &slot_mutexes;
+        for mut local_pool in worker_scratch_pools {
             let work_order = &work_order;
             let next_work_order_index = &next_work_order_index;
             let earliest_error_source_index = &earliest_error_source_index;
-            let earliest_source_error = &earliest_source_error;
             handles.push(scope.spawn(move || {
                 let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
+                let mut local_error: Option<(usize, LexError)> = None;
                 loop {
                     let work_order_index = next_work_order_index.fetch_add(1, Ordering::Relaxed);
                     if work_order_index >= count {
@@ -181,23 +190,25 @@ pub fn lex_units_compact_parallel_reusing<'source>(
                     if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                         continue;
                     }
-                    let mut guard = slot_mutexes[source_index].lock().unwrap();
-                    match lex_unit_reusing(sources[source_index], &mut guard) {
-                        Ok(stream) => worker_streams.push((source_index, stream)),
+                    let mut local_scratch = local_pool.pop().unwrap_or_default();
+                    match lex_unit_reusing(sources[source_index], &mut local_scratch) {
+                        Ok(stream) => {
+                            worker_streams.push((source_index, stream));
+                            local_pool.push(local_scratch);
+                        }
                         Err(error) => {
+                            local_pool.push(local_scratch);
                             earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
-                            let mut source_error_guard = earliest_source_error.lock().unwrap();
-                            if source_error_guard.as_ref().is_none_or(
-                                |(previous_error_source_index, _)| {
-                                    source_index < *previous_error_source_index
-                                },
-                            ) {
-                                *source_error_guard = Some((source_index, error));
+                            if local_error
+                                .as_ref()
+                                .is_none_or(|(prev, _)| source_index < *prev)
+                            {
+                                local_error = Some((source_index, error));
                             }
                         }
                     }
                 }
-                worker_streams
+                (worker_streams, local_error, local_pool)
             }));
         }
         handles
@@ -206,17 +217,26 @@ pub fn lex_units_compact_parallel_reusing<'source>(
             .collect()
     });
 
-    // Restore untouched scratch shells (their capacity lives in the returned streams until recycled).
-    scratch.slots.extend(
-        slot_mutexes
-            .into_iter()
-            .map(|mutex| mutex.into_inner().unwrap()),
-    );
+    let mut earliest_source_error: Option<(usize, LexError)> = None;
+    let mut streams_by_worker = Vec::with_capacity(worker_count);
+    for (streams, local_error, local_pool) in worker_results {
+        scratch.slots.extend(local_pool);
+        if let Some((err_idx, err)) = local_error
+            && earliest_source_error
+                .as_ref()
+                .is_none_or(|(prev, _)| err_idx < *prev)
+        {
+            earliest_source_error = Some((err_idx, err));
+        }
+        streams_by_worker.push(streams);
+    }
 
-    if let Some(error) = earliest_source_error.into_inner().unwrap() {
+    if let Some(error) = earliest_source_error {
         for batch in streams_by_worker {
-            for (source_index, stream) in batch {
-                stream.recycle(&mut scratch.slots[source_index]);
+            for (_, stream) in batch {
+                let mut slot = TokenScratch::default();
+                stream.recycle(&mut slot);
+                scratch.slots.push(slot);
             }
         }
         return Err(error);
