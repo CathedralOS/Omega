@@ -990,7 +990,7 @@ machine read_operations(
 
 // BlockRow integer operations with an OperationSafety site share the
 // scalar operand encoding. Their final ID belongs to the obligation table.
-machine needs_safety_obligation(
+public machine native_checked_integer(
     kind: u8
 ) -> bool {
     kind >= |structural|::OP_INTEGER_EXACT_CAST && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
@@ -1426,10 +1426,10 @@ machine operands(
             let unary: bool = is_trapping_conversion(op);
             primitive.ok && is_trapping_integer(op) && read_scalar_inputs(bytes, pos, op, unary)
         },
-        leaf_arity(op.kind) > 0 || needs_safety_obligation(op.kind) -> {
+        leaf_arity(op.kind) > 0 || native_checked_integer(op.kind) -> {
             let unary: bool = leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST;
             let operands_ok: bool = read_scalar_inputs(bytes, pos, op, unary);
-            transition operands_ok && needs_safety_obligation(op.kind) {
+            transition operands_ok && native_checked_integer(op.kind) {
                 false -> operands_ok,
                 true -> {
                     let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -2969,8 +2969,8 @@ machine valid_scalar_operation(
     let result: ScalarType = operation.result.scalar_type;
     transition {
         is_trapping_shift(operation) -> valid_shift(left, right, result),
-        !needs_safety_obligation(kind) && !is_trapping_integer(operation) -> valid_leaf(operation, left, right),
-        needs_safety_obligation(kind) && operation.obligation == 0 -> false,
+        !native_checked_integer(kind) && !is_trapping_integer(operation) -> valid_leaf(operation, left, right),
+        native_checked_integer(kind) && operation.obligation == 0 -> false,
         kind == |structural|::OP_INTEGER_EXACT_CAST || is_trapping_conversion(operation) -> operation.right == 0 && fixed_integer(left) && fixed_integer(result),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> fixed_integer(left) && same_type(left, right) && same_type(left, result)
@@ -3017,14 +3017,6 @@ public machine supports_scalar_output(
     body: @ScalarBodyResult
 ) -> bool {
     body.ok && body.has_empty_write_frame && !body.has_trapping_integer && !body.has_safety_obligations
-}
-
-// Binary checked integers have a native realization. Exact conversion
-// still needs its own source and destination carrier projection.
-public machine native_checked_integer(
-    kind: u8
-) -> bool {
-    kind >= |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
 }
 
 public machine supports_native_output(
