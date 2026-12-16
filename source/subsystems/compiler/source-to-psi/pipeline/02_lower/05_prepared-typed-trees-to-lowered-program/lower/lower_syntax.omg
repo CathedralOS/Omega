@@ -3050,7 +3050,7 @@ machine enqueue_nested_lower(
         stack: @mutable MachineLowerStack,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires offset <= count && base <= 128u64 && count <= 128u64 - base
+        requires offset <= count && base <= |machines|::MACHINE_PAGE_CAPACITY && count <= |machines|::MACHINE_PAGE_CAPACITY - base
         terminates by count - offset
     {
         transition offset < count && |lpir|::is_ok(program) {
