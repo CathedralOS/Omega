@@ -157,6 +157,7 @@ pub(crate) struct SymbolRecord {
     pub(crate) parameter_count: u32,
     pub(crate) first_parameter_slot: u32,
     pub(crate) alias_target_symbol: Option<SymbolId>,
+    pub(crate) item_handle: Option<ItemHandle>,
 }
 
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
@@ -314,7 +315,7 @@ impl SideTableSymbolIndex {
         name_id: u32,
         source_id: SourceId,
         is_public: bool,
-        _decl_item: Option<ItemHandle>,
+        item_handle: Option<ItemHandle>,
     ) -> SymbolId {
         let slot_index = self.records.len();
         self.records.push(SymbolRecord {
@@ -328,6 +329,7 @@ impl SideTableSymbolIndex {
             parameter_count: 0,
             first_parameter_slot: 0,
             alias_target_symbol: None,
+            item_handle,
         });
         SymbolId::from_zero_based(slot_index)
     }
@@ -872,15 +874,6 @@ impl SideTableSymbolIndex {
             symbol: current,
             public_only: require_public,
         }
-    }
-
-    pub(crate) fn is_data_or_alias(&self, symbol: SymbolId) -> bool {
-        self.record(symbol).is_some_and(|record| {
-            matches!(
-                record.kind,
-                SideTableSymbolKind::Data | SideTableSymbolKind::TypeAlias
-            )
-        })
     }
 
     pub(crate) fn follow_alias_target(&self, mut symbol: SymbolId) -> SymbolId {
