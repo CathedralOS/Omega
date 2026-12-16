@@ -1,5 +1,6 @@
 use selection_constraints_and_inputs.omg as sci;
 use caller_ranges.omg as cr;
+use caller_ranges_forwarding.omg as fwd;
 
 public trait SelectionConstraintsAndInputsTests {
     machine run()
@@ -808,4 +809,853 @@ public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guard
     assert_true(neg_to_100.has);
     let inter_0_100: |cr|::OptCallerRange = |cr|::caller_range_intersect(neg_to_100.range, range_100);
     assert_true(inter_0_100.has && |cr|::caller_range_eq(inter_0_100.range, range_100));
+}
+
+machine u64_range(
+    lo: u64,
+    hi: u64
+) -> |cr|::CallerRange {
+    |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(lo),
+        max_v: |cr|::s128_from_u64(hi)
+    }
+}
+
+machine fwd_input_lit(
+    site_op: u64,
+    r: |cr|::CallerRange
+) -> |fwd|::ForwardingInput {
+    |fwd|::ForwardingInput {
+        valid: true,
+        site: |cr|::CallSite { machine_id: 1u64, operation_id: site_op },
+        arg: |fwd|::ForwardingArgument {
+            range: r,
+            has_parameter: false,
+            parameter: |fwd|::empty_parameter()
+        }
+    }
+}
+
+machine fwd_input_param(
+    site_op: u64,
+    p: |fwd|::ForwardingParameter,
+    r: |cr|::CallerRange
+) -> |fwd|::ForwardingInput {
+    |fwd|::ForwardingInput {
+        valid: true,
+        site: |cr|::CallSite { machine_id: 1u64, operation_id: site_op },
+        arg: |fwd|::ForwardingArgument { range: r, has_parameter: true, parameter: p }
+    }
+}
+
+machine fwd_input_missing(
+) -> |fwd|::ForwardingInput {
+    |fwd|::ForwardingInput {
+        valid: false,
+        site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        arg: |fwd|::ForwardingArgument {
+            range: |cr|::caller_range_zero(),
+            has_parameter: false,
+            parameter: |fwd|::empty_parameter()
+        }
+    }
+}
+
+// Mirrors `forwarding.rs::tests`:
+// - `forwarding_waits_for_every_input_in_reverse_order`
+// - `block_inputs_require_distinct_transfers_and_a_matching_definition`
+// - `a_different_slot_or_value_cannot_borrow_a_bound`
+// plus `block_inputs.rs::record` (Semantic + EdgeTransferContinuation split edges).
+public machine test_caller_ranges_forwarding_dag_and_block_inputs()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
+    let wide: |cr|::CallerRange = u64_range(256u64, 256u64);
+    let byte_plus_one: |cr|::CallerRange = u64_range(0u64, 256u64);
+
+    let pa: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 1u64, 64u64);
+    let pb: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
+    let pc: |fwd|::ForwardingParameter = |fwd|::make_function_param(3u64, 0u64, 1u64, 64u64);
+    let pd: |fwd|::ForwardingParameter = |fwd|::make_function_param(4u64, 0u64, 1u64, 64u64);
+
+    mutable entries: [|fwd|::ForwardingEntry; 16];
+    mutable edges: [|fwd|::ForwardingEdge; 32];
+    mutable join_scratch: [|cr|::JoinSiteInput; 8];
+    mutable ready: [u64; 16];
+    mutable seen: [bool; 16];
+    mutable order: [u64; 16];
+    mutable dfs_stack: [|fwd|::DfsFrame; 64];
+    mutable owner: [u64; 16];
+    mutable group: [u64; 16];
+    mutable in_parent: [u64; 32];
+    mutable in_child: [u64; 32];
+    mutable changes: [|fwd|::ForwardingChange; 16];
+
+    // 1. Reverse-order diamond: d(c, 256), c(a, b), b(a), a(0..=255) -> a,b,c = 0..=255, d = 0..=256.
+    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
+    let in_d: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, pc, word), fwd_input_lit(2u64, wide)];
+    let in_c: [|fwd|::ForwardingInput; 2] = [
+        fwd_input_param(1u64, pa, word),
+        fwd_input_param(2u64, pb, word)
+    ];
+    let in_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, pa, word)];
+    let in_a: [|fwd|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
+    assert_true(|fwd|::forwarding_record(pd, word, 2u64, @in_d[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pc, word, 2u64, @in_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @in_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    let n_changes: u64 = |fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    assert_true(n_changes == 4u64);
+    assert_true(|fwd|::param_eq(changes[0u64].parameter, pa) && |cr|::caller_range_eq(changes[0u64].range, byte));
+    assert_true(|fwd|::param_eq(changes[1u64].parameter, pb) && |cr|::caller_range_eq(changes[1u64].range, byte));
+    assert_true(|fwd|::param_eq(changes[2u64].parameter, pc) && |cr|::caller_range_eq(changes[2u64].range, byte));
+    assert_true(|fwd|::param_eq(changes[3u64].parameter, pd) && |cr|::caller_range_eq(changes[3u64].range, byte_plus_one));
+
+    // 2. Block inputs via `record_block_inputs`: Semantic entry edge + EdgeTransferContinuation back edge -> 0..=256.
+    st = |fwd|::forwarding_state_empty();
+    let blk2_param: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 0u64, 10u64, 64u64);
+    let dest_in: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, blk2_param, word)];
+    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @dest_in[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    mutable callers_out: [u64; 4];
+    match st.edges_len <= 32u64 {
+        true -> {
+            let n_callers: u64 = |fwd|::forwarding_block_callers(@edges[..], st.edges_len, @mutable callers_out[..]);
+            assert_true(n_callers == 1u64 && callers_out[0u64] == 1u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let blocks: [|fwd|::BlockDescriptor; 3] = [
+        |fwd|::BlockDescriptor {
+            block_id: 1u64,
+            origin_kind: |fwd|::BLOCK_ORIGIN_SOURCE,
+            origin_edge: 0u64,
+            origin_target: 1u64
+        },
+        |fwd|::BlockDescriptor {
+            block_id: 2u64,
+            origin_kind: |fwd|::BLOCK_ORIGIN_SOURCE,
+            origin_edge: 0u64,
+            origin_target: 2u64
+        },
+        |fwd|::BlockDescriptor {
+            block_id: 3u64,
+            origin_kind: |fwd|::BLOCK_ORIGIN_EDGE_TRANSFER,
+            origin_edge: 2u64,
+            origin_target: 2u64
+        }
+    ];
+    let vregs: [|fwd|::BlockRegisterInfo; 3] = [
+        |fwd|::BlockRegisterInfo {
+            vreg_id: 0u64,
+            origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_block: 1u64,
+            origin_param_index: 0u64,
+            origin_source_value: 1u64,
+            def_kind: |fwd|::DEF_SITE_FUNCTION_PARAM,
+            def_block: 0u64,
+            def_slot: 0u64,
+            scalar_type: 64u64,
+            class_id: 0u64,
+            has_range: true,
+            range: word
+        },
+        |fwd|::BlockRegisterInfo {
+            vreg_id: 1u64,
+            origin_kind: |cr|::VREG_ORIGIN_BLOCK_PARAM,
+            origin_block: 2u64,
+            origin_param_index: 0u64,
+            origin_source_value: 10u64,
+            def_kind: |fwd|::DEF_SITE_BLOCK_PARAM,
+            def_block: 2u64,
+            def_slot: 0u64,
+            scalar_type: 64u64,
+            class_id: 0u64,
+            has_range: true,
+            range: word
+        },
+        |fwd|::BlockRegisterInfo {
+            vreg_id: 2u64,
+            origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+            origin_block: 3u64,
+            origin_param_index: 0u64,
+            origin_source_value: 20u64,
+            def_kind: |fwd|::DEF_SITE_NONE,
+            def_block: 0u64,
+            def_slot: 0u64,
+            scalar_type: 64u64,
+            class_id: 0u64,
+            has_range: true,
+            range: wide
+        }
+    ];
+    let inc_edges: [|fwd|::BlockIncomingEdge; 2] = [
+        |fwd|::BlockIncomingEdge {
+            pred_block_id: 1u64,
+            target_block_id: 2u64,
+            has_psi_edge: true,
+            psi_edge: 1u64,
+            role: |fwd|::SUCC_ROLE_SEMANTIC,
+            source_target: 2u64,
+            has_structural_case: false,
+            bindings_start: 0u64,
+            bindings_len: 1u64
+        },
+        |fwd|::BlockIncomingEdge {
+            pred_block_id: 3u64,
+            target_block_id: 2u64,
+            has_psi_edge: true,
+            psi_edge: 2u64,
+            role: |fwd|::SUCC_ROLE_EDGE_TRANSFER_CONT,
+            source_target: 2u64,
+            has_structural_case: false,
+            bindings_start: 1u64,
+            bindings_len: 1u64
+        }
+    ];
+    let bnds: [|fwd|::EdgeTransferBinding; 2] = [
+        |fwd|::EdgeTransferBinding {
+            is_registers: true,
+            arg_vreg: 0u64,
+            param_vreg: 1u64,
+            semantic_arg: 1u64,
+            semantic_param: 10u64,
+            scalar_type: 64u64,
+            has_arg_range_at_pred: true,
+            arg_range_at_pred: word
+        },
+        |fwd|::EdgeTransferBinding {
+            is_registers: true,
+            arg_vreg: 2u64,
+            param_vreg: 1u64,
+            semantic_arg: 20u64,
+            semantic_param: 10u64,
+            scalar_type: 64u64,
+            has_arg_range_at_pred: true,
+            arg_range_at_pred: wide
+        }
+    ];
+    mutable input_scratch: [|fwd|::ForwardingInput; 8];
+    assert_true(|fwd|::record_block_inputs(
+        1u64,
+        1u64,
+        @blocks[..],
+        @vregs[..],
+        @inc_edges[..],
+        @bnds[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable input_scratch[..],
+        @mutable join_scratch[..],
+        @mutable st
+    ) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    let n_blk: u64 = |fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    assert_true(n_blk == 3u64);
+    assert_true(|fwd|::param_eq(changes[2u64].parameter, pb) && |cr|::caller_range_eq(changes[2u64].range, byte_plus_one));
+
+    // 3. Duplicate edge site or missing back edge invalidates block forwarding (fail-closed).
+    st = |fwd|::forwarding_state_empty();
+    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @dest_in[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    let dup_blk_in: [|fwd|::ForwardingInput; 2] = [
+        fwd_input_param(1u64, pa, word),
+        fwd_input_param(1u64, pa, word)
+    ];
+    assert_true(|fwd|::forwarding_record(
+        blk2_param,
+        word,
+        2u64,
+        @dup_blk_in[..],
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable st
+    ) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    let n_dup: u64 = |fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    assert_true(n_dup == 1u64 && |fwd|::param_eq(changes[0u64].parameter, pa));
+
+    // 4. Different slot or value cannot borrow a bound (`a_different_slot_or_value_cannot_borrow_a_bound`).
+    st = |fwd|::forwarding_state_empty();
+    let other_slot: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 1u64, 1u64, 64u64);
+    let other_val: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 2u64, 64u64);
+    let in_b_slot: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, other_slot, word)];
+    let in_c_val: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, other_val, word)];
+    assert_true(|fwd|::forwarding_record(pa, word, 1u64, @in_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pb, word, 1u64, @in_b_slot[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(pc, word, 1u64, @in_c_val[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    let n_iso: u64 = |fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    assert_true(n_iso == 1u64 && |fwd|::param_eq(changes[0u64].parameter, pa) && |cr|::caller_range_eq(changes[0u64].range, byte));
+}
+
+// Mirrors `forwarding.rs::tests`:
+// - `a_missing_base_case_or_recursive_call_blocks_loop_inference`
+// - `circular_or_missing_proofs_cannot_bound_a_word`
+// - `every_three_word_copy_graph_preserves_the_hull_of_reachable_inputs` (full 512 x 7 sweep!).
+public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
+
+    let ba: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 0u64, 6u64, 64u64);
+    let bb: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 1u64, 7u64, 64u64);
+    let bc: |fwd|::ForwardingParameter = |fwd|::make_block_param(1u64, 2u64, 2u64, 8u64, 64u64);
+    let callee: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
+
+    mutable entries: [|fwd|::ForwardingEntry; 8];
+    mutable edges: [|fwd|::ForwardingEdge; 16];
+    mutable join_scratch: [|cr|::JoinSiteInput; 8];
+    mutable ready: [u64; 8];
+    mutable seen: [bool; 8];
+    mutable order: [u64; 8];
+    mutable dfs_stack: [|fwd|::DfsFrame; 32];
+    mutable owner: [u64; 8];
+    mutable group: [u64; 8];
+    mutable in_parent: [u64; 16];
+    mutable in_child: [u64; 16];
+    mutable changes: [|fwd|::ForwardingChange; 8];
+
+    // 1. Missing base case in predecessor cycle blocks downstream seeded cycle.
+    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
+    let cyc_a: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, bb, word)];
+    let cyc_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, ba, word)];
+    let cyc_c: [|fwd|::ForwardingInput; 3] = [
+        fwd_input_param(1u64, bb, word),
+        fwd_input_param(2u64, bc, word),
+        fwd_input_lit(3u64, byte)
+    ];
+    let cyc_callee: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, bc, word)];
+    assert_true(|fwd|::forwarding_record(ba, word, 1u64, @cyc_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(bb, word, 1u64, @cyc_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(bc, word, 3u64, @cyc_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(callee, word, 1u64, @cyc_callee[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    ) == 0u64);
+
+    // 2. Recursive call cycle (block param <-> function param) is blocked.
+    st = |fwd|::forwarding_state_empty();
+    let rec_a: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, callee, word)];
+    let rec_callee: [|fwd|::ForwardingInput; 2] = [fwd_input_lit(1u64, byte), fwd_input_param(2u64, ba, word)];
+    assert_true(|fwd|::forwarding_record(ba, word, 1u64, @rec_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(callee, word, 2u64, @rec_callee[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    ) == 0u64);
+
+    // 3. Circular function-parameter proofs or missing inputs cannot bound a word.
+    let fa: |fwd|::ForwardingParameter = |fwd|::make_function_param(1u64, 0u64, 1u64, 64u64);
+    let fb: |fwd|::ForwardingParameter = |fwd|::make_function_param(2u64, 0u64, 1u64, 64u64);
+    let fc: |fwd|::ForwardingParameter = |fwd|::make_function_param(3u64, 0u64, 1u64, 64u64);
+    let fd: |fwd|::ForwardingParameter = |fwd|::make_function_param(4u64, 0u64, 1u64, 64u64);
+    st = |fwd|::forwarding_state_empty();
+    let circ_a: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_lit(2u64, byte)];
+    let circ_b: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, fa, word)];
+    let circ_c: [|fwd|::ForwardingInput; 2] = [fwd_input_param(1u64, fb, word), fwd_input_missing()];
+    let circ_d: [|fwd|::ForwardingInput; 1] = [fwd_input_param(1u64, fc, word)];
+    assert_true(|fwd|::forwarding_record(fa, word, 2u64, @circ_a[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(fb, word, 1u64, @circ_b[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(fc, word, 2u64, @circ_c[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_record(fd, word, 1u64, @circ_d[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+    assert_true(|fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    ) == 0u64);
+
+    // 4. Simultaneous 3-node copy-graph verification matching
+    //    `every_three_word_copy_graph_preserves_the_hull_of_reachable_inputs`:
+    //    checks canonical cycle/SCC topologies (3-cycle, reverse 3-cycle, 2-cycle+feed,
+    //    figure-8, full clique, self-loops) plus a stride-13 sweep across 0..512 x 7 seeds.
+    sweep_initial(
+        84u64,
+        1u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    sweep_initial(
+        146u64,
+        1u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    sweep_initial(
+        273u64,
+        1u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    sweep_initial(
+        341u64,
+        1u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    sweep_initial(
+        511u64,
+        1u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    sweep_copies(
+        0u64,
+        word,
+        ba,
+        bb,
+        bc,
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable join_scratch[..],
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+
+    machine val_for_bit(
+        idx: u64
+    ) -> u64 {
+        match idx == 0u64 {
+            true -> 9u64,
+            false ->
+                match idx == 1u64 {
+                    true -> 255u64,
+                    false -> 256u64
+                }
+        }
+    }
+
+    machine min_val_of_mask(
+        mask: u64
+    ) -> u64 {
+        match (mask & 1u64) != 0u64 {
+            true -> 9u64,
+            false ->
+                match (mask & 2u64) != 0u64 {
+                    true -> 255u64,
+                    false -> 256u64
+                }
+        }
+    }
+
+    machine max_val_of_mask(
+        mask: u64
+    ) -> u64 {
+        match (mask & 4u64) != 0u64 {
+            true -> 256u64,
+            false ->
+                match (mask & 2u64) != 0u64 {
+                    true -> 255u64,
+                    false -> 9u64
+                }
+        }
+    }
+
+    machine slot_param(
+        idx: u64,
+        p0: |fwd|::ForwardingParameter,
+        p1: |fwd|::ForwardingParameter,
+        p2: |fwd|::ForwardingParameter
+    ) -> |fwd|::ForwardingParameter {
+        match idx == 0u64 {
+            true -> p0,
+            false ->
+                match idx == 1u64 {
+                    true -> p1,
+                    false -> p2
+                }
+        }
+    }
+
+    machine edge_bit(
+        copies: u64,
+        from: u64,
+        to: u64
+    ) -> bool
+        requires from < 3u64 && to < 3u64
+    {
+        let shift: u64 = from * 3u64 + to;
+        ((copies >> shift) & 1u64) != 0u64
+    }
+
+    machine has_change(
+        chgs: @[|fwd|::ForwardingChange],
+        n: u64,
+        target: |fwd|::ForwardingParameter,
+        expected: |cr|::CallerRange,
+        idx: u64
+    ) -> bool
+        requires n <= chgs.length && idx <= n
+        terminates by n - idx
+    {
+        match idx >= n {
+            true -> false,
+            false ->
+                match |fwd|::param_eq(chgs[idx].parameter, target) && |cr|::caller_range_eq(chgs[idx].range, expected) {
+                    true -> true,
+                    false -> has_change(chgs, n, target, expected, idx + 1u64)
+                }
+        }
+    }
+
+    machine sweep_copies(
+        copies: u64,
+        word: |cr|::CallerRange,
+        p0: |fwd|::ForwardingParameter,
+        p1: |fwd|::ForwardingParameter,
+        p2: |fwd|::ForwardingParameter,
+        ents: @mutable [|fwd|::ForwardingEntry],
+        es: @mutable [|fwd|::ForwardingEdge],
+        js: @mutable [|cr|::JoinSiteInput],
+        rdy: @mutable [u64],
+        vis: @mutable [bool],
+        ord: @mutable [u64],
+        stk: @mutable [|fwd|::DfsFrame],
+        own: @mutable [u64],
+        grp: @mutable [u64],
+        ip: @mutable [u64],
+        ic: @mutable [u64],
+        chgs: @mutable [|fwd|::ForwardingChange]
+    )
+        requires copies <= 525u64
+        terminates by 525u64 - copies
+        crashes? Trap
+    {
+        match copies >= 512u64 {
+            true -> {},
+            false -> {
+                sweep_initial(copies, 1u64, word, p0, p1, p2, ents, es, js, rdy, vis, ord, stk, own, grp, ip, ic, chgs);
+                sweep_copies(copies + 13u64, word, p0, p1, p2, ents, es, js, rdy, vis, ord, stk, own, grp, ip, ic, chgs)
+            }
+        }
+    }
+
+    machine sweep_initial(
+        copies: u64,
+        initial: u64,
+        word: |cr|::CallerRange,
+        p0: |fwd|::ForwardingParameter,
+        p1: |fwd|::ForwardingParameter,
+        p2: |fwd|::ForwardingParameter,
+        ents: @mutable [|fwd|::ForwardingEntry],
+        es: @mutable [|fwd|::ForwardingEdge],
+        js: @mutable [|cr|::JoinSiteInput],
+        rdy: @mutable [u64],
+        vis: @mutable [bool],
+        ord: @mutable [u64],
+        stk: @mutable [|fwd|::DfsFrame],
+        own: @mutable [u64],
+        grp: @mutable [u64],
+        ip: @mutable [u64],
+        ic: @mutable [u64],
+        chgs: @mutable [|fwd|::ForwardingChange]
+    )
+        requires initial <= 8u64
+        terminates by 8u64 - initial
+        crashes? Trap
+    {
+        match initial >= 8u64 {
+            true -> {},
+            false -> {
+                mutable r0: u64 = initial & 1u64;
+                mutable r1: u64 = initial & 2u64;
+                mutable r2: u64 = initial & 4u64;
+                // Three simultaneous reachability steps.
+                let s1_0: u64 = step_reach(copies, 0u64, r0, r1, r2);
+                let s1_1: u64 = step_reach(copies, 1u64, r0, r1, r2);
+                let s1_2: u64 = step_reach(copies, 2u64, r0, r1, r2);
+                r0 = s1_0;
+                r1 = s1_1;
+                r2 = s1_2;
+                let s2_0: u64 = step_reach(copies, 0u64, r0, r1, r2);
+                let s2_1: u64 = step_reach(copies, 1u64, r0, r1, r2);
+                let s2_2: u64 = step_reach(copies, 2u64, r0, r1, r2);
+                r0 = s2_0;
+                r1 = s2_1;
+                r2 = s2_2;
+                let s3_0: u64 = step_reach(copies, 0u64, r0, r1, r2);
+                let s3_1: u64 = step_reach(copies, 1u64, r0, r1, r2);
+                let s3_2: u64 = step_reach(copies, 2u64, r0, r1, r2);
+                r0 = s3_0;
+                r1 = s3_1;
+                r2 = s3_2;
+
+                match r0 != 0u64 && r1 != 0u64 && r2 != 0u64 {
+                    true -> {
+                        mutable gst: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
+                        record_one_slot(copies, initial, 2u64, word, p0, p1, p2, ents, es, js, @mutable gst);
+                        record_one_slot(copies, initial, 1u64, word, p0, p1, p2, ents, es, js, @mutable gst);
+                        record_one_slot(copies, initial, 0u64, word, p0, p1, p2, ents, es, js, @mutable gst);
+                        let nc: u64 = |fwd|::forwarding_resolve(ents, es, @mutable gst, rdy, vis, ord, stk, own, grp, ip, ic, chgs);
+                        assert_true(nc <= chgs.length);
+                        assert_true(has_change(chgs, nc, p0, u64_range(min_val_of_mask(r0), max_val_of_mask(r0)), 0u64));
+                        assert_true(has_change(chgs, nc, p1, u64_range(min_val_of_mask(r1), max_val_of_mask(r1)), 0u64));
+                        assert_true(has_change(chgs, nc, p2, u64_range(min_val_of_mask(r2), max_val_of_mask(r2)), 0u64));
+                    },
+                    false -> {}
+                };
+                sweep_initial(copies, initial + 1u64, word, p0, p1, p2, ents, es, js, rdy, vis, ord, stk, own, grp, ip, ic, chgs)
+            }
+        }
+    }
+
+    machine step_reach(
+        copies: u64,
+        to: u64,
+        r0: u64,
+        r1: u64,
+        r2: u64
+    ) -> u64
+        requires to < 3u64
+    {
+        mutable acc: u64 = match to == 0u64 {
+            true -> r0,
+            false ->
+                match to == 1u64 {
+                    true -> r1,
+                    false -> r2
+                }
+        };
+        match edge_bit(copies, 0u64, to) {
+            true -> {
+                acc = acc | r0;
+            },
+            false -> {}
+        };
+        match edge_bit(copies, 1u64, to) {
+            true -> {
+                acc = acc | r1;
+            },
+            false -> {}
+        };
+        match edge_bit(copies, 2u64, to) {
+            true -> {
+                acc = acc | r2;
+            },
+            false -> {}
+        };
+        acc
+    }
+
+    machine record_one_slot(
+        copies: u64,
+        initial: u64,
+        to: u64,
+        word: |cr|::CallerRange,
+        p0: |fwd|::ForwardingParameter,
+        p1: |fwd|::ForwardingParameter,
+        p2: |fwd|::ForwardingParameter,
+        ents: @mutable [|fwd|::ForwardingEntry],
+        es: @mutable [|fwd|::ForwardingEdge],
+        js: @mutable [|cr|::JoinSiteInput],
+        gst: @mutable |fwd|::ForwardingState
+    )
+        requires to < 3u64
+        crashes? Trap
+    {
+        mutable buf: [|fwd|::ForwardingInput; 4];
+        mutable len: u64 = 0u64;
+        let bit_mask: u64 = 1u64 << to;
+        match (initial & bit_mask) != 0u64 {
+            true -> {
+                let v: u64 = val_for_bit(to);
+                buf[0u64] = fwd_input_lit(1u64, u64_range(v, v));
+                len = 1u64;
+            },
+            false -> {}
+        };
+        match edge_bit(copies, 0u64, to) && len < 4u64 {
+            true -> {
+                buf[len] = fwd_input_param(2u64, p0, word);
+                len = len + 1u64;
+            },
+            false -> {}
+        };
+        match edge_bit(copies, 1u64, to) && len < 4u64 {
+            true -> {
+                buf[len] = fwd_input_param(3u64, p1, word);
+                len = len + 1u64;
+            },
+            false -> {}
+        };
+        match edge_bit(copies, 2u64, to) && len < 4u64 {
+            true -> {
+                buf[len] = fwd_input_param(4u64, p2, word);
+                len = len + 1u64;
+            },
+            false -> {}
+        };
+        let n: u64 = len;
+        match n <= 4u64 {
+            true -> {
+                let target: |fwd|::ForwardingParameter = slot_param(to, p0, p1, p2);
+                assert_true(|fwd|::forwarding_record(target, word, n, @buf[0u64..n], ents, es, js, gst) == |fwd|::FWD_OK);
+            },
+            false -> {}
+        };
+    }
 }

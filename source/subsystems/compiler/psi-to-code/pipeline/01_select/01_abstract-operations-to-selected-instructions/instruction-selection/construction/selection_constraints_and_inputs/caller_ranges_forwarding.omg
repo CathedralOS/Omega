@@ -1,0 +1,1782 @@
+// 1:1 Omega port of `selection/construction/caller_ranges/{forwarding.rs, forwarding/cycles.rs, block_inputs.rs}` (`#17674`).
+//
+// Forwards immutable parameter bounds across private direct calls and block
+// parameters only after all inputs have arrived. When ordinary DAG propagation
+// stalls on loops of simultaneous block-parameter scalar copies, Kosaraju SCC
+// resolution proves a shared invariant from all independently proved external
+// inputs (blocking cycles without a base case, cross-machine/cross-scalar
+// cycles, or recursive function-parameter cycles).
+
+use caller_ranges.omg as cr;
+
+public const DEF_SITE_NONE: u8 = 0u8;
+public const DEF_SITE_FUNCTION_PARAM: u8 = 1u8;
+public const DEF_SITE_BLOCK_PARAM: u8 = 2u8;
+
+public const BLOCK_ORIGIN_SOURCE: u8 = 0u8;
+public const BLOCK_ORIGIN_EDGE_TRANSFER: u8 = 1u8;
+public const BLOCK_ORIGIN_OTHER: u8 = 2u8;
+
+public const SUCC_ROLE_SEMANTIC: u8 = 0u8;
+public const SUCC_ROLE_EDGE_TRANSFER_CONT: u8 = 1u8;
+public const SUCC_ROLE_OTHER: u8 = 2u8;
+
+public const FWD_OK: u8 = 0u8;
+public const FWD_ERR_BUFFER_TOO_SMALL: u8 = 1u8;
+
+const NO_OWNER: u64 = 18446744073709551615u64;
+
+// Mirrors `forwarding.rs::Parameter`.
+public data ForwardingParameter [copy] {
+    machine_id: u64;
+    def_kind: u8;
+    def_block: u64;
+    def_slot: u64;
+    value_id: u64;
+    scalar_type: u64;
+}
+
+public data OptForwardingParameter [copy] {
+    has: bool;
+    param: ForwardingParameter;
+}
+
+// Mirrors `forwarding.rs::Argument`.
+public data ForwardingArgument [copy] {
+    range: |cr|::CallerRange;
+    has_parameter: bool;
+    parameter: ForwardingParameter;
+}
+
+// One candidate incoming call site or CFG edge input to `forwarding_record`.
+public data ForwardingInput [copy] {
+    valid: bool;
+    site: |cr|::CallSite;
+    arg: ForwardingArgument;
+}
+
+public data ForwardingEntry [copy] {
+    parameter: ForwardingParameter;
+    original: |cr|::CallerRange;
+    range: |cr|::CallerRange;
+    has_incoming: bool;
+    incoming: |cr|::CallerRange;
+    pending: u64;
+}
+
+public data ForwardingEdge [copy] {
+    parent: ForwardingParameter;
+    child: u64;
+    actual: |cr|::CallerRange;
+}
+
+public data ForwardingChange [copy] {
+    parameter: ForwardingParameter;
+    range: |cr|::CallerRange;
+}
+
+public data ForwardingState [copy] {
+    entries_len: u64;
+    edges_len: u64;
+}
+
+public data DfsFrame [copy] {
+    node: u64;
+    finished: bool;
+}
+
+// Mirrors `block_inputs.rs` block/register/edge descriptions.
+public data BlockRegisterInfo [copy] {
+    vreg_id: u64;
+    origin_kind: u8;
+    origin_block: u64;
+    origin_param_index: u64;
+    origin_source_value: u64;
+    def_kind: u8;
+    def_block: u64;
+    def_slot: u64;
+    scalar_type: u64;
+    class_id: u64;
+    has_range: bool;
+    range: |cr|::CallerRange;
+}
+
+public data BlockDescriptor [copy] {
+    block_id: u64;
+    origin_kind: u8;
+    origin_edge: u64;
+    origin_target: u64;
+}
+
+public data BlockIncomingEdge [copy] {
+    pred_block_id: u64;
+    target_block_id: u64;
+    has_psi_edge: bool;
+    psi_edge: u64;
+    role: u8;
+    source_target: u64;
+    has_structural_case: bool;
+    bindings_start: u64;
+    bindings_len: u64;
+}
+
+public data EdgeTransferBinding [copy] {
+    is_registers: bool;
+    arg_vreg: u64;
+    param_vreg: u64;
+    semantic_arg: u64;
+    semantic_param: u64;
+    scalar_type: u64;
+    has_arg_range_at_pred: bool;
+    arg_range_at_pred: |cr|::CallerRange;
+}
+
+public machine forwarding_state_empty(
+) -> ForwardingState
+    reaches none
+{
+    ForwardingState { entries_len: 0u64, edges_len: 0u64 }
+}
+
+public machine empty_parameter(
+) -> ForwardingParameter
+    reaches none
+{
+    ForwardingParameter {
+        machine_id: 0u64,
+        def_kind: DEF_SITE_NONE,
+        def_block: 0u64,
+        def_slot: 0u64,
+        value_id: 0u64,
+        scalar_type: 0u64
+    }
+}
+
+public machine make_function_param(
+    machine_id: u64,
+    slot: u64,
+    value_id: u64,
+    scalar_type: u64
+) -> ForwardingParameter
+    reaches none
+{
+    ForwardingParameter {
+        machine_id: machine_id,
+        def_kind: DEF_SITE_FUNCTION_PARAM,
+        def_block: 0u64,
+        def_slot: slot,
+        value_id: value_id,
+        scalar_type: scalar_type
+    }
+}
+
+public machine make_block_param(
+    machine_id: u64,
+    block_id: u64,
+    slot: u64,
+    value_id: u64,
+    scalar_type: u64
+) -> ForwardingParameter
+    reaches none
+{
+    ForwardingParameter {
+        machine_id: machine_id,
+        def_kind: DEF_SITE_BLOCK_PARAM,
+        def_block: block_id,
+        def_slot: slot,
+        value_id: value_id,
+        scalar_type: scalar_type
+    }
+}
+
+public machine param_eq(
+    a: ForwardingParameter,
+    b: ForwardingParameter
+) -> bool
+    reaches none
+{
+    a.machine_id == b.machine_id && a.def_kind == b.def_kind && a.def_block == b.def_block && a.def_slot == b.def_slot && a.value_id == b.value_id
+        && a.scalar_type == b.scalar_type
+}
+
+// Lexicographic total order matching Rust's `#[derive(PartialOrd, Ord)]` on `Parameter`.
+public machine param_lt(
+    a: ForwardingParameter,
+    b: ForwardingParameter
+) -> bool
+    reaches none
+{
+    match a.machine_id != b.machine_id {
+        true -> a.machine_id < b.machine_id,
+        false ->
+            match a.def_kind != b.def_kind {
+                true -> a.def_kind < b.def_kind,
+                false ->
+                    match a.def_block != b.def_block {
+                        true -> a.def_block < b.def_block,
+                        false ->
+                            match a.def_slot != b.def_slot {
+                                true -> a.def_slot < b.def_slot,
+                                false ->
+                                    match a.value_id != b.value_id {
+                                        true -> a.value_id < b.value_id,
+                                        false -> a.scalar_type < b.scalar_type
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `forwarding.rs::Parameter::of`.
+public machine parameter_of_register(
+    machine_id: u64,
+    reg: BlockRegisterInfo
+) -> OptForwardingParameter
+    reaches none
+{
+    match reg.def_kind == DEF_SITE_FUNCTION_PARAM {
+        true ->
+            match (reg.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM && reg.origin_param_index == reg.def_slot) || reg.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
+                true -> OptForwardingParameter {
+                        has: true,
+                        param: make_function_param(machine_id, reg.def_slot, reg.origin_source_value, reg.scalar_type)
+                    },
+                false -> OptForwardingParameter { has: false, param: empty_parameter() }
+            },
+        false ->
+            match reg.def_kind == DEF_SITE_BLOCK_PARAM {
+                true ->
+                    match (reg.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && reg.origin_param_index == reg.def_slot) || reg.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT {
+                        true ->
+                            OptForwardingParameter {
+                                has: true,
+                                param: make_block_param(machine_id, reg.def_block, reg.def_slot, reg.origin_source_value, reg.scalar_type)
+                            },
+                        false -> OptForwardingParameter { has: false, param: empty_parameter() }
+                    },
+                false -> OptForwardingParameter { has: false, param: empty_parameter() }
+            }
+    }
+}
+
+// Mirrors `forwarding.rs::Forwarding::record`: joins all inputs via
+// `join_caller_inputs`, records parent edges for forwarding arguments, and
+// rolls back edges on any missing/duplicate site or empty intersection.
+public machine forwarding_record(
+    parameter: ForwardingParameter,
+    original: |cr|::CallerRange,
+    expected_count: u64,
+    inputs: @[ForwardingInput],
+    entries: @mutable [ForwardingEntry],
+    edges: @mutable [ForwardingEdge],
+    join_scratch: @mutable [|cr|::JoinSiteInput],
+    state: @mutable ForwardingState
+) -> u8
+    reaches none
+{
+    match inputs.length > join_scratch.length || state.entries_len > entries.length || state.edges_len > edges.length {
+        true -> FWD_ERR_BUFFER_TOO_SMALL,
+        false -> {
+            let before_edges: u64 = state.edges_len;
+            mutable entry: ForwardingEntry = ForwardingEntry {
+                parameter: parameter,
+                original: original,
+                range: original,
+                has_incoming: false,
+                incoming: original,
+                pending: 0u64
+            };
+            let prep_status: u8 = prepare_inputs(inputs, state.entries_len, edges, join_scratch, @mutable entry, state, 0u64);
+            match prep_status != FWD_OK {
+                true -> {
+                    state.edges_len = before_edges;
+                    prep_status
+                },
+                false -> {
+                    match inputs.length > 1u64 {
+                        true -> {
+                            sort_join_inputs(join_scratch, inputs.length, 1u64);
+                        },
+                        false -> {}
+                    };
+                    let joined: |cr|::OptCallerRange = |cr|::join_caller_inputs(expected_count, @join_scratch[0u64..inputs.length]);
+                    match !joined.has {
+                        true -> {
+                            state.edges_len = before_edges;
+                            FWD_OK
+                        },
+                        false -> {
+                            let refined: |cr|::OptCallerRange = |cr|::caller_range_intersect(original, joined.range);
+                            match !refined.has {
+                                true -> {
+                                    state.edges_len = before_edges;
+                                    FWD_OK
+                                },
+                                false ->
+                                    match state.entries_len >= entries.length {
+                                        true -> {
+                                            state.edges_len = before_edges;
+                                            FWD_ERR_BUFFER_TOO_SMALL
+                                        },
+                                        false -> {
+                                            entry.range = refined.range;
+                                            entries[state.entries_len] = entry;
+                                            state.entries_len = state.entries_len + 1u64;
+                                            FWD_OK
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prepare_inputs(
+        ins: @[ForwardingInput],
+        entry_idx: u64,
+        es: @mutable [ForwardingEdge],
+        jscratch: @mutable [|cr|::JoinSiteInput],
+        ent: @mutable ForwardingEntry,
+        st: @mutable ForwardingState,
+        idx: u64
+    ) -> u8
+        requires ins.length <= jscratch.length && idx <= ins.length
+        terminates by ins.length - idx
+        reaches none
+    {
+        match idx >= ins.length {
+            true -> FWD_OK,
+            false -> {
+                let row: ForwardingInput = ins[idx];
+                match !row.valid {
+                    true -> {
+                        jscratch[idx] = |cr|::JoinSiteInput { has: false, site: row.site, range: row.arg.range };
+                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                    },
+                    false -> {
+                        jscratch[idx] = |cr|::JoinSiteInput { has: true, site: row.site, range: row.arg.range };
+                        match row.arg.has_parameter {
+                            true ->
+                                match st.edges_len >= es.length || ent.pending >= 18446744073709551614u64 {
+                                    true -> FWD_ERR_BUFFER_TOO_SMALL,
+                                    false -> {
+                                        es[st.edges_len] = ForwardingEdge {
+                                            parent: row.arg.parameter,
+                                            child: entry_idx,
+                                            actual: row.arg.range
+                                        };
+                                        st.edges_len = st.edges_len + 1u64;
+                                        ent.pending = ent.pending + 1u64;
+                                        prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                                    }
+                                },
+                            false -> {
+                                match ent.has_incoming {
+                                    true -> {
+                                        ent.incoming = |cr|::caller_range_union(ent.incoming, row.arg.range);
+                                    },
+                                    false -> {
+                                        ent.has_incoming = true;
+                                        ent.incoming = row.arg.range;
+                                    }
+                                };
+                                prepare_inputs(ins, entry_idx, es, jscratch, ent, st, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine site_lt(
+        a: |cr|::CallSite,
+        b: |cr|::CallSite
+    ) -> bool
+        reaches none
+    {
+        match a.machine_id != b.machine_id {
+            true -> a.machine_id < b.machine_id,
+            false -> a.operation_id < b.operation_id
+        }
+    }
+
+    machine sort_join_inputs(
+        arr: @mutable [|cr|::JoinSiteInput],
+        n: u64,
+        i: u64
+    )
+        requires n <= arr.length && i <= n
+        terminates by n - i
+        reaches none
+    {
+        match i >= n {
+            true -> {},
+            false -> {
+                let key: |cr|::JoinSiteInput = arr[i];
+                shift_join_input(arr, key, i);
+                sort_join_inputs(arr, n, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_join_input(
+        arr: @mutable [|cr|::JoinSiteInput],
+        key: |cr|::JoinSiteInput,
+        pos: u64
+    )
+        requires pos < arr.length
+        terminates by pos
+        reaches none
+    {
+        match pos == 0u64 {
+            true -> {
+                arr[0u64] = key;
+            },
+            false ->
+                match site_lt(key.site, arr[pos - 1u64].site) {
+                    true -> {
+                        arr[pos] = arr[pos - 1u64];
+                        shift_join_input(arr, key, pos - 1u64)
+                    },
+                    false -> {
+                        arr[pos] = key;
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `forwarding.rs::Forwarding::block_callers`: returns unique sorted
+// machine IDs of edges whose parent is a `BlockParameter`.
+public machine forwarding_block_callers(
+    edges: @[ForwardingEdge],
+    edges_len: u64,
+    out_machines: @mutable [u64]
+) -> u64
+    requires edges_len <= edges.length
+    ensures result <= out_machines.length
+    reaches none
+{
+    let raw_count: u64 = collect(edges, edges_len, out_machines, 0u64, 0u64);
+    match raw_count > 1u64 {
+        true -> {
+            sort_u64(out_machines, raw_count, 1u64);
+        },
+        false -> {}
+    };
+    dedup_u64(out_machines, raw_count)
+
+    machine collect(
+        es: @[ForwardingEdge],
+        len: u64,
+        out: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires len <= es.length && idx <= len && written <= out.length
+        ensures result <= out.length
+        terminates by len - idx
+        reaches none
+    {
+        match idx >= len {
+            true -> written,
+            false ->
+                match es[idx].parent.def_kind == DEF_SITE_BLOCK_PARAM && written < out.length {
+                    true -> {
+                        out[written] = es[idx].parent.machine_id;
+                        collect(es, len, out, idx + 1u64, written + 1u64)
+                    },
+                    false -> collect(es, len, out, idx + 1u64, written)
+                }
+        }
+    }
+
+    machine sort_u64(
+        arr: @mutable [u64],
+        n: u64,
+        i: u64
+    )
+        requires n <= arr.length && i <= n
+        terminates by n - i
+        reaches none
+    {
+        match i >= n {
+            true -> {},
+            false -> {
+                let key: u64 = arr[i];
+                shift_u64(arr, key, i);
+                sort_u64(arr, n, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_u64(
+        arr: @mutable [u64],
+        key: u64,
+        pos: u64
+    )
+        requires pos < arr.length
+        terminates by pos
+        reaches none
+    {
+        match pos == 0u64 {
+            true -> {
+                arr[0u64] = key;
+            },
+            false ->
+                match arr[pos - 1u64] > key {
+                    true -> {
+                        arr[pos] = arr[pos - 1u64];
+                        shift_u64(arr, key, pos - 1u64)
+                    },
+                    false -> {
+                        arr[pos] = key;
+                    }
+                }
+        }
+    }
+
+    machine dedup_u64(
+        arr: @mutable [u64],
+        n: u64
+    ) -> u64
+        requires n <= arr.length
+        ensures result <= arr.length
+        reaches none
+    {
+        match n <= 1u64 {
+            true -> n,
+            false -> step(arr, n, 1u64, 1u64)
+        }
+
+        machine step(
+            a: @mutable [u64],
+            len: u64,
+            rd: u64,
+            wr: u64
+        ) -> u64
+            requires len <= a.length && rd <= len && wr >= 1u64 && wr <= rd
+            ensures result <= a.length
+            terminates by len - rd
+            reaches none
+        {
+            match rd >= len {
+                true -> wr,
+                false ->
+                    match a[rd] == a[wr - 1u64] {
+                        true -> step(a, len, rd + 1u64, wr),
+                        false -> {
+                            a[wr] = a[rd];
+                            step(a, len, rd + 1u64, wr + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine include_entry_range(
+    entry: @mutable ForwardingEntry,
+    range: |cr|::CallerRange
+)
+    reaches none
+{
+    match entry.has_incoming {
+        true -> {
+            entry.incoming = |cr|::caller_range_union(entry.incoming, range);
+        },
+        false -> {
+            entry.has_incoming = true;
+            entry.incoming = range;
+        }
+    };
+}
+
+machine has_entry_key(
+    entries: @[ForwardingEntry],
+    entries_len: u64,
+    key: ForwardingParameter,
+    idx: u64
+) -> bool
+    requires entries_len <= entries.length && idx <= entries_len
+    terminates by entries_len - idx
+    reaches none
+{
+    match idx >= entries_len {
+        true -> false,
+        false ->
+            match param_eq(entries[idx].parameter, key) {
+                true -> true,
+                false -> has_entry_key(entries, entries_len, key, idx + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_entry_keys(
+    entries: @[ForwardingEntry],
+    entries_len: u64
+) -> bool
+    requires entries_len <= entries.length
+    reaches none
+{
+    outer(entries, entries_len, 0u64)
+
+    machine outer(
+        es: @[ForwardingEntry],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= es.length && i <= n
+        terminates by n - i
+        reaches none
+    {
+        match i >= n {
+            true -> false,
+            false ->
+                match inner(es, n, es[i].parameter, i + 1u64) {
+                    true -> true,
+                    false -> outer(es, n, i + 1u64)
+                }
+        }
+    }
+
+    machine inner(
+        es: @[ForwardingEntry],
+        n: u64,
+        key: ForwardingParameter,
+        j: u64
+    ) -> bool
+        requires n <= es.length && j <= n
+        terminates by n - j
+        reaches none
+    {
+        match j >= n {
+            true -> false,
+            false ->
+                match param_eq(es[j].parameter, key) {
+                    true -> true,
+                    false -> inner(es, n, key, j + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `forwarding.rs::Forwarding::propagate`: pops ready nodes and folds
+// tightened ranges into downstream children until fixed point.
+machine propagate_ready(
+    entries: @mutable [ForwardingEntry],
+    entries_len: u64,
+    edges: @[ForwardingEdge],
+    edges_len: u64,
+    ready: @mutable [u64],
+    ready_len: u64,
+    fuel: u64
+)
+    requires entries_len <= entries.length && edges_len <= edges.length && ready_len <= ready.length
+    terminates by fuel
+    reaches none
+{
+    match fuel == 0u64 || ready_len == 0u64 {
+        true -> {},
+        false -> {
+            let pop_idx: u64 = ready_len - 1u64;
+            let parent_idx: u64 = ready[pop_idx];
+            match parent_idx >= entries_len {
+                true -> propagate_ready(entries, entries_len, edges, edges_len, ready, pop_idx, fuel - 1u64),
+                false -> {
+                    let parent_key: ForwardingParameter = entries[parent_idx].parameter;
+                    let parent_range: |cr|::CallerRange = entries[parent_idx].range;
+                    let next_ready_len: u64 = relax_outgoing(entries, entries_len, edges, edges_len, parent_key, parent_range, ready, pop_idx, 0u64);
+                    propagate_ready(entries, entries_len, edges, edges_len, ready, next_ready_len, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine relax_outgoing(
+        ents: @mutable [ForwardingEntry],
+        ents_len: u64,
+        es: @[ForwardingEdge],
+        es_len: u64,
+        pkey: ForwardingParameter,
+        prange: |cr|::CallerRange,
+        rdy: @mutable [u64],
+        rlen: u64,
+        eidx: u64
+    ) -> u64
+        requires ents_len <= ents.length && es_len <= es.length && rlen <= rdy.length && eidx <= es_len
+        ensures result <= rdy.length
+        terminates by es_len - eidx
+        reaches none
+    {
+        match eidx >= es_len {
+            true -> rlen,
+            false -> {
+                let edge: ForwardingEdge = es[eidx];
+                match !param_eq(edge.parent, pkey) || edge.child >= ents_len {
+                    true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, rlen, eidx + 1u64),
+                    false -> {
+                        let c: u64 = edge.child;
+                        match ents[c].pending == 0u64 {
+                            true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, rlen, eidx + 1u64),
+                            false -> {
+                                let eff_opt: |cr|::OptCallerRange = |cr|::caller_range_intersect(edge.actual, prange);
+                                let eff: |cr|::CallerRange = match eff_opt.has {
+                                    true -> eff_opt.range,
+                                    false -> edge.actual
+                                };
+                                mutable child_ent: ForwardingEntry = ents[c];
+                                include_entry_range(@mutable child_ent, eff);
+                                child_ent.pending = child_ent.pending - 1u64;
+                                mutable next_rlen: u64 = rlen;
+                                match child_ent.pending == 0u64 {
+                                    true -> {
+                                        match child_ent.has_incoming {
+                                            true -> {
+                                                let narrowed: |cr|::OptCallerRange = |cr|::caller_range_intersect(child_ent.range, child_ent.incoming);
+                                                match narrowed.has {
+                                                    true -> {
+                                                        child_ent.range = narrowed.range;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        match next_rlen < rdy.length {
+                                            true -> {
+                                                rdy[next_rlen] = c;
+                                                next_rlen = next_rlen + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                ents[c] = child_ent;
+                                match next_rlen <= rdy.length {
+                                    true -> relax_outgoing(ents, ents_len, es, es_len, pkey, prange, rdy, next_rlen, eidx + 1u64),
+                                    false -> rdy.length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `forwarding/cycles.rs::resolve`: Kosaraju SCC on pending subgraph
+// using explicit iterative DFS stack and caller-supplied scratch slices.
+machine resolve_pending_cycles(
+    entries: @mutable [ForwardingEntry],
+    entries_len: u64,
+    edges: @[ForwardingEdge],
+    edges_len: u64,
+    seen: @mutable [bool],
+    order: @mutable [u64],
+    dfs_stack: @mutable [DfsFrame],
+    owner: @mutable [u64],
+    group: @mutable [u64],
+    in_parent: @mutable [u64],
+    in_child: @mutable [u64]
+)
+    requires entries_len <= entries.length
+        && edges_len <= edges.length
+        && entries_len <= seen.length
+        && entries_len <= order.length
+        && entries_len <= owner.length
+        && entries_len <= group.length
+        && edges_len <= in_parent.length
+        && edges_len <= in_child.length
+    reaches none
+{
+    match !any_pending_block_param(entries, entries_len, 0u64) {
+        true -> {},
+        false -> {
+            clear_bools(seen, entries_len, 0u64);
+            fill_no_owner(owner, entries_len, 0u64);
+            // Build Kosaraju finish order + explicit transpose edge list (in_parent -> in_child).
+            mutable order_len: u64 = 0u64;
+            mutable trans_len: u64 = 0u64;
+            build_pending_dfs(entries, entries_len, edges, edges_len, seen, order, @mutable order_len, dfs_stack, in_parent, in_child, @mutable trans_len, 0u64);
+            match order_len <= order.length && trans_len <= in_parent.length && trans_len <= in_child.length {
+                true -> {
+                    process_sccs_rev(entries, entries_len, edges, edges_len, order, order_len, owner, group, in_parent, in_child, trans_len);
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine any_pending_block_param(
+        ents: @[ForwardingEntry],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= ents.length && idx <= n
+        terminates by n - idx
+        reaches none
+    {
+        match idx >= n {
+            true -> false,
+            false ->
+                match ents[idx].pending != 0u64 && ents[idx].parameter.def_kind == DEF_SITE_BLOCK_PARAM {
+                    true -> true,
+                    false -> any_pending_block_param(ents, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine clear_bools(
+        buf: @mutable [bool],
+        n: u64,
+        idx: u64
+    )
+        requires n <= buf.length && idx <= n
+        terminates by n - idx
+        reaches none
+    {
+        match idx >= n {
+            true -> {},
+            false -> {
+                buf[idx] = false;
+                clear_bools(buf, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_no_owner(
+        buf: @mutable [u64],
+        n: u64,
+        idx: u64
+    )
+        requires n <= buf.length && idx <= n
+        terminates by n - idx
+        reaches none
+    {
+        match idx >= n {
+            true -> {},
+            false -> {
+                buf[idx] = NO_OWNER;
+                fill_no_owner(buf, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine build_pending_dfs(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        es: @[ForwardingEdge],
+        es_len: u64,
+        vis: @mutable [bool],
+        ord: @mutable [u64],
+        ord_len: @mutable u64,
+        stk: @mutable [DfsFrame],
+        tp_parent: @mutable [u64],
+        tp_child: @mutable [u64],
+        tp_len: @mutable u64,
+        root: u64
+    )
+        requires ents_len <= ents.length
+            && es_len <= es.length
+            && ents_len <= vis.length
+            && ents_len <= ord.length
+            && es_len <= tp_parent.length
+            && es_len <= tp_child.length
+            && root <= ents_len
+        terminates by ents_len - root
+        reaches none
+    {
+        match root >= ents_len {
+            true -> {},
+            false ->
+                match ents[root].pending == 0u64 || vis[root] || stk.length == 0u64 {
+                    true -> build_pending_dfs(ents, ents_len, es, es_len, vis, ord, ord_len, stk, tp_parent, tp_child, tp_len, root + 1u64),
+                    false -> {
+                        stk[0u64] = DfsFrame { node: root, finished: false };
+                        let fuel: u64 = match stk.length < 18446744073709551615u64 {
+                            true -> stk.length + 1u64,
+                            false -> stk.length
+                        };
+                        run_dfs_stack(ents, ents_len, es, es_len, vis, ord, ord_len, stk, 1u64, tp_parent, tp_child, tp_len, fuel);
+                        build_pending_dfs(ents, ents_len, es, es_len, vis, ord, ord_len, stk, tp_parent, tp_child, tp_len, root + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine run_dfs_stack(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        es: @[ForwardingEdge],
+        es_len: u64,
+        vis: @mutable [bool],
+        ord: @mutable [u64],
+        ord_len: @mutable u64,
+        stk: @mutable [DfsFrame],
+        stk_len: u64,
+        tp_parent: @mutable [u64],
+        tp_child: @mutable [u64],
+        tp_len: @mutable u64,
+        fuel: u64
+    )
+        requires ents_len <= ents.length
+            && es_len <= es.length
+            && ents_len <= vis.length
+            && ents_len <= ord.length
+            && es_len <= tp_parent.length
+            && es_len <= tp_child.length
+            && stk_len <= stk.length
+        terminates by fuel
+        reaches none
+    {
+        match fuel == 0u64 || stk_len == 0u64 {
+            true -> {},
+            false -> {
+                let top_idx: u64 = stk_len - 1u64;
+                let frame: DfsFrame = stk[top_idx];
+                match frame.finished {
+                    true -> {
+                        let cur_ord: u64 = $ord_len;
+                        match cur_ord < ord.length {
+                            true -> {
+                                ord[cur_ord] = frame.node;
+                                $ord_len = cur_ord + 1u64;
+                            },
+                            false -> {}
+                        };
+                        run_dfs_stack(ents, ents_len, es, es_len, vis, ord, ord_len, stk, top_idx, tp_parent, tp_child, tp_len, fuel - 1u64)
+                    },
+                    false ->
+                        match frame.node >= ents_len || vis[frame.node] {
+                            true -> run_dfs_stack(ents, ents_len, es, es_len, vis, ord, ord_len, stk, top_idx, tp_parent, tp_child, tp_len, fuel - 1u64),
+                            false -> {
+                                vis[frame.node] = true;
+                                stk[top_idx] = DfsFrame { node: frame.node, finished: true };
+                                let next_stk_len: u64 = push_children(
+                                    ents[frame.node].parameter,
+                                    frame.node,
+                                    es,
+                                    es_len,
+                                    stk,
+                                    top_idx + 1u64,
+                                    tp_parent,
+                                    tp_child,
+                                    tp_len,
+                                    0u64
+                                );
+                                run_dfs_stack(ents, ents_len, es, es_len, vis, ord, ord_len, stk, next_stk_len, tp_parent, tp_child, tp_len, fuel - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_children(
+        pkey: ForwardingParameter,
+        pnode: u64,
+        es: @[ForwardingEdge],
+        es_len: u64,
+        stk: @mutable [DfsFrame],
+        slen: u64,
+        tp_parent: @mutable [u64],
+        tp_child: @mutable [u64],
+        tp_len: @mutable u64,
+        eidx: u64
+    ) -> u64
+        requires es_len <= es.length && slen <= stk.length && es_len <= tp_parent.length && es_len <= tp_child.length && eidx <= es_len
+        ensures result <= stk.length
+        terminates by es_len - eidx
+        reaches none
+    {
+        match eidx >= es_len {
+            true -> slen,
+            false ->
+                match !param_eq(es[eidx].parent, pkey) {
+                    true -> push_children(pkey, pnode, es, es_len, stk, slen, tp_parent, tp_child, tp_len, eidx + 1u64),
+                    false -> {
+                        let ch: u64 = es[eidx].child;
+                        let cur_tp: u64 = $tp_len;
+                        match cur_tp < tp_parent.length && cur_tp < tp_child.length {
+                            true -> {
+                                tp_parent[cur_tp] = pnode;
+                                tp_child[cur_tp] = ch;
+                                $tp_len = cur_tp + 1u64;
+                            },
+                            false -> {}
+                        };
+                        match slen < stk.length {
+                            true -> {
+                                stk[slen] = DfsFrame { node: ch, finished: false };
+                                push_children(pkey, pnode, es, es_len, stk, slen + 1u64, tp_parent, tp_child, tp_len, eidx + 1u64)
+                            },
+                            false -> push_children(pkey, pnode, es, es_len, stk, slen, tp_parent, tp_child, tp_len, eidx + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine process_sccs_rev(
+        ents: @mutable [ForwardingEntry],
+        ents_len: u64,
+        es: @[ForwardingEdge],
+        es_len: u64,
+        ord: @[u64],
+        rem: u64,
+        own: @mutable [u64],
+        grp: @mutable [u64],
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64
+    )
+        requires ents_len <= ents.length
+            && es_len <= es.length
+            && rem <= ord.length
+            && ents_len <= own.length
+            && ents_len <= grp.length
+            && tp_len <= tp_parent.length
+            && tp_len <= tp_child.length
+        terminates by rem
+        reaches none
+    {
+        match rem == 0u64 {
+            true -> {},
+            false -> {
+                let root: u64 = ord[rem - 1u64];
+                match root >= ents_len || grp.length == 0u64 || own[root] != NO_OWNER {
+                    true -> process_sccs_rev(ents, ents_len, es, es_len, ord, rem - 1u64, own, grp, tp_parent, tp_child, tp_len),
+                    false -> {
+                        grp[0u64] = root;
+                        own[root] = root;
+                        let grp_len: u64 = bfs_transpose(root, ents_len, own, grp, 0u64, 1u64, tp_parent, tp_child, tp_len, ents_len);
+                        match ents[root].pending != 0u64 && grp_len > 0u64 && grp_len <= grp.length {
+                            true -> {
+                                let inv: |cr|::OptCallerRange = check_component_invariant(ents, ents_len, own, grp, grp_len, tp_parent, tp_child, tp_len);
+                                match inv.has {
+                                    true -> {
+                                        publish_component(ents, ents_len, grp, grp_len, inv.range, 0u64);
+                                        propagate_ready(ents, ents_len, es, es_len, grp, grp_len, ents_len);
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        process_sccs_rev(ents, ents_len, es, es_len, ord, rem - 1u64, own, grp, tp_parent, tp_child, tp_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bfs_transpose(
+        root: u64,
+        ents_len: u64,
+        own: @mutable [u64],
+        grp: @mutable [u64],
+        head: u64,
+        tail: u64,
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64,
+        fuel: u64
+    ) -> u64
+        requires ents_len <= own.length
+            && ents_len <= grp.length
+            && head <= tail
+            && tail <= grp.length
+            && tp_len <= tp_parent.length
+            && tp_len <= tp_child.length
+        ensures result <= grp.length
+        terminates by fuel
+        reaches none
+    {
+        match fuel == 0u64 || head >= tail {
+            true -> tail,
+            false -> {
+                let node: u64 = grp[head];
+                let next_tail: u64 = scan_parents(root, node, ents_len, own, grp, tail, tp_parent, tp_child, tp_len, 0u64);
+                bfs_transpose(root, ents_len, own, grp, head + 1u64, next_tail, tp_parent, tp_child, tp_len, fuel - 1u64)
+            }
+        }
+    }
+
+    machine scan_parents(
+        root: u64,
+        node: u64,
+        ents_len: u64,
+        own: @mutable [u64],
+        grp: @mutable [u64],
+        tail: u64,
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64,
+        idx: u64
+    ) -> u64
+        requires ents_len <= own.length
+            && ents_len <= grp.length
+            && tail <= grp.length
+            && tp_len <= tp_parent.length
+            && tp_len <= tp_child.length
+            && idx <= tp_len
+        ensures result >= tail && result <= grp.length
+        terminates by tp_len - idx
+        reaches none
+    {
+        match idx >= tp_len {
+            true -> tail,
+            false -> {
+                let p: u64 = tp_parent[idx];
+                match tp_child[idx] == node && p < ents_len && own[p] == NO_OWNER && tail < grp.length {
+                    true -> {
+                        own[p] = root;
+                        grp[tail] = p;
+                        scan_parents(root, node, ents_len, own, grp, tail + 1u64, tp_parent, tp_child, tp_len, idx + 1u64)
+                    },
+                    false -> scan_parents(root, node, ents_len, own, grp, tail, tp_parent, tp_child, tp_len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    // Mirrors `forwarding/cycles.rs::invariant`.
+    machine check_component_invariant(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        own: @[u64],
+        grp: @[u64],
+        grp_len: u64,
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64
+    ) -> |cr|::OptCallerRange
+        requires ents_len <= ents.length
+            && ents_len <= own.length
+            && grp_len > 0u64
+            && grp_len <= grp.length
+            && tp_len <= tp_parent.length
+            && tp_len <= tp_child.length
+        reaches none
+    {
+        let root: u64 = grp[0u64];
+        match root >= ents_len {
+            true -> |cr|::OptCallerRange { has: false, range: |cr|::caller_range_zero() },
+            false -> {
+                let first: ForwardingParameter = ents[root].parameter;
+                match !members_valid(ents, ents_len, own, grp, grp_len, root, first, tp_parent, tp_child, tp_len, 0u64) {
+                    true -> |cr|::OptCallerRange { has: false, range: |cr|::caller_range_zero() },
+                    false -> {
+                        let hull: |cr|::OptCallerRange = collect_external_hull(
+                            ents,
+                            ents_len,
+                            grp,
+                            grp_len,
+                            0u64,
+                            |cr|::OptCallerRange { has: false, range: |cr|::caller_range_zero() }
+                        );
+                        match !hull.has {
+                            true -> hull,
+                            false ->
+                                match all_intersect(ents, ents_len, grp, grp_len, hull.range, 0u64) {
+                                    true -> hull,
+                                    false -> |cr|::OptCallerRange { has: false, range: |cr|::caller_range_zero() }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine members_valid(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        own: @[u64],
+        grp: @[u64],
+        grp_len: u64,
+        root: u64,
+        first: ForwardingParameter,
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64,
+        idx: u64
+    ) -> bool
+        requires ents_len <= ents.length
+            && ents_len <= own.length
+            && grp_len <= grp.length
+            && idx <= grp_len
+            && tp_len <= tp_parent.length
+            && tp_len <= tp_child.length
+        terminates by grp_len - idx
+        reaches none
+    {
+        match idx >= grp_len {
+            true -> true,
+            false -> {
+                let node: u64 = grp[idx];
+                match node >= ents_len {
+                    true -> false,
+                    false -> {
+                        let ent: ForwardingEntry = ents[node];
+                        match ent.parameter.def_kind != DEF_SITE_BLOCK_PARAM || ent.parameter.machine_id != first.machine_id || ent.parameter.scalar_type != first.scalar_type {
+                            true -> false,
+                            false ->
+                                match has_external_pending_parent(ents, ents_len, own, root, node, tp_parent, tp_child, tp_len, 0u64) {
+                                    true -> false,
+                                    false -> members_valid(ents, ents_len, own, grp, grp_len, root, first, tp_parent, tp_child, tp_len, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_external_pending_parent(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        own: @[u64],
+        root: u64,
+        node: u64,
+        tp_parent: @[u64],
+        tp_child: @[u64],
+        tp_len: u64,
+        idx: u64
+    ) -> bool
+        requires ents_len <= ents.length && ents_len <= own.length && tp_len <= tp_parent.length && tp_len <= tp_child.length && idx <= tp_len
+        terminates by tp_len - idx
+        reaches none
+    {
+        match idx >= tp_len {
+            true -> false,
+            false -> {
+                let p: u64 = tp_parent[idx];
+                match tp_child[idx] == node && p < ents_len && own[p] != root && ents[p].pending != 0u64 {
+                    true -> true,
+                    false -> has_external_pending_parent(ents, ents_len, own, root, node, tp_parent, tp_child, tp_len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_external_hull(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        grp: @[u64],
+        grp_len: u64,
+        idx: u64,
+        acc: |cr|::OptCallerRange
+    ) -> |cr|::OptCallerRange
+        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
+        terminates by grp_len - idx
+        reaches none
+    {
+        match idx >= grp_len {
+            true -> acc,
+            false -> {
+                let node: u64 = grp[idx];
+                match node < ents_len && ents[node].has_incoming {
+                    true -> {
+                        let next_acc: |cr|::OptCallerRange = match acc.has {
+                            true -> |cr|::OptCallerRange {
+                                    has: true,
+                                    range: |cr|::caller_range_union(acc.range, ents[node].incoming)
+                                },
+                            false -> |cr|::OptCallerRange { has: true, range: ents[node].incoming }
+                        };
+                        collect_external_hull(ents, ents_len, grp, grp_len, idx + 1u64, next_acc)
+                    },
+                    false -> collect_external_hull(ents, ents_len, grp, grp_len, idx + 1u64, acc)
+                }
+            }
+        }
+    }
+
+    machine all_intersect(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        grp: @[u64],
+        grp_len: u64,
+        bound: |cr|::CallerRange,
+        idx: u64
+    ) -> bool
+        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
+        terminates by grp_len - idx
+        reaches none
+    {
+        match idx >= grp_len {
+            true -> true,
+            false -> {
+                let node: u64 = grp[idx];
+                match node >= ents_len {
+                    true -> false,
+                    false -> {
+                        let inter: |cr|::OptCallerRange = |cr|::caller_range_intersect(ents[node].range, bound);
+                        match inter.has {
+                            true -> all_intersect(ents, ents_len, grp, grp_len, bound, idx + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine publish_component(
+        ents: @mutable [ForwardingEntry],
+        ents_len: u64,
+        grp: @[u64],
+        grp_len: u64,
+        bound: |cr|::CallerRange,
+        idx: u64
+    )
+        requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
+        terminates by grp_len - idx
+        reaches none
+    {
+        match idx >= grp_len {
+            true -> {},
+            false -> {
+                let node: u64 = grp[idx];
+                match node < ents_len {
+                    true -> {
+                        let inter: |cr|::OptCallerRange = |cr|::caller_range_intersect(ents[node].range, bound);
+                        match inter.has {
+                            true -> {
+                                ents[node].range = inter.range;
+                            },
+                            false -> {}
+                        };
+                        ents[node].pending = 0u64;
+                    },
+                    false -> {}
+                };
+                publish_component(ents, ents_len, grp, grp_len, bound, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `forwarding.rs::Forwarding::resolve`: resolves unresolved parent
+// edges, runs DAG propagation, resolves block-parameter copy cycles via SCC,
+// and emits changed `(parameter, range)` rows sorted by `parameter`.
+public machine forwarding_resolve(
+    entries: @mutable [ForwardingEntry],
+    edges: @mutable [ForwardingEdge],
+    state: @mutable ForwardingState,
+    ready: @mutable [u64],
+    seen: @mutable [bool],
+    order: @mutable [u64],
+    dfs_stack: @mutable [DfsFrame],
+    owner: @mutable [u64],
+    group: @mutable [u64],
+    in_parent: @mutable [u64],
+    in_child: @mutable [u64],
+    out_changes: @mutable [ForwardingChange]
+) -> u64
+    ensures result <= out_changes.length
+    reaches none
+{
+    let n_ents: u64 = state.entries_len;
+    let n_edges: u64 = state.edges_len;
+    match n_ents > entries.length || n_edges > edges.length || n_ents > ready.length || n_ents > seen.length || n_ents > order.length || n_ents > owner.length
+            || n_ents > group.length || n_edges > in_parent.length || n_edges > in_child.length {
+        true -> 0u64,
+        false -> {
+            let ok: bool = match n_edges == 0u64 {
+                true -> true,
+                false ->
+                    match has_duplicate_entry_keys(@entries[..], n_ents) {
+                        true -> false,
+                        false -> {
+                            let retained_edges: u64 = filter_unresolved_parents(entries, n_ents, edges, n_edges, 0u64, 0u64);
+                            state.edges_len = retained_edges;
+                            let rlen: u64 = seed_ready(@entries[..], n_ents, ready, 0u64, 0u64);
+                            propagate_ready(entries, n_ents, @edges[..], retained_edges, ready, rlen, n_ents);
+                            resolve_pending_cycles(entries, n_ents, @edges[..], retained_edges, seen, order, dfs_stack, owner, group, in_parent, in_child);
+                            true
+                        }
+                    }
+            };
+            match !ok {
+                true -> 0u64,
+                false -> {
+                    let count: u64 = collect_changes(@entries[..], n_ents, out_changes, 0u64, 0u64);
+                    match count > 1u64 {
+                        true -> {
+                            sort_changes(out_changes, count, 1u64);
+                        },
+                        false -> {}
+                    };
+                    count
+                }
+            }
+        }
+    }
+
+    machine filter_unresolved_parents(
+        ents: @mutable [ForwardingEntry],
+        ents_len: u64,
+        es: @mutable [ForwardingEdge],
+        es_len: u64,
+        rd: u64,
+        wr: u64
+    ) -> u64
+        requires ents_len <= ents.length && es_len <= es.length && rd <= es_len && wr <= rd
+        ensures result <= es_len
+        terminates by es_len - rd
+        reaches none
+    {
+        match rd >= es_len {
+            true -> wr,
+            false -> {
+                let edge: ForwardingEdge = es[rd];
+                match has_entry_key(@ents[..], ents_len, edge.parent, 0u64) {
+                    true -> {
+                        es[wr] = edge;
+                        filter_unresolved_parents(ents, ents_len, es, es_len, rd + 1u64, wr + 1u64)
+                    },
+                    false -> {
+                        match edge.child < ents_len {
+                            true -> {
+                                mutable ent: ForwardingEntry = ents[edge.child];
+                                include_entry_range(@mutable ent, edge.actual);
+                                match ent.pending > 0u64 {
+                                    true -> {
+                                        ent.pending = ent.pending - 1u64;
+                                    },
+                                    false -> {}
+                                };
+                                ents[edge.child] = ent;
+                            },
+                            false -> {}
+                        };
+                        filter_unresolved_parents(ents, ents_len, es, es_len, rd + 1u64, wr)
+                    }
+                }
+            }
+        }
+    }
+
+    machine seed_ready(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        rdy: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires ents_len <= ents.length && ents_len <= rdy.length && idx <= ents_len && written <= idx
+        ensures result <= rdy.length
+        terminates by ents_len - idx
+        reaches none
+    {
+        match idx >= ents_len {
+            true -> written,
+            false ->
+                match ents[idx].pending == 0u64 {
+                    true -> {
+                        rdy[written] = idx;
+                        seed_ready(ents, ents_len, rdy, idx + 1u64, written + 1u64)
+                    },
+                    false -> seed_ready(ents, ents_len, rdy, idx + 1u64, written)
+                }
+        }
+    }
+
+    machine collect_changes(
+        ents: @[ForwardingEntry],
+        ents_len: u64,
+        out: @mutable [ForwardingChange],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires ents_len <= ents.length && idx <= ents_len && written <= out.length
+        ensures result <= out.length
+        terminates by ents_len - idx
+        reaches none
+    {
+        match idx >= ents_len {
+            true -> written,
+            false -> {
+                let ent: ForwardingEntry = ents[idx];
+                match !|cr|::caller_range_eq(ent.range, ent.original) && written < out.length {
+                    true -> {
+                        out[written] = ForwardingChange { parameter: ent.parameter, range: ent.range };
+                        collect_changes(ents, ents_len, out, idx + 1u64, written + 1u64)
+                    },
+                    false -> collect_changes(ents, ents_len, out, idx + 1u64, written)
+                }
+            }
+        }
+    }
+
+    machine sort_changes(
+        arr: @mutable [ForwardingChange],
+        n: u64,
+        i: u64
+    )
+        requires n <= arr.length && i <= n
+        terminates by n - i
+        reaches none
+    {
+        match i >= n {
+            true -> {},
+            false -> {
+                let key: ForwardingChange = arr[i];
+                shift_change(arr, key, i);
+                sort_changes(arr, n, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_change(
+        arr: @mutable [ForwardingChange],
+        key: ForwardingChange,
+        pos: u64
+    )
+        requires pos < arr.length
+        terminates by pos
+        reaches none
+    {
+        match pos == 0u64 {
+            true -> {
+                arr[0u64] = key;
+            },
+            false ->
+                match param_lt(key.parameter, arr[pos - 1u64].parameter) {
+                    true -> {
+                        arr[pos] = arr[pos - 1u64];
+                        shift_change(arr, key, pos - 1u64)
+                    },
+                    false -> {
+                        arr[pos] = key;
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `block_inputs.rs::record`: joins actual incoming register transfers
+// (including back edges and EdgeTransferContinuation split edges) for every
+// non-entry source block parameter into the forwarding graph.
+public machine record_block_inputs(
+    machine_id: u64,
+    entry_block_id: u64,
+    blocks: @[BlockDescriptor],
+    vregs: @[BlockRegisterInfo],
+    incoming_edges: @[BlockIncomingEdge],
+    bindings: @[EdgeTransferBinding],
+    entries: @mutable [ForwardingEntry],
+    edges: @mutable [ForwardingEdge],
+    input_scratch: @mutable [ForwardingInput],
+    join_scratch: @mutable [|cr|::JoinSiteInput],
+    state: @mutable ForwardingState
+) -> u8
+    reaches none
+{
+    walk_vregs(machine_id, entry_block_id, blocks, vregs, incoming_edges, bindings, entries, edges, input_scratch, join_scratch, state, 0u64)
+
+    machine find_block(
+        bs: @[BlockDescriptor],
+        bid: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= bs.length
+        terminates by bs.length - idx
+        reaches none
+    {
+        match idx >= bs.length {
+            true -> NO_OWNER,
+            false ->
+                match bs[idx].block_id == bid {
+                    true -> idx,
+                    false -> find_block(bs, bid, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_vreg(
+        vs: @[BlockRegisterInfo],
+        vid: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= vs.length
+        terminates by vs.length - idx
+        reaches none
+    {
+        match idx >= vs.length {
+            true -> NO_OWNER,
+            false ->
+                match vs[idx].vreg_id == vid {
+                    true -> idx,
+                    false -> find_vreg(vs, vid, idx + 1u64)
+                }
+        }
+    }
+
+    machine collect_edges_for_block(
+        mid: u64,
+        bs: @[BlockDescriptor],
+        vs: @[BlockRegisterInfo],
+        formal: BlockRegisterInfo,
+        target_src: u64,
+        inc: @[BlockIncomingEdge],
+        bnds: @[EdgeTransferBinding],
+        out: @mutable [ForwardingInput],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= inc.length && written <= out.length
+        ensures result <= out.length
+        terminates by inc.length - idx
+        reaches none
+    {
+        match idx >= inc.length {
+            true -> written,
+            false -> {
+                let e: BlockIncomingEdge = inc[idx];
+                match e.target_block_id != formal.origin_block {
+                    true -> collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, idx + 1u64, written),
+                    false ->
+                        match written >= out.length {
+                            true -> written,
+                            false -> {
+                                out[written] = decode_edge_input(mid, bs, vs, formal, target_src, e, bnds);
+                                collect_edges_for_block(mid, bs, vs, formal, target_src, inc, bnds, out, idx + 1u64, written + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine decode_edge_input(
+        mid: u64,
+        bs: @[BlockDescriptor],
+        vs: @[BlockRegisterInfo],
+        formal: BlockRegisterInfo,
+        target_src: u64,
+        e: BlockIncomingEdge,
+        bnds: @[EdgeTransferBinding]
+    ) -> ForwardingInput
+        reaches none
+    {
+        let invalid: ForwardingInput = ForwardingInput {
+            valid: false,
+            site: |cr|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+            arg: ForwardingArgument {
+                range: |cr|::caller_range_zero(),
+                has_parameter: false,
+                parameter: empty_parameter()
+            }
+        };
+        match !e.has_psi_edge || e.source_target != target_src || e.has_structural_case {
+            true -> invalid,
+            false -> {
+                let pred_idx: u64 = find_block(bs, e.pred_block_id, 0u64);
+                let role_ok: bool = match e.role == SUCC_ROLE_SEMANTIC {
+                    true -> true,
+                    false ->
+                        match e.role == SUCC_ROLE_EDGE_TRANSFER_CONT && pred_idx < bs.length {
+                            true ->
+                                bs[pred_idx].origin_kind == BLOCK_ORIGIN_EDGE_TRANSFER && bs[pred_idx].origin_edge == e.psi_edge && bs[pred_idx].origin_target == target_src,
+                            false -> false
+                        }
+                };
+                match !role_ok || formal.origin_param_index >= e.bindings_len || e.bindings_start > bnds.length || formal.origin_param_index >= bnds.length - e.bindings_start {
+                    true -> invalid,
+                    false -> {
+                        let b: EdgeTransferBinding = bnds[e.bindings_start + formal.origin_param_index];
+                        match !b.is_registers || b.param_vreg != formal.vreg_id || b.semantic_param != formal.origin_source_value || b.scalar_type != formal.scalar_type
+                                || !b.has_arg_range_at_pred {
+                            true -> invalid,
+                            false -> {
+                                let arg_idx: u64 = find_vreg(vs, b.arg_vreg, 0u64);
+                                match arg_idx >= vs.length {
+                                    true -> invalid,
+                                    false -> {
+                                        let inp: BlockRegisterInfo = vs[arg_idx];
+                                        let origin_ok: bool = inp.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM || inp.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT
+                                            || inp.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM;
+                                        match !origin_ok || inp.origin_source_value != b.semantic_arg || inp.scalar_type != formal.scalar_type
+                                                || inp.class_id != formal.class_id {
+                                            true -> invalid,
+                                            false -> {
+                                                let p_opt: OptForwardingParameter = parameter_of_register(mid, inp);
+                                                ForwardingInput {
+                                                    valid: true,
+                                                    site: |cr|::CallSite { machine_id: 0u64, operation_id: e.psi_edge },
+                                                    arg: ForwardingArgument {
+                                                        range: b.arg_range_at_pred,
+                                                        has_parameter: p_opt.has,
+                                                        parameter: p_opt.param
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_vregs(
+        mid: u64,
+        ebid: u64,
+        bs: @[BlockDescriptor],
+        vs: @[BlockRegisterInfo],
+        inc: @[BlockIncomingEdge],
+        bnds: @[EdgeTransferBinding],
+        ents: @mutable [ForwardingEntry],
+        es: @mutable [ForwardingEdge],
+        iscratch: @mutable [ForwardingInput],
+        jscratch: @mutable [|cr|::JoinSiteInput],
+        st: @mutable ForwardingState,
+        idx: u64
+    ) -> u8
+        requires idx <= vs.length
+        terminates by vs.length - idx
+        reaches none
+    {
+        match idx >= vs.length {
+            true -> FWD_OK,
+            false -> {
+                let formal: BlockRegisterInfo = vs[idx];
+                let eligible: bool = formal.has_range && formal.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && formal.def_kind == DEF_SITE_BLOCK_PARAM
+                    && formal.origin_block != ebid;
+                match !eligible {
+                    true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),
+                    false -> {
+                        let bidx: u64 = find_block(bs, formal.origin_block, 0u64);
+                        let p_opt: OptForwardingParameter = parameter_of_register(mid, formal);
+                        let block_ok: bool = bidx < bs.length && bs[bidx].origin_kind == BLOCK_ORIGIN_SOURCE && bs[bidx].origin_target == formal.def_block
+                            && p_opt.has;
+                        match !block_ok {
+                            true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),
+                            false -> {
+                                let count: u64 = collect_edges_for_block(mid, bs, vs, formal, formal.def_block, inc, bnds, iscratch, 0u64, 0u64);
+                                let status: u8 = forwarding_record(p_opt.param, formal.range, count, @iscratch[0u64..count], ents, es, jscratch, st);
+                                match status != FWD_OK {
+                                    true -> status,
+                                    false -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
