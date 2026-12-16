@@ -879,7 +879,7 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
     scan_pool_slots(main_root, &common_git_dir, &open_prs, &main_oid)
 }
 
-fn is_valid_topic_name(name: &str) -> bool {
+pub(crate) fn is_valid_topic_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 48
         && name
@@ -1247,6 +1247,27 @@ fn acquire_slot(main_root: &Path, options: AcquireOptions<'_>) -> Result<PathBuf
             }
         }
     }
+}
+
+/// Acquire (or reuse) an isolated `.agents/worktree/worker-N` slot for `topic`,
+/// resetting it to `origin/main` in place and returning its checkout path.
+pub(crate) fn acquire_for_topic(topic: &str) -> Result<PathBuf, String> {
+    if !is_valid_topic_name(topic) {
+        return Err(format!(
+            "invalid worktree lane/topic `{topic}`; use lowercase letters, digits, and hyphens (e.g. `tooling-codex-run`)"
+        ));
+    }
+    let current = crate::repository::current()?;
+    let main_root = primary_root(&current);
+    acquire_slot(
+        &main_root,
+        AcquireOptions {
+            topic: Some(topic),
+            cloud_session: false,
+            fetch_origin: true,
+            check_open_prs: true,
+        },
+    )
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {

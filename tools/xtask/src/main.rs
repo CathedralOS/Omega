@@ -11,6 +11,7 @@
 //! - `cargo xtask qualify --samples <paths> --output <new-directory> [--target <host>]`
 //! - `cargo xtask doctor [--json <path>]`
 //! - `cargo xtask claims <status|claim|release|note> [options]`
+//! - `cargo xtask codex-run --lane <lane> (--prompt-file <path> | --prompt <text>) [--model <model>] [--effort <effort>] [--out-file <path>]`
 //! - `cargo xtask provenance [--agent <name>] [--model <model>] [--effort <effort>]`
 //! - `cargo xtask worktree <status|acquire|begin|release|clean|prune> [options]`
 //! - `cargo xtask alpha-forge LISTING OUTPUT` or `alpha-forge LISTING --check COMMITTED`
@@ -26,6 +27,7 @@ mod bench;
 mod boundary;
 mod branch_cleanup;
 mod claims;
+mod codex_run;
 mod doctor;
 mod execution;
 mod fmt;
@@ -95,6 +97,7 @@ coordination and workspace:
   claims                    Inspect or update the cross-session work-claim registry
   branch-cleanup            Report (or, with --delete, delete) stale merged remote branches
   worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts
+  codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF
   provenance                Emit the canonical model-audit footer from the active session transcript
 
 bootstrap tools:
@@ -124,6 +127,7 @@ fn main() -> ExitCode {
         "audit-diff" => audit_diff::run(&args),
         "doctor" => doctor::run(&args),
         "claims" => claims::run(&args),
+        "codex-run" => codex_run::run(&args),
         "provenance" => provenance::run(&args),
         "worktree" => worktree::run(&args),
         "alpha-forge" => alpha_forge::run(&args),
@@ -166,6 +170,7 @@ mod tests {
             "audit-diff",
             "doctor",
             "claims",
+            "codex-run",
             "provenance",
             "worktree",
             "alpha-forge",
