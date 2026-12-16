@@ -68,13 +68,22 @@ public const PRIM_JUDGMENT_INT_CARRIER_BOUND: u8 = 3u8;
 public const PRIM_JUDGMENT_CLOSED_IEEE_REL: u8 = 4u8;
 public const PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL: u8 = 5u8;
 
-public const PROOF_ARITY_LEAF: u8 = 0u8;
-public const PROOF_ARITY_UNARY: u8 = 1u8;
-public const PROOF_ARITY_BINARY: u8 = 2u8;
-public const PROOF_ARITY_TERNARY: u8 = 3u8;
-public const PROOF_ARITY_VARIABLE: u8 = 4u8;
-public const PROOF_ARITY_FLAGGED_ONE_OR_TWO: u8 = 5u8;
-public const PROOF_ARITY_INVALID: u8 = 255u8;
+// Non-premise fields that precede a proof node's conclusion.
+public const PAYLOAD_NONE: u8 = 0;
+public const PAYLOAD_JUDGMENT: u8 = 1;
+public const PAYLOAD_INDEX: u8 = 2;
+public const PAYLOAD_CHILD_COUNT: u8 = 3;
+public const PAYLOAD_COMPUTED_FLAG: u8 = 4;
+public const PAYLOAD_ADDEND: u8 = 5;
+public const PAYLOAD_AFFINE: u8 = 6;
+public const PAYLOAD_CAST: u8 = 7;
+public const PAYLOAD_CORRELATED: u8 = 8;
+public const PAYLOAD_INVALID: u8 = 255;
+
+public data ProofRuleLayout [copy] {
+    payload: u8;
+    fixed_children: u64;
+}
 
 // --- Fixed-window little-endian helpers ---
 
@@ -575,37 +584,38 @@ public machine is_valid_primitive_judgment_tag(
     tag <= PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL
 }
 
-// Classifies all 35 `ProofRule` wire tags (`0..=34`) by child arity for zero-alloc decoding.
-public machine proof_rule_child_arity(
+// Mirrors write_proof_row in callable-encoding/src/proof_evidence.rs.
+// Only the length and computed flag add children to the fixed prefix.
+// Transport and case elimination have one premise before the variable list.
+public machine proof_rule_layout(
     tag: u8
-) -> u8
+) -> ProofRuleLayout
     reaches none
 {
-    match tag == 2u8 || tag == 3u8 || tag == 4u8 || tag == 27u8 || tag == 32u8 || tag == 33u8 {
-        true -> PROOF_ARITY_LEAF,
-        false ->
-            match tag == 1u8 || tag == 6u8 || tag == 7u8 || tag == 9u8 || tag == 12u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 23u8
-                    || tag == 26u8 || tag == 28u8 {
-                true -> PROOF_ARITY_UNARY,
-                false ->
-                    match tag == 10u8 || tag == 11u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 20u8 || tag == 21u8 || tag == 22u8
-                            || tag == 24u8 || tag == 25u8 || tag == 34u8 {
-                        true -> PROOF_ARITY_BINARY,
-                        false ->
-                            match tag == 19u8 {
-                                true -> PROOF_ARITY_TERNARY,
-                                false ->
-                                    match tag == 0u8 || tag == 5u8 || tag == 8u8 || tag == 29u8 || tag == 30u8 {
-                                        true -> PROOF_ARITY_VARIABLE,
-                                        false ->
-                                            match tag == 31u8 {
-                                                true -> PROOF_ARITY_FLAGGED_ONE_OR_TWO,
-                                                false -> PROOF_ARITY_INVALID
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        tag == 0 || tag == 8 -> layout(PAYLOAD_CHILD_COUNT, 1),
+        tag == 1 || tag == 9 || tag == 12 || tag == 13 || tag == 14 || tag == 28 -> layout(PAYLOAD_NONE, 1),
+        tag == 2 -> layout(PAYLOAD_JUDGMENT, 0),
+        tag == 3 || tag == 4 -> layout(PAYLOAD_INDEX, 0),
+        tag == 5 || tag == 29 || tag == 30 -> layout(PAYLOAD_CHILD_COUNT, 0),
+        tag == 6 || tag == 7 -> layout(PAYLOAD_INDEX, 1),
+        tag == 10 || tag == 11 || tag == 16 || tag == 17 || tag == 18 || tag == 20 || tag == 21 || tag == 34 -> layout(PAYLOAD_NONE, 2),
+        tag == 15 -> layout(PAYLOAD_ADDEND, 1),
+        tag == 19 -> layout(PAYLOAD_NONE, 3),
+        tag == 22 || tag == 24 || tag == 25 -> layout(PAYLOAD_INDEX, 2),
+        tag == 23 -> layout(PAYLOAD_AFFINE, 1),
+        tag == 26 -> layout(PAYLOAD_CAST, 1),
+        tag == 27 -> layout(PAYLOAD_CORRELATED, 0),
+        tag == 31 -> layout(PAYLOAD_COMPUTED_FLAG, 1),
+        tag == 32 || tag == 33 -> layout(PAYLOAD_NONE, 0),
+        _ -> layout(PAYLOAD_INVALID, 0)
+    }
+
+    machine layout(
+        payload: u8,
+        children: u64
+    ) -> ProofRuleLayout {
+        ProofRuleLayout { payload: payload, fixed_children: children }
     }
 }
 

@@ -7,6 +7,7 @@
 // (64-bit non-zero little-endian). Decoder machines are total (no `crashes?`),
 // zero-allocation, and return zero counts and the original offset on any refusal.
 
+use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -1682,166 +1683,102 @@ machine decode_proof_rule_arity(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
-    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match tag_result.status != |codec|::CODEC_OK {
-        true -> |wire|::ReadU64Result { status: tag_result.status, value: 0 },
-        false -> {
-            let rule_tag: u8 = tag_result.value;
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let rule: |rules|::ProofRuleLayout = |rules|::proof_rule_layout(tag.value);
+    let kind: u8 = rule.payload;
+    let fixed: u64 = rule.fixed_children;
+    transition {
+        tag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: tag.status, value: 0 },
+        kind == |rules|::PAYLOAD_CHILD_COUNT -> {
+            let list: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4);
             transition {
-                rule_tag == 0u8 || rule_tag == 8u8 -> {
-                    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
-                    transition {
-                        count_result.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: count_result.status, value: 0 },
-                        count_result.value == MAX_U64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
-                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: count_result.value + 1u64 }
+                list.status != |codec|::CODEC_OK -> list,
+                list.value > MAX_U64 - fixed -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: fixed + list.value }
+            }
+        },
+        kind == |rules|::PAYLOAD_COMPUTED_FLAG -> {
+            let flag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                flag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: flag.status, value: 0 },
+                flag.value > 1 || fixed == MAX_U64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
+                _ -> |wire|::ReadU64Result {
+                        status: |codec|::CODEC_OK,
+                        value: fixed + (flag.value as u64)
+                    }
+            }
+        },
+        _ -> {
+            let status: u8 = match {
+                kind == |rules|::PAYLOAD_NONE -> |codec|::CODEC_OK,
+                kind == |rules|::PAYLOAD_INDEX -> |wire|::read_u64(reader, bytes).status,
+                kind == |rules|::PAYLOAD_JUDGMENT -> {
+                    let judgment: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match judgment.status != |codec|::CODEC_OK || |rules|::is_valid_primitive_judgment_tag(judgment.value) {
+                        true -> judgment.status,
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
                     }
                 },
-                rule_tag == 1u8 || rule_tag == 9u8 || rule_tag == 12u8 || rule_tag == 13u8 || rule_tag == 14u8 || rule_tag == 28u8 ->
-                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 },
-                rule_tag == 2u8 -> {
-                    let judgment_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
-                        judgment_result.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: judgment_result.status, value: 0 },
-                        judgment_result.value > 5u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
-                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+                kind == |rules|::PAYLOAD_ADDEND -> decode_integer_math_term(reader, bytes),
+                kind == |rules|::PAYLOAD_AFFINE || kind == |rules|::PAYLOAD_CAST -> decode_bound_witness(reader, bytes, kind == |rules|::PAYLOAD_AFFINE),
+                kind == |rules|::PAYLOAD_CORRELATED -> decode_correlated_witness(reader, bytes),
+                _ -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
+            };
+            |wire|::ReadU64Result { status: status, value: fixed }
+        }
+    }
+}
+
+// Both bound witnesses carry a root, target and list of definition axioms.
+// Affine witnesses also carry optional literal axioms.
+machine decode_bound_witness(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    affine: bool
+) -> u8 {
+    let root: u8 = decode_scalar_term(reader, bytes);
+    let target: u8 = match root == |codec|::CODEC_OK {
+        true -> decode_scalar_term(reader, bytes),
+        false -> root
+    };
+    transition target == |codec|::CODEC_OK {
+        false -> target,
+        true -> {
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8);
+            let definitions: u8 = match count.status == |codec|::CODEC_OK {
+                true -> skip_u64_entries(reader, bytes, count.value),
+                false -> count.status
+            };
+            transition definitions == |codec|::CODEC_OK && affine {
+                false -> definitions,
+                true -> {
+                    let literals: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+                    match literals.status == |codec|::CODEC_OK {
+                        true -> decode_optional_proof_index_entries(reader, bytes, literals.value),
+                        false -> literals.status
                     }
-                },
-                rule_tag == 3u8 || rule_tag == 4u8 -> {
-                    let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match index_result.status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
-                    }
-                },
-                rule_tag == 5u8 || rule_tag == 29u8 || rule_tag == 30u8 -> |wire|::read_bounded_count(reader, bytes, 4u64),
-                rule_tag == 6u8 || rule_tag == 7u8 -> {
-                    let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match index_result.status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
-                    }
-                },
-                rule_tag == 10u8 || rule_tag == 11u8 || rule_tag == 16u8 || rule_tag == 17u8 || rule_tag == 18u8 || rule_tag == 20u8 || rule_tag == 21u8 || rule_tag == 34u8 ->
-                    |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 },
-                rule_tag == 15u8 -> {
-                    let addend_status: u8 = decode_integer_math_term(reader, bytes);
-                    match addend_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: addend_status, value: 0 },
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
-                    }
-                },
-                rule_tag == 19u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 3u64 },
-                rule_tag == 22u8 || rule_tag == 24u8 || rule_tag == 25u8 -> {
-                    let index_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match index_result.status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: index_result.status, value: 0 },
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 }
-                    }
-                },
-                rule_tag == 23u8 -> {
-                    let root_status: u8 = decode_scalar_term(reader, bytes);
-                    match root_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: root_status, value: 0 },
-                        false -> {
-                            let target_status: u8 = decode_scalar_term(reader, bytes);
-                            match target_status != |codec|::CODEC_OK {
-                                true -> |wire|::ReadU64Result { status: target_status, value: 0 },
-                                false -> {
-                                    let definition_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                                    match definition_axiom_count.status != |codec|::CODEC_OK {
-                                        true -> |wire|::ReadU64Result { status: definition_axiom_count.status, value: 0 },
-                                        false -> {
-                                            let definition_axioms_status: u8 = skip_u64_entries(reader, bytes, definition_axiom_count.value);
-                                            match definition_axioms_status != |codec|::CODEC_OK {
-                                                true -> |wire|::ReadU64Result { status: definition_axioms_status, value: 0 },
-                                                false -> {
-                                                    let literal_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                                                    match literal_axiom_count.status != |codec|::CODEC_OK {
-                                                        true -> |wire|::ReadU64Result { status: literal_axiom_count.status, value: 0 },
-                                                        false -> {
-                                                            let literal_axioms_status: u8 = decode_optional_proof_index_entries(
-                                                                reader,
-                                                                bytes,
-                                                                literal_axiom_count.value
-                                                            );
-                                                            match literal_axioms_status != |codec|::CODEC_OK {
-                                                                true -> |wire|::ReadU64Result { status: literal_axioms_status, value: 0 },
-                                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                rule_tag == 26u8 -> {
-                    let root_status: u8 = decode_scalar_term(reader, bytes);
-                    match root_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: root_status, value: 0 },
-                        false -> {
-                            let target_status: u8 = decode_scalar_term(reader, bytes);
-                            match target_status != |codec|::CODEC_OK {
-                                true -> |wire|::ReadU64Result { status: target_status, value: 0 },
-                                false -> {
-                                    let definition_axiom_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                                    match definition_axiom_count.status != |codec|::CODEC_OK {
-                                        true -> |wire|::ReadU64Result { status: definition_axiom_count.status, value: 0 },
-                                        false -> {
-                                            let definition_axioms_status: u8 = skip_u64_entries(reader, bytes, definition_axiom_count.value);
-                                            match definition_axioms_status != |codec|::CODEC_OK {
-                                                true -> |wire|::ReadU64Result { status: definition_axioms_status, value: 0 },
-                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                rule_tag == 27u8 -> {
-                    let dividend_status: u8 = decode_correlated_branch_witness(reader, bytes);
-                    match dividend_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: dividend_status, value: 0 },
-                        false -> {
-                            let divisor_status: u8 = decode_correlated_branch_witness(reader, bytes);
-                            match divisor_status != |codec|::CODEC_OK {
-                                true -> |wire|::ReadU64Result { status: divisor_status, value: 0 },
-                                false -> {
-                                    let header_status: u8 = skip_fixed_bytes(reader, bytes, 24u64);
-                                    match header_status != |codec|::CODEC_OK {
-                                        true -> |wire|::ReadU64Result { status: header_status, value: 0 },
-                                        false -> {
-                                            let witness_conclusion_status: u8 = decode_proposition_stream(reader, bytes);
-                                            match witness_conclusion_status != |codec|::CODEC_OK {
-                                                true -> |wire|::ReadU64Result { status: witness_conclusion_status, value: 0 },
-                                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                rule_tag == 31u8 -> {
-                    let computed_flag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
-                        computed_flag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: computed_flag.status, value: 0 },
-                        computed_flag.value == 0u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 1u64 },
-                        computed_flag.value == 1u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 2u64 },
-                        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 }
-                    }
-                },
-                rule_tag == 32u8 || rule_tag == 33u8 -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 },
-                _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 }
+                }
             }
         }
+    }
+}
+
+machine decode_correlated_witness(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let dividend: u8 = decode_correlated_branch_witness(reader, bytes);
+    let divisor: u8 = match dividend == |codec|::CODEC_OK {
+        true -> decode_correlated_branch_witness(reader, bytes),
+        false -> dividend
+    };
+    let indices: u8 = match divisor == |codec|::CODEC_OK {
+        true -> skip_u64_entries(reader, bytes, 3),
+        false -> divisor
+    };
+    match indices == |codec|::CODEC_OK {
+        true -> decode_proposition_stream(reader, bytes),
+        false -> indices
     }
 }
 
