@@ -759,36 +759,73 @@ fn lower_from_side_tables_internal(
     // Populate per-machine checked declarations and operational envelopes so Stage 06
     // (`effects/ceilings.rs` and `psi/semantics/invocations/callable_envelopes.rs`)
     // verifies every lowered machine's operational contract.
+    // Derive termination for private machines whose CFG is acyclic and whose
+    // direct callees all terminate (least fixed point, matching legacy `envelopes.rs`).
+    let mut derived_terminates: Vec<MachineId> = elaboration
+        .module
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine.contract.termination == semantic_vocabulary::Termination::Terminates
+        })
+        .map(|machine| machine.id)
+        .collect();
+    let private_eligible: Vec<MachineId> = elaboration
+        .module
+        .machines
+        .iter()
+        .filter(|machine| {
+            !derived_terminates.contains(&machine.id)
+                && context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == machine.id)
+                    .and_then(|plan| context.machine_decl(plan.source))
+                    .is_some_and(|decl| !decl.is_public && !decl.bodyless && !decl.boundary)
+                && machine_cfg_is_acyclic(machine)
+                && machine_has_only_direct_calls(machine)
+        })
+        .map(|machine| machine.id)
+        .collect();
+    loop {
+        let mut changed = false;
+        for &candidate_id in &private_eligible {
+            if derived_terminates.contains(&candidate_id) {
+                continue;
+            }
+            let Some(machine) = elaboration
+                .module
+                .machines
+                .iter()
+                .find(|machine| machine.id == candidate_id)
+            else {
+                continue;
+            };
+            let all_callees_terminate = machine_direct_callees(machine).all(|callee_id| {
+                callee_id != candidate_id && derived_terminates.contains(&callee_id)
+            });
+            if all_callees_terminate {
+                derived_terminates.push(candidate_id);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut machine_envelopes = Vec::with_capacity(signatures.len());
     for (machine_id, signature) in signatures.iter() {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
-        let termination = elaboration
-            .module
-            .machines
-            .iter()
-            .find(|machine| machine.id == machine_id)
-            .map(|machine| match machine.contract.termination {
-                semantic_vocabulary::Termination::Terminates => {
-                    terminal_psi::TerminalCallableTermination::Terminates {
-                        premises: Vec::new(),
-                    }
-                }
-                semantic_vocabulary::Termination::NoGuarantee => {
-                    terminal_psi::TerminalCallableTermination::NotGuaranteed
-                }
-            })
-            .unwrap_or(match signature.termination {
-                crate::body::Termination::Promised => {
-                    terminal_psi::TerminalCallableTermination::Terminates {
-                        premises: Vec::new(),
-                    }
-                }
-                crate::body::Termination::Silent => {
-                    terminal_psi::TerminalCallableTermination::NotGuaranteed
-                }
-            });
+        let termination = if derived_terminates.contains(&machine_id) {
+            terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            }
+        } else {
+            terminal_psi::TerminalCallableTermination::NotGuaranteed
+        };
         let mut invocations = Vec::new();
         if let Some(plan) = context
             .machine_plans
@@ -1146,4 +1183,77 @@ fn side_table_machine_contract_commitment(
         commitment[0] = 1;
     }
     commitment
+}
+
+fn terminator_targets(terminator: &terminal_psi::Terminator) -> Vec<semantic_vocabulary::BlockId> {
+    match terminator {
+        terminal_psi::Terminator::Jump { target, .. } => vec![*target],
+        terminal_psi::Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => vec![when_true.target, when_false.target],
+        terminal_psi::Terminator::StructuralCase { cases, .. } => {
+            cases.iter().map(|case| case.target).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn machine_cfg_is_acyclic(machine: &terminal_psi::TerminalMachine) -> bool {
+    let block_count = machine.blocks.len();
+    let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = visiting, 2 = done
+    fn dfs(machine: &terminal_psi::TerminalMachine, block_index: usize, state: &mut [u8]) -> bool {
+        state[block_index] = 1;
+        for target_id in terminator_targets(&machine.blocks[block_index].terminator) {
+            if let Some(target_index) = machine
+                .blocks
+                .iter()
+                .position(|block| block.id == target_id)
+            {
+                if state[target_index] == 1 {
+                    return false;
+                }
+                if state[target_index] == 0 && !dfs(machine, target_index, state) {
+                    return false;
+                }
+            }
+        }
+        state[block_index] = 2;
+        true
+    }
+    for index in 0..block_count {
+        if state[index] == 0 && !dfs(machine, index, &mut state) {
+            return false;
+        }
+    }
+    true
+}
+
+fn machine_has_only_direct_calls(machine: &terminal_psi::TerminalMachine) -> bool {
+    !machine.blocks.iter().any(|block| {
+        block.operations.iter().any(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::BoundaryCall { .. }
+            )
+        })
+    })
+}
+
+fn machine_direct_callees(
+    machine: &terminal_psi::TerminalMachine,
+) -> impl Iterator<Item = MachineId> + '_ {
+    machine.blocks.iter().flat_map(|block| {
+        block
+            .operations
+            .iter()
+            .filter_map(|operation| match operation.kind {
+                terminal_psi::OperationKind::Call { callee, .. }
+                | terminal_psi::OperationKind::CallUnit { callee, .. }
+                | terminal_psi::OperationKind::CallStructuralScalar { callee, .. }
+                | terminal_psi::OperationKind::CallStructural { callee, .. } => Some(callee),
+                _ => None,
+            })
+    })
 }

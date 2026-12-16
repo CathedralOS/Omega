@@ -862,7 +862,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let concrete_type_id =
                     substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
                 let is_ref = self.context.reference_access(concrete_type_id).is_some();
-                let value_type = self
+                let is_recast_init = is_ref
+                    && local.initial_value.is_valid()
+                    && matches!(
+                        self.context.syntax.expressions.expression(local.initial_value),
+                        ExpressionNode::Cast(cast) if cast.form.recast_access().is_some()
+                    );
+                let mut value_type = self
                     .context
                     .lower_type_for_reference(
                         self.machine_id,
@@ -877,6 +883,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Statement("unit local binding not supported"),
                         )
                     })?;
+                if is_recast_init {
+                    let recast_access = self
+                        .context
+                        .reference_access(concrete_type_id)
+                        .unwrap_or(language_core::ReferenceAccess::Shared);
+                    let structural_access = match recast_access {
+                        language_core::ReferenceAccess::Shared => {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        }
+                    };
+                    let ref_record_id = self.context.intern_reference_record(
+                        self.machine_id,
+                        value_type,
+                        structural_access,
+                    )?;
+                    value_type = ValueType::record(ref_record_id);
+                }
                 let local_symbol = self
                     .context
                     .resolved
@@ -892,7 +921,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .context
                     .semantic_domain_for_type_reference(local.type_reference);
                 self.scope.set_domain(slot, local_dom);
-                if is_ref {
+                if is_ref && !is_recast_init {
                     let access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
                             self.context
@@ -923,9 +952,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             slot,
                             term: init_expr,
                         });
-                    } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
+                    } else if is_ref
+                        && !is_recast_init
+                        && let ExpressionKind::Slot(original) = init_expr.kind
+                    {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if is_ref
+                        && !is_recast_init
                         && let ExpressionKind::Borrow { place, home, .. } = init_expr.kind
                     {
                         if let ExpressionKind::Slot(original) = place.kind {
@@ -937,7 +970,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 home,
                             });
                         }
-                    } else if is_ref {
+                    } else if is_ref && !is_recast_init {
                         out.push(Statement::Observe {
                             slot,
                             value: init_expr,
@@ -2761,6 +2794,59 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Cast(cast) => {
+                if let Some(recast_access) = cast.form.recast_access() {
+                    let operand = self.lower_expression(cast.value)?;
+                    let (place, home, window) = match operand.kind {
+                        ExpressionKind::Borrow {
+                            place,
+                            home,
+                            window,
+                            ..
+                        } => (place, home, window),
+                        _ => (Box::new(operand), None, None),
+                    };
+                    let structural_access = match recast_access {
+                        language_core::ReferenceAccess::Shared => {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        }
+                    };
+                    let recast_result = match result_type {
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            ) =>
+                        {
+                            Some(ValueType::record(rec_id))
+                        }
+                        Some(referent_ty) => {
+                            let ref_record_id = self.context.intern_reference_record(
+                                self.machine_id,
+                                referent_ty,
+                                structural_access,
+                            )?;
+                            Some(ValueType::record(ref_record_id))
+                        }
+                        None => None,
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Borrow {
+                            access: recast_access,
+                            place,
+                            home,
+                            window,
+                        },
+                        result: recast_result,
+                        source,
+                    });
+                }
                 let mut operand = self.lower_expression(cast.value)?;
                 let target_type = match result_type {
                     Some(ty) => Some(ty),
@@ -5106,6 +5192,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
                     ValueType::plain(ScalarType::Integer(default_u64))
                 });
+                if let Some(ScalarType::IeeeFloat(format)) = effective_type.scalar() {
+                    let ieee = match format {
+                        IeeeFloatFormat::Binary32 => {
+                            IeeeFloatValue::Binary32((value as f32).to_bits())
+                        }
+                        IeeeFloatFormat::Binary64 => {
+                            IeeeFloatValue::Binary64((value as f64).to_bits())
+                        }
+                    };
+                    return Ok(Some(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Float(ieee),
+                        result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
+                        source,
+                    }));
+                }
                 let int_val = match effective_type.scalar().and_then(|s| s.as_integer()) {
                     Some(int_ty) if int_ty.sign() == IntegerSign::Signed => {
                         IntegerValue::Signed(i128::from(value))
@@ -5124,6 +5226,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let default_i64 = IntegerType::new(IntegerSign::Signed, 64).expect("i64");
                     ValueType::plain(ScalarType::Integer(default_i64))
                 });
+                if let Some(ScalarType::IeeeFloat(format)) = effective_type.scalar() {
+                    let ieee = match format {
+                        IeeeFloatFormat::Binary32 => {
+                            IeeeFloatValue::Binary32((value as f32).to_bits())
+                        }
+                        IeeeFloatFormat::Binary64 => {
+                            IeeeFloatValue::Binary64((value as f64).to_bits())
+                        }
+                    };
+                    return Ok(Some(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Float(ieee),
+                        result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
+                        source,
+                    }));
+                }
                 Ok(Some(Expression {
                     call_context: None,
                     kind: ExpressionKind::Integer(IntegerValue::Signed(i128::from(value))),

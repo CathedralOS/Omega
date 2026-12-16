@@ -5729,7 +5729,9 @@ fn scalar_term_from_prepared_const(
                 _ => IeeeFloatFormat::Binary64,
             };
             let ieee = match format {
-                IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(bits as u32),
+                IeeeFloatFormat::Binary32 => {
+                    IeeeFloatValue::Binary32((f64::from_bits(bits) as f32).to_bits())
+                }
                 IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
             };
             Some((

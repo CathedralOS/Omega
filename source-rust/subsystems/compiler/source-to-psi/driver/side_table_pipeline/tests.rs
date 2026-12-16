@@ -2434,3 +2434,56 @@ fn primary_source_id_prefers_entry_file_and_keeps_entryless_invalid_refused() {
         "entryless intended-invalid `{neg_rel}` must remain refused fail-closed"
     );
 }
+
+#[test]
+fn recast_float_bits_and_private_acyclic_termination_and_negative_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+
+    // 1. Scalar reference recast (`@f32 as @u32`, `@f64 as @u64`) + integer-to-float const coercion:
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/language/named_float_literal_bits/local/main.omg",
+        &library_root,
+    )
+    .expect("named_float_literal_bits/local must publish via side tables");
+    assert!(
+        artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+        "named_float_literal_bits/local artifact must be sealed PSITERM\0"
+    );
+    assert!(
+        publish_sample_files_via_side_tables(
+            &root,
+            &["samples/spec/language/named_float_literal_bits/invalid_local/main.omg".to_owned()],
+            &product_inputs,
+        )
+        .is_err(),
+        "named_float_literal_bits/invalid_local must fail closed"
+    );
+
+    // 2. Private acyclic `terminates?` helper called by a terminating machine (positive)
+    //    vs private cyclic `terminates?` helper called by a terminating machine (fail-closed negative twin):
+    let acyclic_source = "machine helper(value: u64) -> u64 terminates? {
+    value
+}
+public machine main() -> u64 {
+    helper(7u64)
+}
+";
+    let acyclic_psi = publish_additive_portable(acyclic_source, false)
+        .expect("private acyclic terminates? helper called from terminating machine must publish");
+    assert_sealed_psi_artifact(&acyclic_psi);
+
+    let cyclic_source = "machine spin(value: u64) -> u64 terminates? {
+    transition { _ -> spin(value) }
+}
+public machine main() -> u64 {
+    spin(7u64)
+}
+";
+    assert!(
+        publish_additive_portable(cyclic_source, false).is_err(),
+        "terminating machine calling cyclic terminates? helper must fail closed"
+    );
+}
