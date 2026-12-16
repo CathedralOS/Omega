@@ -315,6 +315,7 @@ pub fn prepare_build_evaluation(
                 execution_purpose,
                 execution,
                 None,
+                false,
                 artifact_only,
                 build_source.is_default(),
             );
@@ -701,6 +702,7 @@ fn finish_admitted_side_table_build_evaluation(
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     execution: BuildExecutionInputs,
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
+    needs_owner_check: bool,
     artifact_only: bool,
     default_source: bool,
 ) -> Result<PreparedBuildEvaluation, CompileFailure> {
@@ -858,6 +860,8 @@ fn finish_admitted_side_table_build_evaluation(
     )?;
     let subject_validation = if dependency_activation {
         BuildSubjectValidation::EntryOnly
+    } else if needs_owner_check {
+        BuildSubjectValidation::NeedsOwnerCheck
     } else {
         BuildSubjectValidation::Checked
     };
@@ -892,6 +896,7 @@ pub fn prepare_build_stage_evaluation(
         execution_purpose,
         execution,
         None,
+        false,
         artifact_only,
         default_source,
     )
@@ -927,6 +932,7 @@ pub struct SideTableBuildEvaluationRequest<'request> {
     pub root_path: &'request Path,
     pub invocation: source_compiler::SideTableBuildInvocation,
     pub anonymous_source: Option<&'request package_compilation::AnonymousSourceCapture>,
+    pub needs_owner_check: bool,
     pub execution: BuildExecutionInputs,
     pub artifact_only: bool,
     pub default_source: bool,
@@ -949,6 +955,7 @@ pub fn prepare_side_table_build_evaluation(
         root_path,
         invocation,
         anonymous_source,
+        needs_owner_check,
         execution,
         artifact_only,
         default_source,
@@ -965,6 +972,7 @@ pub fn prepare_side_table_build_evaluation(
         execution_purpose,
         execution,
         anonymous_source,
+        needs_owner_check,
         artifact_only,
         default_source,
     )
@@ -1119,6 +1127,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
                 anonymous_source: None,
+                needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
                 default_source: false,
@@ -1169,6 +1178,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
                 anonymous_source: None,
+                needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: true,
                 default_source: true,
@@ -1188,6 +1198,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
                 anonymous_source: None,
+                needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
                 default_source: false,
@@ -1240,6 +1251,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
                 anonymous_source: None,
+                needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
                 default_source: false,
@@ -1346,6 +1358,7 @@ machine build(builder: @mutable BuildPlan) {
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
                 anonymous_source: None,
+                needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
                 default_source: false,
@@ -1459,6 +1472,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
             BuildExecutionInputs::default(),
             None,
+            false,
             false,
             false,
         )
