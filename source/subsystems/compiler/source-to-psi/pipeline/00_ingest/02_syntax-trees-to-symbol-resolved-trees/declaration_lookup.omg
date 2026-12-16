@@ -839,7 +839,7 @@ public machine imported_declaration(
     }
 }
 
-machine visible_symbol(
+public machine visible_symbol(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     file: |rside|::FileAlias,
     id: u32,

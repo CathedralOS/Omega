@@ -1,0 +1,173 @@
+// A const binder is declared on the applied type or trait's page. Keep
+// its name and qualifier there while indexing. Resolve them after every
+// page has been indexed, independently of the caller's type handles.
+use declaration_lookup.omg as lookup;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+
+machine head(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |symbols|::ImplementationHead {
+    let index: u64 = name.path.start.arena_index as u64;
+    let empty: |symbols|::ImplementationHead = |symbols|::ImplementationHead { .. };
+    transition {
+        name.path.count != 1 || index == 0 || index > tables.type_references.used || index > tables.type_references.names.length -> empty,
+        name.path.start.generation == 0 || name.path.start.generation != tables.text.sources[0].generation -> empty,
+        _ -> {
+            let leaf: |ids|::Identifier = tables.type_references.names[index - 1];
+            let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
+            transition {
+                id == 0 -> empty,
+                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, .. },
+                name.qualifier.source_span.source_id != leaf.source_span.source_id -> empty,
+                _ -> {
+                    let qualifier: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
+                    transition qualifier != 0 {
+                        true -> |symbols|::ImplementationHead {
+                                name: id,
+                                qualifier: qualifier,
+                                source_id: leaf.source_span.source_id
+                            },
+                        false -> empty
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine index(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    symbol: u32,
+    reference: |spans|::PageHandle,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) {
+    let id: u64 = symbol as u64;
+    let at: u64 = reference.arena_index as u64;
+    transition {
+        !resolved.has_file_selection || id == 0 || id > resolved.implementation_heads.length -> {},
+        reference.generation != tables.text.sources[0].generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> {},
+        _ -> {
+            let row: |symbols|::ImplementationHead = match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> head(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> head(source, tables, base_name, resolved),
+                _ -> |symbols|::ImplementationHead { .. }
+            };
+            resolved.implementation_heads[id - 1] = row;
+        }
+    }
+}
+
+machine resolve(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    name: |symbols|::ImplementationHead,
+    namespace: u32
+) -> u32 {
+    transition {
+        name.name == 0 -> 0,
+        name.qualifier == 0 -> |symbols|::lookup_lexical(resolved, scope, name.name, namespace),
+        _ -> {
+            let file: |symbols|::FileAlias = |lookup|::imported_scope(resolved, name.source_id, name.qualifier, 0);
+            transition file.scope == 0 {
+                true -> 0,
+                false -> |lookup|::visible_symbol(resolved, file, name.name, namespace)
+            }
+        }
+    }
+}
+
+machine trait_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    declaration: u32
+) -> u32 {
+    let id: u64 = declaration as u64;
+    transition {
+        id == 0 || id > resolved.implementation_heads.length -> 0,
+        _ -> {
+            let target: u32 = resolve(resolved, declaration, resolved.implementation_heads[id - 1], |symbols|::NS_TYPE);
+            transition target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_TRAIT {
+                true -> target,
+                false -> 0
+            }
+        }
+    }
+}
+
+// The binder slot is file-local. Match it under its exact owner symbol.
+// An ordinary type parameter, including a same-spelled type, never opens
+// the conformance namespace. Stage 03 still owns application checking.
+public machine argument(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    target: u32,
+    offset: u32,
+    reference: |spans|::PageHandle,
+    scope: u32,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    let owner: u64 = target as u64;
+    let index: u64 = reference.arena_index as u64;
+    transition {
+        !resolved.has_file_selection || owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
+        resolved.symbol_kind[owner - 1] != |symbols|::KIND_DATA && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
+        reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
+            false,
+        _ -> {
+            let formals: |spans|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let first: u32 = formals.start.arena_index;
+            transition {
+                first == 0 || offset >= formals.count || offset > 4294967295 - first -> false,
+                _ -> {
+                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, target, first - 1 + offset, |symbols|::KIND_GENERIC_PARAM);
+                    let required: u32 = trait_symbol(resolved, binder);
+                    transition required == 0 {
+                        true -> false,
+                        false ->
+                            match tables.type_references.nodes[index - 1] {
+                                |types|::TypeReferenceNode::Named { name } -> {
+                                    let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
+                                    let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
+                                    transition {
+                                        selected == 0 && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
+                                        selected != 0 && trait_symbol(resolved, selected) == required -> {
+                                            resolved.type_syms[index - 1] = selected;
+                                            true
+                                        },
+                                        _ -> {
+                                            let at: u64 = name.path.start.arena_index as u64;
+                                            let span: |spans|::SyntaxSpan = match at > 0 && at <= tables.type_references.names.length {
+                                                true -> tables.type_references.names[at - 1].source_span.span,
+                                                false -> |spans|::SyntaxSpan { .. }
+                                            };
+                                            |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
+                                            true
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An enclosing const binder already names a supplied value. Its ordinary
+// type-reference path retains the binder for application checking.
+machine forwarded(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    name: |symbols|::ImplementationHead
+) -> bool {
+    let target: u32 = resolve(resolved, scope, name, |symbols|::NS_TYPE);
+    target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_GENERIC_PARAM
+}
