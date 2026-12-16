@@ -1284,13 +1284,35 @@ machine write_byte_field_target(
     _ = |wire|::write_u8(writer, buffer, tag);
     _ = |wire|::write_id(writer, buffer, 2u64);
     _ = |wire|::write_u32(writer, buffer, 0u32);
-    _ = |wire|::write_id(writer, buffer, field_id);
+    _ = |wire|::write_u64(writer, buffer, field_id);
+}
+
+// Both records declare field 77. A lookup by field number alone picks
+// identity 8 in the first record instead of identity 7 in the destination.
+machine write_byte_field_types(
+    writer: @mutable |wire|::WireWriter,
+    bufs: @mutable EngineTestBufs,
+    shared: bool
+) {
+    write_byte_view_type(writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    bufs.tables.structural_types[1].header.type_id = 22;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
+    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 8, 20, shared);
+    bufs.tables.structural_types[2].header.type_id = 21;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
+    write_byte_slot(writer, @mutable bufs.semantic[..], 77, 7, 20, shared);
 }
 
 // Store a shared view in field 77, then measure the selected field.
 machine run_byte_field_length(
     bufs: @mutable EngineTestBufs,
     bytes: @[u8],
+    home_type: u64,
+    destination: u64,
     measured_field: u64
 ) -> |eng|::RunEvent
     requires bytes.length <= 3u64
@@ -1300,25 +1322,51 @@ machine run_byte_field_length(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_byte_field_types(@mutable writer, bufs, true);
     write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_offset: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
     write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, bytes);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, home_type);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 472u64);
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, destination);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 473u64, 1u64, scalar_u64_type());
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8, measured_field);
+    match measured_field == 0 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115);
+            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_SHARED_BORROW);
+        },
+        false -> write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8, measured_field)
+    };
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 474, 2, scalar_bool_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 104);
+    _ = |wire|::write_u8(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        match measured_field == 0 {
+            true -> 2u8,
+            false -> 1u8
+        }
+    );
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_SHARED_BORROW);
+    match measured_field != 0 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], measured_field);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 925u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3)
 }
 
 // Copy the descriptor before replacing its field. The new field is
@@ -1334,7 +1382,7 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_byte_field_types(@mutable writer, bufs, true);
     write_literal_places(@mutable writer, bufs, 20, 1, 4, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 8u32);
@@ -1351,12 +1399,13 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SEG_FIELD);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 77u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 7u32);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 474u64, 4u64, "");
     write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 475u64);
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 106u8, 77u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 61u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 476u64, 1u64, scalar_u64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115u8);
@@ -1368,7 +1417,7 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 926u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)));
+    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3)));
     require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 0);
 }
 
@@ -1380,13 +1429,31 @@ public machine test_byte_field_length_requires_stored_field(
     crashes? Trap
 {
     let bytes: [u8; 3] = "abc";
-    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[..], 77u64)));
+    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[..], 21, 77, 77)));
     require_ok(bufs.vm.scalar_vals[0u64].lo == 3u64);
-    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 77u64)));
+    require_ok(bufs.vm.scalar_vals[1].lo == 1);
+    require_ok(bufs.vm.byte_field_count == 1);
+    require_ok(|st|::path_equal(bufs.vm.byte_fields[0].path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
+    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 21, 77, 77u64)));
     require_ok(bufs.vm.scalar_vals[0u64].lo == 0u64);
-    require_ok(is_malformed(run_byte_field_length(bufs, @bytes[0u64..0u64], 78u64)));
+    require_ok(bufs.vm.scalar_vals[1].lo == 0);
+    require_ok(is_malformed(run_byte_field_length(bufs, @bytes[0u64..0u64], 21, 77, 78u64)));
     let result: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 1u64);
     require_ok(!result.found);
+}
+
+public machine test_byte_view_store_requires_a_shared_destination(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_byte_field_length(bufs, "abc", 20, 0, 0)));
+    require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 1);
+    require_ok(is_malformed(run_byte_field_length(bufs, "abc", 21, 0, 0)));
+    require_ok(is_malformed(run_byte_field_length(bufs, "abc", 21, 78, 78)));
+    require_ok(bufs.vm.byte_field_count == 0);
 }
 
 // Store a literal in field 77, replace one byte at index 1 and read it back.
@@ -1404,7 +1471,7 @@ machine run_byte_field_access(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_byte_field_types(@mutable writer, bufs, false);
     write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 9u32);
@@ -1451,7 +1518,7 @@ machine run_byte_field_access(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 924u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3)
 }
 
 machine check_byte_field_contents(
@@ -1463,6 +1530,7 @@ machine check_byte_field_contents(
     require_ok(bufs.vm.byte_field_count == 1u64);
     let field: |st|::PlaceBinding = bufs.vm.byte_fields[0u64].binding;
     require_ok(field.len == 9u64);
+    require_ok(|st|::path_equal(bufs.vm.byte_fields[0].path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
     let first: |st|::ScalarLookupResult = |st|::read_place_byte_at(@bufs.semantic[..], @bufs.vm, field, 0u64);
     let tail: |st|::ScalarLookupResult = |st|::read_place_le_scalar(@bufs.semantic[..], @bufs.vm, field, 1u64, scalar_u64_type());
     require_ok(first.found && first.val.lo == 1u64 && tail.found && tail.val.lo == expected_tail);
@@ -1518,7 +1586,7 @@ machine run_byte_access(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_byte_field_types(@mutable writer, bufs, false);
     write_literal_places(@mutable writer, bufs, 20, 1, 2, 5);
     let blocks_off: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 20u32);
@@ -1647,7 +1715,7 @@ machine run_byte_access(
     require_ok(end_off <= 4096u64);
     register_entry_machine(bufs, empty_off, blocks_off, end_off);
 
-    run_module_with_types(bufs, end_off, 0u64, 0u64, 1)
+    run_module_with_types(bufs, end_off, 0u64, 0u64, 3)
 }
 
 public machine test_byte_operand_lengths(
@@ -3833,20 +3901,42 @@ machine write_shared_field(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8]
 ) {
+    write_byte_slot(writer, bytes, 78, 7, 32, true);
+}
+
+machine write_byte_slot(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    id: u64,
+    identity: u32,
+    carrier: u64,
+    shared: bool
+) {
     let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
         header: |sfield|::StructuralFieldHeader {
-            field_id: 78,
-            identity: 7,
-            declaration_identity: 7,
+            field_id: id,
+            identity: identity,
+            declaration_identity: identity,
             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
-            has_inline_carrier: true,
-            inline_carrier: 32
+            has_inline_carrier: shared,
+            inline_carrier: match shared {
+                true -> carrier,
+                false -> 0
+            }
         },
         field_type: |sfield|::FieldType::ByteSequence {
-            carrier: |sfield|::ByteSequenceCarrierRecord {
-                tag: |sfield|::TAG_CARRIER_BORROWED_VIEW,
-                access: |sfield|::TAG_ACCESS_SHARED_BORROW,
-                capacity: 0
+            carrier: match shared {
+                true ->
+                    |sfield|::ByteSequenceCarrierRecord {
+                        tag: |sfield|::TAG_CARRIER_BORROWED_VIEW,
+                        access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+                        capacity: 0
+                    },
+                false -> |sfield|::ByteSequenceCarrierRecord {
+                        tag: |sfield|::TAG_CARRIER_BOUNDED_OWNED,
+                        access: |sfield|::TAG_ACCESS_NONE,
+                        capacity: 9
+                    }
             }
         },
         end: 0
@@ -3886,7 +3976,9 @@ machine run_shared_view_array(
     bufs.tables.structural_types[0].header.type_id = 30;
     bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
     bufs.tables.structural_types[0].header.shape.offset = writer.offset;
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 31);
+    // The catalog retains the element type when decoding this array.
+    bufs.tables.structural_types[0].target_type = 31;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], bufs.tables.structural_types[0].target_type);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
     bufs.tables.structural_types[1].header.type_id = 31;
