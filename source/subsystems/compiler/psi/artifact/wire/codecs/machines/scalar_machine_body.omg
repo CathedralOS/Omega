@@ -2791,13 +2791,33 @@ public machine proves_dispatch_arrival(
                                 let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
                                 let actual: BooleanGuard = BooleanGuard { value: arguments[successor.argument_start], expected: true };
                                 let claim: BooleanGuard = normalize_guard(ops, body.operation_count, actual);
-                                fact.value != 0 && fact.value == claim.value && fact.expected == claim.expected
+                                fact.value != 0 && claim.value != 0 && fact.expected == claim.expected && (fact.value == claim.value || repeated_literal(
+                                    ops,
+                                    body.operation_count,
+                                    fact.value,
+                                    claim.value
+                                ))
                             }
                         },
                     _ -> false
                 }
             }
         }
+    }
+
+    // Rust can emit the selecting Boolean literal again on the fallback
+    // edge. Both IDs have already passed the SSA and type checks. Only an
+    // exact pair of Boolean literals can stand in for one another here.
+    machine repeated_literal(
+        ops: @[ScalarOperation],
+        count: u64,
+        first: u64,
+        second: u64
+    ) -> bool {
+        let a: u64 = producer(ops, count, first);
+        let b: u64 = producer(ops, count, second);
+        a < ops.length && b < ops.length && ops[a].kind == BOOLEAN_CONSTANT && ops[b].kind == BOOLEAN_CONSTANT && is_boolean(ops[a].result.scalar_type)
+            && is_boolean(ops[b].result.scalar_type) && ops[a].constant <= 1 && ops[a].constant == ops[b].constant
     }
 
     machine only_parameter(
