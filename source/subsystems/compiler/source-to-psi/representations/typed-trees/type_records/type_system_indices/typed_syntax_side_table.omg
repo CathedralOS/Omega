@@ -241,6 +241,9 @@ public data BuildSelection [copy] {
     root: RootBindingRequest;
     route: |symbols|::CallRoute;
     protocol: u8;
+    // The supplied boundary declaration. Zero leaves a service name
+    // in Product scope. The names span retains its application.
+    requirement_symbol: u32;
     // Used by enable_unsafe only. RawMemoryRead has atom number zero.
     unsafe_atom: u8;
     receiver: SelectionReceiver;

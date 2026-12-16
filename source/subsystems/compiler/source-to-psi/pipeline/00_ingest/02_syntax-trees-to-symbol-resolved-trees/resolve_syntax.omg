@@ -3669,9 +3669,11 @@ machine drain_worklist(
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {
                                         let route: |rside|::CallRoute = resolved.call_routes[slot];
-                                        // Unlike deferred Product names, an unsafe atom belongs to Build scope.
-                                        match route.kind == |rside|::CALL_PRODUCT && route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE && value.machine_arguments.count == 1 {
-                                            true ->
+                                        // An unsafe atom must resolve in Build. A service
+                                        // can also name a not-yet-supplied Product file.
+                                        let designated: bool = route.kind == |rside|::CALL_PRODUCT && value.machine_arguments.count == 1;
+                                        match {
+                                            designated && route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE ->
                                                 enqueue_rows(
                                                     stack,
                                                     value.machine_arguments,
@@ -3680,8 +3682,16 @@ machine drain_worklist(
                                                     scope_symbol,
                                                     resolved
                                                 ),
-                                            false ->
-                                                resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved)
+                                            designated && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION ->
+                                                enqueue_rows(
+                                                    stack,
+                                                    value.machine_arguments,
+                                                    tables.expressions.static_count,
+                                                    WORK_STATIC_ARGUMENT,
+                                                    resolved.active_module,
+                                                    resolved
+                                                ),
+                                            _ -> resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved)
                                         };
                                     },
                                     resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},

@@ -131,6 +131,15 @@ public machine test_product_calls_commit_by_ordinary_arity()
     product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
 }
 
+public machine test_service_requires_a_boundary_when_supplied_by_build()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product("public boundary trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "describe_service", 0);
+    product("public trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+    product("public data LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
 public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
     satisfies BuildSelectionProtocolTests::run
     crashes? Trap
@@ -336,6 +345,17 @@ machine verify_pages(
                             };
                             check(id < typed.selection_count && id < typed.selections.length);
                             let row: |types|::BuildSelection = typed.selections[id];
+                            let local: u32 = |side|::lookup_name_id(@symbols.names, "LocalService");
+                            match local != 0 {
+                                true ->
+                                    check(row.requirement_symbol != 0 && row.requirement_symbol == |side|::find_child_by_name_and_kind(
+                                        @symbols,
+                                        |side|::ROOT_SYMBOL,
+                                        local,
+                                        |side|::KIND_TRAIT
+                                    )),
+                                false -> check(row.requirement_symbol == 0)
+                            };
                             check(|side|::body_deferred(@symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
                             match symbols.selection_target != 0 {
                                 true -> check(|side|::body_deferred(@symbols, symbols.selection_target) == (row.target == 0)),
