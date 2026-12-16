@@ -13,6 +13,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_source}/source.omg as src;
 use {system}/arguments.omg as argv;
 use {system}/filesystem.omg as fs;
+use filesystem_error.omg as errors;
 use {system}/filesystem_host.omg as paths;
 use {system}/stderr.omg as err;
 
@@ -42,9 +43,23 @@ machine refused(
 ) -> bool
     reaches |process|::StandardError
 {
+    report_error(path, "")
+}
+
+machine report_error(
+    path: @[u8],
+    detail: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("cannot write compile report to `");
     |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write_line("`");
+    |err|::ErrorConsole::write("`");
+    match detail.length > 0 {
+        true -> |err|::ErrorConsole::write(": "),
+        false -> {}
+    };
+    |err|::ErrorConsole::write_line(detail);
     false
 }
 
@@ -81,7 +96,7 @@ machine publish(
     requires |bytes|::no_nul(path)
 {
     transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
-        |fs|::OpenResult::Error { kind as _ } -> refused(path),
+        |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
             let written: bool = blocks? write_rows(file, rows, windows, 0);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);

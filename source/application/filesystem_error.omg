@@ -1,0 +1,28 @@
+use project_build/host_target.omg as hosted;
+use {backend_target}/target_profile.omg as targets;
+use {system}/filesystem.omg as fs;
+
+// Linux and Darwin map only ENOENT and EISDIR to these two kinds.
+// PermissionDenied and Windows NotFound each combine several native codes,
+// so their original number cannot be recovered from ErrorKind.
+public machine message(
+    kind: |fs|::ErrorKind,
+    fallback: @[u8]
+) -> @[u8] {
+    let family: u8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile());
+    let posix: bool = family == |targets|::FAMILY_LINUX || family == |targets|::FAMILY_MACOS;
+    match kind {
+        |fs|::ErrorKind::NotFound ->
+            match posix {
+                true -> "No such file or directory (os error 2)",
+                false -> "No such file or directory"
+            },
+        |fs|::ErrorKind::IsADirectory ->
+            match posix {
+                true -> "Is a directory (os error 21)",
+                false -> "Is a directory"
+            },
+        |fs|::ErrorKind::PermissionDenied -> "Permission denied",
+        _ -> fallback
+    }
+}
