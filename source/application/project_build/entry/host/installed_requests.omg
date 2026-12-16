@@ -12,6 +12,7 @@ use host/binding_sites.omg as bindings;
 use host/selected_requests.omg as selected;
 use host/group_sites.omg as groups;
 use activation/returned_groups.omg;
+use host/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
@@ -44,6 +45,7 @@ public machine clear(
 ) {
     session.call_count = 0;
     |returned_groups|::clear(@mutable session.groups);
+    |native|::clear(@mutable session.host.native_bindings);
     session.query_serial = 0;
     session.query_variant = 0;
     session.query_length = 0;
@@ -97,6 +99,7 @@ public machine install(
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
+        rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> false,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
         !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> false,
@@ -121,6 +124,8 @@ data RowCounts {
     product_descriptions: u64;
     unsafe_preparations: u64;
     unsafe_selections: u64;
+    native_preparations: u64;
+    native_commits: u64;
     extends: bool;
 }
 
@@ -172,6 +177,14 @@ machine collect(
                         },
                         |source|::Request::DescribeProductService { .. } -> {
                             rows.product_descriptions = rows.product_descriptions +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareNative { .. } -> {
+                            rows.native_preparations = rows.native_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::CommitNative { .. } -> {
+                            rows.native_commits = rows.native_commits +| 1;
                             true
                         },
                         |source|::Request::PrepareUnsafe { .. } -> {

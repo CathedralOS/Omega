@@ -364,7 +364,18 @@ machine advance(
         count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
             let semantic: @[u8] = @artifact[start..start + length];
-            let result: |engine|::RecordStart = |selections|::drive(companion, @mutable session.host, artifact, @session.calls[..count], step, tables, vm);
+            let result: |engine|::RecordStart = |selections|::drive(
+                companion,
+                @mutable session.host,
+                artifact,
+                semantic,
+                @identities[..names],
+                @tables.structural_types[..types],
+                @session.calls[..count],
+                step,
+                tables,
+                vm
+            );
             transition result {
                 |engine|::RecordStart::Finished { invocation } -> {
                     let completed: Invocation = finish(

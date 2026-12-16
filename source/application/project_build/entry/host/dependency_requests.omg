@@ -2,6 +2,7 @@
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
 use host/binding_requests.omg as bindings;
+use host/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/registrations.omg;
 use {build_host_requests}/dependency_options.omg as sets;
@@ -50,6 +51,7 @@ public data Dependency [copy] {
 // can execute repeatedly, with a distinct marker for each execution.
 public data Host {
     roots: |tickets|::Activation;
+    native_bindings: |native|::Bindings;
     receiver_type: u64;
     last_serial: u64;
     site_count: u64;

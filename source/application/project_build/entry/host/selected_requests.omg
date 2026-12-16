@@ -19,6 +19,8 @@ use host/service_requests.omg as services;
 use host/provider_requests.omg as provider;
 use host/group_sites.omg as groups;
 use host/group_requests.omg as group_response;
+use host/native_sites.omg as native;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 
 machine collect_providers(
     rows: @|providers|::Bindings,
@@ -84,6 +86,7 @@ machine start(
                         !host.roots.active -> false,
                         host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
                         !|groups|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
+                        host.site_count != count && !|native|::install(@mutable host.native_bindings, @mutable host.roots, companion) -> false,
                         _ -> install_providers(@mutable host.roots, @companion.providers.rows[..selections], 0)
                     }
                 }
@@ -111,6 +114,9 @@ machine response(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response {
     let call: |requests|::Pending = vm.waiting.call;
@@ -125,6 +131,17 @@ machine response(
             |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
         },
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
+        call.result_tag == |tags|::CALL_RESULT_UNIT && host.native_bindings.count > 0 -> {
+            let invocation: u64 = host.registrations.owner.activation_id;
+            transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, invocation, semantic, identities, types, vm) {
+                |native|::Outcome::Other -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
+                |native|::Outcome::Refused -> |binding_response|::refuse(),
+                |native|::Outcome::Committed -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Unit { serial: call.serial }
+                }
+            }
+        },
         call.result_tag == |tags|::CALL_RESULT_UNIT && selections > 0 -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
         _ -> |dependencies|::response(host, artifact, vm)
     }
@@ -222,6 +239,9 @@ public machine drive(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
     calls: @[|requests|::Site],
     step: |engine|::RecordStart,
     tables: @|catalog|::ModuleCatalogTables,
@@ -241,10 +261,10 @@ public machine drive(
                 false -> {
                     let reply: |requests|::Response = match vm.waiting.call.aggregate {
                         true -> |binding_response|::refuse(),
-                        false -> response(companion, host, artifact, vm)
+                        false -> response(companion, host, artifact, semantic, identities, types, vm)
                     };
                     let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
-                    drive(companion, host, artifact, calls, next, tables, vm)
+                    drive(companion, host, artifact, semantic, identities, types, calls, next, tables, vm)
                 }
             }
         }
