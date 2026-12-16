@@ -19,6 +19,18 @@ const EMPTY_REQUIREMENTS_SHA256: [u8; 32] = [
     0x4e, 0x6a, 0x80, 0xbf, 0xc7, 0x1a, 0xa3, 0x2d, 0xf8, 0xd2, 0x37, 0xa6, 0x17, 0x43, 0xf9, 0x86,
 ];
 
+// Precomputed SHA-256 of an all-zero 4 KiB Mach-O page (x86-64).
+const ZERO_4K_PAGE_SHA256: [u8; 32] = [
+    0xad, 0x7f, 0xac, 0xb2, 0x58, 0x6f, 0xc6, 0xe9, 0x66, 0xc0, 0x04, 0xd7, 0xd1, 0xd1, 0x6b, 0x02,
+    0x4f, 0x58, 0x05, 0xff, 0x7c, 0xb4, 0x7c, 0x7a, 0x85, 0xda, 0xbd, 0x8b, 0x48, 0x89, 0x2c, 0xa7,
+];
+
+// Precomputed SHA-256 of an all-zero 16 KiB Mach-O page (AArch64).
+const ZERO_16K_PAGE_SHA256: [u8; 32] = [
+    0x4f, 0xe7, 0xb5, 0x9a, 0xf6, 0xde, 0x3b, 0x66, 0x5b, 0x67, 0x78, 0x8c, 0xc2, 0xf9, 0x98, 0x92,
+    0xab, 0x82, 0x7e, 0xfa, 0xe3, 0xa4, 0x67, 0x34, 0x2b, 0x3b, 0xb4, 0xe3, 0xbc, 0x8e, 0x5b, 0xfe,
+];
+
 struct CodeSignatureLayout {
     page_count: usize,
     page_size: usize,
@@ -163,7 +175,7 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     debug_assert_eq!(bytes.len(), code_directory_start + layout.hash_offset);
 
     for page in code_bytes.chunks(layout.page_size) {
-        let digest = Sha256::digest(page);
+        let digest = sha256_macho_page(page);
         bytes.extend_from_slice(&digest);
     }
     debug_assert_eq!(bytes.len(), layout.requirements_offset);
@@ -173,6 +185,20 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     bytes.extend_from_slice(empty_entitlements_blob());
     bytes.resize(layout.blob_length(), 0);
     bytes
+}
+
+fn slice_is_all_zero(bytes: &[u8]) -> bool {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    chunks.iter().all(|chunk| u64::from_ne_bytes(*chunk) == 0)
+        && remainder.iter().all(|&byte| byte == 0)
+}
+
+fn sha256_macho_page(page: &[u8]) -> [u8; 32] {
+    match page.len() {
+        4096 if slice_is_all_zero(page) => ZERO_4K_PAGE_SHA256,
+        16384 if slice_is_all_zero(page) => ZERO_16K_PAGE_SHA256,
+        _ => Sha256::digest(page),
+    }
 }
 
 fn super_blob_header_size() -> usize {
