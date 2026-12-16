@@ -112,18 +112,30 @@ public machine prepare(
                         _ -> {
                             let subject_type: u32 = typed.sym_types[index - 1];
                             let value: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, required, subject_type);
-                            let prior: u32 = typed.type_ref_types[at - 1];
-                            transition {
-                                value == |types|::TYPE_NONE -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-                                prior != |types|::TYPE_NONE && prior != value ->
-                                    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, value, prior),
-                                _ -> {
-                                    typed.type_ref_types[at - 1] = value;
-                                }
-                            }
+                            retain(typed, at -| 1, value)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine retain(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    slot: u64,
+    value: u32
+) {
+    transition {
+        value == |types|::TYPE_NONE -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        slot >= typed.type_ref_types.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let prior: u32 = typed.type_ref_types[slot];
+            transition prior == |types|::TYPE_NONE || prior == value {
+                true -> {
+                    typed.type_ref_types[slot] = value;
+                },
+                false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, value, prior)
             }
         }
     }
