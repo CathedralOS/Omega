@@ -3317,7 +3317,7 @@ public machine prepare_conformance_application(
                         false -> {
                             let cache_hit: bool = |pside|::find_parameterized_spec(
                                 @prepared.specs,
-                                @prepared.spec_hashes,
+                                @prepared.spec_hashes[..],
                                 conformance_sym,
                                 key_hash,
                                 type_arguments

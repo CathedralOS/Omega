@@ -125,11 +125,11 @@ machine find_deferred_recipe(
 }
 
 machine insert_wanted_sorted(
-    wanted: @mutable [SymbolKey; 64],
+    wanted: @mutable [SymbolKey],
     count: u64,
     sym: SymbolKey
 ) -> u64
-    requires count <= MAX_WANTED_CONSTANTS
+    requires count <= MAX_WANTED_CONSTANTS && MAX_WANTED_CONSTANTS <= wanted.length
 {
     transition count == 0u64 {
         true -> {
@@ -151,7 +151,7 @@ machine insert_wanted_sorted(
                     match symbol_key_eq(tail_symbol, sym) {
                         true -> count,
                         _ -> {
-                            let slot: u64 = find_slot(wanted, 0u64, count, sym, 8u64);
+                            let slot: u64 = find_slot(@wanted[..], 0u64, count, sym, 8u64);
                             match slot < count && symbol_key_eq(wanted[slot], sym) {
                                 true -> count,
                                 _ ->
@@ -171,13 +171,13 @@ machine insert_wanted_sorted(
     }
 
     machine find_slot(
-        wanted: @[SymbolKey; 64],
+        wanted: @[SymbolKey],
         lo: u64,
         hi: u64,
         sym: SymbolKey,
         rem: u64
     ) -> u64
-        requires lo <= hi && hi <= MAX_WANTED_CONSTANTS
+        requires lo <= hi && hi <= wanted.length
         terminates by rem
     {
         transition lo < hi && rem > 0u64 {
@@ -197,11 +197,11 @@ machine insert_wanted_sorted(
     }
 
     machine shift_right(
-        wanted: @mutable [SymbolKey; 64],
+        wanted: @mutable [SymbolKey],
         slot: u64,
         pos: u64
     )
-        requires slot <= pos && pos < MAX_WANTED_CONSTANTS
+        requires slot <= pos && pos < wanted.length
         terminates by pos - slot
     {
         transition pos > slot {
@@ -215,11 +215,11 @@ machine insert_wanted_sorted(
 }
 
 machine lookup_wanted(
-    wanted: @[SymbolKey; 64],
+    wanted: @[SymbolKey],
     count: u64,
     sym: SymbolKey
 ) -> u64
-    requires count <= MAX_WANTED_CONSTANTS
+    requires count <= MAX_WANTED_CONSTANTS && count <= wanted.length
 {
     let slot: u64 = bsearch(wanted, 0u64, count, sym, 8u64);
     match slot < count && symbol_key_eq(wanted[slot], sym) {
@@ -228,13 +228,13 @@ machine lookup_wanted(
     }
 
     machine bsearch(
-        wanted: @[SymbolKey; 64],
+        wanted: @[SymbolKey],
         lo: u64,
         hi: u64,
         sym: SymbolKey,
         rem: u64
     ) -> u64
-        requires lo <= hi && hi <= MAX_WANTED_CONSTANTS
+        requires lo <= hi && hi <= wanted.length
         terminates by rem
     {
         transition lo < hi && rem > 0u64 {
@@ -276,7 +276,7 @@ public machine resolve_constant_inputs(
         },
         _ -> {
             mutable wanted: [SymbolKey; 64];
-            let collect_st: CollectRes = collect_wanted(view, values, 0u64, @mutable wanted, 0u64);
+            let collect_st: CollectRes = collect_wanted(view, values, 0u64, @mutable wanted[..], 0u64);
             match collect_st.status != PREP_OK {
                 true -> {
                     out.status = collect_st.status;
@@ -290,7 +290,7 @@ public machine resolve_constant_inputs(
                         },
                         _ ->
                             match collect_st.count <= MAX_WANTED_CONSTANTS {
-                                true -> stream_decls(@wanted, collect_st.count, const_decls, out),
+                                true -> stream_decls(@wanted[..], collect_st.count, const_decls, out),
                                 _ -> {
                                     out.status = PREP_ERR_CAPACITY_EXCEEDED;
                                     PREP_ERR_CAPACITY_EXCEEDED
@@ -305,10 +305,10 @@ public machine resolve_constant_inputs(
         row: @ValueInputs,
         j: u64,
         n: u64,
-        wanted: @mutable [SymbolKey; 64],
+        wanted: @mutable [SymbolKey],
         count: u64
     ) -> CollectRes
-        requires n <= MAX_INPUT_CONSTANTS && j <= n && count <= MAX_WANTED_CONSTANTS
+        requires n <= MAX_INPUT_CONSTANTS && j <= n && count <= MAX_WANTED_CONSTANTS && MAX_WANTED_CONSTANTS <= wanted.length
         terminates by n - j
     {
         transition j < n {
@@ -327,10 +327,10 @@ public machine resolve_constant_inputs(
         view: @ProgramValidationView,
         values: @[ValueInputs],
         i: u64,
-        wanted: @mutable [SymbolKey; 64],
+        wanted: @mutable [SymbolKey],
         count: u64
     ) -> CollectRes
-        requires i <= values.length && count <= MAX_WANTED_CONSTANTS
+        requires i <= values.length && count <= MAX_WANTED_CONSTANTS && MAX_WANTED_CONSTANTS <= wanted.length
         terminates by values.length - i
     {
         transition i < values.length {
@@ -392,11 +392,11 @@ public machine resolve_constant_inputs(
     }
 
     machine init_found(
-        found: @mutable [bool; 64],
+        found: @mutable [bool],
         i: u64,
         n: u64
     )
-        requires n <= MAX_WANTED_CONSTANTS && i <= n
+        requires n <= found.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -409,16 +409,16 @@ public machine resolve_constant_inputs(
     }
 
     machine stream_decls(
-        wanted: @[SymbolKey; 64],
+        wanted: @[SymbolKey],
         wanted_count: u64,
         const_decls: @[ConstDeclEntry],
         out: @mutable ResolvedConstants
     ) -> u8
-        requires wanted_count > 0u64 && wanted_count <= MAX_WANTED_CONSTANTS
+        requires wanted_count > 0u64 && wanted_count <= MAX_WANTED_CONSTANTS && wanted_count <= wanted.length
     {
         mutable found: [bool; 64];
-        init_found(@mutable found, 0u64, wanted_count);
-        let rem: u64 = scan_decls(wanted, wanted_count, const_decls, 0u64, @mutable found, out, wanted_count);
+        init_found(@mutable found[..], 0u64, wanted_count);
+        let rem: u64 = scan_decls(wanted, wanted_count, const_decls, 0u64, @mutable found[..], out, wanted_count);
         match rem == 0u64 {
             true -> {
                 out.count = wanted_count;
@@ -434,15 +434,15 @@ public machine resolve_constant_inputs(
     }
 
     machine scan_decls(
-        wanted: @[SymbolKey; 64],
+        wanted: @[SymbolKey],
         wanted_count: u64,
         const_decls: @[ConstDeclEntry],
         i: u64,
-        found: @mutable [bool; 64],
+        found: @mutable [bool],
         out: @mutable ResolvedConstants,
         remaining: u64
     ) -> u64
-        requires wanted_count <= MAX_WANTED_CONSTANTS && i <= const_decls.length
+        requires wanted_count <= MAX_WANTED_CONSTANTS && wanted_count <= wanted.length && MAX_WANTED_CONSTANTS <= found.length && i <= const_decls.length
         terminates by const_decls.length - i
     {
         transition i < const_decls.length && remaining > 0u64 {

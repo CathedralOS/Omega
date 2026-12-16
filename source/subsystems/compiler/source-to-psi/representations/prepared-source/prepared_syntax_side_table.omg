@@ -426,7 +426,7 @@ machine copy_spec_type_args(
 
 public machine find_parameterized_spec(
     specs: @SpecializationTable,
-    spec_hashes: @[u64; MAX_SPECS],
+    spec_hashes: @[u64],
     template_sym: u32,
     key_hash: u64,
     type_args: @[u32]
@@ -436,21 +436,21 @@ public machine find_parameterized_spec(
 
 machine find_application(
     specs: @SpecializationTable,
-    spec_hashes: @[u64; MAX_SPECS],
+    spec_hashes: @[u64],
     template_sym: u32,
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32]
 ) -> u32 {
     let limit: u64 = specs.count as u64;
-    transition limit <= MAX_SPECS && template_sym != 0u32 {
+    transition limit <= MAX_SPECS && limit <= spec_hashes.length && template_sym != 0u32 {
         true -> scan(specs, spec_hashes, template_sym, key_hash, type_args, structures, 0u64, limit),
         false -> SPEC_NONE
     }
 
     machine scan(
         specs: @SpecializationTable,
-        spec_hashes: @[u64; MAX_SPECS],
+        spec_hashes: @[u64],
         template_sym: u32,
         key_hash: u64,
         type_args: @[u32],
@@ -458,7 +458,7 @@ machine find_application(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SPECS
+        requires slot <= limit && limit <= MAX_SPECS && limit <= spec_hashes.length
         terminates by limit - slot
     {
         transition slot < limit {
@@ -505,7 +505,7 @@ public machine register_application(
     type_args: @[u32],
     structures: @[u32]
 ) -> u32 {
-    let existing: u32 = find_application(@prepared.specs, @prepared.spec_hashes, template_sym, key_hash, type_args, structures);
+    let existing: u32 = find_application(@prepared.specs, @prepared.spec_hashes[..], template_sym, key_hash, type_args, structures);
     transition {
         structures.length != 0 && structures.length != type_args.length -> {
             record_refusal(prepared, PREP_REFUSAL_INVALID_HANDLE, 0, 0, template_sym);

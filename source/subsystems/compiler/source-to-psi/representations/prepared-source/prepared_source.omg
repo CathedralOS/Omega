@@ -92,7 +92,7 @@ public machine prepared_new(
                         true -> {
                             out.source_identity = view.source_identity;
                             out.constant_count = resolved.count;
-                            copy_constants(out, @resolved.handles, 0u64, resolved.count);
+                            copy_constants(out, @resolved.handles[..], 0u64, resolved.count);
                             out.entry_count = entries.length;
                             copy_entries(out, entries, 0u64);
                             out.domain_schema_count = domain_schemas.length;
@@ -107,11 +107,11 @@ public machine prepared_new(
 
     machine copy_constants(
         out: @mutable PreparedTypedTrees,
-        src: @[u32; 64],
+        src: @[u32],
         i: u64,
         n: u64
     )
-        requires n <= |val|::MAX_WANTED_CONSTANTS && i <= n
+        requires n <= |val|::MAX_WANTED_CONSTANTS && n <= src.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -119,8 +119,7 @@ public machine prepared_new(
                 out.constants[i] = src[i];
                 copy_constants(out, src, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -137,8 +136,7 @@ public machine prepared_new(
                 out.entries[i] = src[i];
                 copy_entries(out, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -155,8 +153,7 @@ public machine prepared_new(
                 out.domain_schemas[i] = src[i];
                 copy_schemas(out, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

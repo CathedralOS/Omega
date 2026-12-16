@@ -99,25 +99,25 @@ public machine mp_share_body(
 }
 
 machine mp_slice_eq_u64(
-    buf: @[u64; 128],
+    buf: @[u64],
     start: u64,
     len: u64,
-    other: @[u64; 32],
+    other: @[u64],
     other_len: u64
 ) -> bool {
-    transition len == other_len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && other_len <= MP_MAX_SCRATCH {
+    transition len == other_len && start <= buf.length && len <= buf.length - start && other_len <= other.length {
         true -> cmp(buf, start, len, other, 0u64),
         _ -> false
     }
 
     machine cmp(
-        buf: @[u64; 128],
+        buf: @[u64],
         start: u64,
         len: u64,
-        other: @[u64; 32],
+        other: @[u64],
         i: u64
     ) -> bool
-        requires i <= len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && len <= MP_MAX_SCRATCH
+        requires i <= len && start <= buf.length && len <= buf.length - start && len <= other.length
         terminates by len - i
     {
         transition i < len {
@@ -133,42 +133,47 @@ machine mp_slice_eq_u64(
 }
 
 machine mp_intern_u64_span(
-    buf: @mutable [u64; 128],
+    buf: @mutable [u64],
     buf_len: @mutable u64,
-    items: @[u64; 32],
+    items: @[u64],
     item_len: u64
 ) -> PropSpan {
-    transition item_len == 0u64 || item_len > MP_MAX_SCRATCH {
+    let cap: u64 = match MP_MAX_INPUTS <= buf.length {
+        true -> MP_MAX_INPUTS,
+        _ -> buf.length
+    };
+    transition item_len == 0u64 || item_len > MP_MAX_SCRATCH || item_len > items.length {
         true -> prop_span_empty(),
         _ -> {
-            let cur_len: u64 = match $buf_len <= MP_MAX_INPUTS {
+            let cur_len: u64 = match $buf_len <= cap {
                 true -> $buf_len,
-                _ -> MP_MAX_INPUTS
+                _ -> cap
             };
-            find(buf, buf_len, cur_len, items, item_len, 0u64)
+            find(buf, buf_len, cap, cur_len, items, item_len, 0u64)
         }
     }
 
     machine find(
-        buf: @mutable [u64; 128],
+        buf: @mutable [u64],
         buf_len: @mutable u64,
+        cap: u64,
         cur_len: u64,
-        items: @[u64; 32],
+        items: @[u64],
         item_len: u64,
         start: u64
     ) -> PropSpan
-        requires start <= cur_len && cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_SCRATCH
+        requires start <= cur_len && cur_len <= cap && cap <= buf.length && item_len <= items.length
         terminates by cur_len - start
     {
         transition start < cur_len && item_len <= cur_len - start {
             true -> {
-                transition mp_slice_eq_u64(buf, start, item_len, items, item_len) {
+                transition mp_slice_eq_u64(@buf[..], start, item_len, items, item_len) {
                     true -> PropSpan { start: start, len: item_len },
-                    _ -> find(buf, buf_len, cur_len, items, item_len, start + 1u64)
+                    _ -> find(buf, buf_len, cap, cur_len, items, item_len, start + 1u64)
                 }
             },
             _ -> {
-                transition item_len <= MP_MAX_INPUTS - cur_len {
+                transition item_len <= cap - cur_len && cur_len <= buf.length && item_len <= buf.length - cur_len {
                     true -> {
                         copy_in(buf, cur_len, items, item_len, 0u64);
                         $buf_len = cur_len + item_len;
@@ -181,13 +186,13 @@ machine mp_intern_u64_span(
     }
 
     machine copy_in(
-        buf: @mutable [u64; 128],
+        buf: @mutable [u64],
         cur_len: u64,
-        items: @[u64; 32],
+        items: @[u64],
         item_len: u64,
         i: u64
     )
-        requires i <= item_len && cur_len <= MP_MAX_INPUTS && item_len <= MP_MAX_INPUTS - cur_len && item_len <= MP_MAX_SCRATCH
+        requires i <= item_len && cur_len <= buf.length && item_len <= buf.length - cur_len && item_len <= items.length
         terminates by item_len - i
     {
         transition i < item_len {
@@ -201,10 +206,12 @@ machine mp_intern_u64_span(
 }
 
 machine mp_insert_sorted_unique(
-    scratch: @mutable [u64; 32],
+    scratch: @mutable [u64],
     len: @mutable u64,
     val: u64
-) {
+)
+    requires MP_MAX_SCRATCH <= scratch.length
+{
     let cur: u64 = match $len <= MP_MAX_SCRATCH {
         true -> $len,
         _ -> MP_MAX_SCRATCH
@@ -230,7 +237,7 @@ machine mp_insert_sorted_unique(
                     transition tail_value == val {
                         true -> {},
                         _ -> {
-                            let pos: u64 = locate(scratch, 0u64, cur, val, 8u64);
+                            let pos: u64 = locate(@scratch[..], 0u64, cur, val, 8u64);
                             let already: bool = match pos < cur && pos < MP_MAX_SCRATCH {
                                 true -> scratch[pos] == val,
                                 _ -> false
@@ -251,13 +258,13 @@ machine mp_insert_sorted_unique(
     }
 
     machine locate(
-        scratch: @[u64; 32],
+        scratch: @[u64],
         low_index: u64,
         high_index: u64,
         val: u64,
         steps_remaining: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= MP_MAX_SCRATCH
+        requires low_index <= high_index && high_index <= scratch.length
         ensures result <= high_index
         terminates by steps_remaining
     {
@@ -278,11 +285,11 @@ machine mp_insert_sorted_unique(
     }
 
     machine shift(
-        scratch: @mutable [u64; 32],
+        scratch: @mutable [u64],
         pos: u64,
         j: u64
     )
-        requires pos <= j && j < MP_MAX_SCRATCH
+        requires pos <= j && j < scratch.length
         terminates by j - pos
     {
         transition j > pos {
@@ -388,14 +395,14 @@ public machine mp_intern_binary_values(
             mutable scratch: [u64; 32];
             mutable slen: u64 = 0u64;
             match left_val > 0u64 {
-                true -> mp_insert_sorted_unique(@mutable scratch, @mutable slen, left_val),
+                true -> mp_insert_sorted_unique(@mutable scratch[..], @mutable slen, left_val),
                 _ -> {}
             };
             match right_val > 0u64 {
-                true -> mp_insert_sorted_unique(@mutable scratch, @mutable slen, right_val),
+                true -> mp_insert_sorted_unique(@mutable scratch[..], @mutable slen, right_val),
                 _ -> {}
             };
-            let span: PropSpan = mp_intern_u64_span(@mutable mp.input_values, @mutable mp.input_value_len, @scratch, slen);
+            let span: PropSpan = mp_intern_u64_span(@mutable mp.input_values[..], @mutable mp.input_value_len, @scratch[..], slen);
             mp_intern_node_with_inputs(mp, node, PropInputs { span: span, complete: true })
         }
     }
@@ -403,12 +410,16 @@ public machine mp_intern_binary_values(
 
 machine mp_combine_child_inputs(
     mp: @mutable MachinePropositions,
-    parts: @[u64; 32],
+    parts: @[u64],
     part_len: u64
 ) -> PropInputs {
-    let limit: u64 = match part_len <= MP_MAX_SCRATCH {
+    let cap: u64 = match MP_MAX_SCRATCH <= parts.length {
+        true -> MP_MAX_SCRATCH,
+        _ -> parts.length
+    };
+    let limit: u64 = match part_len <= cap {
         true -> part_len,
-        _ -> MP_MAX_SCRATCH
+        _ -> cap
     };
     let node_limit: u64 = match mp.node_len <= MP_MAX_NODES {
         true -> mp.node_len,
@@ -438,8 +449,8 @@ machine mp_combine_child_inputs(
                         _ -> {
                             mutable scratch: [u64; 32];
                             mutable slen: u64 = 0u64;
-                            merge_parts(mp, parts, limit, node_limit, @mutable scratch, @mutable slen, 0u64);
-                            let merged: PropSpan = mp_intern_u64_span(@mutable mp.input_values, @mutable mp.input_value_len, @scratch, slen);
+                            merge_parts(mp, parts, limit, node_limit, @mutable scratch[..], @mutable slen, 0u64);
+                            let merged: PropSpan = mp_intern_u64_span(@mutable mp.input_values[..], @mutable mp.input_value_len, @scratch[..], slen);
                             PropInputs { span: merged, complete: summary.complete }
                         }
                     }
@@ -450,13 +461,13 @@ machine mp_combine_child_inputs(
 
     machine inspect(
         mp: @MachinePropositions,
-        parts: @[u64; 32],
+        parts: @[u64],
         limit: u64,
         node_limit: u64,
         i: u64,
         acc: InspectSummary
     ) -> InspectSummary
-        requires i <= limit && limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
+        requires i <= limit && limit <= parts.length && node_limit <= MP_MAX_NODES
         terminates by limit - i
     {
         transition i < limit {
@@ -507,14 +518,14 @@ machine mp_combine_child_inputs(
 
     machine merge_parts(
         mp: @MachinePropositions,
-        parts: @[u64; 32],
+        parts: @[u64],
         limit: u64,
         node_limit: u64,
-        scratch: @mutable [u64; 32],
+        scratch: @mutable [u64],
         slen: @mutable u64,
         i: u64
     )
-        requires i <= limit && limit <= MP_MAX_SCRATCH && node_limit <= MP_MAX_NODES
+        requires i <= limit && limit <= parts.length && MP_MAX_SCRATCH <= scratch.length && node_limit <= MP_MAX_NODES
         terminates by limit - i
     {
         transition i < limit {
@@ -540,11 +551,11 @@ machine mp_combine_child_inputs(
         mp: @MachinePropositions,
         start: u64,
         len: u64,
-        scratch: @mutable [u64; 32],
+        scratch: @mutable [u64],
         slen: @mutable u64,
         k: u64
     )
-        requires k <= len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start
+        requires k <= len && start <= MP_MAX_INPUTS && len <= MP_MAX_INPUTS - start && MP_MAX_SCRATCH <= scratch.length
         terminates by len - k
     {
         transition k < len {
@@ -560,10 +571,10 @@ machine mp_combine_child_inputs(
 
 public machine mp_intern_conjunction(
     mp: @mutable MachinePropositions,
-    parts: @[u64; 32],
+    parts: @[u64],
     part_len: u64
 ) -> u64 {
-    let mspan: PropSpan = mp_intern_u64_span(@mutable mp.members, @mutable mp.member_len, parts, part_len);
+    let mspan: PropSpan = mp_intern_u64_span(@mutable mp.members[..], @mutable mp.member_len, parts, part_len);
     let node: PropNode = PropNode { kind: NODE_CONJUNCTION, a: mspan.start, b: mspan.len };
     let existing: u64 = mp_find_node(mp, node);
     match existing != MP_INVALID_FACT {
@@ -588,7 +599,7 @@ public machine mp_intern_implication(
             mutable parts: [u64; 32];
             parts[0u64] = premise;
             parts[1u64] = conclusion;
-            let combined: PropInputs = mp_combine_child_inputs(mp, @parts, 2u64);
+            let combined: PropInputs = mp_combine_child_inputs(mp, @parts[..], 2u64);
             mp_intern_node_with_inputs(mp, node, combined)
         }
     }
@@ -638,7 +649,7 @@ public machine mp_is_declaration_identity(
 public machine mp_conjuncts(
     mp: @MachinePropositions,
     root: u64,
-    out: @mutable [u64; 32],
+    out: @mutable [u64],
     out_len: @mutable u64
 ) -> bool {
     let limit: u64 = match mp.node_len <= MP_MAX_NODES {
@@ -652,7 +663,7 @@ public machine mp_conjuncts(
             transition root_node.kind == NODE_CONJUNCTION {
                 false -> {
                     let pos: u64 = $out_len;
-                    match pos < MP_MAX_SCRATCH {
+                    match pos < MP_MAX_SCRATCH && pos < out.length {
                         true -> {
                             out[pos] = root;
                             $out_len = pos + 1u64;
@@ -667,13 +678,13 @@ public machine mp_conjuncts(
                     mutable visited: [u8; 64];
                     zero_visited(@mutable visited[..], 0u64);
                     visited[root] = 1u8;
-                    push_members_rev(mp, root_node.a, root_node.b, @mutable stack, @mutable sp);
+                    push_members_rev(mp, root_node.a, root_node.b, @mutable stack[..], @mutable sp);
                     let init_sp: u64 = match sp <= 32u64 {
                         true -> sp,
                         _ -> 32u64
                     };
                     let rem0: u64 = limit - 1u64;
-                    walk(mp, limit, @mutable stack, init_sp, @mutable visited[..], rem0, out, out_len);
+                    walk(mp, limit, @mutable stack[..], init_sp, @mutable visited[..], rem0, out, out_len);
                     true
                 }
             }
@@ -700,9 +711,11 @@ public machine mp_conjuncts(
         mp: @MachinePropositions,
         start: u64,
         len: u64,
-        stack: @mutable [u64; 32],
+        stack: @mutable [u64],
         sp: @mutable u64
-    ) {
+    )
+        requires MP_MAX_SCRATCH <= stack.length
+    {
         transition start <= MP_MAX_MEMBERS && len <= MP_MAX_MEMBERS - start {
             true -> push_step(mp, start, len, stack, sp),
             _ -> {}
@@ -712,10 +725,10 @@ public machine mp_conjuncts(
             mp: @MachinePropositions,
             start: u64,
             k: u64,
-            stack: @mutable [u64; 32],
+            stack: @mutable [u64],
             sp: @mutable u64
         )
-            requires start <= MP_MAX_MEMBERS && k <= MP_MAX_MEMBERS - start
+            requires start <= MP_MAX_MEMBERS && k <= MP_MAX_MEMBERS - start && MP_MAX_SCRATCH <= stack.length
             terminates by k
         {
             transition k > 0u64 && $sp < MP_MAX_SCRATCH {
@@ -734,14 +747,14 @@ public machine mp_conjuncts(
     machine walk(
         mp: @MachinePropositions,
         limit: u64,
-        stack: @mutable [u64; 32],
+        stack: @mutable [u64],
         sp_val: u64,
         visited: @mutable [u8],
         rem_unvisited: u64,
-        out: @mutable [u64; 32],
+        out: @mutable [u64],
         out_len: @mutable u64
     )
-        requires limit <= 64u64 && sp_val <= 32u64 && visited.length == 64u64 && rem_unvisited <= 64u64
+        requires limit <= 64u64 && sp_val <= 32u64 && 32u64 <= stack.length && visited.length == 64u64 && rem_unvisited <= 64u64
         terminates by 33u64 * rem_unvisited + sp_val
     {
         transition sp_val > 0u64 {
@@ -772,7 +785,7 @@ public machine mp_conjuncts(
                                 },
                             _ -> {
                                 let pos: u64 = $out_len;
-                                match pos < MP_MAX_SCRATCH {
+                                match pos < MP_MAX_SCRATCH && pos < out.length {
                                     true -> {
                                         out[pos] = cur;
                                         $out_len = pos + 1u64;

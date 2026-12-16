@@ -78,7 +78,7 @@ public machine is_pure_literal_initializer(
         true -> {
             mutable stack: [u64; 64];
             stack[0u64] = root;
-            walk(exprs, cap, children, @mutable stack, 1u64, 0u64, cap)
+            walk(exprs, cap, children, @mutable stack[..], 1u64, 0u64, cap)
         },
         _ -> false
     }
@@ -88,10 +88,10 @@ public machine is_pure_literal_initializer(
         start: u64,
         len: u64,
         i: u64,
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         sp: u64
     ) -> u64
-        requires start <= children.length && len <= children.length - start && i <= len && sp <= 64u64
+        requires start <= children.length && len <= children.length - start && i <= len && sp <= 64u64 && 64u64 <= stack.length
         terminates by len - i
     {
         transition i < len {
@@ -112,12 +112,12 @@ public machine is_pure_literal_initializer(
         exprs: @[ExprNodeDesc],
         cap: u64,
         children: @[u64],
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         sp: u64,
         visited: u64,
         rem_unvisited: u64
     ) -> bool
-        requires cap <= exprs.length && cap <= 64u64 && sp <= 64u64 && rem_unvisited <= 64u64
+        requires cap <= exprs.length && cap <= 64u64 && sp <= 64u64 && 64u64 <= stack.length && rem_unvisited <= 64u64
         terminates by 65u64 * rem_unvisited + sp
     {
         transition sp > 0u64 {
