@@ -1,0 +1,142 @@
+// build/evaluation/host/bindings/native_bindings/locator.rs. The checked
+// site supplies the type and widths. Only the waiting VM supplies a value.
+use host/binding_arguments.omg as binding;
+use activation/returned_product.omg as product;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_native_bindings}/locator_decoder.omg as decoder;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/record_views.omg as views;
+
+public data Import [copy] {
+    site: |tickets|::Site;
+    storage: u64;
+    widths: |decoder|::LocatorWidths;
+}
+
+// The activation owns the prefix of rows named by host.native_count.
+// A refused dispatch must leave both that prefix and the ticket intact.
+public machine commit_import(
+    host: @mutable |tickets|::Activation,
+    owner: |tickets|::Owner,
+    rows: @mutable [|decoder|::DecodedImportLocator],
+    published: Import,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> |tickets|::Result {
+    let at: u64 = host.native_count;
+    let call: |requests|::Pending = vm.waiting.call;
+    let home: |storage|::PlaceBinding = vm.tmp_places[0];
+    let site: |tickets|::Site = published.site;
+    transition {
+        at >= rows.length || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> |tickets|::Result::Refused,
+        call.site.machine_id != site.machine_id || call.site.operation_id != site.operation_id || call.site.boundary_id != site.boundary_id ->
+            |tickets|::Result::Refused,
+        call.aggregate || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0 || call.result_scalar != 0 || call.result_place != 0 ->
+            |tickets|::Result::Refused,
+        call.receiver_root == 0 || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> |tickets|::Result::Refused,
+        call.scalar_count != 2 || call.structural_count != 1 || !|binding|::unsigned(vm.tmp_scalars[0]) || !|binding|::unsigned(vm.tmp_scalars[1]) ->
+            |tickets|::Result::Refused,
+        home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> |tickets|::Result::Refused,
+        home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id -> |tickets|::Result::Refused,
+        published.storage == 0 || home.type_id != published.storage -> |tickets|::Result::Refused,
+        _ -> {
+            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, published.widths);
+            transition value.status == |decoder|::LOC_OK {
+                false -> |tickets|::Result::Refused,
+                true -> {
+                    let args: |tickets|::Arguments = |tickets|::Arguments::Native {
+                        ticket: vm.tmp_scalars[0].lo,
+                        code: vm.tmp_scalars[1].lo,
+                        kind: |vocabulary|::EXT_BIND_FOREIGN,
+                        locator_id: at + 1
+                    };
+                    transition |tickets|::dispatch(host, owner, site, args) {
+                        |tickets|::Result::Unit -> {
+                            rows[at] = value;
+                            |tickets|::Result::Unit
+                        },
+                        _ -> |tickets|::Result::Refused
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_import(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    home: |storage|::PlaceBinding,
+    widths: |decoder|::LocatorWidths
+) -> |decoder|::DecodedImportLocator {
+    let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
+    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
+    transition {
+        !active.found || active.case_id == 0 -> invalid,
+        _ -> {
+            let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+            transition selected {
+                |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    transition {
+                        field_count != 1 || !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
+                        _ -> {
+                            let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
+                            let cell: |storage|::ScalarLookupResult = number(vm, home, active.case_id, field);
+                            transition {
+                                !cell.found || !|binding|::unsigned(cell.val) -> invalid,
+                                _ -> {
+                                    let empty: |decoder|::LocatorSpan = |decoder|::LocatorSpan { .. };
+                                    |decoder|::decode_native_locator(|decoder|::BINDING_SYSCALL, 0, widths, false, cell.val.lo, "", empty, empty, empty)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> invalid
+            }
+        }
+    }
+}
+
+machine number(
+    vm: @|storage|::InterpreterState,
+    home: |storage|::PlaceBinding,
+    active: u64,
+    field: |catalog|::NamedField
+) -> |storage|::ScalarLookupResult {
+    let absent: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { .. };
+    transition field {
+        |catalog|::NamedField::Found { value } -> {
+            transition {
+                value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
+                _ ->
+                    match value.field_type {
+                        |fields|::FieldType::Scalar { value as scalar } -> {
+                            transition {
+                                scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag != |places|::INT_WIRE_UNSIGNED || scalar.width_bits != 64 -> absent,
+                                _ -> {
+                                    let path: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_CASE, active);
+                                    let member: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                                    |storage|::cell_get(vm, home.root_id, member)
+                                }
+                            }
+                        },
+                        _ -> absent
+                    }
+            }
+        },
+        _ -> absent
+    }
+}

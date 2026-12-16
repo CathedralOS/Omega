@@ -267,7 +267,7 @@ machine case_kind(
 }
 
 // The Rust evaluator matches the last component of a qualified case.
-machine case_label(
+public machine case_label(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     id: u64
