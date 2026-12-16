@@ -582,12 +582,30 @@ pub fn prepare_in_project(
         } else {
             CompileTimings::default()
         };
-        if let Ok(judgment) = stage.compile_side_table_with_timings(&mut scratch)
+        if let Ok(interval) = stage.prepare_side_table(&mut scratch)
+            && !(execution.checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
+                && interval.requires_provisional_subject_check(
+                    &assembled.build_scope_sources,
+                    Some(build_source.entry()),
+                ))
+            && (assembled.anonymous_owner.is_none()
+                || interval.rejoinable_const_declarations().is_empty())
+            && let Some(entry_item) = interval
+                .machine_selection_entries()
+                .into_iter()
+                .find(|(span, selected, _)| *selected && *span == build_source.entry())
+                .map(|(_, _, item_handle)| item_handle)
+            && let Ok(judgment) = interval.judge_and_publish_with_timings(
+                entry_item,
+                terminal_codec::TerminalPublication::Invocation,
+                &mut scratch,
+            )
             && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
             && can_admit_side_table_build_without_moving_execution(
                 &judgment.invocation,
                 request.root,
                 &execution,
+                assembled.anonymous_owner.as_ref(),
             )
         {
             timings.extend(&scratch);
@@ -597,6 +615,7 @@ pub fn prepare_in_project(
                     execution_purpose: BuildExecutionPurpose::Source,
                     root_path: request.root,
                     invocation: judgment.invocation,
+                    anonymous_source: assembled.anonymous_owner.as_ref(),
                     execution,
                     artifact_only: request.artifact_only,
                     default_source: build_source.is_default(),
@@ -838,6 +857,7 @@ fn can_admit_side_table_build_without_moving_execution(
     invocation: &source_compiler::SideTableBuildInvocation,
     root_path: &Path,
     execution: &BuildExecutionInputs,
+    anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
 ) -> bool {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
 
@@ -930,7 +950,7 @@ fn can_admit_side_table_build_without_moving_execution(
     crate::build_execution::prepare_filesystem_scope(
         root_path,
         None,
-        None,
+        anonymous_source,
         sources,
         execution.profile,
         execution.directory.as_deref(),
@@ -1434,6 +1454,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             &valid_judgment.invocation,
             Path::new("."),
             &execution,
+            None,
         ));
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
 
@@ -1459,6 +1480,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 &portable.invocation,
                 Path::new("."),
                 &execution,
+                None,
             ),
             "Portable publication must fail closed for Build execution"
         );
@@ -1492,8 +1514,90 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
                 &unbound_judgment.invocation,
                 Path::new("."),
                 &execution,
+                None,
             ),
             "unbound foreign boundary import must fail closed"
+        );
+    }
+
+    #[test]
+    fn side_table_captured_build_retains_original_source_acquisition_and_refuses_foreign_capture() {
+        struct NoServices;
+        impl crate::PlanningServices for NoServices {}
+
+        let owner_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "side-table-captured-owner",
+            false,
+        )
+        .expect("create owner temp dir");
+        let build_path = owner_dir.path().join("build.omg");
+        std::fs::write(
+            &build_path,
+            "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"owner_identity_library\" }; }\n",
+        )
+        .expect("write owner build.omg");
+        let captured = package_compilation::capture_anonymous_compilation_source(&build_path)
+            .expect("capture owner build source");
+
+        let other_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "side-table-captured-foreign",
+            false,
+        )
+        .expect("create foreign temp dir");
+        let other_build_path = other_dir.path().join("build.omg");
+        std::fs::write(
+            &other_build_path,
+            "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"foreign_library\" }; }\n",
+        )
+        .expect("write foreign build.omg");
+        let foreign_captured =
+            package_compilation::capture_anonymous_compilation_source(&other_build_path)
+                .expect("capture foreign build source");
+
+        let execution = BuildExecutionInputs {
+            profile: Some(TargetProfile::LinuxX64),
+            ..Default::default()
+        };
+        let stage = prepare_in_project(
+            PlanningRequest {
+                root: &build_path,
+                sources: PlanningSources::Captured(&captured),
+                execution,
+                artifact_only: false,
+            },
+            SourcePreparation::default(),
+            &mut package_compilation::source_assembly::ProjectCore::default(),
+            CompileTimings::default(),
+        )
+        .expect("prepare captured library Build via side-table path");
+        let returned =
+            crate::interpret(stage, &mut NoServices).expect("interpret captured library Build");
+
+        // Positive twin: original source acquisition owns the returned declaration and build entries.
+        let entries = returned
+            .returned()
+            .require_source_acquisition(&captured)
+            .expect("original source acquisition must match returned side-table Build");
+        assert_ne!(
+            entries,
+            &package_compilation::PackageBuildEntries::default(),
+            "retained build entries must include the authored build.omg entry"
+        );
+        assert!(matches!(
+            returned.returned().declaration(),
+            Some(package_compilation::build_declarations::BuildDeclaration::Package(package))
+                if package.name.as_str() == "owner_identity_library"
+        ));
+
+        // Negative twin: a different local source capture must fail closed.
+        let refusal = returned
+            .returned()
+            .require_source_acquisition(&foreign_captured)
+            .expect_err("foreign source capture must be refused fail-closed");
+        assert!(
+            refusal
+                .contains("Build declaration does not belong to this original source acquisition"),
+            "unexpected refusal message: {refusal}"
         );
     }
 }
