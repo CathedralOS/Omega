@@ -1,0 +1,68 @@
+use publish_canonical_psiart.omg as stage;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seal(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+{
+    let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
+    check(written.ok && written.written != 0);
+    written.written
+}
+
+public machine verify_scalar(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    let length: u64 = seal(workspace, bytes);
+    mutable parameters: [|scalar|::ScalarValue; 16];
+    mutable decoded: [|scalar|::ScalarOperation; 16];
+    transition length <= bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let verified: |stage|::CanonicalPsiClosedVerification = |stage|::verify_canonical_psiart_closed_module(
+                @bytes[..length],
+                |closed|::default_load_limits(),
+                @mutable parameters[..],
+                @mutable decoded[..]
+            );
+            check(verified.ok && verified.machine_count == 3 && verified.entry_machine_id == 1);
+            check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);
+        }
+    }
+}
+
+public machine verify_structural(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    _ = seal(workspace, bytes);
+    let input: @|codec|::CanonicalPublishInput = @workspace.input;
+    check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
+    check(input.struct_ops[1].id_a == 2);
+}

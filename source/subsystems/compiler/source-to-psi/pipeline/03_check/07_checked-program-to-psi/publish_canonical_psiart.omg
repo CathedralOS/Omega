@@ -104,6 +104,7 @@ public data CanonicalPsiClosedVerification [copy] {
 }
 
 public data CanonicalPsiPublishWorkspace {
+    application_target: u32;
     reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
     storage_types: |storage|::TypeMap;
@@ -120,6 +121,7 @@ public data CanonicalPsiPublishWorkspace {
 }
 
 data MachineBlockState [copy] {
+    program_base: u64;
     pending_views: u64;
     machine_id: u64;
     next_obligation_id: u64;
@@ -1798,8 +1800,27 @@ public machine publish_for_entry(
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     workspace.boundaries.requests.entry_id = 0;
+    workspace.application_target = 0;
     let entry: u64 = select_entry(resolved, program, entry_name);
-    publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)
+    let result: CanonicalPsiCustodyPublishResult = publish_selected(
+        resolved,
+        typed,
+        program,
+        verdict,
+        custody,
+        entry,
+        |typed_table|::TYPE_NONE,
+        entry_name.length == 0,
+        workspace,
+        output
+    );
+    match result.result.ok && entry_name.length != 0 && custody.is_portable_artifact {
+        true -> {
+            workspace.application_target = custody.requested_target_id;
+        },
+        false -> {}
+    };
+    result
 }
 
 // A callable selected by lowering may take parameters and need not be the
@@ -1817,17 +1838,31 @@ public machine publish_checked_callable(
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     workspace.boundaries.requests.entry_id = 0;
+    workspace.application_target = 0;
+    let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
+    transition status == CANONICAL_PUB_OK {
+        true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, false, workspace, output),
+        false -> failed_custody_result(status, 0, 0)
+    }
+}
+
+machine check_callable(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    machine_id: u32,
+    machine_symbol: u32
+) -> u8 {
     let id: u64 = machine_id as u64;
     let symbol: u64 = machine_symbol as u64;
     transition {
-        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count ->
-            failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0, 0),
-        id == 0 || machine_id > program.machine_count || id > program.machines.length -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        symbol == 0 || machine_symbol > resolved.symbol_count || symbol > resolved.symbol_kind.length ->
-            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count -> CANONICAL_PUB_NOT_ADMITTED,
+        !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
+        id == 0 || machine_id > program.machine_count || id > program.machines.length -> CANONICAL_PUB_INVALID_ENTRY,
+        symbol == 0 || machine_symbol > resolved.symbol_count || symbol > resolved.symbol_kind.length -> CANONICAL_PUB_INVALID_ENTRY,
         resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE || program.machines[id - 1].sym_id != machine_symbol || program.machines[id - 1].block_count == 0 ->
-            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        _ -> publish_selected(resolved, typed, program, verdict, custody, id, |typed_table|::TYPE_NONE, false, workspace, output)
+            CANONICAL_PUB_INVALID_ENTRY,
+        _ -> CANONICAL_PUB_OK
     }
 }
 
@@ -1846,6 +1881,7 @@ public machine publish_build_entry(
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     workspace.boundaries.requests.entry_id = 0;
+    workspace.application_target = 0;
     let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
     transition record == |typed_table|::TYPE_NONE {
         true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
@@ -1870,6 +1906,49 @@ public machine publish_build_entry(
                 false -> {}
             };
             published
+        }
+    }
+}
+
+// A retained program (for example a calling policy) has its own symbol,
+// type and specialization tables. Only the final module ordinals are shared.
+// A successful append grants no service reach or entry authority. The caller
+// must seal the combined input before using its fingerprint or bytes.
+public data RetainedCallable [copy] {
+    case Appended(machine_id: u64);
+    case Refused(status: u8);
+}
+
+public machine append_checked_callable(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> RetainedCallable {
+    let base: u64 = workspace.input.machine_count;
+    let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
+    transition {
+        status != CANONICAL_PUB_OK -> RetainedCallable::Refused { status: status },
+        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || !custody.is_portable_artifact ->
+            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
+        base == 0 || workspace.input.boundary_machine_count != 0 || program.service_closure_count != 0 ->
+            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
+        _ -> {
+            let translated: u8 = translate_program(resolved, typed, verdict, program, custody, workspace);
+            transition translated == CANONICAL_PUB_OK {
+                true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
+                false -> {
+                    // The caller still owns the original sealed bytes. Never
+                    // expose a partially translated program for publication.
+                    |canonical_publish|::reset_publish_input(@mutable workspace.input);
+                    workspace.application_target = 0;
+                    RetainedCallable::Refused { status: translated }
+                }
+            }
         }
     }
 }
@@ -1903,25 +1982,11 @@ machine publish_selected(
                                         true -> failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count),
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
-                                            workspace.storage_types = zero_value::<|storage|::TypeMap>();
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
                                             workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
-                                            reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
-                                            workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
-                                            mark_value_uses(program, @mutable workspace.needs_value[..], 0);
-                                            reset_local_bindings(
-                                                @mutable workspace.local_places,
-                                                @mutable workspace.local_val,
-                                                @mutable workspace.local_types,
-                                                0u64
-                                            );
                                             let translate_error: u8 = match entry_id == 0 {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
-                                                false ->
-                                                    match proved_arithmetic(program, verdict, 0) {
-                                                        true -> translate_machines(resolved, typed, verdict, program, custody, 0u64, machine_count, workspace),
-                                                        false -> CANONICAL_PUB_UNSUPPORTED_OP
-                                                    }
+                                                false -> translate_program(resolved, typed, verdict, program, custody, workspace)
                                             };
                                             transition {
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
@@ -1983,6 +2048,30 @@ machine publish_selected(
             }
         }
     }
+}
+
+machine translate_program(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> u8 {
+    let count: u64 = program.machine_count as u64;
+    let base: u64 = workspace.input.machine_count;
+    transition {
+        count == 0 || count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> CANONICAL_PUB_CAPACITY,
+        base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> CANONICAL_PUB_CAPACITY,
+        !proved_arithmetic(program, verdict, 0) -> CANONICAL_PUB_UNSUPPORTED_OP,
+        _ -> {
+            workspace.storage_types = zero_value::<|storage|::TypeMap>();
+            reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0);
+            workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
+            mark_value_uses(program, @mutable workspace.needs_value[..], 0);
+            translate_machines(resolved, typed, verdict, program, custody, 0, count, workspace)
+        }
+    }
 
     machine translate_machines(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -1997,12 +2086,16 @@ machine publish_selected(
         requires machine_slot <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
         terminates by limit - machine_slot
     {
-        transition machine_slot < limit {
-            false -> CANONICAL_PUB_OK,
-            true -> {
+        let destination: u64 = workspace.input.machine_count;
+        transition {
+            machine_slot >= limit -> CANONICAL_PUB_OK,
+            destination >= workspace.input.machines.length || destination < machine_slot -> CANONICAL_PUB_CAPACITY,
+            destination != machine_slot && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) ->
+                CANONICAL_PUB_CUSTODY_REFUSED,
+            _ -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
-                let machine_id: u64 = machine_slot + 1u64;
-                let declared_mask: u8 = declared_crash_mask(program, machine_id, 0, 0);
+                let machine_id: u64 = destination + 1u64;
+                let declared_mask: u8 = declared_crash_mask(program, machine_slot + 1, 0, 0);
                 let shape: |machine_results|::Shape = |machine_results|::describe(
                     resolved,
                     typed,
@@ -2080,6 +2173,7 @@ machine publish_selected(
                                                             false -> scalars +| 1
                                                         };
                                                         let initial_state: MachineBlockState = MachineBlockState {
+                                                            program_base: destination - machine_slot,
                                                             pending_views: 0,
                                                             machine_id: machine_id,
                                                             next_obligation_id: 1,
@@ -2121,13 +2215,13 @@ machine publish_selected(
                                                             (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
                                                                 CANONICAL_PUB_INVALID_CFG,
                                                             _ -> {
-                                                                workspace.input.machines[machine_slot] = |canonical_publish|::PublishedMachineSpec {
+                                                                workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: custody.package_key,
                                                                     derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                     promises: |canonical_publish|::ScalarPromises {
                                                                         termination: !program.progress[machine_slot].may_diverge && !program.progress[machine_slot].derive_termination,
-                                                                        authored_reaches: false,
-                                                                        authored_invokes: false,
+                                                                        authored_reaches: program.reach.authored[machine_slot],
+                                                                        authored_invokes: program.entries.authored[machine_slot],
                                                                         crash_mask: declared_mask
                                                                     },
                                                                     id: machine_id,
@@ -2892,6 +2986,7 @@ machine publish_selected(
                                 |call_arguments|::direct(
                                     typed,
                                     program,
+                                    state.program_base,
                                     inst_slot,
                                     state.next_op_id,
                                     output,
@@ -2902,6 +2997,7 @@ machine publish_selected(
                                     @verdict.moved_into_argument[..],
                                     @mutable workspace.input
                                 ),
+                            state.program_base != 0 -> |call_arguments|::Emitted { .. },
                             _ ->
                                 |boundary_calls|::emit(
                                     resolved,
