@@ -414,7 +414,13 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
 
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(!compile_helper(bufs));
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].call_arg_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_OWNED;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_OWNED;
 
     // A second declaration with identical scalar layout is not the
     // type the caller supplied, even with a valid read in the helper.
@@ -441,6 +447,33 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
     require_ok(bufs.bridge_workspace.input_program.operations[3].call_arg_count == 2);
+
+    // The same store is writable on the owned input and must fail on
+    // a shared input, even with matching access at the call.
+    direct_call_input(bufs);
+    owned_pair(@mutable bufs.publish_input);
+    bufs.publish_input.struct_ops[3] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+        id_a: 2,
+        id_b: 7,
+        id_c: 1,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 4;
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
+        id: 2,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 3,
+        ..
+    };
+    bufs.publish_input.op_count = 6;
+    bufs.publish_input.blocks.rows[1].op_count = 2;
+    require_ok(compile_helper(bufs));
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(!compile_helper(bufs));
 
     machine helper_first(
         input: @mutable |canonical_publish|::CanonicalPublishInput

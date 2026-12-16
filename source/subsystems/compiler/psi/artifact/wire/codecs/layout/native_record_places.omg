@@ -249,9 +249,10 @@ public data Place [copy] {
     live: bool;
 }
 
-// The call boundary carries a single plain, owned record. Keep the
+// The call boundary carries a single plain record. Keep the
 // storage id for call linking and its identity for the checked declaration.
 public data RecordParameter [copy] {
+    access: u8;
     place: u64;
     storage: u64;
     identity: u32;
@@ -261,6 +262,8 @@ public data RecordParameter [copy] {
 }
 
 public data Locals {
+    // Zero for an owned parameter or a body with no structural input.
+    shared_parameter: u64;
     retire: u64;
     first_place: u64;
     slots: [Place; 64];
@@ -308,6 +311,10 @@ public machine declarations(
                 false -> locals.slots.length
             }
         }
+    };
+    locals.shared_parameter = match parameter.access == |tags|::ACCESS_SHARED_BORROW {
+        true -> parameter.place,
+        false -> 0
     };
     locals.first_place = first;
     locals.count = first +| (n.value as u64);
@@ -811,7 +818,8 @@ public machine read_record_elements(
         element == home.extent -> true,
         slot >= sources.length || |operands|::decode_structural_argument(reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_OWNED || source.path.len != 0 || !stable_record(locals, source.place) -> false,
-        source.place == 0 || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element -> false,
+        source.place == 0 || source.place == locals.shared_parameter || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
+            false,
         _ -> {
             sources[slot] = source.place as u8;
             read_record_elements(bytes, reader, locals, home, sources, element + 1)
