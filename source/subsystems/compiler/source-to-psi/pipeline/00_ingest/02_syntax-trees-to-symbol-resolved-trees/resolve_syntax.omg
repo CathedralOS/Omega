@@ -3014,16 +3014,28 @@ machine resolve_name_expression(
                     SYMBOL_NONE
                 },
                 true -> {
-                    // Resolve a constant by its whole path, including a
-                    // selected file prefix, before looking at a local case.
+                    // An ordinary static machine owns its full name. Look it
+                    // up with the same spelling and visibility as a direct
+                    // call, before interpreting the prefix as a local value.
                     let full: u32 = match {
-                        count != 2 -> SYMBOL_NONE,
+                        count < 2 -> SYMBOL_NONE,
                         _ -> |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved)
                     };
                     let selected: u32 = candidate(resolved, scope_symbol, name.source_span.source_id, full).symbol;
-                    transition selected > 0 && (selected as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(selected - 1) as u64] == KIND_CONSTANT {
-                        true -> selected,
-                        false -> {
+                    let exact: bool = match selected > 0 && (selected as u64) <= MAX_SYMBOLS {
+                        false -> false,
+                        true -> {
+                            let kind: u8 = resolved.symbol_kind[(selected - 1) as u64];
+                            kind == |rside|::KIND_MACHINE || (count == 2 && kind == KIND_CONSTANT)
+                        }
+                    };
+                    transition {
+                        exact && |rside|::overloaded(resolved, selected) -> {
+                            record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, name.source_span.span.start, name.source_span.span.end, selected, 0);
+                            SYMBOL_NONE
+                        },
+                        exact -> selected,
+                        _ -> {
                             let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
                             let head_name: u32 = intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
                             transition head_name == 0u32 || !is_ok(resolved) {
@@ -3040,9 +3052,13 @@ machine resolve_name_expression(
                                             local_case(resolved, scope_symbol, head_name, leaf)
                                         }
                                     };
-                                    transition variant != SYMBOL_NONE {
-                                        true -> variant,
-                                        false -> {
+                                    transition {
+                                        |rside|::overloaded(resolved, variant) -> {
+                                            record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, name.source_span.span.start, name.source_span.span.end, variant, 0);
+                                            SYMBOL_NONE
+                                        },
+                                        variant != SYMBOL_NONE -> variant,
+                                        _ -> {
                                             let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
                                             transition base_sym == SYMBOL_NONE {
                                                 true -> SYMBOL_NONE,
@@ -3100,7 +3116,9 @@ machine resolve_name_expression(
                     },
                     _ -> SYMBOL_NONE
                 };
-                transition data_variant != SYMBOL_NONE {
+                // A missing member of a visible data type or local must
+                // not be supplied by an unrelated implementation.
+                transition owner != SYMBOL_NONE || |rside|::lexical_candidate(resolved, scope, head, NS_VALUE) != SYMBOL_NONE {
                     true -> data_variant,
                     false -> {
                         let conformance: u32 = lookup_lexical(resolved, scope, head, |rside|::NS_CONFORMANCE);
