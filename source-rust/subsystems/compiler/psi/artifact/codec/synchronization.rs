@@ -817,6 +817,43 @@ mod tests {
     }
 
     #[test]
+    fn callback_metadata_never_grants_execution_or_an_implicit_root() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        let machine = &module.machines[0];
+        let root = Some(TargetMachineCallable::Machine(machine.id));
+        let application = terminal_psi::TerminalCallbackApplication {
+            application_index: 0,
+            registrar_machine: machine.id,
+            registrar: semantic_vocabulary::OperationId::new(1).unwrap(),
+            static_machine_ordinal: 0,
+            requirement: "Missing::entry".into(),
+            calling_owner_application: "Missing".into(),
+            boundary: None,
+            published_contract: [1; 32],
+            entry_admitted: true,
+            body: machine.declaration.clone().unwrap(),
+        };
+        module.interfaces.callback_applications.push(application);
+        for entry in [root, None] {
+            module.entry = entry;
+            assert!(
+                admit_psi_publication(&module)
+                    .unwrap_err()
+                    .contains("tag 152")
+            );
+            assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
+            assert_eq!(
+                first_unreviewed_publication_row(&module, root),
+                Some((0, 152))
+            );
+        }
+    }
+
+    #[test]
     fn publication_checks_all_rows_even_without_a_default_entry() {
         assert!(admit_psi_publication(&TerminalModule::declarations()).is_err());
         let bytes = include_bytes!(
