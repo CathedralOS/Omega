@@ -244,6 +244,7 @@ public data BuildOptions {
     root_arg_index: u64;
     discovered_length: u64;
     directory_arg_index: u64;
+    report_arg_index: u64;
     input: PsiInput;
 }
 
@@ -251,6 +252,7 @@ public data BuildRefusal [copy] {
     case Duplicate(length: u64);
     case Extra(length: u64);
     case MissingDirectory;
+    case MissingReport;
     case MissingPsi;
     case InvalidPsi;
     case PsiExtension;
@@ -305,7 +307,7 @@ public machine finish_build_arguments(
         options.psi.limited,
         options.input.limited,
         options.input.trusted,
-        options.offline || options.check_only || options.psi.path_index != 0,
+        options.offline || options.check_only || options.psi.path_index != 0 || options.report_arg_index != 0,
         options.directory_arg_index != 0
     );
     transition {
@@ -331,6 +333,9 @@ public machine finish_build_arguments(
         options.check_only && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
         options.bare && !options.check_only && !options.input.saved && options.psi.path_index == 0 ->
             BuildDecision::Refused { reason: BuildRefusal::RequiresBuild },
+        // Native publication has reportable evidence. Other products
+        // need their own observations before accepting this option.
+        options.report_arg_index != 0 && (options.check_only || options.psi.path_index != 0) -> BuildDecision::Unavailable,
         options.check_only && (options.floor_only || options.verify) -> BuildDecision::Unavailable,
         options.input.saved && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::SavedSource },
         _ ->
@@ -346,6 +351,7 @@ public machine finish_build_arguments(
                     root_arg_index: options.root_arg_index,
                     discovered_length: options.discovered_length,
                     directory_arg_index: options.directory_arg_index,
+                    report_arg_index: options.report_arg_index,
                     offline: options.offline,
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
@@ -364,6 +370,7 @@ public data ProjectBuildRequest [copy] {
     root_arg_index: u64;
     discovered_length: u64;
     directory_arg_index: u64;
+    report_arg_index: u64;
     offline: bool;
     tests: bool;
     compare_tests: bool;

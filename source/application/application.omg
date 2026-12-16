@@ -512,6 +512,7 @@ machine build_usage_error(
             |err|::ErrorConsole::write_line("--emit-psi saves one file for one source compilation; supply the output path directly"),
         |compile|::BuildRefusal::PsiWithCheck ->
             |err|::ErrorConsole::write_line("--emit-psi requests a portable product and cannot take native installation assumptions or --check"),
+        |compile|::BuildRefusal::MissingReport -> |err|::ErrorConsole::write_line("--report-file requires a path"),
         |compile|::BuildRefusal::MissingDirectory -> |err|::ErrorConsole::write_line("--build-dir requires a directory"),
         |compile|::BuildRefusal::MissingTarget -> |err|::ErrorConsole::write_line("--target requires a value"),
         |compile|::BuildRefusal::InvalidTarget -> |err|::ErrorConsole::write_line("--target requires a nonempty value, not an option"),

@@ -135,12 +135,14 @@ public machine test_build_help_and_mode_order()
         offline: true,
         root_arg_index: 2,
         directory_arg_index: 4,
+        report_arg_index: 6,
         compare_tests: true,
         ..
     };
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Build { request } -> {
             assert_true(request.root_arg_index == 2 && request.directory_arg_index == 4);
+            assert_true(request.report_arg_index == 6);
             assert_true(request.offline && request.verbose && request.tests && request.compare_tests);
         },
         _ -> assert_true(false)
@@ -276,6 +278,12 @@ public machine test_saved_native_input()
         },
         _ -> assert_true(false)
     };
+    options.report_arg_index = 6;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
+        _ -> assert_true(false)
+    };
+    options.report_arg_index = 0;
     options.check_only = true;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
