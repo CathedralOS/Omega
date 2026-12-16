@@ -148,6 +148,9 @@ public data Machine [copy] {
     block_modality: u8;
     declares_no_crash_route: bool;
     clauses: |spans|::PageHandleSpan;
+    // An empty service list can mean either an open callable or an
+    // explicitly empty ceiling. Keep the written clause on the signature.
+    service_reach_is_explicit: bool;
     service_reaches: |spans|::PageHandleSpan;
     service_reach_is_installation_bound: bool;
     invokes: |spans|::PageHandleSpan;
