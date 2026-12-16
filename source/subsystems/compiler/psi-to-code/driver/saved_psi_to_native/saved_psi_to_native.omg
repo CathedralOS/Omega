@@ -23,6 +23,7 @@ use {backend_calling_conventions}/process_entry.omg;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_target_aarch64}/model/saturating_forms.omg as sat;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
@@ -4592,33 +4593,15 @@ machine lower_aarch64_operation(
                                 lowered_operation_count: 0u64
                             },
                         true -> {
-                            let is_signed: bool = carrier >= |arm64_scalar|::CARRIER_I8;
-                            let realization: u8 = match kind {
-                                |scalar_body|::SATURATING_INTEGER_SUBTRACT ->
-                                    match is_signed {
-                                        false -> |arm64_scalar|::SAT_SUB_UNSIGNED,
-                                        true ->
-                                            match carrier == |arm64_scalar|::CARRIER_I64 {
-                                                true -> |arm64_scalar|::SAT_OVERFLOW_I64_SUB,
-                                                false -> |arm64_scalar|::SAT_CLAMP_NARROW_SUB
-                                            }
-                                    },
-                                |scalar_body|::SATURATING_INTEGER_ADD ->
-                                    match carrier {
-                                        |arm64_scalar|::CARRIER_U64 -> |arm64_scalar|::SAT_ADD_U64,
-                                        |arm64_scalar|::CARRIER_I64 -> |arm64_scalar|::SAT_OVERFLOW_I64_ADD,
-                                        _ -> |arm64_scalar|::SAT_CLAMP_NARROW_ADD
-                                    },
-                                _ ->
-                                    match carrier {
-                                        |arm64_scalar|::CARRIER_U64 -> |arm64_scalar|::SAT_MUL_U64,
-                                        |arm64_scalar|::CARRIER_I64 -> |arm64_scalar|::SAT_MUL_I64,
-                                        _ -> |arm64_scalar|::SAT_CLAMP_NARROW_MUL
-                                    }
+                            let primitive: u8 = match kind {
+                                |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |sat|::SAT_OP_SUBTRACT,
+                                |scalar_body|::SATURATING_INTEGER_ADD -> |sat|::SAT_OP_ADD,
+                                _ -> |sat|::SAT_OP_MULTIPLY
                             };
+                            // This driver's legacy scalar tags put unsigned carriers first.
                             let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_saturating_form(
-                                realization,
-                                carrier,
+                                primitive,
+                                carrier ^ 4u8,
                                 left_lookup.register_code,
                                 right_lookup.register_code,
                                 destination_register,

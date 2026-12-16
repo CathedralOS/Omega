@@ -4641,27 +4641,26 @@ machine encode_aarch64_instruction(
                                         encoded_count: cursor.encoded_count
                                     },
                                 true -> {
-                                    let is_signed_sat: bool = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_I64;
-                                    let carrier: u8 = match is_signed_sat {
-                                        true -> |arm64_scalar|::CARRIER_I64,
-                                        false -> |arm64_scalar|::CARRIER_U64
+                                    let carrier: u8 = match inst.auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_I64 {
+                                        true -> |arithmetic|::SAT_I64,
+                                        false -> |arithmetic|::SAT_U64
                                     };
-                                    let realization: u8 = match {
-                                        !is_signed_sat && op == |selected_ir|::SEL_OP_ADD_RR -> |arm64_scalar|::SAT_ADD_U64,
-                                        !is_signed_sat && op == |selected_ir|::SEL_OP_SUB_RR -> |arm64_scalar|::SAT_SUB_UNSIGNED,
-                                        !is_signed_sat -> |arm64_scalar|::SAT_MUL_U64,
-                                        op == |selected_ir|::SEL_OP_ADD_RR -> |arm64_scalar|::SAT_OVERFLOW_I64_ADD,
-                                        op == |selected_ir|::SEL_OP_SUB_RR -> |arm64_scalar|::SAT_OVERFLOW_I64_SUB,
-                                        _ -> |arm64_scalar|::SAT_MUL_I64
+                                    let operation: u8 = match op {
+                                        |selected_ir|::SEL_OP_ADD_RR -> |arithmetic|::SAT_OP_ADD,
+                                        |selected_ir|::SEL_OP_SUB_RR -> |arithmetic|::SAT_OP_SUBTRACT,
+                                        _ -> |arithmetic|::SAT_OP_MULTIPLY
                                     };
-                                    let needs_alias_tmp: bool = realization >= |arm64_scalar|::SAT_CLAMP_NARROW_ADD && (dst == lhs || dst == rhs);
+                                    let needs_alias_tmp: bool = (dst == lhs || dst == rhs) && |arm64_scalar|::saturating_needs_distinct_result(
+                                        operation,
+                                        carrier
+                                    );
                                     let work_val: u8 = match needs_alias_tmp {
                                         true -> pick_arm64_distinct_scratch(lhs, rhs, 31u8),
                                         false -> dst
                                     };
                                     let scratch: u8 = pick_arm64_distinct_scratch(work_val, lhs, rhs);
                                     let enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_saturating_form(
-                                        realization,
+                                        operation,
                                         carrier,
                                         lhs,
                                         rhs,
