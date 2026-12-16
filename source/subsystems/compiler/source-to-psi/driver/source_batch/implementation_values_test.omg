@@ -40,6 +40,7 @@ public trait ImplementationValueTests {
 }
 
 machine check_value(
+    symbols: @|side|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     alias: u32,
     data_owner: u32,
@@ -55,6 +56,10 @@ machine check_value(
     };
     check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
     check(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
+    // A local provider symbol has no portable artifact identity yet.
+    check(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
+    let supplier: u64 = provider as u64;
+    check(supplier > 0 && supplier <= typed.sym_types.length && typed.sym_types[supplier - 1] == |types|::TYPE_NONE);
     let start: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
     match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
         false -> {
@@ -132,7 +137,7 @@ machine application(
                         true -> bindings[0].root_syms[2],
                         false -> first.root_syms[1]
                     };
-                    check_value(@typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
+                    check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
                 },
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
                     check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
