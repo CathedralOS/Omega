@@ -452,12 +452,13 @@ machine init_local_states(
                     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
                     let is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty)) == |tside|::TY_KIND_SLICE;
+                    let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
                     let valid_entry_range: bool = program.locals[slot].is_param && ((|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
-                        && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_slice && |integer_bounds|::within(
+                        && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
-                        18446744073709551615i128
-                    )));
+                        1i128
+                    )) || (is_slice && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
                     match valid_entry_range {
                         true -> {
                             states.ranges[slot] = range;
@@ -1756,8 +1757,133 @@ machine same_collection_source(
     }
 }
 
+machine resolve_immutable_local_init(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    value_id: u32
+) -> u32 {
+    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    let val_slot: u64 = (value_id as u64) -| 1u64;
+    transition block_idx == 0u32 || blk_slot >= program.blocks.length || value_id == 0u32 || val_slot >= program.insts.length {
+        true -> value_id,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[val_slot];
+            let local_id: u32 = inst.arg_a;
+            let local_slot: u64 = (local_id as u64) -| 1u64;
+            transition inst.op == |lpir|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < program.locals.length && !program.locals[local_slot].is_mutable {
+                false -> value_id,
+                true -> {
+                    let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
+                    let start: u64 = blk.inst_start as u64;
+                    let limit: u64 = val_slot;
+                    transition start <= limit && limit <= program.insts.length {
+                        false -> value_id,
+                        true -> find_store_in_block(program, local_id, start, limit, value_id)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_store_in_block(
+        program: @|lpir|::LoweredProgram,
+        local_id: u32,
+        start: u64,
+        cursor: u64,
+        fallback: u32
+    ) -> u32
+        requires start <= cursor && cursor <= program.insts.length
+        terminates by cursor - start
+    {
+        transition cursor == start {
+            true -> fallback,
+            false -> {
+                let prev: u64 = cursor - 1u64;
+                let candidate: |lpir|::LoweredInst = program.insts[prev];
+                transition candidate.op == |lpir|::OP_STORE_LOCAL && candidate.arg_a == local_id && candidate.arg_b > 0u32 {
+                    true -> candidate.arg_b,
+                    false -> find_store_in_block(program, local_id, start, prev, fallback)
+                }
+            }
+        }
+    }
+}
+
+machine eval_comparison_range(
+    op: u8,
+    left: |cverdict|::Interval,
+    right: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let any_bool: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 };
+    let always_false: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
+    let always_true: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
+    transition {
+        op == |lpir|::OP_LOG_AND -> {
+            let left_false: bool = left.known && left.minimum == 0i128 && left.maximum == 0i128;
+            let right_false: bool = right.known && right.minimum == 0i128 && right.maximum == 0i128;
+            let left_true: bool = left.known && left.minimum == 1i128 && left.maximum == 1i128;
+            let right_true: bool = right.known && right.minimum == 1i128 && right.maximum == 1i128;
+            match {
+                left_false || right_false -> always_false,
+                left_true && right_true -> always_true,
+                _ -> any_bool
+            }
+        },
+        op == |lpir|::OP_LOG_OR -> {
+            let left_false: bool = left.known && left.minimum == 0i128 && left.maximum == 0i128;
+            let right_false: bool = right.known && right.minimum == 0i128 && right.maximum == 0i128;
+            let left_true: bool = left.known && left.minimum == 1i128 && left.maximum == 1i128;
+            let right_true: bool = right.known && right.minimum == 1i128 && right.maximum == 1i128;
+            match {
+                left_true || right_true -> always_true,
+                left_false && right_false -> always_false,
+                _ -> any_bool
+            }
+        },
+        !left.known || !right.known -> any_bool,
+        op == |lpir|::OP_EQ ->
+            match {
+                left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_true,
+                left.maximum < right.minimum || right.maximum < left.minimum -> always_false,
+                _ -> any_bool
+            },
+        op == |lpir|::OP_NE ->
+            match {
+                left.maximum < right.minimum || right.maximum < left.minimum -> always_true,
+                left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_false,
+                _ -> any_bool
+            },
+        op == |lpir|::OP_LT ->
+            match {
+                left.maximum < right.minimum -> always_true,
+                left.minimum >= right.maximum -> always_false,
+                _ -> any_bool
+            },
+        op == |lpir|::OP_LE ->
+            match {
+                left.maximum <= right.minimum -> always_true,
+                left.minimum > right.maximum -> always_false,
+                _ -> any_bool
+            },
+        op == |lpir|::OP_GT ->
+            match {
+                left.minimum > right.maximum -> always_true,
+                left.maximum <= right.minimum -> always_false,
+                _ -> any_bool
+            },
+        op == |lpir|::OP_GE ->
+            match {
+                left.minimum >= right.maximum -> always_true,
+                left.maximum < right.minimum -> always_false,
+                _ -> any_bool
+            },
+        _ -> any_bool
+    }
+}
+
 machine index_proved_below_length(
     program: @|lpir|::LoweredProgram,
+    block_idx: u32,
     workspace: @MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     collection_val: u32,
@@ -1769,7 +1895,7 @@ machine index_proved_below_length(
             let idx_slot: u64 = (index_val - 1u32) as u64;
             let idx_inst: |lpir|::LoweredInst = program.insts[idx_slot];
             let idx_range: |cverdict|::Interval = verdict.ranges[idx_slot];
-            let lhs_id: u32 = idx_inst.arg_a;
+            let lhs_id: u32 = resolve_immutable_local_init(program, block_idx, idx_inst.arg_a);
             let rhs_id: u32 = idx_inst.arg_b;
             // Exact unsigned subtraction `len - k` with `k >= 1` and `len = collection.length`
             // on the same unmodified collection guarantees `0 <= len - k < len`.
@@ -1796,6 +1922,7 @@ machine apply_field_bounds(
     typed: @|tside|::TypedSyntaxSideTable,
     receiver_type: u32,
     field_offset: u32,
+    active_case: u32,
     carrier: |cverdict|::Interval,
     current: |cverdict|::Interval
 ) -> |cverdict|::Interval {
@@ -1804,13 +1931,14 @@ machine apply_field_bounds(
     let is_record: bool = owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
     transition {
         !is_record || !carrier.known || program.field_bound_count == 0 || program.field_bound_count > program.field_bounds.length -> current,
-        _ -> scan_field_bounds(program, |tside|::type_data_a(@typed.pool, owner_type), field_offset, carrier, current, 0u64)
+        _ -> scan_field_bounds(program, |tside|::type_data_a(@typed.pool, owner_type), field_offset, active_case, carrier, current, 0u64)
     }
 
     machine scan_field_bounds(
         program: @|lpir|::LoweredProgram,
         owner: u32,
         field_offset: u32,
+        active_case: u32,
         carrier: |cverdict|::Interval,
         acc: |cverdict|::Interval,
         index: u64
@@ -1822,8 +1950,9 @@ machine apply_field_bounds(
             true -> acc,
             false -> {
                 let bound: |lpir|::FieldBound = program.field_bounds[index];
-                let matches_field: bool = bound.owner == owner && bound.sufficient_case == 0u32 && bound.depth == 1u64 && bound.offsets[0] == field_offset
-                    && (bound.lower || bound.upper);
+                let case_ok: bool = bound.sufficient_case == 0u32 || (active_case != 0u32 && bound.sufficient_case == active_case);
+                let matches_field: bool = bound.owner == owner && case_ok && bound.depth == 1u64 && bound.offsets[0] == field_offset && (bound.lower
+                    || bound.upper);
                 let next: |cverdict|::Interval = match matches_field {
                     false -> acc,
                     true -> {
@@ -1854,7 +1983,7 @@ machine apply_field_bounds(
                         }
                     }
                 };
-                scan_field_bounds(program, owner, field_offset, carrier, next, index + 1u64)
+                scan_field_bounds(program, owner, field_offset, active_case, carrier, next, index + 1u64)
             }
         }
     }
@@ -1862,13 +1991,15 @@ machine apply_field_bounds(
 
 machine array_init_element_range(
     program: @|lpir|::LoweredProgram,
+    block_idx: u32,
     verdict: @|cverdict|::CheckedProgramVerdict,
     collection_val: u32
 ) -> |cverdict|::Interval {
-    transition collection_val == 0u32 || ((collection_val - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
+    let resolved_val: u32 = resolve_immutable_local_init(program, block_idx, collection_val);
+    transition resolved_val == 0u32 || ((resolved_val - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
         true -> |cverdict|::Interval { .. },
         false -> {
-            let src: |lpir|::LoweredInst = program.insts[(collection_val - 1u32) as u64];
+            let src: |lpir|::LoweredInst = program.insts[(resolved_val - 1u32) as u64];
             let start: u64 = src.arg_a as u64;
             let count: u64 = src.arg_b as u64;
             let arg_limit: u64 = program.arg_count as u64;
@@ -1949,7 +2080,7 @@ machine check_index_bounds(
                     let in_bounds: bool = length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && (|integer_bounds|::within_extent(
                         verdict.ranges[index_slot],
                         length.minimum as u64
-                    ) || (length.minimum >= 1i128 && index_proved_below_length(program, workspace, verdict, collection_val, index_val)));
+                    ) || (length.minimum >= 1i128 && index_proved_below_length(program, block_idx, workspace, verdict, collection_val, index_val)));
                     let site: u64 = inst_id as u64;
                     match {
                         !in_bounds -> {
@@ -2588,8 +2719,14 @@ machine check_instruction(
             let block: u64 = block_idx as u64;
             let start: u64 = workspace.pred_offsets[block_local_slot];
             let end: u64 = workspace.pred_offsets[block_local_slot + 1];
+            let is_bool_param: bool = |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_BOOL;
+            let param_carrier: |cverdict|::Interval = match is_bool_param {
+                true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
+                false -> carrier
+            };
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
-                    && inst_slot == program.blocks[block - 1].inst_start as u64 && bit_width > 0 && bit_width <= 64 && start < end && end <= MAX_MACHINE_EDGES {
+                    && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param) && start < end
+                    && end <= MAX_MACHINE_EDGES {
                 true -> {
                     let range: |cverdict|::Interval = argument_bounds(
                         program,
@@ -2601,7 +2738,7 @@ machine check_instruction(
                         end,
                         |cverdict|::Interval { .. }
                     );
-                    match range.known && carrier.known && range.minimum >= carrier.minimum && range.minimum <= range.maximum && range.maximum <= carrier.maximum {
+                    match range.known && param_carrier.known && range.minimum >= param_carrier.minimum && range.minimum <= range.maximum && range.maximum <= param_carrier.maximum {
                         true -> |cverdict|::set_value_range(verdict, inst_id, range),
                         false -> {}
                     };
@@ -2625,7 +2762,8 @@ machine check_instruction(
                             };
                             store_value_kb(workspace, verdict, inst_id, param_kb, false, is_signed);
                             let fact: |cverdict|::Interval = states.ranges[at];
-                            match |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id)) == |tside|::TY_KIND_SLICE {
+                            let col_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id));
+                            match col_kind == |tside|::TY_KIND_SLICE || col_kind == |tside|::TY_KIND_ARRAY {
                                 true -> {
                                     match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
                                         true -> {
@@ -2659,7 +2797,8 @@ machine check_instruction(
                             };
                             store_value_kb(workspace, verdict, inst_id, loaded_kb, false, is_signed);
                             let fact: |cverdict|::Interval = states.ranges[local_slot];
-                            match |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id)) == |tside|::TY_KIND_SLICE {
+                            let col_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id));
+                            match col_kind == |tside|::TY_KIND_SLICE || col_kind == |tside|::TY_KIND_ARRAY {
                                 true -> {
                                     match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
                                         true -> {
@@ -3037,6 +3176,15 @@ machine check_instruction(
         op == |lpir|::OP_EQ || op == |lpir|::OP_NE || op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && inst.arg_b > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
+                    && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                true -> {
+                    let left_range: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
+                    let right_range: |cverdict|::Interval = verdict.ranges[(inst.arg_b - 1u32) as u64];
+                    |cverdict|::set_value_range(verdict, inst_id, eval_comparison_range(op, left_range, right_range));
+                },
+                false -> {}
+            };
         },
         op == |lpir|::OP_LOG_NOT || op == |lpir|::OP_DEREF || op == |lpir|::OP_CAST -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
@@ -3202,13 +3350,16 @@ machine check_instruction(
                     );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     record_projection(typed, inst, inst_slot, recv_slot, workspace);
-                    match inst.imm_u64 == 0u64 && workspace.pending_fields.count == 0u64 && bit_width > 0u32 && bit_width <= 64u32 {
+                    let active_case: u32 = verdict.payload_case[inst_slot];
+                    let case_proved: bool = inst.imm_u64 == 0u64 || (active_case != 0u32 && (active_case as u64) == inst.imm_u64);
+                    match case_proved && workspace.pending_fields.count == 0u64 && bit_width > 0u32 && bit_width <= 64u32 {
                         true -> {
                             let bounded: |cverdict|::Interval = apply_field_bounds(
                                 program,
                                 typed,
                                 program.insts[recv_slot].type_id,
                                 inst.arg_b,
+                                active_case,
                                 carrier,
                                 verdict.ranges[inst_slot]
                             );
@@ -3247,7 +3398,7 @@ machine check_instruction(
                             record_projection(typed, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
                                 true -> {
-                                    let elem_bounds: |cverdict|::Interval = array_init_element_range(program, verdict, inst.arg_a);
+                                    let elem_bounds: |cverdict|::Interval = array_init_element_range(program, block_idx, verdict, inst.arg_a);
                                     match elem_bounds.known {
                                         true -> |cverdict|::set_value_range(verdict, inst_id, elem_bounds),
                                         false -> {}
