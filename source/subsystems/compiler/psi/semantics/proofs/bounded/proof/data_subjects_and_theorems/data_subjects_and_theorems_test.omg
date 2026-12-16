@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -41,6 +40,9 @@ public machine test_subject_uniqueness_and_carrier_binders()
 
     let four_dup: [u64; 8] = [10u64, 2u64, 9u64, 2u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(!|dst|::subjects_are_unique(four_dup, 4u64));
+    let eight_asc: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    assert_true(|dst|::subjects_are_unique(eight_asc, 8u64));
+    assert_true(!|dst|::subjects_are_unique(eight_asc, 9u64));
 
     assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_FIXED_SIGNED) == 2u64);
     assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_FIXED_UNSIGNED) == 2u64);
@@ -96,6 +98,10 @@ public machine test_case_exhaustion_and_data_identity()
 
     let unknown: [u64; 8] = [0u64, 4u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::validate_case_exhaustion_permutation(unknown, 3u64, 3u64) == |dst|::EXHAUST_UNKNOWN_CASE);
+
+    let eight_perm: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation(eight_perm, 8u64, 8u64) == |dst|::EXHAUST_OK);
+    assert_true(|dst|::validate_case_exhaustion_permutation(eight_perm, 9u64, 9u64) == |dst|::EXHAUST_OMITTED_CASE);
 
     // Data identity fast-skip when no data subjects exist.
     assert_true(|dst|::check_data_identity_inputs(false, 2u64, true, true, 1u64, 1u64, 1u64, 1u64) == |dst|::DATA_ID_SKIP);

@@ -65,16 +65,6 @@ public data ComputedCallOutcome [copy] {
     fork_count: u64;
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
-    }
-}
-
 machine bool_branch(
     v: bool
 ) -> u64 {
@@ -187,8 +177,10 @@ public machine only_caller_can_block(
     homes: @[CandidateHome; 8],
     count: u64
 ) -> bool {
-    let capped: u64 = min_u64(count, 8u64);
-    scan_blocking_homes_loop(homes, capped, 0u64, false, capped)
+    transition (count > 8u64) {
+        true -> false,
+        false -> scan_blocking_homes_loop(homes, count, 0u64, false, count)
+    }
 }
 
 // Mirrors `storage.rs::Storage::set` guard that avoids `Rc::make_mut` on empty

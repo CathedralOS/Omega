@@ -222,7 +222,12 @@ public machine check_definition_chain_order(
 ) -> u64 {
     transition def_count != lit_count {
         true -> ORDER_LITERAL_COUNT_MISMATCH,
-        false -> check_order_loop(def_indices, lit_present, lit_indices, def_count, 0u64, 8u64)
+        false -> {
+            transition def_count > 8u64 {
+                true -> ORDER_NON_CANONICAL,
+                false -> check_order_loop(def_indices, lit_present, lit_indices, def_count, 0u64, 8u64)
+            }
+        }
     }
 }
 
@@ -283,20 +288,15 @@ machine fold_chain_loop(
         false -> {
             let kind: u64 = step_kinds[idx];
             let lit: i64 = literals[idx];
-            transition kind == STEP_ADD || kind == STEP_WRAPPING_ADD || kind == STEP_SATURATING_ADD {
-                true -> {
-                    transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                        true -> AffineFoldResult {
-                                status: CHAIN_OVERFLOW,
-                                coefficient: coeff,
-                                offset: off,
-                                steps: idx
-                            },
-                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_add_bounded(off, lit), rem - 1u64)
-                    }
-                },
+            transition kind > STEP_CORRELATED_MULTIPLY_MAX {
+                true -> AffineFoldResult {
+                        status: CHAIN_OVERFLOW,
+                        coefficient: coeff,
+                        offset: off,
+                        steps: idx
+                    },
                 false -> {
-                    transition kind == STEP_SUBTRACT || kind == STEP_WRAPPING_ADD_BACKWARD {
+                    transition kind == STEP_ADD || kind == STEP_WRAPPING_ADD || kind == STEP_SATURATING_ADD {
                         true -> {
                             transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
                                 true -> AffineFoldResult {
@@ -305,48 +305,64 @@ machine fold_chain_loop(
                                         offset: off,
                                         steps: idx
                                     },
-                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_sub_bounded(off, lit), rem - 1u64)
+                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_add_bounded(off, lit), rem - 1u64)
                             }
                         },
                         false -> {
-                            transition kind == STEP_MULTIPLY {
+                            transition kind == STEP_SUBTRACT || kind == STEP_WRAPPING_ADD_BACKWARD {
                                 true -> {
-                                    transition coeff < -1000i64 || coeff > 1000i64 || off < -1000i64 || off > 1000i64 || lit < -1000i64 || lit > 1000i64 {
+                                    transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
                                         true -> AffineFoldResult {
                                                 status: CHAIN_OVERFLOW,
                                                 coefficient: coeff,
                                                 offset: off,
                                                 steps: idx
                                             },
-                                        false ->
-                                            fold_chain_loop(
-                                                step_kinds,
-                                                literals,
-                                                count,
-                                                idx + 1u64,
-                                                safe_mul_bounded(coeff, lit),
-                                                safe_mul_bounded(off, lit),
-                                                rem - 1u64
-                                            )
+                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_sub_bounded(off, lit), rem - 1u64)
                                     }
                                 },
                                 false -> {
-                                    transition kind == STEP_DIVIDE || kind == STEP_REMAINDER {
+                                    transition kind == STEP_MULTIPLY {
                                         true -> {
-                                            transition lit == 0i64 {
+                                            transition coeff < -1000i64 || coeff > 1000i64 || off < -1000i64 || off > 1000i64 || lit < -1000i64
+                                                    || lit > 1000i64 {
                                                 true -> AffineFoldResult {
-                                                        status: CHAIN_ZERO_DIV,
+                                                        status: CHAIN_OVERFLOW,
                                                         coefficient: coeff,
                                                         offset: off,
                                                         steps: idx
                                                     },
-                                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                                false ->
+                                                    fold_chain_loop(
+                                                        step_kinds,
+                                                        literals,
+                                                        count,
+                                                        idx + 1u64,
+                                                        safe_mul_bounded(coeff, lit),
+                                                        safe_mul_bounded(off, lit),
+                                                        rem - 1u64
+                                                    )
                                             }
                                         },
                                         false -> {
-                                            transition kind == STEP_SHIFT_LEFT || kind == STEP_SHIFT_RIGHT {
-                                                true -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, 1i64, 0i64, rem - 1u64),
-                                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                            transition kind == STEP_DIVIDE || kind == STEP_REMAINDER {
+                                                true -> {
+                                                    transition lit == 0i64 {
+                                                        true -> AffineFoldResult {
+                                                                status: CHAIN_ZERO_DIV,
+                                                                coefficient: coeff,
+                                                                offset: off,
+                                                                steps: idx
+                                                            },
+                                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition kind == STEP_SHIFT_LEFT || kind == STEP_SHIFT_RIGHT {
+                                                        true -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, 1i64, 0i64, rem - 1u64),
+                                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -366,5 +382,13 @@ public machine evaluate_affine_chain(
     literals: [i64; 8],
     count: u64
 ) -> AffineFoldResult {
-    fold_chain_loop(step_kinds, literals, count, 0u64, 1i64, 0i64, 8u64)
+    transition count > 8u64 {
+        true -> AffineFoldResult {
+                status: CHAIN_OVERFLOW,
+                coefficient: 1i64,
+                offset: 0i64,
+                steps: 0u64
+            },
+        false -> fold_chain_loop(step_kinds, literals, count, 0u64, 1i64, 0i64, 8u64)
+    }
 }
