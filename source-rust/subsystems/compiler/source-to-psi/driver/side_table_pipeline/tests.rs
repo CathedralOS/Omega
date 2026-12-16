@@ -3205,3 +3205,16 @@ fn side_table_conformance_const_and_static_callback_twins() {
         );
     }
 }
+
+#[test]
+fn dungeon_crawler_models_generic_instance_type_scan_does_not_overflow() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/gui/dungeon_crawler_models/main.omg",
+        "samples/programs/gui/dungeon_crawler_smoke/main.omg",
+    ] {
+        // Must terminate cleanly without stack overflow during Stage 05 GenericInstance scans.
+        let _ = publish_sample_entry_with_imports(&root, rel, &library_root);
+    }
+}
