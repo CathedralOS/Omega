@@ -825,7 +825,7 @@ fn lower_machine_signature(
     state: Option<&State>,
 ) -> Checked<Signature> {
     let prev_active_tparams = context.active_type_parameters;
-    context.active_type_parameters = Some(machine_decl.type_parameters);
+    context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
     let result = lower_machine_signature_inner(
         context,
         machine_id,

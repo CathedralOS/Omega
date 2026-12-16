@@ -306,6 +306,8 @@ struct MachineTemplateRecord {
     is_bodyless: bool,
     generic_param_count: usize,
     enclosing_generic_param_count: usize,
+    enclosing_type_params_start: u32,
+    enclosing_type_params_len: u32,
     body_expression_base: u32,
     body_expression_count: u32,
 }
@@ -374,6 +376,7 @@ impl BuildFacetKind {
 struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
     machines: Vec<MachineTemplateRecord>,
+    enclosing_type_params: Vec<TypeParameter>,
     conformance_methods: Vec<ConformanceMethodRecord>,
     atomic_type_symbols: Vec<u32>,
     build_facet_type_symbols: Vec<(u32, BuildFacetKind)>,
@@ -418,7 +421,16 @@ impl DeclarationIndex {
     ) -> Self {
         let mut index = Self::default();
         for &item_handle in &syntax.roots.items {
-            index.index_item(syntax, dense_index, resolved, typed, item_handle, false, 0);
+            index.index_item(
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                item_handle,
+                false,
+                0,
+                &[],
+            );
         }
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
             let type_name = match node {
@@ -465,6 +477,7 @@ impl DeclarationIndex {
         item_handle: ItemHandle,
         is_nested: bool,
         enclosing_generic_param_count: usize,
+        enclosing_params: &[TypeParameter],
     ) {
         let Some(item_slot) = dense_index.item_slot(item_handle) else {
             return;
@@ -490,11 +503,15 @@ impl DeclarationIndex {
                 }
             }
             Item::Machine(machine) => {
-                let generic_param_count =
-                    syntax.items.type_parameters(machine.type_parameters).len();
+                let own_params = syntax.items.type_parameters(machine.type_parameters);
+                let generic_param_count = own_params.len();
                 if symbol_id != NONE_SENTINEL {
                     let (body_expression_base, body_expression_count) =
                         compute_machine_expression_span(syntax, dense_index, machine);
+                    let enclosing_type_params_start = self.enclosing_type_params.len() as u32;
+                    let enclosing_type_params_len = enclosing_params.len() as u32;
+                    self.enclosing_type_params
+                        .extend_from_slice(enclosing_params);
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
                         declaration_index: item_slot,
@@ -503,11 +520,17 @@ impl DeclarationIndex {
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count,
                         enclosing_generic_param_count,
+                        enclosing_type_params_start,
+                        enclosing_type_params_len,
                         body_expression_base,
                         body_expression_count,
                     });
                 }
                 let child_enclosing = enclosing_generic_param_count + generic_param_count;
+                let mut child_params =
+                    Vec::with_capacity(enclosing_params.len() + own_params.len());
+                child_params.extend_from_slice(enclosing_params);
+                child_params.extend_from_slice(own_params);
                 for nested_handle in machine.nested_machines.handles() {
                     self.index_item(
                         syntax,
@@ -517,6 +540,7 @@ impl DeclarationIndex {
                         nested_handle,
                         true,
                         child_enclosing,
+                        &child_params,
                     );
                 }
             }
@@ -552,8 +576,9 @@ impl DeclarationIndex {
                         synthesized_conformance_method_symbol(symbol_id, member_index);
                     let (body_expression_base, body_expression_count) =
                         compute_machine_expression_span(syntax, dense_index, machine);
-                    let method_param_count =
-                        syntax.items.type_parameters(machine.type_parameters).len();
+                    let conf_params = syntax.items.type_parameters(conformance.type_parameters);
+                    let method_params = syntax.items.type_parameters(machine.type_parameters);
+                    let method_param_count = method_params.len();
                     self.machines.push(MachineTemplateRecord {
                         symbol_id: method_symbol_id,
                         declaration_index: item_slot,
@@ -565,10 +590,16 @@ impl DeclarationIndex {
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count: conformance_type_param_count + method_param_count,
                         enclosing_generic_param_count: 0,
+                        enclosing_type_params_start: 0,
+                        enclosing_type_params_len: 0,
                         body_expression_base,
                         body_expression_count,
                     });
                     let child_enclosing = conformance_type_param_count + method_param_count;
+                    let mut child_params =
+                        Vec::with_capacity(conf_params.len() + method_params.len());
+                    child_params.extend_from_slice(conf_params);
+                    child_params.extend_from_slice(method_params);
                     for nested_handle in machine.nested_machines.handles() {
                         self.index_item(
                             syntax,
@@ -578,6 +609,7 @@ impl DeclarationIndex {
                             nested_handle,
                             true,
                             child_enclosing,
+                            &child_params,
                         );
                     }
                     self.conformance_methods.push(ConformanceMethodRecord {
@@ -3565,18 +3597,29 @@ fn close_specializations(
         // `prepared` can be mutated freely while visiting the frozen body.
         active_spec_args.clear();
         active_spec_args.extend_from_slice(prepared.specialization_type_args(caller_spec));
-        let enclosing_conf_params: &[TypeParameter] = match template_record.body_source {
-            MachineBodySource::ConformanceMember {
-                conformance_item, ..
-            } => match syntax.items.item(conformance_item) {
-                Item::Conformance(conformance) => {
-                    syntax.items.type_parameters(conformance.type_parameters)
+        let enclosing_conf_params: &[TypeParameter] =
+            if template_record.enclosing_type_params_len > 0 {
+                let start = template_record.enclosing_type_params_start as usize;
+                let end = start + template_record.enclosing_type_params_len as usize;
+                &index.enclosing_type_params[start..end]
+            } else {
+                match template_record.body_source {
+                    MachineBodySource::ConformanceMember {
+                        conformance_item, ..
+                    } => match syntax.items.item(conformance_item) {
+                        Item::Conformance(conformance) => {
+                            syntax.items.type_parameters(conformance.type_parameters)
+                        }
+                        _ => &[],
+                    },
+                    MachineBodySource::RootItem(_) => &[],
                 }
-                _ => &[],
-            },
-            MachineBodySource::RootItem(_) => &[],
-        };
+            };
         let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
+        let mut effective_caller_type_params =
+            Vec::with_capacity(enclosing_conf_params.len() + machine_type_params.len());
+        effective_caller_type_params.extend_from_slice(enclosing_conf_params);
+        effective_caller_type_params.extend_from_slice(machine_type_params);
         let spec_const_env = build_spec_const_env(
             syntax,
             typed,
@@ -3777,7 +3820,7 @@ fn close_specializations(
 
                 // Collect explicit static type/const arguments from `call.machine_arguments`
                 // and (if present) from an applied `call.callee` name.
-                let caller_type_params = syntax.items.type_parameters(machine.type_parameters);
+                let caller_type_params: &[TypeParameter] = &effective_caller_type_params;
                 let explicit_static_args: &[StaticMachineArgument] =
                     if !call.machine_arguments.is_empty() {
                         &call.machine_arguments
@@ -4542,6 +4585,26 @@ fn collect_static_call_args(
 ) {
     for static_arg in arguments {
         if static_arg.type_reference.is_valid()
+            && let TypeReferenceNode::Named(ident) = syntax
+                .type_references
+                .type_reference(static_arg.type_reference)
+        {
+            let raw_name = ident.as_str(syntax);
+            let leaf_name = raw_name.rsplit("::").next().unwrap_or(raw_name);
+            if let Some(&(_, const_id)) =
+                spec_const_env.iter().find(|(param, _)| *param == leaf_name)
+            {
+                out.push(encode_spec_const_value(const_id));
+                continue;
+            }
+            if let Some(const_id) =
+                resolve_named_const_static_arg(leaf_name, syntax, dense_index, resolved, prepared)
+            {
+                out.push(encode_spec_const_value(const_id));
+                continue;
+            }
+        }
+        if static_arg.type_reference.is_valid()
             && matches!(
                 syntax
                     .type_references
@@ -4666,11 +4729,12 @@ fn resolve_named_const_static_arg(
     resolved: &ResolvedSideTable,
     prepared: &mut PreparedSideTable,
 ) -> Option<ConstValueId> {
+    let leaf_name = name.rsplit("::").next().unwrap_or(name);
     for &item_handle in &syntax.roots.items {
         let Item::Const(const_def) = syntax.items.item(item_handle) else {
             continue;
         };
-        if const_def.name.as_str(syntax) != name {
+        if const_def.name.as_str(syntax) != leaf_name {
             continue;
         }
         if let Some(sym_id) = resolved.item_symbol(dense_index, item_handle)
