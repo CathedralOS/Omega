@@ -1865,7 +1865,7 @@ public machine plan_build_manifest(
             stage.status != PLAN_OK -> fail_plan(out_plan, stage.status),
             !stage.stage_selection.has_build_root -> {
                 transition {
-                    manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 ->
+                    manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 || manifest.test_group_count != 0 ->
                         fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
                     _ -> {
                         let stored_entry: TextAppendResult = append_plan_text(out_plan, manifest_relative_path);

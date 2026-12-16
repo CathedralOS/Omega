@@ -882,6 +882,18 @@ machine build_input_error(
     }
 }
 
+// Only an executed Build can register groups. A standalone application
+// still publishes its native image when the comparison roster is empty.
+machine report_empty_comparison(
+    target: u8
+)
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write("0 registered test comparisons (target `");
+    |err|::ErrorConsole::write(|targets|::profile_target_name(target));
+    |err|::ErrorConsole::write_line("`)");
+}
+
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
@@ -927,29 +939,49 @@ public machine plan_target(
             report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
             false
         },
-        request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
-        check_error.length != 0 -> report_check_failure(project.source_check, @project.workspace, check_error),
         plan_request.check_only -> {
             transition {
+                check_error.length != 0 -> report_check_failure(project.source_check, @project.workspace, check_error),
                 project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
                 _ -> true
             }
         },
-        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
-            mutable unused: [u8; 1];
-            let product: |executable|::Outcome = |executable|::emit_default_application(
-                @project.workspace,
-                slot,
-                true,
-                @mutable project.emission,
-                @mutable unused[..0]
-            );
-            blocks? publish_product(product, project, directory, false, false, "")
-        },
-        _ -> blocks? emit_native(project, directory, slot, false, false, 65536)
+        _ -> {
+            match request.compare_tests {
+                true -> {
+                    |err|::ErrorConsole::write("test plan: ");
+                    report_empty_comparison(directory.target);
+                },
+                false -> {}
+            };
+            transition check_error.length != 0 {
+                true -> report_check_failure(project.source_check, @project.workspace, check_error),
+                false -> {
+                    let published: bool = match {
+                        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
+                            mutable unused: [u8; 1];
+                            let product: |executable|::Outcome = |executable|::emit_default_application(
+                                @project.workspace,
+                                slot,
+                                true,
+                                @mutable project.emission,
+                                @mutable unused[..0]
+                            );
+                            blocks? publish_product(product, project, directory, false, false, "")
+                        },
+                        _ -> blocks? emit_native(project, directory, slot, false, false, 65536)
+                    };
+                    match published && request.compare_tests {
+                        true -> report_empty_comparison(directory.target),
+                        false -> {}
+                    };
+                    published
+                }
+            }
+        }
     }
 }
 
