@@ -1038,7 +1038,7 @@ public machine plan_target(
             );
             let selected: bool = match outcome {
                 BuildInputResult::Activation { result } ->
-                    plan_request.check_only && project.emission.publication.publication.input.boundary_machine_count == 0 && |subject|::select(
+                    plan_request.check_only && project.execution.dependencies.host.site_count == 0 && |subject|::select(
                         @mutable project.product,
                         project.roots,
                         result,
