@@ -242,26 +242,51 @@ public machine publish_reach(
 {
     transition {
         slot == input.machine_count -> true,
-        slot >= program.service_counts.length || slot >= input.machines.length -> false,
+        slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
         _ -> {
-            let count: u64 = program.service_counts[slot];
-            let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
             let first: u64 = input.machine_service_id_count;
-            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
-            transition {
-                count > |ir|::MAX_SERVICE_REACH -> false,
-                count != 0 && !mark_services(@program.service_rows[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) ->
-                    false,
-                count != 0 && !append_services(@selected[..], slot + 1 == entry, input, 0) -> false,
-                input.machine_service_id_count -| first != count -> false,
-                _ -> {
-                    input.machines[slot].promises.authored_reaches = program.authored_reach[slot];
-                    input.machines[slot].first_service_reach = first;
-                    input.machines[slot].service_reach_count = count;
-                    publish_reach(program, resolved, entry, catalog, input, slot + 1)
+            transition !publish_row(@program.reach, resolved, slot, slot + 1 == entry, catalog, input) {
+                true -> false,
+                false -> {
+                    let entries: u64 = input.machine_service_id_count;
+                    transition !publish_row(@program.entries, resolved, slot, false, catalog, input) {
+                        true -> false,
+                        false -> {
+                            input.machines[slot].promises.authored_reaches = program.reach.authored[slot];
+                            input.machines[slot].first_service_reach = first;
+                            input.machines[slot].service_reach_count = program.reach.counts[slot];
+                            input.machines[slot].promises.authored_invokes = program.entries.authored[slot];
+                            input.machines[slot].first_synchronous_entry = entries;
+                            input.machines[slot].synchronous_entry_count = program.entries.counts[slot];
+                            publish_reach(program, resolved, entry, catalog, input, slot + 1)
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+machine publish_row(
+    rows: @|ir|::ServiceRows,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64,
+    root: bool,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
+    let count: u64 = rows.counts[slot];
+    let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
+    let first: u64 = input.machine_service_id_count;
+    mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+    transition {
+        count == 0 -> true,
+        count > |ir|::MAX_SERVICE_REACH -> false,
+        !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) -> false,
+        !append_services(@selected[..], root, input, 0) -> false,
+        _ -> input.machine_service_id_count -| first == count
     }
 }
 
