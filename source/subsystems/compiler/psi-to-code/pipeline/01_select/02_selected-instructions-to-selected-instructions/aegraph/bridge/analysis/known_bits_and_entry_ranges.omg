@@ -474,7 +474,7 @@ public machine known_bits_transfer(
                                                                                             }
                                                                                         },
                                                                                         false ->
-                                                                                            match op == KB_OP_AND_MASK || op == KB_OP_ZEXT {
+                                                                                            match valid_projection_width(op, node.bit_width) {
                                                                                                 true -> {
                                                                                                     let width: u64 = node.bit_width as u64;
                                                                                                     match width >= 1u64 && width <= 64u64 {
@@ -505,6 +505,20 @@ public machine known_bits_transfer(
                             }
                     }
             }
+    }
+}
+
+// Mirrors Rust `ENode::valid_projection_width` (#19290): full-word low masks
+// `1..=64` are valid projections, while `Zext` admits only representable
+// subword widths `8`, `16`, and `32`.
+public machine valid_projection_width(
+    op_kind: u8,
+    bit_width: u8
+) -> bool {
+    transition {
+        op_kind == KB_OP_AND_MASK -> bit_width >= 1u8 && bit_width <= 64u8,
+        op_kind == KB_OP_ZEXT -> bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8,
+        _ -> false
     }
 }
 
@@ -597,7 +611,7 @@ machine collect_identities_for_node(
             };
         },
         false -> {
-            let is_mask_or_zext: bool = (op == KB_OP_AND_MASK || op == KB_OP_ZEXT) && node.bit_width >= 1u8 && node.bit_width < 64u8;
+            let is_mask_or_zext: bool = valid_projection_width(op, node.bit_width) && node.bit_width < 64u8;
             match is_mask_or_zext {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, @ws.facts[..], canonical_class);

@@ -8688,3 +8688,84 @@ public machine test_known_bits_contradictory_masks_fail_closed(
     require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, union_count, 2u32));
     require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, equiv_count, 3u32, 4u64));
 }
+
+public machine test_known_bits_projection_width_contract_parity(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. valid_projection_width admits 1..=64 for KB_OP_AND_MASK and only 8/16/32 for KB_OP_ZEXT.
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 0u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 1u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 7u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 64u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 65u8));
+
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 0u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 1u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 7u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 8u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 16u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 24u8));
+    require_true(|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 32u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 63u8));
+    require_true(!|kb|::valid_projection_width(|kb|::KB_OP_ZEXT, 64u8));
+
+    // 2. known_bits_transfer fails closed on invalid Zext/AndMask widths while preserving valid ones.
+    let one_facts: [|kb|::KnownBits; 1] = [|kb|::known_bits_constant(0x123456789abcdef0u64)];
+    let one_canon: [u32; 1] = [0u32];
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 16u8), @one_facts[..], @one_canon[..]),
+        |kb|::known_bits_constant(0xdef0u64)
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 7u8), @one_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 64u8), @one_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8), @one_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 64u8), @one_facts[..], @one_canon[..]),
+        |kb|::known_bits_constant(0x123456789abcdef0u64)
+    ));
+
+    // 3. collect_known_bits eliminates redundant valid Zext(8) and AndMask(9) on a [0..255] value,
+    //    but refuses to union away malformed Zext(9) or Zext(0) or AndMask(0).
+    let classes: [|kb|::KnownBitsClassInfo; 6] = [
+        mk_kb_class(0u32, 1u32, true, 0u64, 255u64, false),
+        mk_kb_class(1u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(2u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(3u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(5u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let nodes: [|kb|::KnownBitsNode; 6] = [
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 8u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 9u8),
+        mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 9u8),
+        mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
+    ];
+    let canon: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
+    |kb|::collect_known_bits(@classes[..], @nodes[..], @canon[..], @mutable bufs.kb_ws);
+
+    let ucount: u64 = bufs.kb_ws.union_count;
+    let ecount: u64 = bufs.kb_ws.equiv_count;
+    require_true(ucount <= |kb|::KB_MAX_OUTPUTS && ecount <= |kb|::KB_MAX_OUTPUTS);
+    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, ucount, 1u32, 0u32));
+    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, ucount, 2u32, 0u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 3u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 4u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, ucount, 5u32));
+    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[3u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[4u64], |kb|::known_bits_unknown()));
+    require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[5u64], |kb|::known_bits_unknown()));
+}
