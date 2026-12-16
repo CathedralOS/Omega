@@ -1479,8 +1479,9 @@ machine finish_lower_expr(
                                         true -> typed.membership_domains[slot],
                                         false -> 0u32
                                     };
-                                    let unchecked_param_domain: bool = dom_sym > 0u32 && (dom_sym as u64) <= typed.domain_predicates.length && typed.domain_predicates[(dom_sym - 1u32) as u64].facts.count > 0u32
-                                        && typed.domain_predicates[(dom_sym - 1u32) as u64].indices.count > 0u32;
+                                    let unchecked_param_domain: bool = is_domain_add && (expression.semantic_domain.arguments.count > 0u32 || (dom_sym > 0u32
+                                        && (dom_sym as u64) <= typed.domain_predicates.length && typed.domain_predicates[(dom_sym - 1u32) as u64].facts.count > 0u32
+                                        && typed.domain_predicates[(dom_sym - 1u32) as u64].indices.count > 0u32));
                                     match unchecked_param_domain {
                                         true -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
