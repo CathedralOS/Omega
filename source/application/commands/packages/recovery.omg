@@ -1,6 +1,7 @@
 // Resume completes a recorded publication. Discard also completes any
 // recorded publication before it can clear an uncommitted review.
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
+use {omega_package_manager}/driver/review_admission.omg as admission;
 use {platform_custody}/host_capability.omg as custody;
 use {platform_custody}/capability_and_custody.omg as cap;
 use {platform_custody}/record_file.omg as record;
@@ -31,6 +32,8 @@ data Workspace {
 domain Workspace::Pages;
 
 public data Outcome [copy] {
+    case Review(state: |admission|::ReviewState);
+    case PendingPublication;
     case Recovered;
     case NoReview;
     case Discarded;
@@ -47,6 +50,7 @@ data Lease [copy] {
     build_dir: |custody|::HostStatOutcome;
     state: |custody|::HostStatOutcome;
     owner: |custody|::HostStatOutcome;
+    created_owner: bool;
     pending: |custody|::HostStatOutcome;
     request: |recovery|::Request;
 }
@@ -478,8 +482,8 @@ machine directory_ok(
 
 data AccessMode [copy] {
     case Audit;
-    case Resume;
     case Discard;
+    case Mutation;
 }
 
 // Mutation owns creation of the transaction directories. Verify each
@@ -500,7 +504,7 @@ machine transaction_directory(
         false -> expected,
         true -> {
             let found: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, name, false);
-            transition mode in AccessMode::Discard && missing(found) {
+            transition !(mode in AccessMode::Audit) && missing(found) {
                 false -> found,
                 true -> {
                     let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, parent, false);
@@ -546,7 +550,12 @@ machine acquire(
         !directory_ok(build_dir) || !directory_ok(state) -> Access::Unavailable,
         _ -> {
             let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager/transaction.lock", false);
-            let create: bool = !(mode in AccessMode::Resume) && missing(owner);
+            // A missing lock is normal on first use. Never manufacture
+            // a new owner to resume an existing commit intent.
+            let create: bool = match missing(owner) && mode in AccessMode::Mutation {
+                true -> missing(blocks? |custody|::stat_path(root, "build/package-manager/pending", false)),
+                false -> missing(owner)
+            };
             transition !create && (!regular(owner) || owner.nlink != 1) {
                 true -> Access::Unavailable,
                 false -> {
@@ -566,6 +575,7 @@ machine acquire(
                                 build_dir: build_dir,
                                 state: state,
                                 owner: actual,
+                                created_owner: create,
                                 ..
                             };
                             let locked: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(opened.file);
@@ -620,6 +630,42 @@ machine discard_proposal(
     }
 }
 
+// Read all inputs under the same transaction lock. An absent proposal
+// differs from an empty file, as does an absent lock. None of these
+// observations issues an action to replace an accepted file.
+machine inspect_review(
+    lease: @Lease,
+    work: @mutable Workspace
+) -> Outcome
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
+    let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable work.declaration[..]);
+    let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable work.lock[..]);
+    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    transition {
+        !blocks? still_held(lease) || !missing(journal) -> Outcome::Unavailable,
+        !proposal.ok || !build.ok || !lock.ok -> Outcome::Unavailable,
+        (build.present && build.info.nlink != 1) || (lock.present && lock.info.nlink != 1) || (proposal.present && proposal.info.nlink != 1) ->
+            Outcome::Unavailable,
+        build.length > FILE_LIMIT || lock.length > FILE_LIMIT || proposal.length > FILE_LIMIT -> Outcome::Unavailable,
+        _ ->
+            Outcome::Review {
+                state: |admission|::inspect(
+                    !(lease.request in |recovery|::Request::Begin),
+                    build.present,
+                    @work.declaration[..build.length],
+                    lock.present,
+                    @work.lock[..lock.length],
+                    proposal.present,
+                    @work.proposal[..proposal.length]
+                )
+            }
+    }
+}
+
 machine under_lock(
     root: @|custody|::CapabilityRoot,
     request: |recovery|::Request,
@@ -631,7 +677,7 @@ machine under_lock(
 {
     let mode: AccessMode = match request {
         |recovery|::Request::Discard -> AccessMode::Discard,
-        _ -> AccessMode::Resume
+        _ -> AccessMode::Mutation
     };
     transition blocks? acquire(root, mode) {
         Access::Busy -> Outcome::Busy,
@@ -644,7 +690,10 @@ machine under_lock(
             let result: Outcome = match {
                 !valid || !frozen.ok -> Outcome::Unavailable,
                 !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
-                !frozen.present || frozen.info.nlink != 1 -> Outcome::Unavailable,
+                !frozen.present -> blocks? inspect_review(@lease, workspace),
+                frozen.info.nlink != 1 -> Outcome::Unavailable,
+                request in |recovery|::Request::Begin -> Outcome::PendingPublication,
+                lease.created_owner && !(request in |recovery|::Request::Discard) -> Outcome::Unavailable,
                 _ -> {
                     let project_sync: bool = blocks? sync_directory(root, ".", lease.directory);
                     let state_sync: bool = blocks? sync_directory(root, "build/package-manager", lease.state);

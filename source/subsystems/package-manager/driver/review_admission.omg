@@ -1,0 +1,48 @@
+// Admission after ruling out a publication journal under the transaction
+// lock. These results describe current files only. They never authorize a
+// proposal, accept policy, or issue a publication action.
+use driver/driver.omg as package_driver;
+use {omega_source_text}/source_text.omg as text;
+
+public data ReviewState [copy] {
+    case MissingBuild;
+    case MissingBuildForLock;
+    case InvalidBuildText;
+    case InvalidLockText;
+    case InvalidLock;
+    case PendingReview;
+    case NoPendingReview;
+    case InvalidProposalText;
+    case NeedsProposalValidation;
+    case NeedsPlanning;
+}
+
+public machine inspect(
+    resume: bool,
+    has_build: bool,
+    declaration: @[u8],
+    has_lock: bool,
+    lock: @[u8],
+    has_proposal: bool,
+    proposal: @[u8]
+) -> ReviewState {
+    transition {
+        !has_build && has_lock -> ReviewState::MissingBuildForLock,
+        !has_build -> ReviewState::MissingBuild,
+        !|text|::is_valid_utf8_range(declaration, 0, declaration.length) -> ReviewState::InvalidBuildText,
+        has_lock && !|text|::is_valid_utf8_range(lock, 0, lock.length) -> ReviewState::InvalidLockText,
+        has_lock && !valid_lock(lock) -> ReviewState::InvalidLock,
+        !resume && has_proposal -> ReviewState::PendingReview,
+        !resume -> ReviewState::NeedsPlanning,
+        !has_proposal -> ReviewState::NoPendingReview,
+        !|text|::is_valid_utf8_range(proposal, 0, proposal.length) -> ReviewState::InvalidProposalText,
+        _ -> ReviewState::NeedsProposalValidation
+    }
+}
+
+machine valid_lock(
+    lock: @[u8]
+) -> bool {
+    let summary: |package_driver|::LockfileInspectionSummary = |package_driver|::inspect_lockfile_v4(lock, |package_driver|::default_lockfile_limits());
+    |package_driver|::is_lockfile_valid(summary.status)
+}
