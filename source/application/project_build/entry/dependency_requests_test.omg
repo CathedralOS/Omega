@@ -1,3 +1,7 @@
+use bundled_requests.omg as bundled;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use {wire}/record_views.omg as views;
 use dependency_requests.omg as adapter;
 use receiver_inputs_test.omg as fixtures;
 use {build_host_requests}/registrations.omg;
@@ -175,4 +179,166 @@ public machine test_reject_substituted_receiver_or_request(
     buffers.vm.cells[0] = |storage|::LeafCell { root_id: 8, opaque_identity: 73, opaque_type: 8, .. };
     let delegated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
     check(delegated.identity == 0 && host.registrations.count == 0 && host.used == 0);
+}
+
+// The library digest covers lib/, lib/build.omg and packages.tsv in
+// canonical order. The member digest covers build.omg alone. Independent
+// BLAKE3 framing uses omega-source-tree-v4 and omega-source-content-v1.
+machine acquire(
+    host: @|adapter|::Host,
+    reply: |requests|::Reply,
+    limit: u64,
+    output: @mutable [|member|::Entry]
+) -> |bundled|::Acquisition {
+    let identity: [u8; 32] = [
+        19,
+        186,
+        249,
+        8,
+        231,
+        156,
+        211,
+        238,
+        251,
+        85,
+        42,
+        157,
+        48,
+        211,
+        104,
+        86,
+        242,
+        106,
+        169,
+        96,
+        14,
+        76,
+        89,
+        146,
+        173,
+        23,
+        4,
+        225,
+        140,
+        78,
+        24,
+        73
+    ];
+    mutable inventory: [|member|::Entry; 3];
+    inventory[0] = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+    inventory[1] = |member|::Entry { start: 3, end: 16, body: 16, limit: 19, .. };
+    inventory[2] = |member|::Entry { start: 19, end: 31, body: 31, limit: 42, .. };
+    mutable scratch: [|catalog|::Entry; 1];
+    |bundled|::acquire(
+        host,
+        reply.identity,
+        reply.result_type,
+        @identity,
+        "liblib/build.omgabcpackages.tsvsystem\tlib\n",
+        @inventory[..],
+        |member|::Limits { entries: 1, bytes: limit, depth: 1 },
+        @mutable scratch[..],
+        output
+    )
+}
+
+public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    buffers.vm.waiting.summary.sections.semantic_len = 9;
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(true);
+    buffers.vm.tmp_places[1] = text(0, 3);
+    buffers.vm.tmp_places[2] = text(3, 6);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgsystem", @buffers.vm);
+    mutable output: [|member|::Entry; 1];
+    let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
+    match result {
+        |bundled|::Acquisition::Acquired { slot, alias, name, directory, count, byte_count, content, entry,.. } -> {
+            let expected: [u8; 32] = [
+                71,
+                38,
+                0,
+                67,
+                63,
+                241,
+                254,
+                131,
+                74,
+                62,
+                241,
+                150,
+                82,
+                86,
+                206,
+                4,
+                157,
+                201,
+                139,
+                157,
+                66,
+                196,
+                219,
+                48,
+                246,
+                60,
+                36,
+                110,
+                194,
+                234,
+                171,
+                239
+            ];
+            check(slot == 0 && directory == 0 && count == 1 && byte_count == 3);
+            check(output[0].start == 7 && output[0].end == 16 && output[0].body == 16);
+            match entry {
+                |member|::EntryPath::Build { file } -> check(file.start == 7 && file.body == 16 && file.limit == 19),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|views|::view_bytes_equal(@host.text[..], alias, "pkg") && |views|::view_bytes_equal(@host.text[..], name, "system"));
+            check(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!host.issued[0].prepared && !host.registrations.awaiting.found);
+    check(acquire(@host, issued, 2, @mutable output[..]) in |bundled|::Acquisition::Capacity);
+    host.dependencies[0].locator.length = 18446744073709551615u64;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.dependencies[0].locator.length = 6;
+    host.dependencies[0].alias.length = 4;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.dependencies[0].alias.length = 3;
+    host.used = 8;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+}
+
+public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#absent", @buffers.vm);
+    mutable output: [|member|::Entry; 1];
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::MissingPackage);
+    next_request(@mutable buffers.vm);
+    host.sites[0].source = |adapter|::Source::Path;
+    mutable second: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::OtherSource);
+    second.result_type = 1;
+    check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.registrations.owner.activation_id = 42;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
 }
