@@ -985,6 +985,56 @@ public machine test_length_guard_is_retained_at_the_index_read()
     require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
 }
 
+public machine test_indexed_record_retains_the_parent_place()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, record, |tside|::FixedArrayLength::Literal { value: 2 });
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, record, |tside|::REF_ACCESS_MUTABLE, 0);
+    let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, record, |tside|::REF_ACCESS_SHARED, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let binding: u32 = |lpir|::append_local(@mutable program, 2, record, true, true);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let root: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, record, binding, 0, 0);
+    let collection: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, array, root, 9, 0);
+    let index: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 1);
+    let element: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_INDEX_READ, record, collection, index, 0);
+    let child: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, record, element, 5, 0);
+    let sibling: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, record, root, 8, 0);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BORROW, shared, sibling, |tside|::REF_ACCESS_SHARED, 0);
+    let write: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_U64, child, index, 0);
+    finish_write_test(@mutable program, block);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.index_minimum_length[3] == 2);
+    program.insts[2].imm_u64 = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == element);
+    program.insts[2].imm_u64 = 1;
+    program.insts[3].type_id = shared;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == element);
+    program.insts[3].type_id = record;
+    program.locals[0].is_mutable = false;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE && verdict.refusal.related_id == binding);
+    program.locals[0].type_id = shared;
+    program.insts[0].type_id = shared;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+    program.locals[0].type_id = exclusive;
+    program.insts[0].type_id = exclusive;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[6].arg_a = element;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.refusal.inst_index == write);
+}
+
 public machine test_reference_index_write_preserves_bounds()
     satisfies CheckLoweredTests::run
     crashes? Trap
