@@ -16,7 +16,40 @@ struct Suite {
     filter_group: bool,
 }
 
-const SUITES: &[&Suite] = &[&BRIDGE, &SELECTED_INSTRUCTIONS, &SELECTOR, &SHIFT_IMAGES];
+const SUITES: &[&Suite] = &[
+    &BRIDGE,
+    &EXTRACTION,
+    &SELECTED_INSTRUCTIONS,
+    &SELECTOR,
+    &SHIFT_IMAGES,
+];
+
+const EXTRACTION: Suite = Suite {
+    label: "optimizer-extraction",
+    build: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/build.omg",
+    group: "AegraphDpExtractTests::run",
+    required: &[
+        "test_bounded_budget_and_shared_literal_extraction",
+        "test_byte_cost_baseline_key_and_operand_binding",
+        "test_byte_oracle_solve_verify_and_errors",
+        "test_byte_placement_minimum_and_replay_verifier",
+        "test_cover_forest_koenig_matching_and_certificate",
+        "test_dag_oracle_and_cost_calibrator",
+        "test_dag_oracle_rejects_invalid_arity_and_non_topological_children",
+        "test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards",
+        "test_dp_extract_fail_closed_pricing_stale_costs_and_schedule",
+        "test_dp_solve_madd_fusion_and_external_opt",
+        "test_exact_preference_beats_equal_cost_wrapping_alternative",
+        "test_isa_cost_tables_const_materialize_and_sethi_ullman",
+        "test_mul_imm_extract_bits_and_solve_roots_for_bytes",
+        "test_noltis_and_bipartite_cover_certificate",
+        "test_packed_extraction_byte_minima",
+        "test_sethi_ullman_schedule_orders_heavy_child_first",
+        "test_three_roots_share_a_single_product",
+        "test_trial_copy_chain_matcher_and_eight_site_pairs",
+    ],
+    filter_group: false,
+};
 
 const SELECTED_INSTRUCTIONS: Suite = Suite {
     label: "optimizer-selected-instructions",
@@ -211,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn requires_shift_evidence_at_each_stage() {
+    fn requires_extraction_and_shift_evidence_at_each_stage() {
         let mut labels = BTreeSet::new();
         for suite in SUITES {
             assert!(
@@ -221,6 +254,9 @@ mod tests {
             );
         }
         for name in [
+            "test_packed_extraction_byte_minima",
+            "test_byte_placement_minimum_and_replay_verifier",
+            "test_byte_oracle_solve_verify_and_errors",
             "test_foreign_result_chain_and_known_bits_bounds_fail_closed",
             "test_known_bits_contradictory_masks_fail_closed",
             "test_shifted_alu_results",
