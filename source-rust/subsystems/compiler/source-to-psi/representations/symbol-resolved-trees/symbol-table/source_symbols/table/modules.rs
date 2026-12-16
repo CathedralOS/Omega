@@ -803,17 +803,11 @@ impl SymbolTable {
         let needs_candidate_path = qualified || !import_bindings.is_empty();
         let index = self.module_scope_index();
         let mut candidate_pool: Vec<(u32, SymbolHandle)> = Vec::new();
-        if let Some(entries) = index.by_name.get(name) {
-            candidate_pool.extend_from_slice(entries);
-        }
+        index.extend_by_name(name, &mut candidate_pool);
         if qualified {
-            if let Some(entries) = index.by_path.get(name) {
-                candidate_pool.extend_from_slice(entries);
-            }
-            if let Some((_, authored_leaf)) = name.rsplit_once("::")
-                && let Some(entries) = index.domain_leaves.get(authored_leaf)
-            {
-                candidate_pool.extend_from_slice(entries);
+            index.extend_by_path(name, &mut candidate_pool);
+            if let Some((_, authored_leaf)) = name.rsplit_once("::") {
+                index.extend_domain_leaves(authored_leaf, &mut candidate_pool);
             }
             if !import_bindings.is_empty() {
                 let mut key = String::new();
@@ -830,9 +824,7 @@ impl SymbolTable {
                         key.push_str(logical);
                         key.push_str("::");
                         key.push_str(suffix);
-                        if let Some(entries) = index.by_path.get(key.as_str()) {
-                            candidate_pool.extend_from_slice(entries);
-                        }
+                        index.extend_by_path(key.as_str(), &mut candidate_pool);
                     }
                     if let Some(module_leaf) = scope
                         .module_leaf
@@ -847,9 +839,7 @@ impl SymbolTable {
                         key.push_str(logical);
                         key.push_str("::");
                         key.push_str(suffix);
-                        if let Some(entries) = index.by_path.get(key.as_str()) {
-                            candidate_pool.extend_from_slice(entries);
-                        }
+                        index.extend_by_path(key.as_str(), &mut candidate_pool);
                     }
                 }
             }

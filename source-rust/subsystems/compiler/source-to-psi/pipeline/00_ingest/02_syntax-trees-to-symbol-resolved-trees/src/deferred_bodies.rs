@@ -612,7 +612,7 @@ impl DeferredResolvedFrontier {
         update: crate::source_resolved::continuations::ResolvedAllocationExtension,
     ) -> Result<Self, Vec<Diagnostic>> {
         let (predecessor, successor) = update.into_parts();
-        if self.trees != predecessor {
+        if !Arc::ptr_eq(&self.trees, &predecessor) && self.trees != predecessor {
             return Err(vec![
                 Diagnostic::error(
                     "prepared allocation join does not match the exact deferred resolved predecessor",

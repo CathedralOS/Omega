@@ -55,7 +55,7 @@ impl SymbolTable {
         Like `child_handles`, it applies no source-activation filter.
     */
     pub fn root_domain_children(&self) -> impl Iterator<Item = SymbolHandle> + '_ {
-        self.root_name_rows().domains.iter().copied()
+        self.root_name_rows().domains_iter()
     }
 
     /*
@@ -64,10 +64,7 @@ impl SymbolTable {
         touch only declarations that can match the authored leaf.
     */
     pub fn root_domain_children_with_leaf(&self, leaf: &str) -> &[SymbolHandle] {
-        self.root_name_rows()
-            .domains_by_leaf
-            .get(leaf)
-            .map_or(&[], Vec::as_slice)
+        self.root_name_rows().domains_with_leaf(leaf)
     }
 
     /*
@@ -77,11 +74,8 @@ impl SymbolTable {
     */
     pub fn root_children_named(&self, name: &str) -> impl Iterator<Item = SymbolHandle> + '_ {
         self.root_name_rows()
-            .by_name
-            .get(name)
-            .into_iter()
-            .flatten()
-            .map(|&(_, symbol)| symbol)
+            .by_name_entries(name)
+            .map(|(_, symbol)| symbol)
             .filter(|symbol| self.symbol_source_is_selected(*symbol))
     }
 
@@ -364,54 +358,10 @@ impl SymbolTable {
         &self,
         name: &str,
         include_leaf: bool,
-        mut visit: impl FnMut(SymbolHandle),
+        visit: impl FnMut(SymbolHandle),
     ) {
-        let index = self.root_name_rows();
-        let exact = index.by_name.get(name).map(Vec::as_slice);
-        let leaves = if include_leaf {
-            index.by_leaf.get(name).map(Vec::as_slice)
-        } else {
-            None
-        };
-        match (exact, leaves) {
-            (None, None) => {}
-            (Some(rows), None) | (None, Some(rows)) => {
-                for &(_, symbol) in rows {
-                    visit(symbol);
-                }
-            }
-            (Some(exact), Some(leaves)) => {
-                let (mut left, mut right) = (0usize, 0usize);
-                while left < exact.len() && right < leaves.len() {
-                    let (left_pos, left_sym) = exact[left];
-                    let (right_pos, right_sym) = leaves[right];
-                    match left_pos.cmp(&right_pos) {
-                        std::cmp::Ordering::Less => {
-                            visit(left_sym);
-                            left += 1;
-                        }
-                        std::cmp::Ordering::Greater => {
-                            visit(right_sym);
-                            right += 1;
-                        }
-                        std::cmp::Ordering::Equal => {
-                            visit(left_sym);
-                            if right_sym != left_sym {
-                                visit(right_sym);
-                            }
-                            left += 1;
-                            right += 1;
-                        }
-                    }
-                }
-                for &(_, symbol) in &exact[left..] {
-                    visit(symbol);
-                }
-                for &(_, symbol) in &leaves[right..] {
-                    visit(symbol);
-                }
-            }
-        }
+        self.root_name_rows()
+            .visit_matching_name(name, include_leaf, visit);
     }
 
     /*
@@ -450,6 +400,7 @@ impl SymbolTable {
             .map_or(0, |children| children.size_hint().0)
             .max(self.root_names.root_count as usize);
         let mut index = RootNameRows::with_capacity(root_count);
+        let mut domains_by_leaf = super::indices::FlatIndexMap::default();
         if let Some(children) = self.child_handles(self.root) {
             for (position, symbol) in children.enumerate() {
                 let full_name = self.name(symbol);
@@ -469,17 +420,14 @@ impl SymbolTable {
                         .get_key_value(domain_leaf)
                         .or_else(|| index.by_name.get_key_value(domain_leaf))
                     {
-                        super::indices::push_arc_entry(&mut index.domains_by_leaf, key, symbol);
+                        super::indices::push_arc_entry(&mut domains_by_leaf, key, symbol);
                     } else {
-                        super::indices::push_str_entry(
-                            &mut index.domains_by_leaf,
-                            domain_leaf,
-                            symbol,
-                        );
+                        super::indices::push_str_entry(&mut domains_by_leaf, domain_leaf, symbol);
                     }
                 }
             }
         }
+        index.domains_by_leaf = Arc::new(domains_by_leaf);
         self.root_names = Arc::new(index);
     }
 
@@ -515,16 +463,14 @@ impl SymbolTable {
             let path = if !parent.is_valid() || parent == self.root {
                 let name = self.name(candidate);
                 self.root_names
-                    .by_name
-                    .get_key_value(name)
-                    .map(|(key, _)| Arc::clone(key))
+                    .interned_name_key(name)
                     .unwrap_or_else(|| Arc::<str>::from(name))
             } else {
                 Arc::<str>::from(self.display_path(candidate, "::"))
             };
             paths.insert(candidate, path);
         }
-        self.module_path_index = Arc::new(ModulePathIndex { paths });
+        self.module_path_index = Arc::new(ModulePathIndex { base: None, paths });
 
         let mut scope = ModuleScopeIndex::with_capacity(total);
         for (order, candidate) in (0u32..).zip(self.child_handles(self.root).into_iter().flatten())
@@ -546,7 +492,14 @@ impl SymbolTable {
     }
 
     pub(super) fn record_root_children(&mut self, appended: HandleSpan<Symbol>) {
-        if appended.is_empty() {
+        if !appended.is_empty() {
+            self.record_root_children_spans(&[appended]);
+        }
+    }
+
+    pub(super) fn record_root_children_spans(&mut self, spans: &[HandleSpan<Symbol>]) {
+        let total: usize = spans.iter().map(|span| span.count() as usize).sum();
+        if total == 0 {
             return;
         }
         let mut rows: Vec<(
@@ -556,40 +509,42 @@ impl SymbolTable {
             Option<Arc<str>>,
             Arc<str>,
             bool,
-        )> = Vec::with_capacity(appended.count() as usize);
+        )> = Vec::with_capacity(total);
         let base = self.root_names.root_count;
+        let mut next_order = base;
         let mut has_module_member = false;
-        for (offset, symbol) in appended.handles().enumerate() {
-            let order = base + offset as u32;
-            let full_name = self.name(symbol);
-            let full_name_key = self
-                .root_names
-                .by_name
-                .get_key_value(full_name)
-                .map(|(key, _)| Arc::clone(key))
-                .unwrap_or_else(|| Arc::<str>::from(full_name));
-            let leaf = full_name.rsplit_once("::").map(|(_, leaf)| {
-                self.root_names
-                    .by_leaf
-                    .get_key_value(leaf)
-                    .map(|(key, _)| Arc::clone(key))
-                    .unwrap_or_else(|| Arc::<str>::from(leaf))
-            });
-            let parent = self.namespace_parent(symbol);
-            let path = if !parent.is_valid() || parent == self.root {
-                Arc::clone(&full_name_key)
-            } else {
-                Arc::<str>::from(self.display_path(symbol, "::"))
-            };
-            let is_domain = self.get(symbol).kind == SymbolKind::Domain;
-            has_module_member |= self.symbol_module(symbol).is_valid();
-            rows.push((order, symbol, full_name_key, leaf, path, is_domain));
+        for &appended in spans {
+            for symbol in appended.handles() {
+                let order = next_order;
+                next_order += 1;
+                let full_name = self.name(symbol);
+                let full_name_key = self
+                    .root_names
+                    .interned_name_key(full_name)
+                    .unwrap_or_else(|| Arc::<str>::from(full_name));
+                let leaf = full_name.rsplit_once("::").map(|(_, leaf)| {
+                    self.root_names
+                        .interned_leaf_key(leaf)
+                        .unwrap_or_else(|| Arc::<str>::from(leaf))
+                });
+                let parent = self.namespace_parent(symbol);
+                let path = if !parent.is_valid() || parent == self.root {
+                    Arc::clone(&full_name_key)
+                } else {
+                    Arc::<str>::from(self.display_path(symbol, "::"))
+                };
+                let is_domain = self.get(symbol).kind == SymbolKind::Domain;
+                has_module_member |= self.symbol_module(symbol).is_valid();
+                rows.push((order, symbol, full_name_key, leaf, path, is_domain));
+            }
         }
         {
-            let root_names = Arc::make_mut(&mut self.root_names);
-            let module_paths = Arc::make_mut(&mut self.module_path_index);
-            let module_scope = Arc::make_mut(&mut self.module_scope_index);
-            root_names.root_count = base + rows.len() as u32;
+            let root_names = RootNameRows::make_overlay(&mut self.root_names, rows.len());
+            let module_paths =
+                ModulePathIndex::make_overlay(&mut self.module_path_index, rows.len());
+            let module_scope =
+                ModuleScopeIndex::make_overlay(&mut self.module_scope_index, rows.len());
+            root_names.root_count = next_order;
             for (order, symbol, full_name, leaf, path, is_domain) in rows {
                 super::indices::push_arc_entry(
                     &mut root_names.by_name,
@@ -610,7 +565,7 @@ impl SymbolTable {
                     root_names.domains.push(symbol);
                     let domain_leaf_key = leaf.as_ref().unwrap_or(&full_name);
                     super::indices::push_arc_entry(
-                        &mut root_names.domains_by_leaf,
+                        Arc::make_mut(&mut root_names.domains_by_leaf),
                         domain_leaf_key,
                         symbol,
                     );
@@ -641,13 +596,11 @@ impl SymbolTable {
         } else {
             let key = self
                 .root_names
-                .by_name
-                .get_key_value(name)
-                .map(|(key, _)| Arc::clone(key))
+                .interned_name_key(name)
                 .unwrap_or_else(|| Arc::<str>::from(name));
             index.by_name.insert(key, vec![(order, candidate)]);
         }
-        if let Some(path) = self.module_path_index.paths.get(&candidate) {
+        if let Some(path) = self.module_path_index.get(&candidate) {
             super::indices::push_arc_entry(&mut index.by_path, path, (order, candidate));
         } else {
             let path = self.display_path(candidate, "::");
@@ -661,9 +614,7 @@ impl SymbolTable {
             } else {
                 let key = self
                     .root_names
-                    .by_leaf
-                    .get_key_value(leaf)
-                    .map(|(key, _)| Arc::clone(key))
+                    .interned_leaf_key(leaf)
                     .unwrap_or_else(|| Arc::<str>::from(leaf));
                 index.domain_leaves.insert(key, vec![(order, candidate)]);
             }
@@ -998,10 +949,8 @@ impl SymbolTable {
             .find(|binding| binding.binds_declaration(name))?;
         let mut family = self
             .root_name_rows()
-            .by_name
-            .get(name)?
-            .iter()
-            .map(|&(_, symbol)| symbol)
+            .by_name_entries(name)
+            .map(|(_, symbol)| symbol)
             .filter(|symbol| {
                 self.get(*symbol).kind == SymbolKind::Operator
                     && self.source_reference_can_see_symbol(reference, *symbol)
