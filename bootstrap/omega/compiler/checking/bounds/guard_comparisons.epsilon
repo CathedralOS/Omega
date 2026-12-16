@@ -139,6 +139,8 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::MatchPatternTest -> match_pattern(self.parser.expressions[expression])
             OmegaCheckedValueKind::MatchExpr -> match_bool(self.parser.expressions[expression])
+            OmegaCheckedValueKind::JoinedMatchValue -> return (self.cell_types[98304 + expression] == 1) &&
+                (self.joined_match_implies_goal(goal, self.value_states[expression], self.value_payloads[expression], truth) == 1)
             _ -> return 0
         }
     }
@@ -556,14 +558,21 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 ((depth > 0) && (self.guard_slice_term_from_diff(state, term, slice, slice_offset, bindings, width, strength,
                     subject, other, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((depth > 0) && (strict >= strength) && (self.guard_slice_term_monotone(state, term, slice, slice_offset, bindings, width,
-                    subject, other, scope, scope_truth, use_active, stable_only) == 1))
+                    subject, other, scope, scope_truth, use_active, stable_only) == 1)) ||
+                ((width == 64) && (self.extent_endpoint_operand(other, slice, slice_offset) == 1) &&
+                    (self.guard_slice_term_in_sum(state, term, bindings, subject, (strength == 1) && (strict == 0), 6) == 1)) ||
+                ((depth > 0) && (width == 64) &&
+                    (self.guard_slice_term_in_sum(state, term, bindings, subject, 0, 6) == 1) &&
+                    (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                ((depth > 0) && (width == 64) && (strength == 1) && (strict == 0) &&
+                    (self.guard_slice_term_in_sum(state, term, bindings, subject, 1, 6) == 1) &&
+                    (self.transitive_guard_ordered(other, slice, slice_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
             return ((self.ordered_right_read(subject, left, left_offset) == 1) &&
-                (((strict >= strength) &&
-                    ((self.ordered_right_read(other, right, right_offset) == 1) ||
-                     (self.ordered_upper_difference(other, right, right_offset) == 1))) ||
+                (((strict >= strength) && (self.ordered_right_read(other, right, right_offset) == 1)) ||
+                 (self.ordered_upper_difference(other, right, right_offset, (strength == 1) && (strict == 0)) == 1) ||
                  ((depth > 0) &&
                     (self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))) ||
                 (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1) ||
@@ -599,7 +608,15 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                         (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                     ((depth > 0) && (strict == 1) &&
                         (self.guard_successor_subject(index, subject) == 1) &&
-                        (self.transitive_guard_ordered(other, slice, 8, strength, 0, scope, scope_truth, use_active, stable_only) == 1))
+                        (self.transitive_guard_ordered(other, slice, 8, strength, 0, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    ((self.slice_length_operand(other, slice) == 1) &&
+                        (self.unsigned_exact_sum_contains(index, subject, (strength == 1) && (strict == 0), 6) == 1)) ||
+                    ((depth > 0) &&
+                        (self.unsigned_exact_sum_contains(index, subject, 0, 6) == 1) &&
+                        (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                    ((depth > 0) && (strength == 1) && (strict == 0) &&
+                        (self.unsigned_exact_sum_contains(index, subject, 1, 6) == 1) &&
+                        (self.transitive_guard_ordered(other, slice, 8, 0, 0, scope, scope_truth, use_active, stable_only) == 1))
             OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
                 return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
             OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} ->
@@ -1897,13 +1914,30 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
     }
 }
 
-machine OmegaScalarCompiler::ordered_upper_difference(@mutable self, expression: i32, root: i32, offset: i32) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::ExactSubtraction -> sub(self.parser.binary_expressions[self.value_payloads[expression]])
+// A checked unsigned difference `right - k` bounds `subject <= right - k`
+// (so `subject <= right`, and `subject < right` whenever `k >= 1`).
+machine OmegaScalarCompiler::ordered_upper_difference(
+    @mutable self, expression: i32, root: i32, offset: i32, need_strict: i32
+) -> i32 {
+    transition expression >= 0 {
+        true -> check_state(self.value_states[expression])
         _ -> return 0
     }
-    machine sub(row: OmegaBinaryExpressionSyntax) {
-        return self.ordered_right_read(row.left, root, offset);
+    machine check_state(state: i32) {
+        transition state >= 0 {
+            true -> row(self.exact_sum_binary_row(state, expression, 1))
+            _ -> return 0
+        }
+    }
+    machine row(sub_idx: i32) {
+        transition sub_idx >= 0 {
+            true -> check(self.parser.binary_expressions[sub_idx])
+            _ -> return 0
+        }
+    }
+    machine check(sub_row: OmegaBinaryExpressionSyntax) {
+        return (self.ordered_right_read(sub_row.left, root, offset) == 1) &&
+            ((need_strict == 0) || (self.unsigned_expr_floor(sub_row.right, 1, 4) == 1));
     }
 }
 
@@ -1940,40 +1974,40 @@ machine OmegaScalarCompiler::ordered_diff_implies_cells(
     }
 }
 
-// A checked unsigned sum `left + k <= right` (with `k >= 1` or `strict == 1`)
-// proves `left < right`, and any checked unsigned sum proves `left <= right`.
+// A checked unsigned sum containing `left` (through chained exact unsigned
+// additions) bounded by `right` proves `left <= right`, and `left < right`
+// when either the outer comparison is strict or any peeled addend is >= 1.
 machine OmegaScalarCompiler::ordered_sum_implies_cells(
     @mutable self, left: i32, left_offset: i32, right: i32, right_offset: i32,
     strength: i32, subject: i32, other: i32, strict: i32,
     scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
-    let sub: i32 = self.immutable_value_source(subject);
-    transition ((self.ordered_right_read(other, right, right_offset) == 1) ||
-        ((depth > 0) &&
-            (self.transitive_guard_ordered(other, right, right_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1))) &&
-        (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
-        true -> kind(sub)
+    transition (subject >= 0) &&
+        ((self.ordered_right_read(other, right, right_offset) == 1) ||
+         ((depth > 0) &&
+          (self.transitive_guard_ordered(other, right, right_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1))) {
+        true -> check_state(self.value_states[subject])
         _ -> return 0
     }
-    machine kind(sub: i32) {
-        transition self.value_kinds[sub] {
-            OmegaCheckedValueKind::ExactAddition -> check(self.parser.binary_expressions[self.value_payloads[sub]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+    machine check_state(st: i32) {
+        transition st >= 0 {
+            true -> check_root(st, self.exact_sum_binary_row(st, subject, 0), (strength == 1) && (strict == 0))
             _ -> return 0
         }
     }
-    machine word(row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::Add -> check(row)
+    machine check_root(st: i32, add_idx: i32, need_strict: i32) {
+        transition add_idx >= 0 {
+            true -> check_row(st, self.parser.binary_expressions[add_idx], need_strict)
             _ -> return 0
         }
     }
-    machine check(row: OmegaBinaryExpressionSyntax) {
-        return ((self.ordered_right_read(row.left, left, left_offset) == 1) &&
-                ((strength == 0) || (strict == 1) || (self.interval_literal(row.right) >= 1))) ||
-               ((self.ordered_right_read(row.right, left, left_offset) == 1) &&
-                ((strength == 0) || (strict == 1) || (self.interval_literal(row.left) >= 1)));
+    machine check_row(st: i32, row: OmegaBinaryExpressionSyntax, need_strict: i32) {
+        return (self.ordered_sum_contains_cell(st, row.left, left, left_offset, need_strict, 5) == 1) ||
+            (self.ordered_sum_contains_cell(st, row.right, left, left_offset, need_strict, 5) == 1) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(row.right, 1, 4) == 1) &&
+                (self.ordered_sum_contains_cell(st, row.left, left, left_offset, 0, 5) == 1)) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(row.left, 1, 4) == 1) &&
+                (self.ordered_sum_contains_cell(st, row.right, left, left_offset, 0, 5) == 1));
     }
 }
 
@@ -2019,9 +2053,16 @@ machine OmegaScalarCompiler::unsigned_expr_floor(
     machine check(u: i32) {
         transition self.value_kinds[u] {
             OmegaCheckedValueKind::Literal -> return (self.value_payloads[u] >= 0) && (self.value_payloads[u] >= minimum)
+            OmegaCheckedValueKind::Place -> place(u, self.immutable_value_source(u))
             OmegaCheckedValueKind::ExactAddition -> add(u, self.parser.binary_expressions[self.value_payloads[u]])
             OmegaCheckedValueKind::ExactWordArithmetic -> add(u, self.parser.binary_expressions[self.parser.expressions[u].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> add(u, self.parser.binary_expressions[self.parser.expressions[u].payload0])
+            _ -> return 0
+        }
+    }
+    machine place(u: i32, origin: i32) {
+        transition (origin != u) && (omega_unsigned_width(self.cell_types[98304 + u]) > 0) {
+            true -> return self.unsigned_expr_floor(origin, minimum, depth - 1)
             _ -> return 0
         }
     }
@@ -3152,6 +3193,279 @@ machine OmegaScalarCompiler::guard_diff_slot_at_const(
             (self.entry_rank_operand(self.immutable_value_source(row.right), sub_slot) == 1);
     }
 }
+
+// Check whether a checked unsigned exact-addition tree `expr` contains `left`
+// (and strictly exceeds it when `need_strict == 1` via an addend >= 1).
+machine OmegaScalarCompiler::ordered_sum_contains_cell(
+    @mutable self, state: i32, expr: i32, left: i32, left_offset: i32, need_strict: i32, depth: i32
+) -> i32 {
+    transition (need_strict == 0) && (self.ordered_right_read(expr, left, left_offset) == 1) {
+        true -> return 1
+        _ -> recurse()
+    }
+    machine recurse() {
+        transition (depth > 0) && (expr >= 0) {
+            true -> check_add(self.exact_sum_binary_row(state, expr, 0))
+            _ -> return 0
+        }
+    }
+    machine check_add(add_idx: i32) {
+        transition add_idx >= 0 {
+            true -> check_row(self.parser.binary_expressions[add_idx])
+            _ -> return 0
+        }
+    }
+    machine check_row(row: OmegaBinaryExpressionSyntax) {
+        return (self.ordered_sum_contains_cell(state, row.left, left, left_offset, need_strict, depth - 1) == 1) ||
+            (self.ordered_sum_contains_cell(state, row.right, left, left_offset, need_strict, depth - 1) == 1) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(row.right, 1, 4) == 1) &&
+                (self.ordered_sum_contains_cell(state, row.left, left, left_offset, 0, depth - 1) == 1)) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(row.left, 1, 4) == 1) &&
+                (self.ordered_sum_contains_cell(state, row.right, left, left_offset, 0, depth - 1) == 1));
+    }
+}
+
+// Prove `a <= b` (or `a < b` when `need_strict == 1`) structurally across
+// checked unsigned exact-addition trees, including immutable `let` chains
+// whose addends remain stable.
+machine OmegaScalarCompiler::unsigned_exact_sum_contains(
+    @mutable self, a: i32, b: i32, need_strict: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (a >= 0) && (b >= 0) &&
+        (self.value_states[a] >= 0) && (self.value_states[a] == self.value_states[b]) &&
+        (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + b]) > 0) {
+        true -> same(self.value_states[b])
+        _ -> return 0
+    }
+    machine same(state: i32) {
+        transition (need_strict == 0) &&
+            ((self.same_unsigned_value(a, b) == 1) || (self.same_scalar_place(a, b) == 1)) {
+            true -> return 1
+            _ -> lit(state, self.interval_literal(a))
+        }
+    }
+    machine lit(state: i32, la: i32) {
+        transition (la >= 0) && (la <= 2147483647 - need_strict) &&
+            (((la == 0) && (need_strict == 0)) || (self.unsigned_expr_floor(b, la + need_strict, 4) == 1)) {
+            true -> return 1
+            _ -> peel_b(state, self.exact_sum_binary_row(state, b, 0))
+        }
+    }
+    machine peel_b(state: i32, b_idx: i32) {
+        transition b_idx >= 0 {
+            true -> peel_b_row(state, self.parser.binary_expressions[b_idx])
+            _ -> return 0
+        }
+    }
+    machine peel_b_row(state: i32, brow: OmegaBinaryExpressionSyntax) {
+        transition (self.unsigned_exact_sum_contains(a, brow.left, need_strict, depth - 1) == 1) ||
+            (self.unsigned_exact_sum_contains(a, brow.right, need_strict, depth - 1) == 1) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(brow.right, 1, 4) == 1) &&
+                (self.unsigned_exact_sum_contains(a, brow.left, 0, depth - 1) == 1)) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(brow.left, 1, 4) == 1) &&
+                (self.unsigned_exact_sum_contains(a, brow.right, 0, depth - 1) == 1)) {
+            true -> return 1
+            _ -> pair_a(brow, self.exact_sum_binary_row(state, a, 0))
+        }
+    }
+    machine pair_a(brow: OmegaBinaryExpressionSyntax, a_idx: i32) {
+        transition a_idx >= 0 {
+            true -> pair_row(self.parser.binary_expressions[a_idx], brow)
+            _ -> return 0
+        }
+    }
+    machine pair_row(arow: OmegaBinaryExpressionSyntax, brow: OmegaBinaryExpressionSyntax) {
+        return (self.unsigned_sum_pair_match(arow.left, arow.right, brow.left, brow.right, need_strict, depth - 1) == 1) ||
+            (self.unsigned_sum_pair_match(arow.left, arow.right, brow.right, brow.left, need_strict, depth - 1) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::unsigned_sum_pair_match(
+    @mutable self, al: i32, ar: i32, bl: i32, br: i32, need_strict: i32, depth: i32
+) -> i32 {
+    transition need_strict {
+        0 -> return (self.unsigned_exact_sum_contains(al, bl, 0, depth) == 1) &&
+            (self.unsigned_exact_sum_contains(ar, br, 0, depth) == 1)
+        _ -> return ((self.unsigned_exact_sum_contains(al, bl, 0, depth) == 1) &&
+                (self.unsigned_exact_sum_contains(ar, br, 1, depth) == 1)) ||
+            ((self.unsigned_exact_sum_contains(al, bl, 1, depth) == 1) &&
+                (self.unsigned_exact_sum_contains(ar, br, 0, depth) == 1))
+    }
+}
+
+// Prove `term <= subject` (or `term < subject` when `need_strict == 1`) by
+// unfolding checked unsigned exact-addition trees on `subject` and matching
+// `OmegaEquationTerm` nodes (including `Addition`, `SliceLength`, `Parameter`,
+// and `Constant`).
+machine OmegaScalarCompiler::guard_slice_term_in_sum(
+    @mutable self, state: i32, term: i32, bindings: OmegaEquationBindings,
+    subject: i32, need_strict: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (term >= 0) && (subject >= 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
+        true -> direct()
+        _ -> return 0
+    }
+    machine direct() {
+        transition (need_strict == 0) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1) {
+            true -> return 1
+            _ -> check_const(self.equation_terms[term])
+        }
+    }
+    machine check_const(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Constant{value} -> check_const_val(value)
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_const_val(value: i32) {
+        transition (value >= 0) && (value <= 2147483647 - need_strict) &&
+            (((value == 0) && (need_strict == 0)) || (self.unsigned_expr_floor(subject, value + need_strict, 4) == 1)) {
+            true -> return 1
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine peel(b_idx: i32) {
+        transition b_idx >= 0 {
+            true -> peel_row(self.parser.binary_expressions[b_idx])
+            _ -> return 0
+        }
+    }
+    machine peel_row(brow: OmegaBinaryExpressionSyntax) {
+        transition (self.guard_slice_term_in_sum(state, term, bindings, brow.left, need_strict, depth - 1) == 1) ||
+            (self.guard_slice_term_in_sum(state, term, bindings, brow.right, need_strict, depth - 1) == 1) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(brow.right, 1, 4) == 1) &&
+                (self.guard_slice_term_in_sum(state, term, bindings, brow.left, 0, depth - 1) == 1)) ||
+            ((need_strict == 1) && (self.unsigned_expr_floor(brow.left, 1, 4) == 1) &&
+                (self.guard_slice_term_in_sum(state, term, bindings, brow.right, 0, depth - 1) == 1)) {
+            true -> return 1
+            _ -> term_add(brow, self.equation_terms[term])
+        }
+    }
+    machine term_add(brow: OmegaBinaryExpressionSyntax, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{a, b} -> return
+                (self.guard_slice_term_pair(state, a, b, bindings, brow.left, brow.right, need_strict, depth - 1) == 1) ||
+                (self.guard_slice_term_pair(state, a, b, bindings, brow.right, brow.left, need_strict, depth - 1) == 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_slice_term_pair(
+    @mutable self, state: i32, a: i32, b: i32, bindings: OmegaEquationBindings,
+    bl: i32, br: i32, need_strict: i32, depth: i32
+) -> i32 {
+    transition need_strict {
+        0 -> return (self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
+            (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1)
+        _ -> return ((self.guard_slice_term_in_sum(state, a, bindings, bl, 0, depth) == 1) &&
+                (self.guard_slice_term_in_sum(state, b, bindings, br, 1, depth) == 1)) ||
+            ((self.guard_slice_term_in_sum(state, a, bindings, bl, 1, depth) == 1) &&
+                (self.guard_slice_term_in_sum(state, b, bindings, br, 0, depth) == 1))
+    }
+}
+
+// Prove `goal` from an immutable boolean `JoinedMatchValue(test) == truth`:
+// every ArmResult owned by `test` must either be a constant literal `1 - truth`
+// (dead for `truth`), have a stable value proving `goal`, or lie under an
+// enclosing MatchTest inside `[test .. cursor)` that stably proves `goal`.
+machine OmegaScalarCompiler::joined_match_implies_goal(
+    @mutable self, goal: OmegaGuardGoal, state: i32, test: i32, truth: i32
+) -> i32 {
+    transition (state >= 0) && (test >= 0) {
+        true -> check_bounds(self.parser.machine_states[self.local_state_row(state)], self.parser.match_ends[test])
+        _ -> return 0
+    }
+    machine check_bounds(body: OmegaMachineStateSyntax, end: i32) {
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> check_kind(end, self.parser.statements[test].kind)
+            _ -> return 0
+        }
+    }
+    machine check_kind(end: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::MatchTest -> walk(test + 1, end, 0)
+            _ -> return 0
+        }
+    }
+    machine walk(cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> inspect(cursor, limit, found, self.parser.statements[cursor])
+            _ -> return found
+        }
+    }
+    machine inspect(cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> return 0
+            OmegaStatementKind::ArmResult -> check_arm(cursor, limit, found, row.item_index)
+            _ -> walk(cursor + 1, limit, found)
+        }
+    }
+    machine check_arm(cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> prove_arm(cursor, limit, found, expr)
+            _ -> walk(cursor + 1, limit, found)
+        }
+    }
+    machine prove_arm(cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> prove_arm_expr(cursor, limit, expr)
+            _ -> prove_arm_join(cursor, limit, found)
+        }
+    }
+    machine prove_arm_join(cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> walk(cursor + 1, limit, found)
+            _ -> return 0
+        }
+    }
+    machine prove_arm_expr(cursor: i32, limit: i32, expr: i32) {
+        transition (self.is_bool_literal(expr, 1 - truth) == 1) ||
+            (self.predicate_implies_in_scope(goal, expr, truth, expr, truth, 0, 0, 1) == 1) ||
+            (self.joined_match_arm_path_implies(goal, test, self.enclosing_match_edges[cursor]) == 1) {
+            true -> walk(cursor + 1, limit, 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::joined_match_arm_path_implies(
+    @mutable self, goal: OmegaGuardGoal, root_test: i32, edge: i32
+) -> i32 {
+    transition edge > 0 {
+        true -> check_test(edge - 1, 1)
+        _ -> check_neg()
+    }
+    machine check_neg() {
+        transition edge < 0 {
+            true -> check_test(-1 - edge, 0)
+            _ -> return 0
+        }
+    }
+    machine check_test(t: i32, t_truth: i32) {
+        transition t >= root_test {
+            true -> check_cond(t, t_truth, self.parser.statements[t].item_index)
+            _ -> return 0
+        }
+    }
+    machine check_cond(t: i32, t_truth: i32, cond: i32) {
+        transition self.predicate_implies_in_scope(goal, cond, t_truth, cond, t_truth, 0, 0, 1) {
+            1 -> return 1
+            _ -> step_up(t)
+        }
+    }
+    machine step_up(t: i32) {
+        transition t > root_test {
+            true -> return self.joined_match_arm_path_implies(goal, root_test, self.enclosing_match_edges[t])
+            _ -> return 0
+        }
+    }
+}
+
 
 
 
