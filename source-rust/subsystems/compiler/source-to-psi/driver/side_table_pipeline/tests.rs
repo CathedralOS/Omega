@@ -2090,6 +2090,47 @@ asm machine mixed_targets() -> u32 {
 }
 
 #[test]
+fn side_table_caller_chosen_lifetime_and_case_type_equation_parity_and_refusals() {
+    let root = repo_root();
+    let positives = [
+        "samples/spec/language/caller_chosen_lifetime/valid/main.omg",
+        "samples/spec/language/case_type_equation_recovery/local/main.omg",
+    ];
+    for rel in positives {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        let legacy = publish_legacy_portable(&src, "main", true)
+            .unwrap_or_else(|diags| panic!("legacy publish failed for {rel}: {diags:?}"));
+        let additive = publish_additive_portable_for_entry(&src, "main", true)
+            .unwrap_or_else(|diags| panic!("additive publish failed for {rel}: {diags:?}"));
+        assert_sealed_psi_artifact(&legacy);
+        assert_sealed_psi_artifact(&additive);
+        let legacy_outcome = execute_sealed_psi_artifact(&legacy);
+        let additive_outcome = execute_sealed_psi_artifact(&additive);
+        assert!(
+            matches!(legacy_outcome, SealedPsiExecutionOutcome::Executed(_)),
+            "{rel}: expected legacy Executed(_), got {legacy_outcome:?}"
+        );
+        assert_eq!(
+            additive_outcome, legacy_outcome,
+            "{rel}: side-table diverged from legacy"
+        );
+    }
+
+    let negatives = [
+        "samples/spec/language/caller_chosen_lifetime/invalid/main.omg",
+        "samples/spec/language/case_type_equation_recovery/invalid_local/main.omg",
+        "samples/spec/language/case_dependent_default_domain/invalid_local/main.omg",
+    ];
+    for rel in negatives {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(
+            publish_additive_portable_for_entry(&src, "main", true).is_err(),
+            "{rel}: invalid negative twin must remain refused fail-closed"
+        );
+    }
+}
+
+#[test]
 fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
     if std::env::var_os("OMEGA_FULL_EXECUTION_PARITY_SWEEP").is_none() {
         return;

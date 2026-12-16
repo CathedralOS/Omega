@@ -265,6 +265,13 @@ impl SlotScope {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SumCaseExclusion {
+    Live,
+    DefaultDomain,
+    NamedDomain,
+}
+
 pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) context: &'a mut SideTableContext<'ctx>,
     pub(super) signatures: &'a IdTable<MachineId, Signature>,
@@ -374,11 +381,16 @@ fn lower_single_machine(
         collect_borrowed_local_names(context.syntax, &scratch.statement_handles);
 
     let return_reference_access = if state.return_type.is_valid()
-        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } = context
+        && let syntax_trees::types::TypeReferenceNode::Reference {
+            access, referee, ..
+        } = context
             .syntax
             .type_references
             .type_reference(state.return_type)
-    {
+        && !matches!(
+            context.syntax.type_references.type_reference(*referee),
+            syntax_trees::types::TypeReferenceNode::Slice { .. }
+        ) {
         Some(*access)
     } else {
         None
@@ -4379,6 +4391,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 lowered_subjects[0].value = subject_expr.clone();
             }
+            let mut named_domain_excluded = false;
 
             for arm in &arm_rows {
                 let arm_origin = SourceOrigin::of(arm.source_span);
@@ -4403,17 +4416,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                     Some(MatchPattern::Value(pattern_expr)) => {
-                        let arm_value = self.lower_expression(arm.value)?;
-                        if inferred_result.is_none() {
-                            inferred_result = arm_value.result;
-                        }
                         if let Some(record_id) = sum_record_id {
                             let case_index = self.resolve_case_index(record_id, pattern_expr)?;
-                            let condition = if arm.guard.is_valid() {
-                                Some(Box::new(self.lower_expression(arm.guard)?))
-                            } else {
-                                None
-                            };
+                            match self.sum_case_exclusion(record_id, &subject_expr, case_index) {
+                                SumCaseExclusion::DefaultDomain => continue,
+                                SumCaseExclusion::NamedDomain => {
+                                    named_domain_excluded = true;
+                                    continue;
+                                }
+                                SumCaseExclusion::Live => {}
+                            }
+                            let prev_active_case = self.active_dispatch_case.replace(case_index);
+                            let arm_result =
+                                (|| -> Checked<(Option<Box<Expression>>, Expression)> {
+                                    let arm_value = self.lower_expression(arm.value)?;
+                                    let condition = if arm.guard.is_valid() {
+                                        Some(Box::new(self.lower_expression(arm.guard)?))
+                                    } else {
+                                        None
+                                    };
+                                    Ok((condition, arm_value))
+                                })();
+                            self.active_dispatch_case = prev_active_case;
+                            let (condition, arm_value) = arm_result?;
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
                             arms.push((
                                 Selector::Case(CaseSelector {
                                     case: case_index,
@@ -4422,6 +4450,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm_value,
                             ));
                         } else {
+                            let arm_value = self.lower_expression(arm.value)?;
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
@@ -4456,6 +4488,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if let Some(record_id) = sum_record_id {
                             let case_index =
                                 self.resolve_case_index(record_id, destructure.head)?;
+                            match self.sum_case_exclusion(record_id, &subject_expr, case_index) {
+                                SumCaseExclusion::DefaultDomain => continue,
+                                SumCaseExclusion::NamedDomain => {
+                                    named_domain_excluded = true;
+                                    continue;
+                                }
+                                SumCaseExclusion::Live => {}
+                            }
                             let saved_name_len = self.scope.name_slots.len();
                             let saved_sym_len = self.scope.symbol_slots.len();
                             let (field_bindings, field_cond) = self.lower_destructure_fields(
@@ -4466,19 +4506,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm_origin,
                                 true,
                             )?;
-                            let cond_after_pat = self.combine_optional_guards(
-                                field_cond,
-                                destructure.guard,
-                                arm_origin,
-                            )?;
-                            let final_cond = self.combine_optional_guards(
-                                cond_after_pat,
-                                arm.guard,
-                                arm_origin,
-                            )?;
-                            let raw_arm_value = self.lower_expression(arm.value)?;
+                            let prev_active_case = self.active_dispatch_case.replace(case_index);
+                            let lowered_arm = (|| -> Checked<(Option<Expression>, Expression)> {
+                                let cond_after_pat = self.combine_optional_guards(
+                                    field_cond,
+                                    destructure.guard,
+                                    arm_origin,
+                                )?;
+                                let final_cond = self.combine_optional_guards(
+                                    cond_after_pat,
+                                    arm.guard,
+                                    arm_origin,
+                                )?;
+                                let raw_arm_value = self.lower_expression(arm.value)?;
+                                Ok((final_cond, raw_arm_value))
+                            })();
+                            self.active_dispatch_case = prev_active_case;
                             self.scope.name_slots.truncate(saved_name_len);
                             self.scope.symbol_slots.truncate(saved_sym_len);
+                            let (final_cond, raw_arm_value) = lowered_arm?;
                             let arm_value = if field_bindings.is_empty() {
                                 raw_arm_value
                             } else {
@@ -4566,6 +4612,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
             }
+            if named_domain_excluded {
+                for (selector, arm_value) in &mut arms {
+                    if let Selector::Case(case_sel) = selector {
+                        let case_test = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::IsCase {
+                                subject: Box::new(subject_expr.clone()),
+                                case: case_sel.case,
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_value.source,
+                        };
+                        let guard_expr = match case_sel.condition.take() {
+                            Some(extra) => Expression {
+                                call_context: None,
+                                kind: ExpressionKind::ShortCircuit {
+                                    conjunction: true,
+                                    left: Box::new(case_test),
+                                    right: extra,
+                                },
+                                result: Some(ValueType::plain(ScalarType::Boolean)),
+                                source: arm_value.source,
+                            },
+                            None => case_test,
+                        };
+                        *selector = Selector::Guard(guard_expr);
+                    }
+                }
+            }
         } else {
             // Multi-subject match: combine per-subject pattern checks and payload bindings
             // into `Selector::Guard` arms (all-wildcard arms lower to `default`).
@@ -4648,6 +4723,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             })
         }
+    }
+
+    fn sum_case_exclusion(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        subject_expr: &Expression,
+        case_index: usize,
+    ) -> SumCaseExclusion {
+        let Some(record) = self.context.records.get(record_id) else {
+            return SumCaseExclusion::Live;
+        };
+        let Some(case_id) = record.cases().get(case_index).map(|variant| variant.id) else {
+            return SumCaseExclusion::Live;
+        };
+        if let Some(self_place) = crate::body::self_place()
+            && terminal_semantics::inhabitation::predicates_exclude_case(
+                &record.requires,
+                self_place,
+                case_id,
+            )
+        {
+            return SumCaseExclusion::DefaultDomain;
+        }
+        if let ExpressionKind::Slot(slot) = subject_expr.kind
+            && let Some(sig) = self.signatures.get(self.machine_id)
+            && slot < sig.parameters.len()
+        {
+            let mut structural_lane = 0u64;
+            for (param_index, param_ty) in sig.parameters.iter().enumerate() {
+                if matches!(param_ty, ValueType::Record(..)) {
+                    structural_lane += 1;
+                    if param_index == slot {
+                        if let Some(param_place) =
+                            semantic_vocabulary::PlaceId::new(structural_lane)
+                            && terminal_semantics::inhabitation::predicates_exclude_case(
+                                &sig.requires,
+                                param_place,
+                                case_id,
+                            )
+                        {
+                            return SumCaseExclusion::NamedDomain;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        SumCaseExclusion::Live
     }
 
     fn lower_destructure_fields(
