@@ -129,7 +129,7 @@ public machine position(
             }
         },
         |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-            match refusal.requirement_symbol != 0 && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
+            match (refusal.requirement_symbol != 0 || refusal.body_symbol != 0) && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
                 true -> {
                     location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
                 },
@@ -301,7 +301,61 @@ machine carrier(
     }
 }
 
-public machine report_refinement(
+public machine report_type(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    refusal: |types|::TypeRefusal,
+    path: @[u8],
+    package_name: @[u8],
+    position: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    transition refusal.evidence {
+        |types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
+            mutable reason: [u8; 192];
+            let a: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
+            let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, expected);
+            let c: u64 = |src|::append_bytes(@mutable reason[..], b, " elements but the supplied array has ");
+            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, supplied);
+            report_body(table, refusal, @reason[..end], path, package_name, position)
+        },
+        _ -> report_refinement(table, refusal, path, package_name, position)
+    }
+}
+
+machine report_body(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    refusal: |types|::TypeRefusal,
+    reason: @[u8],
+    path: @[u8],
+    package_name: @[u8],
+    position: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    let owner: @[u8] = symbol_text(table, refusal.body_symbol);
+    let local: @[u8] = symbol_text(table, refusal.binding_symbol);
+    transition {
+        owner.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
+        _ -> {
+            mutable message: [u8; 10240];
+            let count: u64 = match local.length == 0 {
+                true -> join_message(@mutable message[..], reason, " while reading the body of `", "", "", ""),
+                false -> {
+                    let start: u64 = join_message(@mutable message[..], reason, " while reading the local binding of `", owner, "::entry::", local);
+                    let end: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], start, "` while reading the body of `");
+                    match start > 0 && end.ok {
+                        true -> end.next_pos,
+                        false -> 0
+                    }
+                }
+            };
+            report_named(@mutable message[..], count, owner, "`", path, package_name, @position.bytes[..position.length])
+        }
+    }
+}
+
+machine report_refinement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     refusal: |types|::TypeRefusal,
     path: @[u8],

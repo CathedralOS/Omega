@@ -1161,12 +1161,27 @@ machine array_destination_type(
     let width: u64 = |tside|::type_data_b(@typed.pool, element) as u64;
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
-    let exact: bool = match |tside|::array_length(@typed.pool, expected) {
-        |tside|::FixedArrayLength::Literal { value } -> value == count,
-        _ -> false
+    let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
+    let extent: u64 = match length {
+        |tside|::FixedArrayLength::Literal { value } -> value,
+        _ -> 0
     };
     transition {
-        !exact || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
+        !(length in |tside|::FixedArrayLength::Literal) || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
+        extent != count && slot < expressions.spans.length && |tside|::is_ok(typed) -> {
+            let actual: u32 = typed.expr_types[slot];
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                expressions.spans[slot].span.start,
+                expressions.spans[slot].span.end,
+                expected,
+                actual
+            );
+            typed.refusal.evidence = |tside|::TypeEvidence::ArrayExtent { expected: extent, supplied: count };
+            |tside|::TYPE_NONE
+        },
+        extent != count -> typed.expr_types[slot],
         count == 0 -> {
             typed.expr_types[slot] = expected;
             expected
@@ -4294,7 +4309,30 @@ machine drain_expr_worklist(
                     };
                 }
             };
+            // A failure in a call argument still belongs to the initializer
+            // being checked. Consult the pending work only on failure.
+            match !|tside|::is_ok(typed) && top_idx < stack.items.length {
+                true -> {
+                    typed.refusal.binding_symbol = enclosing_binding(resolved, stack, top_idx + 1);
+                },
+                false -> {}
+            };
             drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, pending, typed, fuel - 1u64)
+        }
+    }
+
+    machine enclosing_binding(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        stack: @ExprWorkStack,
+        remaining: u64
+    ) -> u32
+        requires remaining <= stack.items.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> 0,
+            stack.items[remaining - 1].kind == WORK_CHECK_LOCAL -> |rside|::local_symbol(resolved, stack.items[remaining - 1].index as u64),
+            _ -> enclosing_binding(resolved, stack, remaining - 1)
         }
     }
 
@@ -5169,6 +5207,12 @@ public machine type_machine_body(
             typed,
             EXPR_WORKLIST_FUEL
         );
+        match !|tside|::is_ok(typed) {
+            true -> {
+                typed.refusal.body_symbol = machine_sym;
+            },
+            false -> {}
+        };
     }
 
     machine drain_nested_bodies(
