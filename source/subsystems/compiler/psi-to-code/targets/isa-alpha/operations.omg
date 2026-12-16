@@ -183,6 +183,170 @@ machine saturate(
     };
 }
 
+// Split unsigned 64-bit `src` into `hi = src >> 32` and `lo = src & 0xffffffff`
+// using Alpha's signed division by positive constant `2^32`. Clobbers R3 and R4.
+machine split_u64_halves(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src: u8,
+    hi: u8,
+    lo: u8
+) {
+    |tape|::pair(t, out, |tape|::MOV, hi, src);
+    |tape|::pair(t, out, |tape|::MOV, lo, src);
+    |tape|::immediate(t, out, 3, 0);
+    |tape|::pair(t, out, |tape|::JLT, src, 3);
+    let high_bit: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 4, 4294967296u64);
+    |tape|::pair(t, out, |tape|::DIV, hi, 4);
+    |tape|::pair(t, out, |tape|::MOD, lo, 4);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, high_bit);
+    |tape|::immediate(t, out, 3, 9223372036854775808u64);
+    |tape|::pair(t, out, |tape|::ADD, hi, 3);
+    |tape|::pair(t, out, |tape|::MOV, lo, hi);
+    |tape|::immediate(t, out, 4, 4294967296u64);
+    |tape|::pair(t, out, |tape|::DIV, hi, 4);
+    |tape|::immediate(t, out, 3, 2147483648u64);
+    |tape|::pair(t, out, |tape|::ADD, hi, 3);
+    |tape|::pair(t, out, |tape|::MOD, lo, 4);
+    |tape|::resolve(t, out, done);
+}
+
+// Saturating 64-bit multiplication (`u64` and `i64`) from R5 and R6 into R7.
+// Reduces signed operands to exact 64-bit unsigned magnitudes (`|INT64_MIN| == 2^63`)
+// plus a sign flag in R8, checks exact 128-bit overflow via 32-bit half-word
+// splitting, and clamps without ever issuing a potentially trapping division.
+machine saturate_mul_64(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    signed: bool
+) {
+    match signed {
+        true -> {
+            |tape|::immediate(t, out, 8, 0);
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::JLT, 5, 3);
+            let a_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let a_done: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, a_neg);
+            |tape|::immediate(t, out, 4, 0);
+            |tape|::pair(t, out, |tape|::SUB, 4, 5);
+            |tape|::pair(t, out, |tape|::MOV, 5, 4);
+            |tape|::immediate(t, out, 8, 1);
+            |tape|::resolve(t, out, a_done);
+            |tape|::pair(t, out, |tape|::JLT, 6, 3);
+            let b_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let b_done: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, b_neg);
+            |tape|::immediate(t, out, 4, 0);
+            |tape|::pair(t, out, |tape|::SUB, 4, 6);
+            |tape|::pair(t, out, |tape|::MOV, 6, 4);
+            |tape|::immediate(t, out, 4, 1);
+            |tape|::pair(t, out, |tape|::SUB, 4, 8);
+            |tape|::pair(t, out, |tape|::MOV, 8, 4);
+            |tape|::resolve(t, out, b_done);
+        },
+        false -> {}
+    };
+    // Low 64 bits of unsigned magnitude product in R7.
+    |tape|::pair(t, out, |tape|::MOV, 7, 5);
+    |tape|::pair(t, out, |tape|::MUL, 7, 6);
+    split_u64_halves(t, out, 5, 9, 10);
+    split_u64_halves(t, out, 6, 11, 12);
+    // Overflow if both high 32-bit halves are non-zero.
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 9);
+    let hi_ok: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JNZ);
+    |tape|::byte(t, out, 11);
+    let ovf_hi: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, hi_ok);
+    // Cross term `a_hi * b_lo + a_lo * b_hi` (at most one non-zero summand) must be < 2^32.
+    |tape|::pair(t, out, |tape|::MOV, 13, 9);
+    |tape|::pair(t, out, |tape|::MUL, 13, 12);
+    |tape|::pair(t, out, |tape|::MOV, 14, 10);
+    |tape|::pair(t, out, |tape|::MUL, 14, 11);
+    |tape|::pair(t, out, |tape|::ADD, 13, 14);
+    |tape|::immediate(t, out, 3, 0);
+    |tape|::pair(t, out, |tape|::JLT, 13, 3);
+    let ovf_cross_neg: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 4, 4294967296u64);
+    |tape|::pair(t, out, |tape|::JLT, 13, 4);
+    let cross_ok: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let ovf_cross_big: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, cross_ok);
+    // `mid = cross * 2^32`; unsigned product `R7 = mid +% (a_lo * b_lo)` overflows iff `R7 <_u mid`.
+    |tape|::pair(t, out, |tape|::MUL, 13, 4);
+    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+    |tape|::pair(t, out, |tape|::MOV, 6, 13);
+    bias(t, out);
+    |tape|::pair(t, out, |tape|::JLT, 5, 6);
+    let ovf_carry: u64 = |tape|::forward(t, out);
+    match signed {
+        false -> {
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_u: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, ovf_hi);
+            |tape|::resolve(t, out, ovf_cross_neg);
+            |tape|::resolve(t, out, ovf_cross_big);
+            |tape|::resolve(t, out, ovf_carry);
+            |tape|::immediate(t, out, 7, 18446744073709551615u64);
+            |tape|::resolve(t, out, done_u);
+        },
+        true -> {
+            |tape|::byte(t, out, |tape|::JNZ);
+            |tape|::byte(t, out, 8);
+            let is_neg: u64 = |tape|::forward(t, out);
+            // Non-negative result: fits iff `R7 < 2^63` (i.e. `!(R7 <s 0)`).
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::JLT, 7, 3);
+            let ovf_pos: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_pos: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_neg);
+            // Negative result: fits iff `R7 <=_u 2^63` (fails iff `INT64_MIN <s R7 && R7 <s 0`).
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::JLT, 7, 3);
+            let neg_hi: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let negate_ok: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, neg_hi);
+            |tape|::immediate(t, out, 4, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::JLT, 4, 7);
+            let ovf_neg: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, negate_ok);
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::SUB, 3, 7);
+            |tape|::pair(t, out, |tape|::MOV, 7, 3);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_neg: u64 = |tape|::forward(t, out);
+            // Unsigned overflow path: clamp to `i64::MIN` if `neg != 0`, else `i64::MAX`.
+            |tape|::resolve(t, out, ovf_hi);
+            |tape|::resolve(t, out, ovf_cross_neg);
+            |tape|::resolve(t, out, ovf_cross_big);
+            |tape|::resolve(t, out, ovf_carry);
+            |tape|::byte(t, out, |tape|::JNZ);
+            |tape|::byte(t, out, 8);
+            let ovf_clamp_neg: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, ovf_pos);
+            |tape|::immediate(t, out, 7, 9223372036854775807u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_clamp_pos: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, ovf_neg);
+            |tape|::resolve(t, out, ovf_clamp_neg);
+            |tape|::immediate(t, out, 7, 9223372036854775808u64);
+            |tape|::resolve(t, out, done_pos);
+            |tape|::resolve(t, out, done_neg);
+            |tape|::resolve(t, out, done_clamp_pos);
+        }
+    };
+}
+
 // Word operations detect overflow from both inputs. Narrow operations
 // fit in a word and clamp the widened result before writing its home.
 machine saturating_integer(
@@ -200,7 +364,11 @@ machine saturating_integer(
     };
     let subtract: bool = opcode == |tape|::SUB;
     transition {
-        form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || opcode == 0 || (width == 64 && opcode == |tape|::MUL) -> false,
+        form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || opcode == 0 -> false,
+        width == 64 && opcode == |tape|::MUL -> {
+            saturate_mul_64(t, out, signed);
+            true
+        },
         width == 64 -> {
             |tape|::pair(t, out, opcode, 7, 6);
             saturate(t, out, subtract, signed);

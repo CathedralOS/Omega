@@ -202,10 +202,331 @@ machine test_saturating_branches_target_the_final_store()
     require_true(out[340] == |tape|::MOV && out[341] == 17 && out[342] == 7);
     t.writing = false;
     t.length = 0;
-    op.saturating.operation = |arithmetic|::SAT_OP_MULTIPLY;
+    op.saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
     require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
     t.length = 0;
     op.opcode = |selected|::SEL_OP_ALPHA_MIN_MAX;
     op.auxiliary_kind = 7;
     require_true(!|operations|::emit(@mutable t, @mutable out[..], @func, @op));
+}
+
+// Executes emitted Alpha scalar opcodes (`bootstrap/alpha/SEMANTICS.md`) from
+// byte 0 until `HALT`, returning `(halted_ok, regs[target_reg])`.
+data AlphaRunOutcome [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine eval_alpha_tape(
+    code: @[u8],
+    len: u64,
+    r16_init: u64,
+    r17_init: u64,
+    target_reg: u8
+) -> AlphaRunOutcome
+    requires len <= code.length
+{
+    mutable regs: [u64; 32];
+    regs[16] = r16_init;
+    regs[17] = r17_init;
+    step(code, len, @mutable regs[..], 0u64, target_reg, 2000u64)
+
+    machine read_word(
+        buf: @[u8],
+        pos: u64
+    ) -> u64
+        requires buf.length >= 8u64 && pos <= buf.length - 8u64
+    {
+        (buf[pos] as u64) | ((buf[pos + 1u64] as u64) << 8u64) | ((buf[pos + 2u64] as u64) << 16u64) | ((buf[pos + 3u64] as u64) << 24u64) | ((buf[pos + 4u64] as u64) << 32u64) | ((buf[pos + 5u64] as u64) << 40u64) | ((buf[pos + 6u64] as u64) << 48u64) | ((buf[pos + 7u64] as u64) << 56u64)
+    }
+
+    machine signed_lt(
+        a: u64,
+        b: u64
+    ) -> bool {
+        let sign: u64 = 9223372036854775808u64;
+        (a ^ sign) < (b ^ sign)
+    }
+
+    machine signed_div_mod(
+        a: u64,
+        b: u64,
+        want_mod: bool
+    ) -> AlphaRunOutcome {
+        let sign: u64 = 9223372036854775808u64;
+        let all_ones: u64 = 18446744073709551615u64;
+        match b == 0u64 || (a == sign && b == all_ones) {
+            true -> AlphaRunOutcome { ok: false, value: 0u64 },
+            false -> {
+                let a_neg: bool = (a & sign) != 0u64;
+                let b_neg: bool = (b & sign) != 0u64;
+                let ua: u64 = match a_neg {
+                    true -> 0u64 -% a,
+                    false -> a
+                };
+                let ub: u64 = match b_neg {
+                    true -> 0u64 -% b,
+                    false -> b
+                };
+                match ub == 0u64 {
+                    true -> AlphaRunOutcome { ok: false, value: 0u64 },
+                    false -> {
+                        let mag: u64 = match want_mod {
+                            true -> ua % ub,
+                            false -> ua / ub
+                        };
+                        let neg_res: bool = match want_mod {
+                            true -> a_neg,
+                            false -> a_neg != b_neg
+                        };
+                        let res: u64 = match neg_res {
+                            true -> 0u64 -% mag,
+                            false -> mag
+                        };
+                        AlphaRunOutcome { ok: true, value: res }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step(
+        buf: @[u8],
+        limit: u64,
+        r: @mutable [u64],
+        pc: u64,
+        out_reg: u8,
+        budget: u64
+    ) -> AlphaRunOutcome
+        requires limit <= buf.length && r.length == 32u64
+        terminates by budget
+    {
+        transition budget == 0u64 || pc >= limit {
+            true -> AlphaRunOutcome { ok: false, value: 0u64 },
+            false -> {
+                let op: u8 = buf[pc];
+                transition {
+                    op == |tape|::HALT ->
+                        match pc + 1u64 < limit && (out_reg as u64) < r.length {
+                            true -> AlphaRunOutcome { ok: true, value: r[out_reg as u64] },
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 }
+                        },
+                    op == |tape|::IMM ->
+                        match limit >= 10u64 && pc <= limit - 10u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> {
+                                let dst: u64 = buf[pc + 1u64] as u64;
+                                match dst < r.length {
+                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                    true -> {
+                                        r[dst] = read_word(buf, pc + 2u64);
+                                        step(buf, limit, r, pc + 10u64, out_reg, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    op == |tape|::MOV || op == |tape|::ADD || op == |tape|::SUB || op == |tape|::MUL || op == |tape|::DIV || op == |tape|::MOD ->
+                        match limit >= 3u64 && pc <= limit - 3u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> {
+                                let d: u64 = buf[pc + 1u64] as u64;
+                                let s: u64 = buf[pc + 2u64] as u64;
+                                match d < r.length && s < r.length {
+                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                    true -> {
+                                        let lhs: u64 = r[d];
+                                        let rhs: u64 = r[s];
+                                        match op == |tape|::DIV || op == |tape|::MOD {
+                                            true -> {
+                                                let dm: AlphaRunOutcome = signed_div_mod(lhs, rhs, op == |tape|::MOD);
+                                                match dm.ok {
+                                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                                    true -> {
+                                                        r[d] = dm.value;
+                                                        step(buf, limit, r, pc + 3u64, out_reg, budget - 1u64)
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                r[d] = match op {
+                                                    |tape|::MOV -> rhs,
+                                                    |tape|::ADD -> lhs +% rhs,
+                                                    |tape|::SUB -> lhs -% rhs,
+                                                    _ -> lhs *% rhs
+                                                };
+                                                step(buf, limit, r, pc + 3u64, out_reg, budget - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    op == |tape|::JMP ->
+                        match limit >= 9u64 && pc <= limit - 9u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> step(buf, limit, r, read_word(buf, pc + 1u64), out_reg, budget - 1u64)
+                        },
+                    op == |tape|::JZ || op == |tape|::JNZ ->
+                        match limit >= 10u64 && pc <= limit - 10u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> {
+                                let c: u64 = buf[pc + 1u64] as u64;
+                                match c < r.length {
+                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                    true -> {
+                                        let take: bool = match op == |tape|::JZ {
+                                            true -> r[c] == 0u64,
+                                            false -> r[c] != 0u64
+                                        };
+                                        let next_pc: u64 = match take {
+                                            true -> read_word(buf, pc + 2u64),
+                                            false -> pc + 10u64
+                                        };
+                                        step(buf, limit, r, next_pc, out_reg, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    op == |tape|::JLT || op == |tape|::JEQ ->
+                        match limit >= 11u64 && pc <= limit - 11u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> {
+                                let a_idx: u64 = buf[pc + 1u64] as u64;
+                                let b_idx: u64 = buf[pc + 2u64] as u64;
+                                match a_idx < r.length && b_idx < r.length {
+                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                    true -> {
+                                        let take: bool = match op == |tape|::JLT {
+                                            true -> signed_lt(r[a_idx], r[b_idx]),
+                                            false -> r[a_idx] == r[b_idx]
+                                        };
+                                        let next_pc: u64 = match take {
+                                            true -> read_word(buf, pc + 3u64),
+                                            false -> pc + 11u64
+                                        };
+                                        step(buf, limit, r, next_pc, out_reg, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    _ -> AlphaRunOutcome { ok: false, value: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+machine test_saturating_mul_64_executes_all_boundaries()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_max: u64 = 9223372036854775807u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let two31: u64 = 2147483648u64;
+    let two32: u64 = 4294967296u64;
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.opcode = |selected|::SEL_OP_SATURATING_INTEGER;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17; // Aliased destination!
+
+    // 1. Unsigned 64-bit saturating multiplication (`SAT_U64`).
+    op.saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_MULTIPLY,
+        carrier: |arithmetic|::SAT_U64
+    };
+    mutable t_u: |tape|::Tape;
+    mutable code_u: [u8; 512];
+    require_true(|operations|::emit(@mutable t_u, @mutable code_u[..], @func, @op));
+    |tape|::byte(@mutable t_u, @mutable code_u[..], |tape|::HALT);
+    |tape|::byte(@mutable t_u, @mutable code_u[..], 17);
+    let len_u: u64 = t_u.length;
+    require_true(len_u <= code_u.length);
+    t_u.length = 0;
+    t_u.writing = true;
+    require_true(|operations|::emit(@mutable t_u, @mutable code_u[..], @func, @op));
+    |tape|::byte(@mutable t_u, @mutable code_u[..], |tape|::HALT);
+    |tape|::byte(@mutable t_u, @mutable code_u[..], 17);
+    require_true(t_u.length == len_u);
+
+    check_case(@code_u[..], len_u, 0u64, u64_max, 0u64);
+    check_case(@code_u[..], len_u, u64_max, 0u64, 0u64);
+    check_case(@code_u[..], len_u, u64_max, 1u64, u64_max);
+    check_case(@code_u[..], len_u, u64_max, 2u64, u64_max);
+    check_case(@code_u[..], len_u, two32, two32, u64_max);
+    check_case(@code_u[..], len_u, two32, two32 - 1u64, 18446744069414584320u64);
+    check_case(@code_u[..], len_u, two32 + 1u64, two32 - 1u64, u64_max);
+    check_case(@code_u[..], len_u, two32 + 2u64, two32 - 1u64, u64_max);
+    check_case(@code_u[..], len_u, two32 + 2u64, two32 - 2u64, 18446744073709551612u64);
+    check_case(@code_u[..], len_u, two32 + 3u64, two32 - 2u64, u64_max);
+    check_case(@code_u[..], len_u, i64_min + 1u64, 1u64, i64_min + 1u64);
+    check_case(@code_u[..], len_u, two32 - 1u64, two32 - 1u64, 18446744065119617025u64);
+    check_case(@code_u[..], len_u, 1000000u64, 2000000u64, 2000000000000u64);
+
+    // 2. Signed 64-bit saturating multiplication (`SAT_I64`).
+    op.saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_MULTIPLY,
+        carrier: |arithmetic|::SAT_I64
+    };
+    mutable t_i: |tape|::Tape;
+    mutable code_i: [u8; 768];
+    require_true(|operations|::emit(@mutable t_i, @mutable code_i[..], @func, @op));
+    |tape|::byte(@mutable t_i, @mutable code_i[..], |tape|::HALT);
+    |tape|::byte(@mutable t_i, @mutable code_i[..], 17);
+    let len_i: u64 = t_i.length;
+    require_true(len_i <= code_i.length);
+    t_i.length = 0;
+    t_i.writing = true;
+    require_true(|operations|::emit(@mutable t_i, @mutable code_i[..], @func, @op));
+    |tape|::byte(@mutable t_i, @mutable code_i[..], |tape|::HALT);
+    |tape|::byte(@mutable t_i, @mutable code_i[..], 17);
+    require_true(t_i.length == len_i);
+
+    let neg_1: u64 = 0u64 -% 1u64;
+    let neg_2: u64 = 0u64 -% 2u64;
+    let neg_3: u64 = 0u64 -% 3u64;
+    let neg_5: u64 = 0u64 -% 5u64;
+    let neg_15: u64 = 0u64 -% 15u64;
+    let neg_two31: u64 = 0u64 -% two31;
+    let neg_two32: u64 = 0u64 -% two32;
+
+    check_case(@code_i[..], len_i, i64_min, 0u64, 0u64);
+    check_case(@code_i[..], len_i, 0u64, i64_min, 0u64);
+    check_case(@code_i[..], len_i, i64_min, 1u64, i64_min);
+    check_case(@code_i[..], len_i, i64_min, neg_1, i64_max);
+    check_case(@code_i[..], len_i, i64_min, 2u64, i64_min);
+    check_case(@code_i[..], len_i, i64_min, neg_2, i64_max);
+    check_case(@code_i[..], len_i, i64_min, i64_min, i64_max);
+    check_case(@code_i[..], len_i, i64_max, neg_1, i64_min + 1u64);
+    check_case(@code_i[..], len_i, i64_max, 2u64, i64_max);
+    check_case(@code_i[..], len_i, i64_max, neg_2, i64_min);
+    check_case(@code_i[..], len_i, two31 - 1u64, two32, 9223372032559808512u64);
+    check_case(@code_i[..], len_i, neg_two31, two32, i64_min);
+    check_case(@code_i[..], len_i, neg_two31 -% 1u64, two32, i64_min);
+    check_case(@code_i[..], len_i, neg_two31, neg_two32, i64_max);
+    check_case(@code_i[..], len_i, neg_3, neg_5, 15u64);
+    check_case(@code_i[..], len_i, neg_3, 5u64, neg_15);
+
+    machine check_case(
+        code: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= code.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
 }
