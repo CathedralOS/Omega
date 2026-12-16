@@ -4275,6 +4275,63 @@ machine contains_slice(
     }
 }
 
+// Reuse the same boundary declaration across a whole block of calls.
+// Each call has its own operation, result and structural payload.
+machine check_boundary_dispatch_capacity(
+    bufs: @mutable PublishTestBufs,
+    tables: @mutable |catalog|::ModuleCatalogTables
+)
+    crashes? Trap
+{
+    let count: u64 = bufs.input.ops.length;
+    require_ok(count > |canon|::CANONICAL_MAX_STRUCT_OPS && count == bufs.input.struct_ops.length);
+    fill(@mutable bufs.input.ops[..], @mutable bufs.input.struct_ops[..], 1);
+    bufs.input.struct_op_count = count;
+    bufs.input.op_count = count;
+    bufs.input.blocks.rows[0].op_count = count;
+    mutable bytes: [u8; 262144];
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]);
+    require_ok(published.ok && published.written > 0 && published.written <= bytes.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..published.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let size: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= published.written && size <= published.written - start);
+    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bytes[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        tables
+    );
+    require_ok(decoded.status == 0 && decoded.next == size && decoded.counts.machine_count == 1);
+    require_ok(tables.machines[0].body.operation_count == count && !tables.machines[0].contract.has_published_writes);
+
+    bufs.input.ops[0].constant = count;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
+    bufs.input.ops[0].constant = 0;
+    bufs.input.struct_op_count = count + 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
+
+    machine fill(
+        ops: @mutable [|scalar|::ScalarOperation],
+        rows: @mutable [|canon|::PublishedStructOp],
+        index: u64
+    )
+        requires index <= ops.length && rows.length == ops.length
+        terminates by ops.length - index
+    {
+        transition index < ops.length {
+            false -> {},
+            true -> {
+                rows[index] = rows[0];
+                ops[index] = ops[0];
+                ops[index].id = index + 1;
+                ops[index].result.id = index + 1;
+                ops[index].constant = index;
+                fill(ops, rows, index + 1)
+            }
+        }
+    }
+}
+
 public machine test_canonical_publish_boundary_machines(
     bufs: @mutable PublishTestBufs
 )
@@ -4650,6 +4707,7 @@ public machine test_canonical_publish_boundary_machines(
         @mutable tables
     );
     require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !tables.machines[0].contract.has_published_writes);
+    check_boundary_dispatch_capacity(bufs, @mutable tables);
     bufs.input.struct_op_count = 0;
     bufs.input.op_count = 0;
     bufs.input.blocks.rows[0].op_count = 0;
