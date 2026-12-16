@@ -1364,3 +1364,115 @@ machine test_saturating_div_rem_and_memory_load_store()
         }
     }
 }
+
+machine test_bitwise_or_xor_ror_and_mneg()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let alt_a: u64 = 12297829382473034410u64; // 0xaaaa_aaaa_aaaa_aaaa
+    let alt_5: u64 = 6148914691236517205u64; // 0x5555_5555_5555_5555
+    let pat: u64 = 81985529216486895u64; // 0x0123_4567_89ab_cdef
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17;
+
+    mutable code: [u8; 512];
+
+    // 1. SEL_OP_OR_RR and SEL_OP_OR_RI.
+    op.opcode = |selected|::SEL_OP_OR_RR;
+    let len_or: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_or, 0u64, 0u64, 0u64);
+    check_ok(@code[..], len_or, alt_a, alt_5, u64_max);
+    check_ok(@code[..], len_or, i64_min, 1u64, i64_min + 1u64);
+    check_ok(@code[..], len_or, pat, pat, pat);
+
+    op.opcode = |selected|::SEL_OP_OR_RI;
+    op.immediate_value = i64_min;
+    let len_ori: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_ori, 42u64, 0u64, i64_min + 42u64);
+
+    // 2. SEL_OP_XOR_RR and SEL_OP_XOR_RI.
+    op.opcode = |selected|::SEL_OP_XOR_RR;
+    let len_xor: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_xor, pat, pat, 0u64);
+    check_ok(@code[..], len_xor, alt_a, alt_5, u64_max);
+    check_ok(@code[..], len_xor, pat, u64_max, u64_max - pat);
+
+    op.opcode = |selected|::SEL_OP_XOR_RI;
+    op.immediate_value = u64_max;
+    let len_xori: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_xori, alt_a, 0u64, alt_5);
+
+    // 3. SEL_OP_ROR_RI (`0`, `1`, `4`, `63`) + fail-closed rejection on `shift_amount >= 64`.
+    op.opcode = |selected|::SEL_OP_ROR_RI;
+    op.shift_amount = 0u8;
+    let len_ror0: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_ror0, pat, 0u64, pat);
+
+    op.shift_amount = 1u8;
+    let len_ror1: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_ror1, 1u64, 0u64, i64_min);
+    check_ok(@code[..], len_ror1, i64_min, 0u64, 4611686018427387904u64);
+
+    op.shift_amount = 4u8;
+    let len_ror4: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_ror4, pat, 0u64, (pat >> 4u64) | ((pat & 15u64) << 60u64));
+
+    op.shift_amount = 64u8;
+    mutable t_bad: |tape|::Tape;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    // 4. SEL_OP_MNEG (`0 -% (a *% b)`).
+    op.opcode = |selected|::SEL_OP_MNEG;
+    let len_mneg: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_mneg, 6u64, 7u64, 0u64 -% 42u64);
+    check_ok(@code[..], len_mneg, 0u64 -% 6u64, 7u64, 42u64);
+    check_ok(@code[..], len_mneg, i64_min, 1u64, i64_min);
+
+    machine emit_one(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        require_true(t.length == total);
+        total
+    }
+
+    machine check_ok(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+}
