@@ -28,28 +28,59 @@ pub(crate) fn resolve_all_bodies(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
 ) {
-    // First link type aliases to their nominal target symbols so `Alias::Variant`
-    // struct literals and qualified paths resolve cleanly during body traversal.
+    // First link type aliases to their nominal target symbols and conformances to their
+    // trait symbols so `Alias::Variant` and inherited trait default methods (`Chosen::floor`)
+    // resolve cleanly during body traversal.
     let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
     for &item_handle in &root_items {
-        if let Item::TypeAlias(alias) = program.ast.root_item(item_handle).clone()
-            && let Some(alias_symbol) = program.item_symbol(item_handle)
-        {
-            let source_id = alias.name.source_span().source_id;
-            let expansion = if alias.authored_expansion.is_valid() {
-                alias.authored_expansion
-            } else {
-                alias.expansion
-            };
-            if let Some(target_symbol) =
-                resolve_type_reference(program, symbols, alias_symbol, source_id, expansion)
-                && let Some(record) = symbols.record_mut(alias_symbol)
-            {
-                record.alias_target_symbol = Some(target_symbol);
+        match program.ast.root_item(item_handle).clone() {
+            Item::TypeAlias(alias) => {
+                if let Some(alias_symbol) = program.item_symbol(item_handle) {
+                    let source_id = alias.name.source_span().source_id;
+                    let expansion = if alias.authored_expansion.is_valid() {
+                        alias.authored_expansion
+                    } else {
+                        alias.expansion
+                    };
+                    if let Some(target_symbol) =
+                        resolve_type_reference(program, symbols, alias_symbol, source_id, expansion)
+                        && let Some(record) = symbols.record_mut(alias_symbol)
+                    {
+                        record.alias_target_symbol = Some(target_symbol);
+                    }
+                    if alias.expansion.is_valid() && alias.expansion != expansion {
+                        resolve_type_reference(
+                            program,
+                            symbols,
+                            alias_symbol,
+                            source_id,
+                            alias.expansion,
+                        );
+                    }
+                }
             }
-            if alias.expansion.is_valid() && alias.expansion != expansion {
-                resolve_type_reference(program, symbols, alias_symbol, source_id, alias.expansion);
+            Item::Conformance(conformance) => {
+                if let Some(conf_symbol) = program.item_symbol(item_handle) {
+                    let source_id = conformance.trait_name.source_span().source_id;
+                    let trait_text = conformance.trait_name.as_str(&program.ast).to_owned();
+                    if !trait_text.is_empty() {
+                        let segments: Vec<&str> = trait_text.split("::").collect();
+                        if let QualifiedNameLookup::Resolved { symbol, .. } = symbols
+                            .resolve_qualified_path(
+                                &program.side_table,
+                                conf_symbol,
+                                source_id,
+                                &segments,
+                                NS_TYPE | NS_CONFORMANCE,
+                            )
+                            && let Some(record) = symbols.record_mut(conf_symbol)
+                        {
+                            record.alias_target_symbol = Some(symbol);
+                        }
+                    }
+                }
             }
+            _ => {}
         }
     }
 
@@ -296,7 +327,7 @@ fn resolve_item_body(
                                 resolve_type_reference(
                                     program,
                                     symbols,
-                                    item_scope,
+                                    variant_fact_scope,
                                     source_id,
                                     payload_field.type_reference,
                                 );
@@ -762,7 +793,7 @@ fn resolve_machine_body(
                 resolve_type_reference(
                     program,
                     symbols,
-                    machine_scope,
+                    state_scope,
                     source_id,
                     param.type_reference,
                 );
@@ -2083,7 +2114,7 @@ fn resolve_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
@@ -2481,7 +2512,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,
@@ -2541,7 +2572,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,

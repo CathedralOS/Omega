@@ -239,20 +239,22 @@ fn resolve_use_target_source(
     let joined_path = components.join("/");
     let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
 
-    let (expected_package_root, relative_path, is_toolchain) = match root_name {
+    let (expected_package_root, named_package, relative_path, is_toolchain) = match root_name {
         None => (
             Some(importer.package_root.as_path()),
+            None,
             joined_path.as_str(),
             false,
         ),
         Some("omega") => (
+            None,
             None,
             joined_path
                 .strip_prefix("language/core/")
                 .unwrap_or(&joined_path),
             true,
         ),
-        Some(_) => return None,
+        Some(package_name) => (None, Some(package_name), joined_path.as_str(), false),
     };
 
     let target_with_ext = format!("{relative_path}.omg");
@@ -261,6 +263,12 @@ fn resolve_use_target_source(
     for file in source_map.selected_files() {
         let owner_matches = if is_toolchain {
             file.origin == source_admission::SourceOrigin::Toolchain
+                && file.path != file.package_root
+        } else if let Some(pkg_name) = named_package {
+            file.package_root
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == pkg_name)
                 && file.path != file.package_root
         } else {
             expected_package_root.is_some_and(|root| file.package_root == root)
@@ -291,12 +299,17 @@ pub(crate) fn index_all_declarations(
     symbols: &mut SideTableSymbolIndex,
 ) {
     let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
+    let mut deferred_nested_data: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for item_handle in root_items {
         let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
         match program.ast.root_item(item_handle) {
+            Item::Data(data) if data.name.as_str(&program.ast).contains("::") => {
+                deferred_nested_data.push((module_scope, item_handle));
+                continue;
+            }
             Item::Machine(machine) if machine.attached_data.is_some() => {
                 deferred_attached_machines.push((module_scope, item_handle));
                 continue;
@@ -311,6 +324,11 @@ pub(crate) fn index_all_declarations(
             _ => {}
         }
         index_item(program, symbols, module_scope, item_handle, false);
+    }
+
+    // Index nested data declarations (e.g. `Reading::Kind`) under their owning nominal type.
+    for (module_scope, item_handle) in deferred_nested_data {
+        index_nested_data_item(program, symbols, module_scope, item_handle);
     }
 
     // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
@@ -386,7 +404,9 @@ fn index_item(
         Item::Data(data) => {
             let data = data.clone();
             let source_id = data.name.source_span().source_id;
-            if refuse_builtin_type_conflict(program, &data.name) {
+            if !symbols.is_toolchain_source(source_id)
+                && refuse_builtin_type_conflict(program, &data.name)
+            {
                 return;
             }
             let name_id = symbols.intern_identifier(&program.ast, &data.name);
@@ -568,8 +588,12 @@ fn index_item(
                 .next()
                 .unwrap_or(raw_domain_name);
             let name_id = symbols.names.intern(leaf_domain_name);
-            if let Some(existing) =
-                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
+            // Domains with distinct carriers (e.g. `domain [u8; 31]::Utf8` and
+            // `domain [u8; 4]::Utf8`) share a leaf name legally; only refuse duplicate
+            // bare domains (no carrier prefix) in the same module scope.
+            if !raw_domain_name.contains("::")
+                && let Some(existing) =
+                    symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
                 SideTableSymbolIndex::record_refusal(
                     &mut program.side_table,
@@ -833,6 +857,63 @@ fn index_item(
         }
         Item::Use(_) | Item::Package(_) => {}
     }
+}
+
+fn index_nested_data_item(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    module_scope: SymbolId,
+    item_handle: ItemHandle,
+) {
+    let Item::Data(data) = program.ast.root_item(item_handle).clone() else {
+        return;
+    };
+    let source_id = data.name.source_span().source_id;
+    let raw_name = data.name.as_str(&program.ast).to_owned();
+    let Some((owner_prefix, leaf_name)) = raw_name.rsplit_once("::") else {
+        index_item(program, symbols, module_scope, item_handle, false);
+        return;
+    };
+    let owner_segments: Vec<&str> = owner_prefix.split("::").collect();
+    let owner_scope = match symbols.resolve_qualified_path(
+        &program.side_table,
+        module_scope,
+        source_id,
+        &owner_segments,
+        NS_TYPE,
+    ) {
+        super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
+        _ => module_scope,
+    };
+    let name_id = symbols.names.intern(leaf_name);
+    if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_TYPE) {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::DuplicateDeclaration,
+            data.name.source_span(),
+            Some(existing),
+            None,
+        );
+        return;
+    }
+    let data_symbol = symbols.insert_symbol(
+        SideTableSymbolKind::Data,
+        Some(owner_scope),
+        name_id,
+        source_id,
+        data.is_public,
+        Some(item_handle),
+    );
+    program.bind_item_symbol(item_handle, data_symbol);
+    index_type_parameters(
+        program,
+        symbols,
+        data_symbol,
+        source_id,
+        &data.lifetime_parameters,
+        data.type_parameters,
+    );
+    index_data_members(program, symbols, data_symbol, source_id, data.members);
 }
 
 fn index_qualified_const_item(
