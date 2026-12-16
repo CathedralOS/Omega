@@ -155,16 +155,16 @@ machine test_application_subjects_and_recorded_roles()
     apps[0].arg_scalar_types[1] = 64;
 
     // Positive: both values declared with matching carriers and dominating definitions.
-    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_OK);
+    require_true(|tc|::validate_application_subjects(@decls[..], 2, @dom[..], @apps[..], 1) == |tc|::STATUS_OK);
 
     // Negative twin 1: non-dominating definition (block 1 does not dominate block 0).
     apps[0].source_block = 0;
-    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+    require_true(|tc|::validate_application_subjects(@decls[..], 2, @dom[..], @apps[..], 1) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
     apps[0].source_block = 1;
 
     // Negative twin 2: duplicate scalar declaration ID refused.
     decls[2] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
-    require_true(|tc|::validate_application_subjects(@decls, 3, @dom, @apps, 1) == |tc|::STATUS_AMBIGUOUS_SCALAR_DECL);
+    require_true(|tc|::validate_application_subjects(@decls[..], 3, @dom[..], @apps[..], 1) == |tc|::STATUS_AMBIGUOUS_SCALAR_DECL);
 
     // Recorded derivation roles: exact identities 1, 2, 3 and matching goals pass; drift fails.
     let goals: [u64; 3] = [11, 22, 33];
@@ -184,9 +184,9 @@ machine test_application_subjects_and_recorded_roles()
         proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
         conclusion_digest: 33
     };
-    require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_OK);
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_OK);
     derivs[2].conclusion_digest = 99;
-    require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+    require_true(|tc|::validate_recorded_roles(@derivs[..], 3, @goals[..]) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
 
     // Overflowing table and per-row counts must fail closed with STATUS_CAPACITY_EXCEEDED instead of clamping.
     mutable over_tbl: |tc|::TheoremModuleTable;
@@ -212,5 +212,5 @@ machine test_application_subjects_and_recorded_roles()
     require_true(|tc|::validate_instantiation_supply(@over_tbl, 1, 1, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CAPACITY_EXCEEDED);
 
     apps[0].arg_count = |tc|::MAX_ARGS + 1;
-    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|tc|::validate_application_subjects(@decls[..], 2, @dom[..], @apps[..], 1) == |tc|::STATUS_CAPACITY_EXCEEDED);
 }

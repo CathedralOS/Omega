@@ -364,15 +364,15 @@ public machine validate_theorem_supply_sites(
                         true -> cit_status,
                         _ -> {
                             mutable logical_callees: [u64; 32];
-                            let lc: u64 = collect_logical_callees(table, mc, 0, 0, @mutable logical_callees);
+                            let lc: u64 = collect_logical_callees(table, mc, 0, 0, @mutable logical_callees[..]);
                             match lc == 0 {
                                 true -> STATUS_OK,
                                 _ -> {
-                                    match lc > 1 && !callees_sorted(table, @logical_callees, lc) {
-                                        true -> sort_callees(table, @mutable logical_callees, lc, 1),
+                                    match lc > 1 && !callees_sorted(table, @logical_callees[..], lc) {
+                                        true -> sort_callees(table, @mutable logical_callees[..], lc, 1),
                                         _ -> {}
                                     };
-                                    check_all_owners(table, mc, @logical_callees, lc, cc, 0)
+                                    check_all_owners(table, mc, @logical_callees[..], lc, cc, 0)
                                 }
                             }
                         }
@@ -464,9 +464,9 @@ public machine validate_theorem_supply_sites(
         mc: u64,
         i: u64,
         out_count: u64,
-        out: @mutable [u64; 32]
+        out: @mutable [u64]
     ) -> u64
-        requires mc <= MAX_MACHINES, i <= mc, out_count <= i
+        requires mc <= MAX_MACHINES, mc <= out.length, i <= mc, out_count <= i
         ensures result <= mc
         terminates by mc - i
     {
@@ -485,10 +485,10 @@ public machine validate_theorem_supply_sites(
 
     machine callees_sorted(
         table: @TheoremModuleTable,
-        slots: @[u64; 32],
+        slots: @[u64],
         lc: u64
     ) -> bool
-        requires lc <= MAX_MACHINES
+        requires lc <= slots.length
     {
         match lc <= 1 {
             true -> true,
@@ -497,11 +497,11 @@ public machine validate_theorem_supply_sites(
 
         machine walk(
             table: @TheoremModuleTable,
-            slots: @[u64; 32],
+            slots: @[u64],
             lc: u64,
             i: u64
         ) -> bool
-            requires lc <= MAX_MACHINES, i >= 1, i <= lc
+            requires lc <= slots.length, i >= 1, i <= lc
             terminates by lc - i
         {
             transition i < lc {
@@ -520,11 +520,11 @@ public machine validate_theorem_supply_sites(
 
     machine sort_callees(
         table: @TheoremModuleTable,
-        slots: @mutable [u64; 32],
+        slots: @mutable [u64],
         lc: u64,
         i: u64
     )
-        requires lc <= MAX_MACHINES, i >= 1, i <= lc
+        requires lc <= slots.length, i >= 1, i <= lc
         terminates by lc - i
     {
         transition i < lc {
@@ -538,11 +538,11 @@ public machine validate_theorem_supply_sites(
 
         machine shift(
             table: @TheoremModuleTable,
-            slots: @mutable [u64; 32],
+            slots: @mutable [u64],
             j: u64,
             key_slot: u64
         )
-            requires j < MAX_MACHINES
+            requires j < slots.length
             terminates by j
         {
             transition j > 0 {
@@ -567,11 +567,11 @@ public machine validate_theorem_supply_sites(
 
     machine find_logical_callee(
         table: @TheoremModuleTable,
-        slots: @[u64; 32],
+        slots: @[u64],
         lc: u64,
         callee_id: u64
     ) -> u64
-        requires lc <= MAX_MACHINES
+        requires lc <= slots.length
         ensures result <= MAX_MACHINES
     {
         let pos: u64 = pp(table, slots, 0, lc, callee_id);
@@ -588,12 +588,12 @@ public machine validate_theorem_supply_sites(
 
         machine pp(
             table: @TheoremModuleTable,
-            slots: @[u64; 32],
+            slots: @[u64],
             lo: u64,
             hi: u64,
             target: u64
         ) -> u64
-            requires hi <= MAX_MACHINES, lo <= hi
+            requires hi <= slots.length, lo <= hi
             ensures result <= hi
             terminates by hi - lo
         {
@@ -729,12 +729,12 @@ public machine validate_theorem_supply_sites(
         table: @TheoremModuleTable,
         owner: @MachineRecord,
         oc: u64,
-        slots: @[u64; 32],
+        slots: @[u64],
         lc: u64,
         cc: u64,
         i: u64
     ) -> u8
-        requires oc <= MAX_OPERATIONS, lc <= MAX_MACHINES, cc <= MAX_CITATIONS, i <= oc
+        requires oc <= MAX_OPERATIONS, lc <= slots.length, cc <= MAX_CITATIONS, i <= oc
         terminates by oc - i
     {
         transition i < oc {
@@ -775,12 +775,12 @@ public machine validate_theorem_supply_sites(
     machine check_all_owners(
         table: @TheoremModuleTable,
         mc: u64,
-        slots: @[u64; 32],
+        slots: @[u64],
         lc: u64,
         cc: u64,
         i: u64
     ) -> u8
-        requires mc <= MAX_MACHINES, lc <= MAX_MACHINES, cc <= MAX_CITATIONS, i <= mc
+        requires mc <= MAX_MACHINES, lc <= slots.length, cc <= MAX_CITATIONS, i <= mc
         terminates by mc - i
     {
         transition i < mc {
@@ -1053,37 +1053,37 @@ public machine validate_parameters_roster(
 // Validates logical application subjects against scalar declarations and dominance
 // (`validate_application_subjects`). `dom_matrix[a * 16 + b]` is true iff block `a` dominates block `b`.
 public machine validate_application_subjects(
-    decls_in: @[ScalarDeclaration; 32],
+    decls_in: @[ScalarDeclaration],
     decl_count: u64,
-    dom_matrix: @[bool; 256],
-    apps: @[TheoremApplicationRow; 32],
+    dom_matrix: @[bool],
+    apps: @[TheoremApplicationRow],
     app_count: u64
 ) -> u8
-    requires decl_count <= MAX_DECLARATIONS, app_count <= MAX_APPLICATIONS
+    requires decl_count <= decls_in.length, decl_count <= MAX_DECLARATIONS, dom_matrix.length >= 256, app_count <= apps.length
 {
     transition app_count == 0 {
         true -> STATUS_OK,
         _ -> {
             mutable decls: [ScalarDeclaration; 32];
-            copy_decls(decls_in, @mutable decls, decl_count, 0);
-            match decl_count > 1 && !decls_sorted(@decls, decl_count) {
-                true -> sort_decls(@mutable decls, decl_count, 1),
+            copy_decls(decls_in, @mutable decls[..], decl_count, 0);
+            match decl_count > 1 && !decls_sorted(@decls[..], decl_count) {
+                true -> sort_decls(@mutable decls[..], decl_count, 1),
                 _ -> {}
             };
-            match decl_count > 1 && decls_have_dup(@decls, decl_count, 1) {
+            match decl_count > 1 && decls_have_dup(@decls[..], decl_count, 1) {
                 true -> STATUS_AMBIGUOUS_SCALAR_DECL,
-                _ -> check_apps(@decls, decl_count, dom_matrix, apps, app_count, 0)
+                _ -> check_apps(@decls[..], decl_count, dom_matrix, apps, app_count, 0)
             }
         }
     }
 
     machine copy_decls(
-        src: @[ScalarDeclaration; 32],
-        dst: @mutable [ScalarDeclaration; 32],
+        src: @[ScalarDeclaration],
+        dst: @mutable [ScalarDeclaration],
         n: u64,
         i: u64
     )
-        requires n <= MAX_DECLARATIONS, i <= n
+        requires n <= src.length, n <= dst.length, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -1096,10 +1096,10 @@ public machine validate_application_subjects(
     }
 
     machine decls_sorted(
-        decls: @[ScalarDeclaration; 32],
+        decls: @[ScalarDeclaration],
         n: u64
     ) -> bool
-        requires n <= MAX_DECLARATIONS
+        requires n <= decls.length
     {
         match n <= 1 {
             true -> true,
@@ -1107,30 +1107,33 @@ public machine validate_application_subjects(
         }
 
         machine walk(
-            decls: @[ScalarDeclaration; 32],
+            decls: @[ScalarDeclaration],
             n: u64,
             i: u64
         ) -> bool
-            requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+            requires n <= decls.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
-                true ->
-                    match decls[i - 1].value_id <= decls[i].value_id {
+                true -> {
+                    let prev_decl: ScalarDeclaration = decls[i - 1];
+                    let curr_decl: ScalarDeclaration = decls[i];
+                    match prev_decl.value_id <= curr_decl.value_id {
                         true -> walk(decls, n, i + 1),
                         _ -> false
-                    },
+                    }
+                },
                 _ -> true
             }
         }
     }
 
     machine sort_decls(
-        decls: @mutable [ScalarDeclaration; 32],
+        decls: @mutable [ScalarDeclaration],
         n: u64,
         i: u64
     )
-        requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+        requires n <= decls.length, i >= 1, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -1143,24 +1146,26 @@ public machine validate_application_subjects(
         }
 
         machine shift(
-            decls: @mutable [ScalarDeclaration; 32],
+            decls: @mutable [ScalarDeclaration],
             j: u64,
             key: ScalarDeclaration
         )
-            requires j < MAX_DECLARATIONS
+            requires j < decls.length
             terminates by j
         {
             transition j > 0 {
-                true ->
-                    match key.value_id < decls[j - 1].value_id {
+                true -> {
+                    let prev_decl: ScalarDeclaration = decls[j - 1];
+                    match key.value_id < prev_decl.value_id {
                         true -> {
-                            decls[j] = decls[j - 1];
+                            decls[j] = prev_decl;
                             shift(decls, j - 1, key)
                         },
                         _ -> {
                             decls[j] = key;
                         }
-                    },
+                    }
+                },
                 _ -> {
                     decls[0] = key;
                 }
@@ -1169,44 +1174,53 @@ public machine validate_application_subjects(
     }
 
     machine decls_have_dup(
-        decls: @[ScalarDeclaration; 32],
+        decls: @[ScalarDeclaration],
         n: u64,
         i: u64
     ) -> bool
-        requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+        requires n <= decls.length, i >= 1, i <= n
         terminates by n - i
     {
         transition i < n {
-            true ->
-                match decls[i - 1].value_id == decls[i].value_id {
+            true -> {
+                let prev_decl: ScalarDeclaration = decls[i - 1];
+                let curr_decl: ScalarDeclaration = decls[i];
+                match prev_decl.value_id == curr_decl.value_id {
                     true -> true,
                     _ -> decls_have_dup(decls, n, i + 1)
-                },
+                }
+            },
             _ -> false
         }
     }
 
     machine find_decl(
-        decls: @[ScalarDeclaration; 32],
+        decls: @[ScalarDeclaration],
         n: u64,
         value_id: u64
     ) -> u64
-        requires n <= MAX_DECLARATIONS
-        ensures result <= MAX_DECLARATIONS
+        requires n <= decls.length
+        ensures result <= decls.length
     {
         let pos: u64 = pp(decls, 0, n, value_id);
-        match pos < n && decls[pos].value_id == value_id {
-            true -> pos,
-            _ -> MAX_DECLARATIONS
+        match pos < n {
+            true -> {
+                let cand: ScalarDeclaration = decls[pos];
+                match cand.value_id == value_id {
+                    true -> pos,
+                    _ -> decls.length
+                }
+            },
+            _ -> decls.length
         }
 
         machine pp(
-            decls: @[ScalarDeclaration; 32],
+            decls: @[ScalarDeclaration],
             lo: u64,
             hi: u64,
             target: u64
         ) -> u64
-            requires hi <= MAX_DECLARATIONS, lo <= hi
+            requires hi <= decls.length, lo <= hi
             ensures result <= hi
             terminates by hi - lo
         {
@@ -1214,11 +1228,13 @@ public machine validate_application_subjects(
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2;
                     match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                        true ->
-                            match decls[mid].value_id < target {
+                        true -> {
+                            let cand: ScalarDeclaration = decls[mid];
+                            match cand.value_id < target {
                                 true -> pp(decls, mid + 1, hi, target),
                                 _ -> pp(decls, lo, mid, target)
-                            },
+                            }
+                        },
                         _ -> lo
                     }
                 },
@@ -1228,21 +1244,21 @@ public machine validate_application_subjects(
     }
 
     machine check_args(
-        decls: @[ScalarDeclaration; 32],
+        decls: @[ScalarDeclaration],
         dc: u64,
-        dom_matrix: @[bool; 256],
+        dom_matrix: @[bool],
         app: @TheoremApplicationRow,
         argc: u64,
         j: u64
     ) -> u8
-        requires dc <= MAX_DECLARATIONS, argc <= MAX_ARGS, j <= argc
+        requires dc <= decls.length, dom_matrix.length >= 256, argc <= MAX_ARGS, j <= argc
         terminates by argc - j
     {
         transition j < argc {
             true -> {
                 let vid: u64 = app.arg_value_ids[j];
                 let dpos: u64 = find_decl(decls, dc, vid);
-                match dpos >= MAX_DECLARATIONS {
+                match dpos >= decls.length {
                     true -> STATUS_MISSING_SCALAR_DECL,
                     _ -> {
                         let d: ScalarDeclaration = decls[dpos];
@@ -1259,28 +1275,30 @@ public machine validate_application_subjects(
     }
 
     machine check_apps(
-        decls: @[ScalarDeclaration; 32],
+        decls: @[ScalarDeclaration],
         dc: u64,
-        dom_matrix: @[bool; 256],
-        apps: @[TheoremApplicationRow; 32],
+        dom_matrix: @[bool],
+        apps: @[TheoremApplicationRow],
         ac: u64,
         i: u64
     ) -> u8
-        requires dc <= MAX_DECLARATIONS, ac <= MAX_APPLICATIONS, i <= ac
+        requires dc <= decls.length, dom_matrix.length >= 256, ac <= apps.length, i <= ac
         terminates by ac - i
     {
         transition i < ac {
-            true ->
-                match apps[i].arg_count > MAX_ARGS {
+            true -> {
+                let app: TheoremApplicationRow = apps[i];
+                match app.arg_count > MAX_ARGS {
                     true -> STATUS_CAPACITY_EXCEEDED,
                     _ -> {
-                        let st: u8 = check_args(decls, dc, dom_matrix, @apps[i], apps[i].arg_count, 0);
+                        let st: u8 = check_args(decls, dc, dom_matrix, @app, app.arg_count, 0);
                         match st != STATUS_OK {
                             true -> st,
                             _ -> check_apps(decls, dc, dom_matrix, apps, ac, i + 1)
                         }
                     }
-                },
+                }
+            },
             _ -> STATUS_OK
         }
     }
@@ -1368,21 +1386,23 @@ public machine validate_instantiation_supply(
 // Validates that the three recorded derivations carry exact identities 1, 2, 3,
 // `PROOF_SYSTEM_CURRENT`, and the expected conclusion digests (`recorded_roles`).
 public machine validate_recorded_roles(
-    derivations: @[DerivationHeader; 3],
+    derivations: @[DerivationHeader],
     derivation_count: u64,
-    expected_goals: @[u64; 3]
-) -> u8 {
+    expected_goals: @[u64]
+) -> u8
+    requires derivation_count <= derivations.length, expected_goals.length >= 3
+{
     transition derivation_count != 3 {
         true -> STATUS_RECORDED_ROLE_MISMATCH,
         _ -> check(derivations, expected_goals, 0)
     }
 
     machine check(
-        derivations: @[DerivationHeader; 3],
-        expected_goals: @[u64; 3],
+        derivations: @[DerivationHeader],
+        expected_goals: @[u64],
         i: u64
     ) -> u8
-        requires i <= 3
+        requires derivations.length >= 3, expected_goals.length >= 3, i <= 3
         terminates by 3u64 - i
     {
         transition i < 3 {
