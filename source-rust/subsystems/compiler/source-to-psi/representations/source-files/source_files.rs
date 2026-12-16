@@ -8,8 +8,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 mod file_set;
+mod project_pool;
 
 pub use file_set::{FileSet, FileSetIter};
+pub use project_pool::{
+    DEFAULT_META_CAPACITY, DEFAULT_RETAINED_CAPACITY, PoolSpan, PooledFileEntry, ProjectPool,
+    RetainedDeclaration, STREAM_READ_CHUNK_BYTES, STREAM_WINDOW_BYTES,
+};
 pub use source_provenance::DependencyScope;
 
 fn empty_source_text() -> Arc<str> {

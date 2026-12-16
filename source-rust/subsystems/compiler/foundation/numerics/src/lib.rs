@@ -7,6 +7,7 @@
 
 pub(crate) use ::wire::digest_encoder;
 
+pub mod float_facts;
 pub mod float_semantics;
 pub mod integer_carrier;
 #[path = "intrinsics/intrinsics.rs"]
