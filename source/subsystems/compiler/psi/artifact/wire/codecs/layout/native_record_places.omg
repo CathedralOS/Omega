@@ -295,7 +295,20 @@ public machine declarations(
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     // Rust numbers places from one in each machine. The Omega
     // publisher can continue the module's numbering in the next body.
-    let first: u64 = parameter.place -| 1;
+    // For a parameterless caller the first operation owns the first
+    // place. Peek its ID, then let read_places validate every row.
+    let first: u64 = match {
+        parameter.place != 0 -> parameter.place - 1,
+        !n.ok || n.value == 0 -> 0,
+        _ -> {
+            mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable head, bytes);
+            match id.status == |codec|::CODEC_OK && id.value != 0 {
+                true -> id.value - 1,
+                false -> locals.slots.length
+            }
+        }
+    };
     locals.first_place = first;
     locals.count = first +| (n.value as u64);
     locals.retire = 0;
@@ -310,7 +323,7 @@ public machine declarations(
     locals.root_count = 0;
     transition {
         !n.ok || locals.count > locals.slots.length -> false,
-        parameter.place == 0 -> read_places(bytes, pos, records, locals, 0, n.value as u64),
+        parameter.place == 0 -> read_places(bytes, pos, records, locals, first, n.value as u64),
         n.value == 0 || first >= locals.slots.length -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };

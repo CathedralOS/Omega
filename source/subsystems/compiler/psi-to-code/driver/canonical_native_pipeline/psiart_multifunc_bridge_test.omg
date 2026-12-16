@@ -431,6 +431,38 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     bufs.publish_input.struct_ops[2].id_b = 17;
     require_ok(!compile_helper(bufs));
 
+    // Publish the helper before main. Its parameter takes PlaceId 1,
+    // so the caller's first operation result now has PlaceId 2.
+    direct_call_input(bufs);
+    owned_pair(@mutable bufs.publish_input);
+    helper_first(@mutable bufs.publish_input);
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].call_arg_count == 2);
+
+    machine helper_first(
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) {
+        let caller: |canonical_publish|::PublishedMachineSpec = input.machines[0];
+        input.machines[0] = input.machines[1];
+        input.machines[1] = caller;
+        input.machines[0].id = 1;
+        input.machines[1].id = 2;
+        input.entry = |semantic_prefix|::CallableEntry::Machine { id: 2 };
+        input.struct_ops[1].id_a = 1;
+        let result: |canonical_publish|::PublishedStructuralPlace = input.structural_places[0];
+        input.structural_places[0] = input.structural_places[1];
+        input.structural_places[1] = result;
+        input.machines[0].first_structural_place = 0;
+        input.machines[1].first_structural_place = 1;
+        input.structural_places[0].place_id = 1;
+        input.structural_params[0].place_id = 1;
+        input.struct_ops[2].id_a = 1;
+        input.structural_places[1].place_id = 2;
+        input.struct_op_results[0].place_id = 2;
+        input.struct_args[0].place_id = 2;
+    }
+
     machine owned_pair(
         input: @mutable |canonical_publish|::CanonicalPublishInput
     )
