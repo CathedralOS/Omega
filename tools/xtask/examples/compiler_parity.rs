@@ -1074,6 +1074,7 @@ machine build(builder: @mutable BuildPlan) {{
     // The proof explanations can differ. Both compilers must identify the
     // same written exit, including a value forwarded through a local.
     let mut exits = [Vec::new(), Vec::new()];
+    let mut publications = 0;
     for (index, cli) in args.iter().enumerate() {
         let dir = root.0.join(index.to_string());
         fs::create_dir(&dir).unwrap();
@@ -1084,6 +1085,7 @@ machine build(builder: @mutable BuildPlan) {{
                 write_chain(&case, depth, wrong);
                 if saved {
                     failures += interchange(&case, cli, &args, wrong);
+                    publications += 1;
                 } else {
                     calls(&case, cli, depth, wrong);
                     failures += captured(&case, cli, &["chain.omg"], wrong);
@@ -1091,6 +1093,28 @@ machine build(builder: @mutable BuildPlan) {{
             }
         }
         if saved {
+            // A call with a proved argument must preserve the requirement
+            // and its obligation when the reader has only the artifact.
+            for wrong in [false, true] {
+                let case = dir.join(format!("requires-{wrong}"));
+                fs::create_dir(&case).unwrap();
+                let expected = 3 + usize::from(wrong);
+                fs::write(
+                    case.join("chain.omg"),
+                    format!(
+                        "machine take(value: u64) -> u64 requires value <= 3u64 {{ value }}
+machine main() crashes? Trap {{
+    transition take(3u64) == {expected}u64 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}"
+                    ),
+                )
+                .unwrap();
+                failures += interchange(&case, cli, &args, wrong);
+                publications += 1;
+            }
             continue;
         }
         write_chain(&dir, 4, false);
@@ -1183,7 +1207,10 @@ machine main() {{}}"
     assert_eq!(failures, 0, "compiler parity failures");
     assert_eq!(exits[0], exits[1], "postcondition statement and location");
     if saved {
-        println!("12 saved Psi publications passed all 24 interpreter and native comparisons");
+        let comparisons = publications * args.len();
+        println!(
+            "{publications} saved Psi publications passed all {comparisons} interpreter and native comparisons"
+        );
     }
 }
 
