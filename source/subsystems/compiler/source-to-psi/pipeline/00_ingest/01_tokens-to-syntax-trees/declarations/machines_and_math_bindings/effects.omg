@@ -100,6 +100,7 @@ public machine publish(
             publish_invokes(@pending.handles.arguments[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
             table.type_references.argument_count = end;
             item.invokes = |args|::span(invoke_start, invokes, generation);
+            item.service_reach_is_explicit = pending.explicit;
             item.service_reach_is_installation_bound = pending.bound;
             pending.invoke_count = 0;
             true

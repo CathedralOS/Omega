@@ -78,7 +78,7 @@ public data Issue [copy] {
 }
 
 public data Result [copy] {
-    case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor, explicit_reach: bool);
+    case Parsed(declaration: |syntax|::Machine, rest: |input|::ParserCursor);
     case Identifier(refusal: |input|::ParseRefusal);
     case Invalid(issue: Issue, site: |input|::SourceSpan);
     case Expected(site: |input|::ParserCursor, code: u8);
@@ -218,11 +218,7 @@ machine scan(
                 false -> {}
             };
             transition |services|::publish(pending, @mutable item, table) {
-                true -> Result::Parsed {
-                        declaration: item,
-                        rest: cursor,
-                        explicit_reach: pending.explicit
-                    },
+                true -> Result::Parsed { declaration: item, rest: cursor },
                 false -> Result::Incomplete
             }
         },

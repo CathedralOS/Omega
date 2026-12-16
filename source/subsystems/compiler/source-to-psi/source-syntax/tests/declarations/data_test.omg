@@ -334,6 +334,24 @@ public machine test_retired_contracts_on_declarations()
     check(|syntax|::parse_text("trait T<A>: Parent<A> requires machine Op();", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
+public machine test_callable_alias_distinguishes_open_and_empty_reach()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Open = machine(x: i32) -> i32; data Empty = machine(x: i32) -> i32 reaches none; data Named = machine() reaches Clock;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 3);
+    let first: |declarations|::Machine = file.roots.signatures.items[0];
+    let second: |declarations|::Machine = file.roots.signatures.items[1];
+    let third: |declarations|::Machine = file.roots.signatures.items[2];
+    check(!first.service_reach_is_explicit && first.service_reaches.count == 0);
+    check(second.service_reach_is_explicit && second.service_reaches.count == 0 && !second.service_reach_is_installation_bound);
+    check(third.service_reach_is_explicit && third.service_reaches.count == 1);
+    check(|syntax|::parse_text("data Empty = machine() reaches none; data Open = machine();", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 2 && file.roots.signatures.items[0].service_reach_is_explicit && !file.roots.signatures.items[1].service_reach_is_explicit);
+}
+
 public machine test_callable_alias_retains_structural_signature()
     satisfies DataTests::run
     crashes? Trap

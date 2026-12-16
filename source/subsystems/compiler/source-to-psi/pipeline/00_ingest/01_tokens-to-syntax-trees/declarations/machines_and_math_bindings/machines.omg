@@ -271,7 +271,7 @@ machine parse_contracts(
         _ -> |clauses|::Owner::Machine
     };
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, owner, page, table) {
-        |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
+        |clauses|::Result::Parsed { declaration, rest } -> {
             let status: u32 = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> |traits|::TRAIT_METHOD_OK,
                 false ->
@@ -280,7 +280,7 @@ machine parse_contracts(
                         |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE,
                         declaration.admitted_same_stack_bytes,
                         declaration.native_callback_parameters.count,
-                        explicit_reach,
+                        declaration.service_reach_is_explicit,
                         declaration.service_reach_is_installation_bound
                     )
             };
