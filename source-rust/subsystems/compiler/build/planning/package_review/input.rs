@@ -67,6 +67,29 @@ pub(super) struct SourceFreePolicySource<'a> {
 
 #[allow(dead_code)]
 impl<'a> SourceFreePolicySource<'a> {
+    /// Construct a source-free package review input directly from Stage 07's
+    /// [`source_compiler::publication::AcceptedTerminalSummary`] without touching
+    /// legacy `AcceptedTerminalSource` or `TypedTrees`.
+    pub(super) fn from_accepted_summary(
+        summary: &'a source_compiler::publication::AcceptedTerminalSummary,
+        owner_token: [u8; 32],
+        sources: &'a package_compilation::CheckedSourceCustody,
+        product: &'a crate::PlannedProduct,
+        inputs: &package_compilation::PackageCompilationInputs,
+        target: target::TargetProfile,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::checked(
+            summary.module(),
+            summary.is_invocation(),
+            owner_token,
+            sources,
+            summary.source_map().map(std::sync::Arc::as_ref),
+            product,
+            inputs,
+            target,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn checked(
         module: &'a terminal_psi::TerminalModule,

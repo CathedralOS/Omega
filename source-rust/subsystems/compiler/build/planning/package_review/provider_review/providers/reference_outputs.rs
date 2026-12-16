@@ -96,38 +96,34 @@ fn signature_root_env(
     )
 }
 
-pub(super) fn retained(
-    accepted: &AcceptedTerminalSource,
-    signature: &StateSignature,
+/// Validate a boundary machine's declared reference outputs and collect its
+/// writable descriptor slots directly from `TerminalModule` without `TypedTrees`.
+pub(super) fn validate_boundary_reference_output_slots(
+    module: &terminal_psi::TerminalModule,
     boundary: &BoundaryMachineDeclaration,
-    private_owner: Option<PackageKeyIdentity>,
-) -> bool {
-    let module = accepted.module();
+    formal_parameter_count: usize,
+) -> Option<Vec<(u32, Vec<StructuralPathSegment>)>> {
     let types = &module.types.structural_types;
     if validate_declared_boundary_reference_outputs(types, boundary).is_err() {
-        return false;
+        return None;
     }
-    let Some(root_env) = signature_root_env(accepted, signature) else {
-        return false;
-    };
-    let formals = accepted.source().state_signature_parameters(signature);
-    if !boundary.has_valid_parameter_order() || formals.len() != boundary.parameter_order.len() {
-        return false;
+    if !boundary.has_valid_parameter_order()
+        || formal_parameter_count != boundary.parameter_order.len()
+    {
+        return None;
     }
     let mut outputs = Vec::new();
     for parameter in &boundary.structural_parameters {
         for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
-            let Some(slots) = kind.writable_slots(
+            let slots = kind.writable_slots(
                 types,
                 parameter.place,
                 parameter.structural_type,
                 parameter.access,
-            ) else {
-                return false;
-            };
+            )?;
             for slot in slots {
-                let Some(path) = descriptor_path(types, parameter.structural_type, &slot.path)
-                    .filter(|path| {
+                let path = descriptor_path(types, parameter.structural_type, &slot.path).filter(
+                    |path| {
                         path.iter().all(|segment| {
                             matches!(
                                 segment,
@@ -136,17 +132,34 @@ pub(super) fn retained(
                                     | StructuralPathSegment::FixedIndex(_)
                             )
                         })
-                    })
-                else {
-                    return false;
-                };
+                    },
+                )?;
                 outputs.push((parameter.position, path));
             }
         }
     }
     if outputs.len() != boundary.reference_outputs.len() {
-        return false;
+        return None;
     }
+    Some(outputs)
+}
+
+pub(super) fn retained(
+    accepted: &AcceptedTerminalSource,
+    signature: &StateSignature,
+    boundary: &BoundaryMachineDeclaration,
+    private_owner: Option<PackageKeyIdentity>,
+) -> bool {
+    let module = accepted.module();
+    let types = &module.types.structural_types;
+    let Some(root_env) = signature_root_env(accepted, signature) else {
+        return false;
+    };
+    let formals = accepted.source().state_signature_parameters(signature);
+    let Some(outputs) = validate_boundary_reference_output_slots(module, boundary, formals.len())
+    else {
+        return false;
+    };
     if outputs.is_empty() {
         return true;
     }

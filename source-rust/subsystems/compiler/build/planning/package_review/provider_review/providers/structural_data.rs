@@ -45,6 +45,69 @@ pub(super) fn declared_data(
     Some(data)
 }
 
+/// Source-free summary of a nominal data declaration used by
+/// [`multiplicity_retained_from_summary`] without touching `TypedTrees`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SourceFreeStructuralDataSummary {
+    pub is_public: bool,
+    pub owner_package: Option<PackageKeyIdentity>,
+    pub supply_mode: language_core::DataSupplyMode,
+    pub multiplicity: language_core::Multiplicity,
+}
+
+/// Check that a published structural type retains its declared non-unrestricted
+/// multiplicity directly from `TerminalModule` + source-free summary metadata
+/// without touching legacy `TypedTrees`.
+pub(super) fn multiplicity_retained_from_summary(
+    module: &terminal_psi::TerminalModule,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+    authored_reference_access: Option<language_core::ReferenceAccess>,
+    data: Option<&SourceFreeStructuralDataSummary>,
+    private_owner: Option<PackageKeyIdentity>,
+) -> bool {
+    if multiplicity == StructuralMultiplicity::Unrestricted {
+        return true;
+    }
+    if let Some(declaration) = module.structural_type(structural_type)
+        && let StructuralTypeShape::Reference { access, .. } = declaration.shape
+    {
+        let Some(authored) = authored_reference_access else {
+            return false;
+        };
+        return reference_result_multiplicity_matches(
+            authored,
+            access,
+            declaration.multiplicity,
+            multiplicity,
+        );
+    }
+    let Some(data) = data else {
+        return false;
+    };
+    let readable =
+        data.is_public || (private_owner.is_some() && data.owner_package == private_owner);
+    readable
+        && matches!(
+            data.supply_mode,
+            language_core::DataSupplyMode::CheckedShape
+                | language_core::DataSupplyMode::BoundaryOpaque
+        )
+        && module
+            .structural_type(structural_type)
+            .is_some_and(|declaration| declaration.multiplicity == multiplicity)
+        && matches!(
+            (data.multiplicity, multiplicity),
+            (
+                language_core::Multiplicity::Affine,
+                StructuralMultiplicity::Affine
+            ) | (
+                language_core::Multiplicity::Linear,
+                StructuralMultiplicity::Linear
+            )
+        )
+}
+
 pub(super) fn multiplicity_retained(
     accepted: &AcceptedTerminalSource,
     structural_type: StructuralTypeId,
@@ -60,54 +123,29 @@ pub(super) fn multiplicity_retained(
         return false;
     }
     let reference = table.unconstrained_type_reference(reference);
-    if let Some(declaration) = accepted.module().structural_type(structural_type)
-        && let StructuralTypeShape::Reference { access, .. } = declaration.shape
-    {
-        let TypeReferenceNode::Reference {
-            access: authored, ..
-        } = table.type_reference(reference)
-        else {
-            return false;
-        };
-        // The descriptor itself carries the reference's ownership. The
-        // referent's nominal declaration can have a different multiplicity.
-        return reference_result_multiplicity_matches(
-            *authored,
-            access,
-            declaration.multiplicity,
-            multiplicity,
-        );
-    }
-    let Some(data) = declared_data(accepted, structural_type, reference) else {
-        return false;
+    let authored_reference_access = match table.type_reference(reference) {
+        TypeReferenceNode::Reference { access, .. } => Some(*access),
+        _ => None,
     };
-    let readable = data.is_public
-        || (private_owner.is_some()
-            && accepted
+    let data = declared_data(accepted, structural_type, reference).map(|data| {
+        SourceFreeStructuralDataSummary {
+            is_public: data.is_public,
+            owner_package: accepted
                 .source()
                 .symbols
-                .symbol_package_identity(data.symbol)
-                == private_owner);
-    readable
-        && matches!(
-            data.supply_mode,
-            language_core::DataSupplyMode::CheckedShape
-                | language_core::DataSupplyMode::BoundaryOpaque
-        )
-        && accepted
-            .module()
-            .structural_type(structural_type)
-            .is_some_and(|declaration| declaration.multiplicity == multiplicity)
-        && matches!(
-            (data.properties.multiplicity, multiplicity),
-            (
-                language_core::Multiplicity::Affine,
-                StructuralMultiplicity::Affine
-            ) | (
-                language_core::Multiplicity::Linear,
-                StructuralMultiplicity::Linear
-            )
-        )
+                .symbol_package_identity(data.symbol),
+            supply_mode: data.supply_mode,
+            multiplicity: data.properties.multiplicity,
+        }
+    });
+    multiplicity_retained_from_summary(
+        accepted.module(),
+        structural_type,
+        multiplicity,
+        authored_reference_access,
+        data.as_ref(),
+        private_owner,
+    )
 }
 
 fn reference_result_multiplicity_matches(
@@ -794,6 +832,93 @@ mod tests {
             StructuralAccess::MutableBorrow,
             StructuralMultiplicity::Affine,
             StructuralMultiplicity::Linear,
+        ));
+    }
+
+    #[test]
+    fn multiplicity_retained_from_summary_enforces_visibility_supply_and_multiplicity_without_typed_trees()
+     {
+        use super::{
+            PackageKeyIdentity, SourceFreeStructuralDataSummary, StructuralMultiplicity,
+            StructuralTypeId, StructuralTypeShape, multiplicity_retained_from_summary,
+        };
+
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let affine_id = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                id: affine_id,
+                identity: terminal_psi::TerminalIdentityIndex(1),
+                shape: StructuralTypeShape::Opaque,
+            });
+        let owner = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let other = PackageKeyIdentity::from_digest([8; 32]).unwrap();
+
+        let public_affine = SourceFreeStructuralDataSummary {
+            is_public: true,
+            owner_package: Some(owner),
+            supply_mode: language_core::DataSupplyMode::CheckedShape,
+            multiplicity: language_core::Multiplicity::Affine,
+        };
+        assert!(multiplicity_retained_from_summary(
+            &module,
+            affine_id,
+            StructuralMultiplicity::Affine,
+            None,
+            Some(&public_affine),
+            None,
+        ));
+
+        // Private data requires matching private_owner.
+        let private_affine = SourceFreeStructuralDataSummary {
+            is_public: false,
+            ..public_affine
+        };
+        assert!(multiplicity_retained_from_summary(
+            &module,
+            affine_id,
+            StructuralMultiplicity::Affine,
+            None,
+            Some(&private_affine),
+            Some(owner),
+        ));
+        assert!(!multiplicity_retained_from_summary(
+            &module,
+            affine_id,
+            StructuralMultiplicity::Affine,
+            None,
+            Some(&private_affine),
+            Some(other),
+        ));
+        assert!(!multiplicity_retained_from_summary(
+            &module,
+            affine_id,
+            StructuralMultiplicity::Affine,
+            None,
+            Some(&private_affine),
+            None,
+        ));
+
+        // Mismatched multiplicity fails closed.
+        assert!(!multiplicity_retained_from_summary(
+            &module,
+            affine_id,
+            StructuralMultiplicity::Linear,
+            None,
+            Some(&public_affine),
+            None,
         ));
     }
 }
