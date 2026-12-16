@@ -105,6 +105,7 @@ mod dirty_buffer;
 #[path = "final_image/final_image.rs"]
 mod final_image;
 pub(crate) use ::wire::digest_encoder;
+mod obj_verify;
 mod output;
 #[path = "relocation/patch_bytes/patch_bytes.rs"]
 mod patch_bytes;
@@ -135,6 +136,10 @@ pub use final_image::{
     StateFootprintEvidenceDigest, final_image_symbol_digest, place_data_extent, place_data_regions,
     place_executable_extent, place_executable_regions, validate_placed_data_region_inventory,
     validate_placed_executable_region_inventory, validate_shared_library_exports,
+};
+pub use obj_verify::{
+    ImageVerificationError, VerifiedImageFormat, VerifiedImageSummary, verify_binary_image,
+    verify_elf64_image, verify_macho64_image, verify_pe64_image,
 };
 pub use output::{
     EmittedImageOutput, ExecutableImageOutput, ImageBytes, emitted_direct_executable_output,
