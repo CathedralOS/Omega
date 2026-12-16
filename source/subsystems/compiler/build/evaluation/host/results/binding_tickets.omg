@@ -1,6 +1,7 @@
 // build/evaluation/host/bindings/bindings.rs. Each execution of prepare
 // creates a fresh pending request. All operations share that ticket space.
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use service_catalog.omg as reflection;
 use {build_host_requests}/dependency_options.omg as options;
 
 public data Owner [copy] {
@@ -103,6 +104,7 @@ public data Activation {
     root_count: u64;
     executed: [u64; 512];
     committed: u64;
+    catalog: |reflection|::Catalog;
     services: [|options|::IssuedServiceRow; 128];
     service_count: u64;
     provider_sites: u64;
@@ -145,6 +147,8 @@ public machine begin(
     host.original = original;
     host.issued = 0;
     host.consumed = 0;
+    host.catalog.count = 0;
+    host.catalog.parent_count = 0;
     host.service_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
@@ -224,15 +228,16 @@ public machine install(
     }
 }
 
-// The application resolves the service ID through this artifact's catalog.
+// Resolve the source companion through this activation's inspected catalog.
 // The identity names its application, even when multiple sites describe it.
 public machine install_service(
     host: @mutable Activation,
     prepare: Site,
     describe: Site,
     occurrence: u32,
-    identity: u32
+    service: u64
 ) -> bool {
+    let identity: u32 = |reflection|::identity(@host.catalog, service);
     occurrence != 0 && identity != 0 && register(
         host,
         Pair {

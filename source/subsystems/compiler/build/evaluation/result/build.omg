@@ -12,6 +12,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|bindings|::ExecutedBindingTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationResultTests::run>();
 }
