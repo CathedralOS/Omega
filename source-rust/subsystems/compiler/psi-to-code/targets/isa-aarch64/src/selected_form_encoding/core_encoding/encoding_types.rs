@@ -37,7 +37,6 @@ pub enum Aarch64SelectedFormEncodingError {
     BranchDisplacementMisaligned,
     BranchDisplacementOutsideImm19,
     BranchDisplacementOutsideImm26,
-    MovnMaterializationDoesNotShrink,
     MalformedEncoding,
     EncodedFormMismatch,
 }
