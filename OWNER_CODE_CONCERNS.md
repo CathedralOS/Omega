@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### The fact transport audit requires a standalone function after call inlining
+- Category: Verifying costs more than writing.
+- Where: [Selected function inventory](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L405) and [resident descriptor fixture](source-rust/application/tests/fixtures/simd/positive/resident_descriptor_edges/build.omg#L7)
+- Saw: With the unmodified compiler at `b62ed3e73a1f`, `omega build --offline --every-validator --target linux_x86_64 source-rust/application/tests/fixtures/simd/positive/resident_descriptor_edges/build.omg` reports 11 violations starting with a missing selected function for machine 2. Disabling only `SelectedAcyclicCallInlining` passes all validators. The macOS Arm64 forwarded_views_record_result fixture shows the same split.
+- Cost: The audit needs evidence that every removed callee survives in its callers to distinguish intentional inlining from lost facts. Omitting the inventory check would hide real losses.
+- Reported: 2026-12-15, Codex, while validating loop-invariant vector loads.
+
 ### Omega compiler and interpreter imports cross the enforced package boundaries
 - Category: Knowledge crossing a boundary.
 - Where: [Build](source/subsystems/compiler/build/build.omg#L9) and [interpreter](source/subsystems/interpreter/engine.omg#L35)
