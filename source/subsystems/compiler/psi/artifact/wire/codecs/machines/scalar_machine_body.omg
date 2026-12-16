@@ -1127,7 +1127,8 @@ machine read_operands(
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             transition {
-                !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 1 -> false,
+                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 1 -> false,
+                !entry && !|local_records|::stable_record(locals, source.value) -> false,
                 path.segments[0].tag == |places|::SEG_FIELD -> {
                     let index: u64 = |local_records|::field_position(locals, source.value, path.segments[0].field_index as u64, true);
                     pos.offset = reader.offset;
@@ -1156,7 +1157,8 @@ machine read_operands(
             op.left = place.value;
             op.constant = index;
             transition {
-                !entry || !place.ok || !path.ok || path.value != 0 || !field.ok || index >= locals.ids.length -> false,
+                !place.ok || !path.ok || path.value != 0 || !field.ok || index >= locals.ids.length -> false,
+                !entry && (op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !|local_records|::stable_record(locals, place.value)) -> false,
                 op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;

@@ -2167,7 +2167,7 @@ machine translate_blocks(
     next_block_id: u64,
     next_temp_vreg: u64,
     record_entry: u64,
-    layout: @|scalar_body|::FieldLayout,
+    locals: @mutable |record_fields|::LocalFields,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
     requires machine_param_base <= params.length
@@ -2205,9 +2205,6 @@ machine translate_blocks(
                     },
                 false -> {
                     let op_start: u64 = machine_op_base + local_op_start;
-                    mutable locals: |record_fields|::LocalFields;
-                    locals.layout.first = layout.first;
-                    locals.layout.fields = layout.fields;
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         blocks_table,
                         first_block,
@@ -2224,7 +2221,7 @@ machine translate_blocks(
                         0u64,
                         op_count,
                         next_temp_vreg,
-                        @mutable locals,
+                        locals,
                         record_entry != 0u64 && blk.id == record_entry,
                         out_input
                     );
@@ -2294,7 +2291,7 @@ machine translate_blocks(
                                         lowered_exit.next_block_id,
                                         lowered_exit.next_temp_vreg,
                                         record_entry,
-                                        layout,
+                                        locals,
                                         out_input
                                     )
                                 }
@@ -2408,6 +2405,10 @@ machine translate_machines(
                                 total_ops: op_cursor
                             },
                         false -> {
+                            // Only the entry populates local record fields. Carry that
+                            // state to later reads and start fresh for the next machine.
+                            mutable locals: |record_fields|::LocalFields;
+                            locals.layout = machine_summary.body.layout;
                             let translated: BlockTranslationStatus = translate_blocks(
                                 @summary.blocks,
                                 params,
@@ -2428,7 +2429,7 @@ machine translate_machines(
                                     true -> 0u64,
                                     false -> machine_summary.body.entry_block
                                 },
-                                @machine_summary.body.layout,
+                                @mutable locals,
                                 out_input
                             );
                             transition !translated.ok || translated.total_blocks < block_cursor || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS

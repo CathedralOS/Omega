@@ -1,7 +1,7 @@
 // Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
 // Wire admission proves the declaration, place owner, and stored scalar type.
-// All accesses stay in the acyclic entry block, so every load has either the
-// original zero or one exact reaching store. No address crosses a block edge.
+// All writes stay in the acyclic entry block, so even a later read has
+// either the original zero or one exact reaching store. No address escapes.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
@@ -381,7 +381,7 @@ public machine lower(
                 ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
                 next_dest: dest
             },
-        (!in_acyclic_entry && !|body|::case_constructor(op.kind)) || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
+        (!in_acyclic_entry && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD) || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
             rejected,
         op.left > locals.array_extents.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
