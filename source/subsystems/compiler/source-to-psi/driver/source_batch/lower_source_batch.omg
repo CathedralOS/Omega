@@ -223,6 +223,16 @@ machine emit(
                     true -> {
                         let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
                         lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, roots.signatures.items[slot].clauses, 0u32, program);
+                        |parameter_bounds|::lower_boundary_requirement_clauses(
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            @roots.clauses,
+                            roots.signatures.items[slot],
+                            member,
+                            program
+                        );
                     },
                     false -> {}
                 };
