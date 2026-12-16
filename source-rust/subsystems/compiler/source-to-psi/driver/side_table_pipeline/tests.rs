@@ -989,10 +989,10 @@ machine main() -> u64 {
     );
 }
 
-fn collect_single_file_main_samples(
+fn collect_main_sample_directories(
     dir: &std::path::Path,
     repo_root: &std::path::Path,
-    out: &mut Vec<String>,
+    out: &mut Vec<(String, Vec<String>)>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -1010,16 +1010,85 @@ fn collect_single_file_main_samples(
             }
         }
     }
-    if non_build_omgs.len() == 1
-        && non_build_omgs[0].file_name().and_then(|name| name.to_str()) == Some("main.omg")
-        && let Ok(rel) = non_build_omgs[0].strip_prefix(repo_root)
+    non_build_omgs.sort();
+    if let Some(main_pos) = non_build_omgs
+        .iter()
+        .position(|path| path.file_name().and_then(|name| name.to_str()) == Some("main.omg"))
     {
-        out.push(rel.to_string_lossy().replace('\\', "/"));
+        let main_path = non_build_omgs.remove(main_pos);
+        if let Ok(main_rel) = main_path.strip_prefix(repo_root) {
+            let main_rel_str = main_rel.to_string_lossy().replace('\\', "/");
+            let mut files = Vec::with_capacity(1 + non_build_omgs.len());
+            files.push(main_rel_str.clone());
+            for sibling in non_build_omgs {
+                if let Ok(rel) = sibling.strip_prefix(repo_root) {
+                    files.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            out.push((main_rel_str, files));
+        }
     }
     subdirs.sort();
     for subdir in subdirs {
-        collect_single_file_main_samples(&subdir, repo_root, out);
+        collect_main_sample_directories(&subdir, repo_root, out);
     }
+}
+
+fn standalone_product_inputs() -> crate::compile_product::ProductSourceInputs<'static> {
+    crate::compile_product::ProductSourceInputs {
+        reach_policy: Arc::new(
+            semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
+        ),
+        build_accounting: None,
+        declaration_scope: None,
+        build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+        targets: &[],
+        realization_targets: &[],
+        calling_targets: &[],
+        subject: None,
+        root_binding_requests: &[],
+        policy: crate::compile_product::ProductPolicyInputs::default(),
+        default_provider_selections: &[],
+        native_bindings: crate::compile_product::NativeBindingInputs::default(),
+        optimizations: PsiOptimizationSelections::default(),
+        proof_index_expansion_terms: 0,
+        automatic_discharge: crate::AutomaticDischargeMode::default(),
+    }
+}
+
+fn publish_sample_files_via_side_tables(
+    root: &std::path::Path,
+    rel_paths: &[String],
+    product_inputs: &crate::compile_product::ProductSourceInputs<'_>,
+) -> Result<(crate::PublishedPsi, super::SideTableCheckedProgram), Vec<diagnostics::Diagnostic>> {
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let mut roots = Vec::with_capacity(rel_paths.len());
+    for rel_path in rel_paths {
+        let source_text = std::fs::read_to_string(root.join(rel_path)).map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "read sample {rel_path}: {error}"
+            ))]
+        })?;
+        let source_id = sources
+            .add_checked_instance(
+                PathBuf::from(rel_path),
+                source_text.as_str(),
+                PathBuf::from("samples"),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        roots.push(source_id);
+    }
+    let parsed = crate::ParsedStageSources::parse(Arc::new(sources), roots, Vec::new())?;
+    super::publish_standalone_stage_via_side_tables(
+        &parsed,
+        product_inputs,
+        None,
+        &mut crate::CompileTimings::default(),
+    )
 }
 
 fn classify_side_table_failure(diagnostics: &[diagnostics::Diagnostic]) -> String {
@@ -1067,48 +1136,89 @@ fn sample_is_negative_path(rel_path: &str) -> bool {
 }
 
 #[test]
+fn negative_standalone_samples_fail_closed_soundness_audit() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+
+    // Negative standalone samples that MUST always be refused by the additive side-table pipeline.
+    let required_refused = [
+        "samples/spec/language/alias_fact_transfer/invalid_local/main.omg",
+        "samples/spec/language/blocking_ceiling/invalid_ceiling/main.omg",
+        "samples/spec/language/bounded_products/invalid_local/main.omg",
+        "samples/spec/language/bounded_scalar_sums/invalid_local/main.omg",
+        "samples/spec/language/closed_integer_bound/invalid_local/main.omg",
+    ];
+    for rel_path in required_refused {
+        let result =
+            publish_sample_files_via_side_tables(&root, &[rel_path.to_owned()], &product_inputs);
+        assert!(
+            result.is_err(),
+            "negative sample `{rel_path}` must fail closed through the additive side-table pipeline"
+        );
+    }
+
+    // Valid `crashes? Trap` runtime-trap sample (must compile cleanly; traps at runtime).
+    let runtime_trap_sample = "samples/spec/language/float_comparison_route/invalid_local/main.omg";
+    let (trap_psi, _) = publish_sample_files_via_side_tables(
+        &root,
+        &[runtime_trap_sample.to_owned()],
+        &product_inputs,
+    )
+    .expect(
+        "valid runtime-trap sample `float_comparison_route/invalid_local/main.omg` must compile",
+    );
+    assert_sealed_psi_artifact(&trap_psi);
+
+    // Tracked Stage 03 / Stage 05 soundness gaps surfaced by the 399-sample negative sweep.
+    // Move each entry into `required_refused` as soon as its Stage 03 / Stage 05 fix lands.
+    let tracked_soundness_gaps = [
+        "samples/spec/language/domain_carrier_identity/invalid_local/main.omg",
+        "samples/spec/language/scoped_scalar_initializer/invalid_local/main.omg",
+        "samples/spec/language/selected_scalar_initializer/invalid_local/main.omg",
+    ];
+    let mut still_accepted = Vec::new();
+    for rel_path in tracked_soundness_gaps {
+        if publish_sample_files_via_side_tables(&root, &[rel_path.to_owned()], &product_inputs)
+            .is_ok()
+        {
+            still_accepted.push(rel_path);
+        }
+    }
+    eprintln!(
+        "TRACKED_SOUNDNESS_GAPS_STILL_ACCEPTED ({}/{}): {still_accepted:?}",
+        still_accepted.len(),
+        tracked_soundness_gaps.len()
+    );
+}
+
+#[test]
 #[ignore]
 fn full_samples_standalone_side_table_sweep() {
     let root = repo_root();
-    let mut all_single_mains = Vec::new();
-    collect_single_file_main_samples(&root.join("samples/programs"), &root, &mut all_single_mains);
-    collect_single_file_main_samples(
+    let mut all_sample_dirs = Vec::new();
+    collect_main_sample_directories(&root.join("samples/programs"), &root, &mut all_sample_dirs);
+    collect_main_sample_directories(
         &root.join("samples/spec/language"),
         &root,
-        &mut all_single_mains,
+        &mut all_sample_dirs,
     );
-    all_single_mains.sort();
+    all_sample_dirs.sort_by(|left, right| left.0.cmp(&right.0));
 
-    let product_inputs = crate::compile_product::ProductSourceInputs {
-        reach_policy: Arc::new(
-            semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
-        ),
-        build_accounting: None,
-        declaration_scope: None,
-        build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
-        targets: &[],
-        realization_targets: &[],
-        calling_targets: &[],
-        subject: None,
-        root_binding_requests: &[],
-        policy: crate::compile_product::ProductPolicyInputs::default(),
-        default_provider_selections: &[],
-        native_bindings: crate::compile_product::NativeBindingInputs::default(),
-        optimizations: PsiOptimizationSelections::default(),
-        proof_index_expansion_terms: 0,
-        automatic_discharge: crate::AutomaticDischargeMode::default(),
-    };
+    let product_inputs = standalone_product_inputs();
 
     let mut pos_total = 0usize;
     let mut pos_passed = 0usize;
     let mut pos_no_use_total = 0usize;
     let mut pos_no_use_passed = 0usize;
+    let mut multi_pos_total = 0usize;
+    let mut multi_pos_passed = 0usize;
     let mut neg_total = 0usize;
     let mut neg_refused = 0usize;
     let mut neg_accepted = Vec::new();
 
     let mut buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
     let mut no_use_buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
+    let mut multi_buckets: Vec<(String, usize, Vec<String>)> = Vec::new();
 
     let record_bucket = |table: &mut Vec<(String, usize, Vec<String>)>, key: String, path: &str| {
         if let Some((_, count, examples)) = table.iter_mut().find(|(k, _, _)| *k == key) {
@@ -1121,46 +1231,29 @@ fn full_samples_standalone_side_table_sweep() {
         }
     };
 
-    for rel_path in &all_single_mains {
-        let Ok(source_text) = std::fs::read_to_string(root.join(rel_path)) else {
-            continue;
-        };
-        let is_negative = sample_is_negative_path(rel_path);
-        let has_use = sample_has_use_import(&source_text);
-
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let source_id = sources
-            .add_checked_instance(
-                PathBuf::from(rel_path),
-                source_text.as_str(),
-                PathBuf::from("samples"),
-                None,
-                source_admission::SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let result =
-            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
-                .and_then(|parsed| {
-                    super::publish_standalone_stage_via_side_tables(
-                        &parsed,
-                        &product_inputs,
-                        None,
-                        &mut crate::CompileTimings::default(),
-                    )
-                });
+    for (main_rel_path, files) in &all_sample_dirs {
+        let is_negative = sample_is_negative_path(main_rel_path);
+        let is_multi_file = files.len() > 1;
+        let has_use = files.iter().any(|rel| {
+            std::fs::read_to_string(root.join(rel))
+                .map(|text| sample_has_use_import(&text))
+                .unwrap_or(false)
+        });
+        let result = publish_sample_files_via_side_tables(&root, files, &product_inputs);
 
         if is_negative {
             neg_total += 1;
             match result {
-                Ok(_) => neg_accepted.push(rel_path.clone()),
+                Ok(_) => neg_accepted.push(main_rel_path.clone()),
                 Err(_) => neg_refused += 1,
             }
         } else {
             pos_total += 1;
             if !has_use {
                 pos_no_use_total += 1;
+            }
+            if is_multi_file {
+                multi_pos_total += 1;
             }
             match result {
                 Ok((psi, _)) => {
@@ -1169,12 +1262,18 @@ fn full_samples_standalone_side_table_sweep() {
                     if !has_use {
                         pos_no_use_passed += 1;
                     }
+                    if is_multi_file {
+                        multi_pos_passed += 1;
+                    }
                 }
                 Err(diagnostics) => {
                     let bucket = classify_side_table_failure(&diagnostics);
-                    record_bucket(&mut buckets, bucket.clone(), rel_path);
+                    record_bucket(&mut buckets, bucket.clone(), main_rel_path);
                     if !has_use {
-                        record_bucket(&mut no_use_buckets, bucket, rel_path);
+                        record_bucket(&mut no_use_buckets, bucket.clone(), main_rel_path);
+                    }
+                    if is_multi_file {
+                        record_bucket(&mut multi_buckets, bucket, main_rel_path);
                     }
                 }
             }
@@ -1183,28 +1282,37 @@ fn full_samples_standalone_side_table_sweep() {
 
     buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     no_use_buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    multi_buckets.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
 
-    eprintln!("=== FULL SAMPLES STANDALONE SIDE-TABLE SWEEP ===");
+    eprintln!("=== FULL SAMPLES STANDALONE + SIBLING-FILE SIDE-TABLE SWEEP ===");
     eprintln!(
-        "ALL_POSITIVE_SINGLE_MAIN: {pos_passed}/{pos_total} passed ({} failed)",
+        "ALL_POSITIVE_MAIN_SAMPLES: {pos_passed}/{pos_total} passed ({} failed)",
         pos_total - pos_passed
     );
     eprintln!(
-        "PURE_NO_USE_POSITIVE_SINGLE_MAIN: {pos_no_use_passed}/{pos_no_use_total} passed ({} failed)",
+        "MULTI_FILE_POSITIVE_MAIN_SAMPLES: {multi_pos_passed}/{multi_pos_total} passed ({} failed)",
+        multi_pos_total - multi_pos_passed
+    );
+    eprintln!(
+        "PURE_NO_USE_POSITIVE_MAIN_SAMPLES: {pos_no_use_passed}/{pos_no_use_total} passed ({} failed)",
         pos_no_use_total - pos_no_use_passed
     );
     eprintln!(
-        "NEGATIVE_SINGLE_MAIN: {neg_refused}/{neg_total} refused ({} accepted)",
+        "NEGATIVE_MAIN_SAMPLES: {neg_refused}/{neg_total} refused ({} accepted)",
         neg_accepted.len()
     );
     if !neg_accepted.is_empty() {
         eprintln!(
             "NEGATIVE_ACCEPTED_SAMPLES: {:?}",
-            &neg_accepted[..neg_accepted.len().min(10)]
+            &neg_accepted[..neg_accepted.len().min(12)]
         );
     }
     eprintln!("TOP_FAILURE_BUCKETS_ALL_POSITIVE:");
     for (bucket, count, examples) in buckets.iter().take(10) {
+        eprintln!("  {count:4}  {bucket}  e.g. {examples:?}");
+    }
+    eprintln!("TOP_FAILURE_BUCKETS_MULTI_FILE:");
+    for (bucket, count, examples) in multi_buckets.iter().take(10) {
         eprintln!("  {count:4}  {bucket}  e.g. {examples:?}");
     }
     eprintln!("TOP_FAILURE_BUCKETS_PURE_NO_USE:");
