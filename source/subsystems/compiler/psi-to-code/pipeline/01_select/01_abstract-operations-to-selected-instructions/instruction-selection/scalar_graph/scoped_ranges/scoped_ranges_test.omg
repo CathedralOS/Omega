@@ -154,6 +154,28 @@ public machine test_interval_lattice_and_guard_refinements()
         _ -> false
     };
     require_true(is_always_true);
+
+    // Inverted intervals must fail closed to Unknown / empty refinement / ignored upsert.
+    let inverted: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 10i64, max_value: 5i64 };
+    let valid_rhs: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 7i64, max_value: 8i64 };
+    let inv_lt: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::LessThan, inverted, valid_rhs);
+    require_true(
+        match inv_lt {
+            |sr|::ComparisonDecision::Unknown -> true,
+            _ -> false
+        }
+    );
+    let inv_eq: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::Equal, inverted, valid_rhs);
+    require_true(
+        match inv_eq {
+            |sr|::ComparisonDecision::Unknown -> true,
+            _ -> false
+        }
+    );
+    let inv_ref: |sr|::RefinedPair = |sr|::refine_comparison_pair(|sr|::ComparisonPredicate::Equal, inverted, valid_rhs, false);
+    require_true(!inv_ref.left.present && !inv_ref.right.present);
+    let after_inv_upsert: u64 = |sr|::upsert_refinement(@mutable refined[..], count, 99u32, inverted);
+    require_true(after_inv_upsert == count);
 }
 
 public machine test_cfg_rpo_and_loop_header_detection()
