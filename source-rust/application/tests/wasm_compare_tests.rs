@@ -1345,6 +1345,14 @@ machine wrapping_test() satisfies Checks::compute crashes? Trap {
     expect(odd(3, -1) == -8388608);
     expect(odd(1, 4294967297) == 131072);
 }
+machine ordered(a: i8, b: u64) -> bool { a < b && a <= b && !(b <= a) && !(b < a) && !(b == a) }
+machine same(a: i64, b: u64) -> bool { a == b }
+machine comparison_test() satisfies Checks::compute crashes? Trap {
+    expect(ordered(-1, 0));
+    expect(ordered(127, 18446744073709551615));
+    expect(!same(-1, 18446744073709551615));
+    expect(same(42, 42));
+}
 public machine entry() crashes? Trap { arith_test(); }
 "#;
     let (_dir, out) = omega_compare_tests("wasm32-free", build, main, "wasm32_freestanding", &[]);
@@ -1352,7 +1360,7 @@ public machine entry() crashes? Trap { arith_test(); }
         "wasm32_freestanding",
         "wasm32_freestanding",
         &out,
-        &["arith_test", "wrapping_test"],
+        &["arith_test", "wrapping_test", "comparison_test"],
     );
 
     // SharedLibrary export check via wasmtime --invoke
