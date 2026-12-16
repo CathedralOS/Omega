@@ -1,8 +1,0 @@
-use layout_storage_and_constructors_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "typed_trees_layout_storage_and_constructors" };
-    _ = builder.tests.group::<|tests|::LayoutStorageAndConstructorsTests::run>();
-}

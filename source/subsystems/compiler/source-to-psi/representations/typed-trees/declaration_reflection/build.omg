@@ -1,8 +1,0 @@
-use declaration_reflection_test.omg as tests;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "typed_trees_declaration_reflection" };
-    _ = builder.tests.group::<|tests|::DeclarationReflectionTests::run>();
-}
