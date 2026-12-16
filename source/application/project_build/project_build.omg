@@ -284,6 +284,7 @@ public machine load(
     |bundled|::reset(@mutable project.children);
     project.source_check = SourceCheck::Pending;
     project.product.path_len = 0;
+    project.product.absent = false;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     transition loaded {
         |input|::Result::Failed { kind } -> {
@@ -323,9 +324,15 @@ public machine load(
                         },
                         false -> {}
                     };
-                    match checking && parsed && project.roots.free_build_machine_count == 1 && project.roots.free_main_machine_count == 0 && project.workspace.parsed.roots.import_count == 0
-                            && prefix.length < manifest_path.length && !|tokens|::bytes_equal(@manifest_path[prefix.length..], "main.omg") {
-                        true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
+                    match parsed && project.roots.free_build_machine_count == 1 && project.roots.free_main_machine_count == 0 && prefix.length < manifest_path.length
+                            && !|tokens|::bytes_equal(@manifest_path[prefix.length..], "main.omg") {
+                        true -> {
+                            project.product.absent = blocks? |subject|::absent_main(inventory, prefix, @mutable project.product.path[..]);
+                            match !project.product.absent && checking && project.workspace.parsed.roots.import_count == 0 {
+                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
@@ -1789,6 +1796,32 @@ machine check_named_product(
     }
 }
 
+// The invocation and parsed roots must belong to the last checked
+// stage. An earlier Build can name a different entry and role.
+machine select_closed_product(
+    result: |initial|::Invocation,
+    text: @[u8],
+    inputs: @|build_sources|::Workspace,
+    parsed: @|syntax|::ParsedText,
+    request: |planner|::BuildPlanRequest,
+    target: u8,
+    subject: @mutable |subject|::Subject
+) -> bool {
+    let span: |custody|::TextSpan = inputs.files[0].path;
+    let used: u64 = inputs.prepared.byte_count;
+    let size: u64 = inputs.source_length;
+    transition {
+        inputs.prepared.file_count == 0 || used > inputs.pool.length || size == 0 || size > used -> false,
+        span.len == 0 || span.start > used || span.len > used - span.start -> false,
+        _ -> {
+            mutable selected: |planner|::BuildPlanRequest = request;
+            selected.is_successor = inputs.successor_name.len != 0;
+            let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
+            |subject|::select(subject, entries, result, text, @inputs.pool[span.start..span.start + span.len], selected, target)
+        }
+    }
+}
+
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
@@ -1836,20 +1869,20 @@ public machine plan_target(
             );
             let selected: bool = match outcome {
                 BuildInputResult::Activation { result } ->
-                    plan_request.check_only && project.build_inputs.successor_name.len == 0 && project.execution.dependencies.call_count == 0
-                        && |subject|::select(
-                        @mutable project.product,
-                        project.roots,
+                    project.execution.dependencies.call_count == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent
+                        || (plan_request.check_only && project.product.path_len != 0)) && select_closed_product(
                         result,
                         @project.execution.product_text[..],
-                        logical_path,
+                        @project.build_inputs,
+                        @project.workspace.parsed,
                         plan_request,
-                        directory.target
+                        directory.target,
+                        @mutable project.product
                     ),
                 _ -> false
             };
             transition selected {
-                true -> check_named_product(@mutable project.product, request.verbose),
+                true -> project.product.absent || check_named_product(@mutable project.product, request.verbose),
                 false -> {
                     blocks? continue_build(
                         SourceCommand::Build { verbose: false },

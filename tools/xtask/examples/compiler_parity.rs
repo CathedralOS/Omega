@@ -530,6 +530,65 @@ machine build(builder: @mutable BuildPlan) {{
         failures
     }
 
+    fn closed_packages(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        let mut total = 0;
+        for nested in [false, true] {
+            let case = dir.join(if nested { "nested" } else { "direct" });
+            fs::create_dir(&case).unwrap();
+            let package = r#"builder.product = BuildProduct::Package { name: "local_unit" };"#;
+            let entry = if nested {
+                fs::create_dir(case.join("generated")).unwrap();
+                fs::write(
+                    case.join("generated/policy.omg"),
+                    format!(
+                        "public machine configure(builder: @mutable BuildPlan) {{ {package} }}"
+                    ),
+                )
+                .unwrap();
+                fs::write(
+                    case.join("generated/configure.omg"),
+                    "use generated/policy.omg;\nmachine build(builder: @mutable BuildPlan) { |policy|::configure(builder); }",
+                )
+                .unwrap();
+                r#"builder.product = BuildProduct::InterpretedBuild { entry: "generated/configure.omg" };"#
+            } else {
+                package
+            };
+            fs::write(
+                case.join("build.omg"),
+                format!("machine build(builder: @mutable BuildPlan) {{ {entry} }}"),
+            )
+            .unwrap();
+            for op in ["build", "--check"] {
+                for (index, cli) in compilers.iter().enumerate() {
+                    total += 1;
+                    let out = format!("out-{index}-{op}");
+                    let result = run(&case, cli, &[op, "--build-dir", &out, "build.omg"]);
+                    if !result.status.success()
+                        || !result.stderr.is_empty()
+                        || case.join(out).join("omega-program").exists()
+                    {
+                        eprintln!("{case:?} {cli:?} {op} expected no image, got {result:?}");
+                        failures += 1;
+                    }
+                }
+            }
+            // A successor still selects main.omg in the original package.
+            fs::write(case.join("main.omg"), "public machine read(m: Missing) {}").unwrap();
+            total += 1;
+            failures += compare_rejection(
+                &case,
+                compilers,
+                &["--check", "build.omg"],
+                1,
+                "in package `local_unit`",
+            );
+        }
+        println!("{}/{total} closed package checks passed", total - failures);
+        failures
+    }
+
     fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
@@ -842,6 +901,9 @@ machine build(builder: @mutable BuildPlan) {{
         let dir = root.0.join("check-products");
         fs::create_dir(&dir).unwrap();
         failures += check_products(&dir, &args);
+        let dir = root.0.join("closed-packages");
+        fs::create_dir(&dir).unwrap();
+        failures += closed_packages(&dir, &args);
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
