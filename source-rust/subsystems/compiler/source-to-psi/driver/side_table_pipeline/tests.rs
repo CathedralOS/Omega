@@ -1594,6 +1594,64 @@ machine main() {
 }
 
 #[test]
+fn mutable_ref_locals_member_referent_and_match_slice_views_foreign_identity_fixes() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    let positive_samples = [
+        "samples/spec/language/may_write_stored_rebind/local/main.omg",
+        "samples/programs/scientific/hidden_markov_inference/main.omg",
+        "samples/programs/algorithms/dijkstra_binary_heap/main.omg",
+        "samples/programs/systems/vending_machine/main.omg",
+        "samples/programs/collections/open_address_map/main.omg",
+    ];
+    for sample in positive_samples {
+        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
+            .unwrap_or_else(|err| {
+                panic!("expected `{sample}` to publish via side tables: {err:?}")
+            });
+        assert!(
+            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+            "`{sample}` must seal canonical PSITERM"
+        );
+    }
+
+    // Stored reference field member projection (`holder.worker.identifier`) crosses
+    // `ExpressionKind::Referent` before `ExpressionKind::Field`.
+    let member_referent_source = "\
+data Worker { identifier: u32; }
+data Holder<'view> { worker: @'view Worker; }
+machine read_id(holder: Holder) -> u32 { holder.worker.identifier }
+machine main() -> bool {
+    let worker: Worker = Worker { identifier: 7 };
+    let holder: Holder = Holder { worker: @worker };
+    read_id(holder) == 7
+}
+";
+    let member_artifact = publish_additive_portable(member_referent_source, false)
+        .expect("member projection through stored reference field must publish");
+    assert!(
+        member_artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+        "member referent artifact must seal canonical PSITERM"
+    );
+
+    // Fail-closed negative twin: rebinding a `mutable @mutable u64` local to a shared `@u64` must be refused.
+    let invalid_rebind_shared = "\
+machine main() {
+    mutable target: u64 = 1;
+    let readonly: u64 = 2;
+    mutable slot: @mutable u64 = @mutable target;
+    slot = @readonly;
+    $slot = 9;
+}
+";
+    assert!(
+        publish_additive_portable(invalid_rebind_shared, false).is_err(),
+        "rebinding a mutable @mutable u64 local to a shared @u64 must fail closed"
+    );
+}
+
+#[test]
 #[ignore]
 fn full_samples_standalone_side_table_sweep() {
     let root = repo_root();
