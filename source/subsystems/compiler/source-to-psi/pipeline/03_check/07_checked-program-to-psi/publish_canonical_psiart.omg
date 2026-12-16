@@ -2178,8 +2178,12 @@ machine failed_custody_result(
 }
 
 // A caller can publish a crash even when the only crash site is in its
-// callee. The scalar wire can represent unconditional possible causes only.
-const INVALID_CRASH_MASK: u8 = 255;
+// callee. The no-normal-return promise belongs to the declaring machine.
+data DeclaredCrashes [copy] {
+    mask: u8;
+    guaranteed: bool;
+    invalid: bool;
+}
 
 // A release after the call cannot discharge a loan on a crash edge.
 machine borrows_once(
@@ -2194,44 +2198,57 @@ machine borrows_once(
         program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL -> true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
-            callee != 0 && declared_crash_mask(program, callee as u64, 0, 0) == 0
+            let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
+            callee != 0 && !routes.invalid && routes.mask == 0
         }
     }
 }
 
-machine declared_crash_mask(
+machine declared_crashes(
     program: @|lowered_ir|::LoweredProgram,
     machine_id: u64,
     index: u64,
-    mask: u8
-) -> u8
+    routes: DeclaredCrashes
+) -> DeclaredCrashes
     requires index <= |lowered_ir|::MAX_CRASH_ROUTES
     terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
 {
     transition index == 0u64 && machine_id > 0u64 && machine_id <= |lowered_ir|::MAX_LOWERED_MACHINES && |lowered_ir|::crash_route_index_ready(program, true) {
-        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), mask, |lowered_ir|::MAX_CRASH_ROUTES),
-        false -> scan_linear(program, machine_id, index, mask)
+        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, |lowered_ir|::MAX_CRASH_ROUTES),
+        false -> scan_linear(program, machine_id, index, routes)
+    }
+
+    machine include_route(
+        routes: DeclaredCrashes,
+        route: |lowered_ir|::LoweredCrashRoute
+    ) -> DeclaredCrashes {
+        let bit: u8 = match {
+            route.cause == |lowered_ir|::CRASH_TRAP -> |scalar_body|::CRASH_MASK_TRAP,
+            route.cause == |lowered_ir|::CRASH_ABORT -> |scalar_body|::CRASH_MASK_ABORT,
+            _ -> 0u8
+        };
+        DeclaredCrashes {
+            mask: routes.mask | bit,
+            guaranteed: routes.guaranteed || route.guaranteed,
+            invalid: bit == 0
+        }
     }
 
     machine walk_chain(
         program: @|lowered_ir|::LoweredProgram,
         slot_one_based: u64,
-        mask: u8,
+        routes: DeclaredCrashes,
         fuel: u64
-    ) -> u8
+    ) -> DeclaredCrashes
         terminates by fuel
     {
         transition {
-            slot_one_based == 0u64 -> mask,
-            fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
+            slot_one_based == 0u64 || routes.invalid -> routes,
+            fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
                 let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
-                transition {
-                    route.cause == |lowered_ir|::CRASH_TRAP -> walk_chain(program, next_slot, mask | |scalar_body|::CRASH_MASK_TRAP, fuel - 1u64),
-                    route.cause == |lowered_ir|::CRASH_ABORT -> walk_chain(program, next_slot, mask | |scalar_body|::CRASH_MASK_ABORT, fuel - 1u64),
-                    _ -> INVALID_CRASH_MASK
-                }
+                walk_chain(program, next_slot, include_route(routes, route), fuel - 1u64)
             }
         }
     }
@@ -2240,22 +2257,22 @@ machine declared_crash_mask(
         program: @|lowered_ir|::LoweredProgram,
         machine_id: u64,
         index: u64,
-        mask: u8
-    ) -> u8
+        routes: DeclaredCrashes
+    ) -> DeclaredCrashes
         requires index <= |lowered_ir|::MAX_CRASH_ROUTES
         terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
     {
         transition {
-            index == program.crash_route_count -> mask,
-            index >= |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
+            index == program.crash_route_count || routes.invalid -> routes,
+            index >= |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
+                let updated: DeclaredCrashes = include_route(routes, route);
                 transition {
-                    route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional -> INVALID_CRASH_MASK,
-                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, mask),
-                    route.cause == |lowered_ir|::CRASH_TRAP -> scan_linear(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_TRAP),
-                    route.cause == |lowered_ir|::CRASH_ABORT -> scan_linear(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_ABORT),
-                    _ -> INVALID_CRASH_MASK
+                    route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional || updated.invalid ->
+                        DeclaredCrashes { invalid: true, .. },
+                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, routes),
+                    _ -> scan_linear(program, machine_id, index + 1, updated)
                 }
             }
         }
@@ -2625,7 +2642,8 @@ machine translate_program(
             _ -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = destination + 1u64;
-                let declared_mask: u8 = declared_crash_mask(program, machine_slot + 1, 0, 0);
+                let routes: DeclaredCrashes = declared_crashes(program, machine_slot + 1, 0, DeclaredCrashes { .. });
+                let declared_mask: u8 = routes.mask;
                 let shape: |machine_results|::Shape = |machine_results|::describe(
                     resolved,
                     typed,
@@ -2638,7 +2656,7 @@ machine translate_program(
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
                 transition {
-                    declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
+                    routes.invalid -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     shape.referent != 0 && lowered_machine.param_count == 0 -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
@@ -2794,6 +2812,7 @@ machine translate_program(
                                                                 };
                                                                 workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: custody.package_key,
+                                                                    declared_must_crash: routes.guaranteed,
                                                                     derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                     promises: |canonical_publish|::ScalarPromises {
                                                                         termination: !program.progress[machine_slot].may_diverge && !program.progress[machine_slot].derive_termination,
