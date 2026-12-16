@@ -1355,10 +1355,11 @@ machine check_index_bounds(
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
-            let length: |cverdict|::Interval = |projection_bounds|::length(
+            let length: |cverdict|::Interval = |projection_bounds|::interval(
                 program,
                 @workspace.history,
                 collection_val,
+                |projection_bounds|::Observation::Length,
                 @workspace.branches[..],
                 @workspace.dominators[block_local_slot].positive,
                 @workspace.dominators[block_local_slot].negative,
@@ -2601,6 +2602,21 @@ machine check_instruction(
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
             |projection_bounds|::record(@mutable workspace.history, inst_slot, op);
+            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ) && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_INT {
+                true -> {
+                    verdict.ranges[inst_slot] = |projection_bounds|::interval(
+                        program,
+                        @workspace.history,
+                        inst_id,
+                        |projection_bounds|::Observation::Value,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        verdict.ranges[inst_slot]
+                    );
+                },
+                false -> {}
+            };
         },
         false -> {}
     };

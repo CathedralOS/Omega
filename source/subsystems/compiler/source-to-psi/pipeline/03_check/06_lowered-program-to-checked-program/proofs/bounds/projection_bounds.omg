@@ -1,5 +1,5 @@
-// Repeated projections get fresh SSA IDs. A dominating length comparison
-// constrains an index only when both reads follow the same path through
+// Repeated projections get fresh SSA IDs. A dominating comparison
+// constrains a read only when both reads follow the same path through
 // unchanged storage. The checker visits the acyclic graph in reverse
 // postorder, so intervening effects include every path to the use.
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -131,26 +131,35 @@ machine same_path(
     }
 }
 
-public machine length(
+// The length of a collection and the value of a projected integer
+// are distinct observations. Never use one as a bound on the other.
+public data Observation [copy] {
+    case Length;
+    case Value;
+}
+
+public machine interval(
     program: @|ir|::LoweredProgram,
     history: @History,
-    collection: u32,
+    value: u32,
+    observation: Observation,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let id: u64 = collection as u64;
+    let id: u64 = value as u64;
     transition {
-        !prior.known || id == 0 || id > program.insts.length -> prior,
+        id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
         program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ -> prior,
-        _ -> refine(program, history, collection, branches, positive, negative, 0, prior)
+        _ -> refine(program, history, value, observation, branches, positive, negative, 0, prior)
     }
 
     machine refine(
         program: @|ir|::LoweredProgram,
         history: @History,
-        collection: u32,
+        value: u32,
+        observation: Observation,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
@@ -169,12 +178,20 @@ public machine length(
                     false -> prior,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left: bool = same_path(program, history, branch.left_collection, collection, 0, program.insts.length);
-                        let right: bool = same_path(program, history, branch.right_collection, collection, 0, program.insts.length);
+                        let a: u32 = match observation {
+                            Observation::Length -> branch.left_collection,
+                            Observation::Value -> branch.left_value
+                        };
+                        let b: u32 = match observation {
+                            Observation::Length -> branch.right_collection,
+                            Observation::Value -> branch.right_value
+                        };
+                        let left: bool = same_path(program, history, a, value, 0, program.insts.length);
+                        let right: bool = same_path(program, history, b, value, 0, program.insts.length);
                         |bounds|::narrow_operand(branch, yes, left, right, prior)
                     }
                 };
-                refine(program, history, collection, branches, positive, negative, slot + 1, next)
+                refine(program, history, value, observation, branches, positive, negative, slot + 1, next)
             }
         }
     }

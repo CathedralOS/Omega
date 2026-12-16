@@ -19,6 +19,8 @@ public data Branch [copy] {
     variant: u64;
     left: Operand;
     right: Operand;
+    left_value: u32;
+    right_value: u32;
     left_collection: u32;
     right_collection: u32;
 }
@@ -208,6 +210,8 @@ machine comparison(
                         op: op,
                         left: operand(program, typed, verdict, test.arg_a),
                         right: operand(program, typed, verdict, test.arg_b),
+                        left_value: test.arg_a,
+                        right_value: test.arg_b,
                         left_collection: measured_collection(program, test.arg_a),
                         right_collection: measured_collection(program, test.arg_b),
                         ..
