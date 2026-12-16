@@ -1,4 +1,7 @@
 use driver/source_batch/type_source_batch.omg as typing;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as canonical;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/prepare_source_batch.omg as prepare;
 use driver/source_batch/lower_source_batch.omg as lower;
@@ -67,7 +70,19 @@ public machine test_selected_build_publishes_the_installed_borrow_before_main()
     satisfies BuildReceiverTests::run
     crashes? Trap
 {
-    exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, true, false);
+    exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, Scenario::Plan);
+}
+
+public machine test_borrowed_receiver_does_not_authorize_selection()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    exercise(
+        "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, main); } machine main() {}",
+        true,
+        |admission|::RECEIVER_OK,
+        Scenario::Binding
+    );
 }
 
 public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
@@ -75,7 +90,7 @@ public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
     crashes? Trap
 {
     let source: @[u8] = "machine build(b: @mutable BuildPlan) { let fs: ChildFilesystem = ChildFilesystem {}; _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"a\", DependencyOptions {}, @fs); _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"b\", DependencyOptions {}, @fs); } machine main() {}";
-    exercise(source, true, |admission|::RECEIVER_OK, true, true);
+    exercise(source, true, |admission|::RECEIVER_OK, Scenario::Requests);
 }
 
 machine verify_site(
@@ -102,23 +117,31 @@ machine verify(
 )
     crashes? Trap
 {
-    exercise(source, installed, expected, false, false)
+    exercise(source, installed, expected, Scenario::Signature)
+}
+
+data Scenario [copy] {
+    case Signature;
+    case Plan;
+    case Requests;
+    case Binding;
 }
 
 machine exercise(
     source: @[u8],
     installed: bool,
     expected: u64,
-    publish: bool,
-    requests_expected: bool
+    scenario: Scenario
 )
     crashes? Trap
 {
     // Keep the signature-only cases small. Publication follows shared views
     // through the installed plan, a product case and an interpreter selection.
-    let bytes: @[u8] = match publish {
-        false -> "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public data Other {}",
-        true ->
+    let bytes: @[u8] = match scenario {
+        Scenario::Binding ->
+            "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public boundary trait BuildBindingOperations { machine prepare(b: @BuildPlan) -> u64 reaches none; machine bind(a: u64) reaches none; } public machine build_selection_receiver<'activation, 'storage>(b: @'activation mutable BuildPlan<'storage>) -> @'activation mutable BuildPlan<'storage> { b }",
+        Scenario::Signature -> "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public data Other {}",
+        _ ->
             "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; } public data DependencyOptions [copy] {} public data DependencyRegistration [copy] {} public data ChildFilesystem<'view> {} public boundary trait BuildRequestOperations { machine register_path_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none; }"
     };
     mutable work: |frontend|::Stage06Workspace;
@@ -176,7 +199,7 @@ machine exercise(
         |receiver|::Admission::Admitted { build_symbol } -> {
             check(expected == |admission|::RECEIVER_OK);
             check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
-            match publish {
+            match !(scenario in Scenario::Signature) {
                 true -> {
                     mutable facts: [|prepare|::PreparedPage; 2];
                     check(|prepare|::prepare_with_entry(
@@ -221,14 +244,14 @@ machine exercise(
                     );
                     match outcome {
                         |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
-                            check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
+                            check(!(scenario in Scenario::Binding) && machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
                             check(written > 0 && written <= buffer.length);
                             check(publication.publication.input.structural_case_count == 3);
                             check(publication.publication.input.structural_field_count == 8);
                             let sites: @|requests|::Companions = @publication.publication.boundaries.requests;
                             check(sites.entry_id == id as u64 && !sites.refused);
                             check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
-                            match requests_expected {
+                            match scenario in Scenario::Requests {
                                 false -> check(sites.count == 0),
                                 true -> {
                                     check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
@@ -238,8 +261,10 @@ machine exercise(
                                 }
                             };
                         },
-                        |frontend|::BuildPublication::Refused { .. } -> {
-                            crash Trap;
+                        |frontend|::BuildPublication::Refused { status } -> {
+                            check((scenario in Scenario::Binding) && status == |canonical|::CANONICAL_PUB_INVALID_OPERAND);
+                            check(publication.publication.input.struct_op_result_count > 0);
+                            check(publication.publication.input.boundary_machine_count == 0);
                         }
                     };
                     check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
@@ -258,4 +283,39 @@ machine exercise(
         },
         |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected)
     }
+}
+
+// The installed receiver helper lends the original plan to a shared host
+// observation. Exercise the ordinary call path without granting host access.
+public machine test_returned_mutable_receiver_is_borrowed_then_released()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Plan { marker: u64; } machine forward<'a>(b: @'a mutable Plan) -> @'a mutable Plan { b } machine read(b: @Plan) -> u64 { b.marker } machine main(b: @mutable Plan) -> u64 { read(forward(b)) }";
+    mutable workspace: |frontend|::Stage06Workspace;
+    mutable publication: |frontend|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 3 && result.entry_machine_id == 3);
+    check(publication.input.machines[0].result_structural_type != 0);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    check(publication.input.struct_args[0].access == publication.input.structural_params[0].access);
+    check(publication.input.struct_op_result_count == 2 && publication.input.struct_arg_count == 3);
+    check(publication.input.struct_op_results[0].structural_type == publication.input.machines[0].result_structural_type);
+    check(publication.input.struct_args[1].place_id == publication.input.structural_params[2].place_id);
+    check(publication.input.struct_args[2].place_id == publication.input.struct_op_results[1].place_id);
+    check(publication.input.struct_args[2].access == publication.input.structural_params[1].access);
+    check(publication.input.path_seg_count == 1 && publication.input.struct_args[2].seg_count == 1);
+    check(publication.input.struct_op_count == 5 && publication.input.struct_ops[4].id_a == publication.input.struct_args[2].place_id);
+    check(publication.input.struct_ops[4].op_tag == |operations|::OP_RELEASE_REFERENCE);
+    // An owned result place cannot be substituted for the originating parameter.
+    publication.input.struct_args[0].place_id = publication.input.machines[0].result_place_id;
+    let forged: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@publication.input, @mutable publication.scratch, @mutable bytes[..]);
+    check(!forged.ok && forged.written == 0);
 }

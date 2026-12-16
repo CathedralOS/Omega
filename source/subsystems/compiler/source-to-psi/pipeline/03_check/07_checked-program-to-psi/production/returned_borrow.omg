@@ -1,0 +1,71 @@
+// A checked helper returning its only mutable parameter establishes a new
+// reference carrier. The projected source must remain that same parameter.
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use production/field_projection.omg as projection;
+
+public machine establish(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    source: |projection|::Place,
+    carrier: u64,
+    referent: u64,
+    op: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let param: u64 = input.structural_param_count;
+    let index: u64 = (value as u64) -| 1;
+    transition {
+        index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
+        program.insts[index].op != |ir|::OP_LOAD_LOCAL && program.insts[index].op != |ir|::OP_PARAM -> 0,
+        source.access != |tags|::ACCESS_MUTABLE_BORROW || source.storage != referent || |projection|::whole(source) == 0 -> 0,
+        input.structural_params[param - 1].place_id != source.id || input.structural_params[param - 1].access != source.access -> 0,
+        _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
+    }
+}
+
+// The sole supported caller lifetime begins at a direct call and ends
+// immediately after the next scalar or unit call borrows the referent.
+public machine consumer(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    next: u64
+) -> bool {
+    transition {
+        next >= program.insts.length || next >= (program.inst_count as u64) -> false,
+        _ -> {
+            let call: |ir|::LoweredInst = program.insts[next];
+            let first: u64 = call.arg_b as u64;
+            transition {
+                call.op != |ir|::OP_CALL && call.op != |ir|::OP_BOUNDARY_CALL -> false,
+                call.imm_u64 != 1 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
+                |projection|::nominal(@typed.pool, call.type_id) || |types|::type_kind(@typed.pool, call.type_id) == |types|::TY_KIND_REFERENCE -> false,
+                _ -> (program.args[first] as u64) == next
+            }
+        }
+    }
+}
+
+public machine project(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64,
+    referent: u64
+) -> |projection|::Place {
+    let index: u64 = input.path_seg_count;
+    transition {
+        place == 0 || index >= input.path_segs.length -> |projection|::Place { .. },
+        _ -> {
+            input.path_segs[index] = |codec|::PublishedPathSeg { tag: |tags|::SEG_REFERENT, .. };
+            input.path_seg_count = index + 1;
+            |projection|::Place {
+                id: place,
+                storage: referent,
+                access: |tags|::ACCESS_MUTABLE_BORROW,
+                first_seg: index as u32,
+                seg_count: 1
+            }
+        }
+    }
+}

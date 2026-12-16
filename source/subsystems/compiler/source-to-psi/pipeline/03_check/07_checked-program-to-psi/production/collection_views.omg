@@ -98,6 +98,22 @@ public machine after_call(
     }
 }
 
+// Only windows and returned reference carriers are call temporaries.
+// An ordinary call producing an owned record leaves the whole place live.
+machine temporary(
+    op: u8,
+    place: |projection|::Place,
+    input: @|codec|::CanonicalPublishInput
+) -> bool {
+    let first: u64 = place.first_seg as u64;
+    transition {
+        op == |ir|::OP_COLLECTION_WINDOW -> true,
+        op != |ir|::OP_CALL || place.seg_count != 1 || place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        first >= input.path_seg_count || first >= input.path_segs.length -> false,
+        _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
+    }
+}
+
 machine release_arguments(
     program: @|ir|::LoweredProgram,
     start: u64,
@@ -115,7 +131,7 @@ machine release_arguments(
             let value: u64 = program.args[start] as u64;
             transition {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
-                program.insts[value - 1].op != |ir|::OP_COLLECTION_WINDOW -> release_arguments(program, start + 1, count - 1, places, input, producer),
+                !temporary(program.insts[value - 1].op, places[value - 1], input) -> release_arguments(program, start + 1, count - 1, places, input, producer),
                 !|codec|::release_reference(input, producer, places[value - 1].id) -> 0,
                 _ -> {
                     places[value - 1] = |projection|::Place { .. };
