@@ -95,6 +95,7 @@ pub(crate) struct SideTableContext<'a> {
     symbol_to_record: Vec<Option<StructuralTypeId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to monomorphic `MachineId`.
     symbol_to_machine: Vec<Option<MachineId>>,
+    conformance_method_symbol_to_machine: Vec<(u32, MachineId)>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to `BoundaryMachineId`.
     symbol_to_boundary: Vec<Option<BoundaryMachineId>>,
     /// Flat lookup from `PreparedCallTarget::Boundary { application_id }` to `BoundaryMachineId`.
@@ -199,6 +200,7 @@ impl<'a> SideTableContext<'a> {
             prepared,
             symbol_to_record: vec![None; initial_symbol_capacity],
             symbol_to_machine: vec![None; initial_symbol_capacity],
+            conformance_method_symbol_to_machine: Vec::new(),
             symbol_to_boundary: vec![None; initial_symbol_capacity],
             application_to_boundary: Vec::new(),
             selection_to_call: Vec::new(),
@@ -436,7 +438,9 @@ impl<'a> SideTableContext<'a> {
 
     #[inline]
     fn ensure_symbol_slot(&mut self, symbol_id: u32) -> Option<usize> {
-        if symbol_id == 0 {
+        if symbol_id == 0
+            || prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some()
+        {
             return None;
         }
         let slot_index = (symbol_id - 1) as usize;
@@ -480,6 +484,25 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn machine_source_for_symbol(&self, symbol_id: u32) -> Option<MachineSource> {
+        if let Some((conformance_symbol_id, member_index)) =
+            prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
+        {
+            let conformance_item = self.item_for_symbol(conformance_symbol_id)?;
+            if let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+                && member_index
+                    < self
+                        .syntax
+                        .items
+                        .conformance_members(conformance.members)
+                        .len()
+            {
+                return Some(MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                });
+            }
+            return None;
+        }
         if let Some(item_handle) = self.item_for_symbol(symbol_id)
             && matches!(self.syntax.items.item(item_handle), Item::Machine(_))
         {
@@ -546,6 +569,19 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn bind_symbol_machine(&mut self, symbol_id: u32, machine_id: MachineId) {
+        if prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some() {
+            if let Some(entry) = self
+                .conformance_method_symbol_to_machine
+                .iter_mut()
+                .find(|(existing_symbol, _)| *existing_symbol == symbol_id)
+            {
+                entry.1 = machine_id;
+            } else {
+                self.conformance_method_symbol_to_machine
+                    .push((symbol_id, machine_id));
+            }
+            return;
+        }
         if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
             self.symbol_to_machine[slot_index] = Some(machine_id);
         }
@@ -1360,6 +1396,9 @@ impl<'a> SideTableContext<'a> {
         ) {
             return Some(ResolvedSideTableCall::Machine(machine_id));
         }
+        if let Some(boundary_id) = self.boundary_for_call_site(active_spec, call_expression) {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+        }
         if !target_name.is_empty() {
             if let Some(boundary_id) =
                 self.boundary_for_name_with_expected_result(target_name, expected_result)
@@ -1400,6 +1439,13 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn machine_for_symbol(&self, symbol_id: u32) -> Option<MachineId> {
         if symbol_id == 0 {
             return None;
+        }
+        if prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some() {
+            return self
+                .conformance_method_symbol_to_machine
+                .iter()
+                .find(|&&(existing_symbol, _)| existing_symbol == symbol_id)
+                .map(|&(_, machine_id)| machine_id);
         }
         self.symbol_to_machine
             .get((symbol_id - 1) as usize)

@@ -176,6 +176,33 @@ pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
         .flatten()
 }
 
+/// High-bit namespace tag for synthesized conformance-member machine symbol IDs
+/// that do not carry their own root `ItemHandle` symbol.
+pub const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 0x8000_0000;
+
+/// Encodes a conformance item's `conformance_symbol_id` and `member_index` into a
+/// deterministic synthesized symbol ID for `PreparedSideTable` machine specializations.
+#[inline]
+pub const fn encode_conformance_method_symbol(
+    conformance_symbol_id: u32,
+    member_index: usize,
+) -> u32 {
+    CONFORMANCE_METHOD_SYMBOL_TAG
+        | ((conformance_symbol_id & 0x000f_ffff) << 10)
+        | ((member_index as u32) & 0x03ff)
+}
+
+/// Decodes a synthesized conformance-member symbol ID into `(conformance_symbol_id, member_index)`.
+#[inline]
+pub const fn decode_conformance_method_symbol(symbol_id: u32) -> Option<(u32, usize)> {
+    if (symbol_id & CONFORMANCE_METHOD_SYMBOL_TAG) == 0 {
+        return None;
+    }
+    let conformance_symbol_id = (symbol_id >> 10) & 0x000f_ffff;
+    let member_index = (symbol_id & 0x03ff) as usize;
+    Some((conformance_symbol_id, member_index))
+}
+
 /// Compact evaluated compile-time constant value stored in [`PreparedSideTable::const_values`].
 ///
 /// Primitive scalars and nullary sum constructors are stored inline (`Copy`);

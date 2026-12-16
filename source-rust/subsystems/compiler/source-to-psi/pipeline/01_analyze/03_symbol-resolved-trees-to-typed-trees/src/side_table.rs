@@ -430,6 +430,24 @@ impl<'input> SideTableTyper<'input> {
             _ => None,
         }
     }
+    fn is_rigid_active_generic_parameter(&self, type_id: TypeId) -> bool {
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return false;
+        };
+        if row.kind != TypeKind::GenericParam {
+            return false;
+        }
+        self.active_generic_params.iter().any(|active| {
+            self.generic_params.iter().any(|entry| {
+                entry.owner_symbol == active.owner_symbol
+                    && entry.param_index == active.param_index
+                    && entry
+                        .param_symbol
+                        .is_some_and(|sym| sym.raw() == row.data_first)
+            })
+        })
+    }
+
     fn is_generic_parameter_type(&self, type_id: TypeId) -> bool {
         self.typed
             .type_pool
@@ -4785,7 +4803,8 @@ impl<'input> SideTableTyper<'input> {
                     TypeId::new(expected_row.data_first),
                     TypeId::new(actual_row.data_first),
                 )
-                && (self.is_generic_parameter_type(exp_inner)
+                && ((self.is_generic_parameter_type(exp_inner)
+                    && !self.is_rigid_active_generic_parameter(exp_inner))
                     || self.typed.type_pool.types_compatible(exp_inner, act_inner)
                     || (self.typed.type_pool.row(exp_inner).is_some_and(|er| {
                         self.typed.type_pool.row(act_inner).is_some_and(|ar| {
