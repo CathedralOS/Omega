@@ -1,0 +1,344 @@
+// The compiler resolves its library before looking at a requested package.
+// Mirror build/inputs/source/toolchain_library.rs. An override or installed
+// bundle takes precedence even when its contents are incomplete.
+use commands/packages/packages.omg as capture;
+use {build_inputs_declarations_and_library}/toolchain_library.omg as policy;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {wire}/codec_bytes.omg as wire;
+use {wire}/record_views.omg as views;
+use {pm_bundled_build_store}/member.omg;
+
+public data Snapshot [copy] {
+    case Unavailable;
+    case RelativeRoot;
+    case MissingCore;
+    case InvalidDigest;
+    case Verified(count: u64, used: u64, identity: [u8; 32]);
+}
+
+data Location [copy] {
+    case Missing;
+    case Invalid;
+    case Root(length: u64);
+}
+
+// Only retain the value of OMEGA_LIBRARY_ROOT. The Linux process record
+// is NUL-delimited and an entry can span any number of short reads.
+data Cursor [copy] {
+    matched: u64;
+    skip: bool;
+    used: u64;
+}
+
+machine scan(
+    input: @[u8],
+    key: @[u8],
+    path: @mutable [u8],
+    cursor: @mutable Cursor,
+    index: u64
+) -> Location
+    requires index <= input.length
+    terminates by input.length - index
+{
+    transition index == input.length {
+        true -> Location::Missing,
+        false -> {
+            let byte: u8 = input[index];
+            let matched: u64 = cursor.matched;
+            let used: u64 = cursor.used;
+            transition {
+                !cursor.skip && matched == key.length && byte == 0 -> Location::Root { length: used },
+                byte == 0 -> {
+                    $cursor = Cursor { .. };
+                    scan(input, key, path, cursor, index + 1)
+                },
+                cursor.skip -> scan(input, key, path, cursor, index + 1),
+                matched < key.length -> {
+                    match byte == key[matched] {
+                        true -> {
+                            cursor.matched = matched + 1;
+                        },
+                        false -> {
+                            cursor.skip = true;
+                        }
+                    };
+                    scan(input, key, path, cursor, index + 1)
+                },
+                used >= path.length -> Location::Invalid,
+                _ -> {
+                    path[used] = byte;
+                    cursor.used = used + 1;
+                    scan(input, key, path, cursor, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine read_override(
+    file: |fs|::File,
+    buffer: @mutable [u8],
+    path: @mutable [u8],
+    cursor: @mutable Cursor
+) -> Location
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates?
+{
+    let limit: u64 = buffer.length;
+    transition blocks? |fs|::Filesystem::read(file, buffer, limit) {
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count > buffer.length -> Location::Invalid,
+                count == 0 && (cursor.skip || cursor.matched != 0) -> Location::Invalid,
+                count == 0 -> Location::Missing,
+                _ -> {
+                    let result: Location = scan(@buffer[..count], "OMEGA_LIBRARY_ROOT=", path, cursor, 0);
+                    transition result {
+                        Location::Missing -> blocks? read_override(file, buffer, path, cursor),
+                        _ -> result
+                    }
+                }
+            }
+        },
+        _ -> Location::Invalid
+    }
+}
+
+machine explicit_root(
+    source: @[u8],
+    path: @mutable [u8]
+) -> Location
+    requires |bytes|::no_nul(source)
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    match blocks? |fs|::Filesystem::open(source as + |paths|::Path) {
+        |fs|::OpenResult::Ok { file } -> {
+            mutable buffer: [u8; 1024];
+            mutable cursor: Cursor;
+            let result: Location = blocks? read_override(file, @mutable buffer[..], path, @mutable cursor);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
+        },
+        _ -> Location::Invalid
+    }
+}
+
+machine parent(
+    path: @[u8],
+    end: u64
+) -> u64
+    requires end <= path.length
+    terminates by end
+{
+    transition {
+        end == 0 -> 0,
+        path[end - 1] == 47 -> end - 1,
+        _ -> parent(path, end - 1)
+    }
+}
+
+machine join(
+    base: @[u8],
+    suffix: @[u8],
+    path: @mutable [u8]
+) -> u64 {
+    let first: |wire|::WriteResult = |wire|::write_bytes(path, 0, base);
+    let last: |wire|::WriteResult = |wire|::write_bytes(path, first.next_pos, suffix);
+    match first.ok && last.ok {
+        true -> last.next_pos,
+        false -> 0
+    }
+}
+
+data Probe [copy] {
+    case Missing;
+    case Directory;
+    case Other;
+}
+
+machine probe(
+    path: @[u8]
+) -> Probe
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    match blocks? |capture|::source_entry_metadata(path) {
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_dir(@meta) {
+                true -> Probe::Directory,
+                false -> Probe::Other
+            },
+        |fs|::MetadataResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> Probe::Missing,
+                _ -> Probe::Other
+            }
+    }
+}
+
+machine inspect(
+    base: @[u8],
+    suffix: @[u8]
+) -> Probe
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    mutable path: [u8; 4096];
+    let end: u64 = join(base, suffix, @mutable path[..]);
+    transition end > 0 && end < path.length {
+        false -> Probe::Other,
+        true -> blocks? probe(@path[..end])
+    }
+}
+
+machine development(
+    directory: @[u8],
+    path: @mutable [u8]
+) -> Location
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let core: Probe = blocks? inspect(directory, "/source/library/core");
+    transition {
+        core in Probe::Directory -> Location::Root { length: join(directory, "/source/library", path) },
+        directory.length == 0 -> Location::Missing,
+        _ -> {
+            let next: u64 = parent(directory, directory.length);
+            transition next < directory.length {
+                true -> blocks? development(@directory[..next], path),
+                false -> Location::Invalid
+            }
+        }
+    }
+}
+
+machine installed(
+    link: @[u8],
+    allow_development: bool,
+    path: @mutable [u8]
+) -> Location
+    requires |bytes|::no_nul(link)
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    mutable executable: [u8; 4096];
+    transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count == 0 || count >= executable.length || executable[0] != 47 -> Location::Invalid,
+                _ -> {
+                    let bin: u64 = parent(@executable[..count], count);
+                    transition bin > 0 && bin < count {
+                        false -> Location::Invalid,
+                        true -> {
+                            let root: u64 = parent(@executable[..bin], bin);
+                            transition root < bin {
+                                false -> Location::Invalid,
+                                true -> {
+                                    let base: @[u8] = @executable[..root];
+                                    let bundle: Probe = blocks? inspect(base, "/lib/omega/library");
+                                    let manifest: Probe = blocks? inspect(base, "/manifest.json");
+                                    let candidates: |policy|::RootCandidates = |policy|::RootCandidates {
+                                        has_installation: true,
+                                        installed_exists: !(bundle in Probe::Missing),
+                                        manifest_exists: !(manifest in Probe::Missing),
+                                        has_development: allow_development,
+                                        ..
+                                    };
+                                    transition |policy|::select_root(candidates) {
+                                        |policy|::RootSelection::Installed -> Location::Root { length: join(base, "/lib/omega/library", path) },
+                                        |policy|::RootSelection::Development -> blocks? development(@executable[..bin], path),
+                                        _ -> Location::Invalid
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Location::Invalid
+    }
+}
+
+machine has_core(
+    payload: @[u8],
+    entries: @[|member|::Entry],
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition index == entries.length {
+        true -> false,
+        false -> {
+            let row: |member|::Entry = entries[index];
+            transition {
+                row.directory && row.start < row.end && row.end <= payload.length && |views|::view_bytes_equal(payload, |views|::FieldSpan { offset: row.start, length: row.end - row.start }, "core") ->
+                    true,
+                _ -> has_core(payload, entries, index + 1)
+            }
+        }
+    }
+}
+
+// expected is the compiler's pinned digest in release mode. Development
+// uses an empty slice. Never retry another root after a validation failure.
+public machine capture_linux(
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    mutable path: [u8; 4096];
+    let environment: @[u8] = "/proc/self/environ";
+    let executable: @[u8] = "/proc/self/exe";
+    transition {
+        expected.length != 0 && expected.length != 32 -> Snapshot::InvalidDigest,
+        _ -> {
+            let configured: Location = blocks? explicit_root(environment, @mutable path[..]);
+            let selected: Location = match configured {
+                Location::Missing -> blocks? installed(executable, expected.length == 0, @mutable path[..]),
+                _ -> configured
+            };
+            transition selected {
+                Location::Root { length } -> {
+                    transition {
+                        length == 0 || path[0] != 47 -> Snapshot::RelativeRoot,
+                        length >= path.length -> Snapshot::Unavailable,
+                        _ -> {
+                            let result: |capture|::FrozenLibrary = blocks? |capture|::capture_library(@path[..length], payload, scratch);
+                            transition result {
+                                |capture|::FrozenLibrary::Captured { count, used, identity } -> {
+                                    transition {
+                                        used > payload.length || count > scratch.records.length -> Snapshot::Unavailable,
+                                        !has_core(@payload[..used], @scratch.records[..count], 0) -> Snapshot::MissingCore,
+                                        expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
+                                            Snapshot::InvalidDigest,
+                                        _ -> Snapshot::Verified { count: count, used: used, identity: identity }
+                                    }
+                                },
+                                _ -> Snapshot::Unavailable
+                            }
+                        }
+                    }
+                },
+                _ -> Snapshot::Unavailable
+            }
+        }
+    }
+}

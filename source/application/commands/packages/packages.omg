@@ -554,7 +554,7 @@ machine source_entry_metadata_valid(
     blocks? |fs|::Filesystem::symlink_metadata(path as + |fshost|::Path)
 }
 
-machine source_entry_metadata(
+public machine source_entry_metadata(
     path: @[u8]
 ) -> |fs|::MetadataResult
     reaches |fsauth|::FilesystemMetadataQuery
