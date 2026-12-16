@@ -169,6 +169,411 @@ machine count_resident_writes_loop(
     }
 }
 
+public const ROWS_OK: u8 = 0u8;
+public const ROWS_MISSING: u8 = 1u8;
+public const ROWS_TYPE_MISMATCH: u8 = 2u8;
+public const ROWS_CAPACITY_EXCEEDED: u8 = 3u8;
+public const ROWS_MALFORMED: u8 = 4u8;
+
+// Conservative residency-tracked scalar row table metadata.
+// Mirrors `ScalarStorageRows<Key>` in `scalar_storage.rs`: a false
+// `may_have_residents` is exact; mutable cell access or resident insertion
+// invalidates the shortcut, while ordinary writes and failed lookups preserve it.
+public data ScalarRowsState [copy] {
+    count: u64;
+    may_have_residents: bool;
+    version: u64;
+}
+
+public data ScalarRowsOpResult [copy] {
+    status: u8;
+    state: ScalarRowsState;
+    index: u64;
+}
+
+public data ScalarRowsLookupResult [copy] {
+    found: bool;
+    index: u64;
+    state: ScalarRowsState;
+}
+
+public data ScalarRowsTakeResult [copy] {
+    taken: ScalarRowsState;
+    emptied: ScalarRowsState;
+}
+
+public data ScalarRowsAppendResult [copy] {
+    status: u8;
+    dst: ScalarRowsState;
+    src: ScalarRowsState;
+}
+
+public machine scalar_rows_empty(
+) -> ScalarRowsState {
+    ScalarRowsState { count: 0u64, may_have_residents: false, version: 0u64 }
+}
+
+// Mirrors `ScalarStorageRows::may_have_residents`.
+public machine scalar_rows_may_have_residents(
+    state: ScalarRowsState
+) -> bool {
+    state.may_have_residents && state.count > 0u64
+}
+
+// Mirrors `ScalarStorageRows::insert`: inserts a local cell or writes through
+// an existing cell without falsely marking a local-only table as resident.
+public machine scalar_rows_insert_local(
+    rows: @mutable [CellRow],
+    state: ScalarRowsState,
+    key: u64,
+    scalar_type: u64,
+    value: u64
+) -> ScalarRowsOpResult {
+    transition (state.count > rows.length) {
+        true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
+        false -> {
+            let next_ver: u64 = state.version +% 1u64;
+            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (pos < state.count && pos < rows.length) {
+                true -> {
+                    let existing: ScalarCellMeta = rows[pos].cell;
+                    transition (existing.kind == CELL_RESIDENT && existing.scalar_type != scalar_type) {
+                        true ->
+                            ScalarRowsOpResult {
+                                status: ROWS_TYPE_MISMATCH,
+                                state: ScalarRowsState {
+                                    count: state.count,
+                                    may_have_residents: state.may_have_residents,
+                                    version: next_ver
+                                },
+                                index: pos
+                            },
+                        false -> {
+                            rows[pos] = CellRow {
+                                key: key,
+                                cell: ScalarCellMeta {
+                                    kind: existing.kind,
+                                    scalar_type: scalar_type,
+                                    backing_id: existing.backing_id,
+                                    value: value
+                                }
+                            };
+                            ScalarRowsOpResult {
+                                status: ROWS_OK,
+                                state: ScalarRowsState {
+                                    count: state.count,
+                                    may_have_residents: state.may_have_residents,
+                                    version: next_ver
+                                },
+                                index: pos
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (state.count >= rows.length) {
+                        true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
+                        false -> {
+                            let idx: u64 = state.count;
+                            rows[idx] = CellRow {
+                                key: key,
+                                cell: ScalarCellMeta {
+                                    kind: CELL_LOCAL,
+                                    scalar_type: scalar_type,
+                                    backing_id: 0u64,
+                                    value: value
+                                }
+                            };
+                            ScalarRowsOpResult {
+                                status: ROWS_OK,
+                                state: ScalarRowsState {
+                                    count: state.count + 1u64,
+                                    may_have_residents: state.may_have_residents,
+                                    version: next_ver
+                                },
+                                index: idx
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::write_existing`: ordinary stores cannot promote
+// a local cell to resident storage, so `may_have_residents` stays untouched.
+public machine scalar_rows_write_existing(
+    rows: @mutable [CellRow],
+    state: ScalarRowsState,
+    key: u64,
+    scalar_type: u64,
+    value: u64
+) -> ScalarRowsOpResult {
+    transition (state.count > rows.length) {
+        true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
+        false -> {
+            let next_ver: u64 = state.version +% 1u64;
+            let bumped: ScalarRowsState = ScalarRowsState {
+                count: state.count,
+                may_have_residents: state.may_have_residents,
+                version: next_ver
+            };
+            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (pos >= state.count || pos >= rows.length) {
+                true -> ScalarRowsOpResult { status: ROWS_MISSING, state: bumped, index: 0u64 },
+                false -> {
+                    let existing: ScalarCellMeta = rows[pos].cell;
+                    transition (existing.scalar_type != scalar_type) {
+                        true -> ScalarRowsOpResult { status: ROWS_TYPE_MISMATCH, state: bumped, index: pos },
+                        false -> {
+                            rows[pos] = CellRow {
+                                key: key,
+                                cell: ScalarCellMeta {
+                                    kind: existing.kind,
+                                    scalar_type: existing.scalar_type,
+                                    backing_id: existing.backing_id,
+                                    value: value
+                                }
+                            };
+                            ScalarRowsOpResult { status: ROWS_OK, state: bumped, index: pos }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::insert_cell`: installing a resident cell marks
+// `may_have_residents = true`, while installing a local cell preserves it.
+public machine scalar_rows_insert_cell(
+    rows: @mutable [CellRow],
+    state: ScalarRowsState,
+    key: u64,
+    cell: ScalarCellMeta
+) -> ScalarRowsOpResult {
+    transition (state.count > rows.length) {
+        true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
+        false -> {
+            let next_ver: u64 = state.version +% 1u64;
+            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (pos < state.count && pos < rows.length) {
+                true -> {
+                    let existing: ScalarCellMeta = rows[pos].cell;
+                    transition (existing.kind == CELL_RESIDENT && cell.kind == CELL_LOCAL) {
+                        true -> {
+                            transition (existing.scalar_type != cell.scalar_type) {
+                                true ->
+                                    ScalarRowsOpResult {
+                                        status: ROWS_TYPE_MISMATCH,
+                                        state: ScalarRowsState {
+                                            count: state.count,
+                                            may_have_residents: state.may_have_residents,
+                                            version: next_ver
+                                        },
+                                        index: pos
+                                    },
+                                false -> {
+                                    rows[pos] = CellRow {
+                                        key: key,
+                                        cell: ScalarCellMeta {
+                                            kind: CELL_RESIDENT,
+                                            scalar_type: existing.scalar_type,
+                                            backing_id: existing.backing_id,
+                                            value: cell.value
+                                        }
+                                    };
+                                    ScalarRowsOpResult {
+                                        status: ROWS_OK,
+                                        state: ScalarRowsState {
+                                            count: state.count,
+                                            may_have_residents: true,
+                                            version: next_ver
+                                        },
+                                        index: pos
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            rows[pos] = CellRow { key: key, cell: cell };
+                            ScalarRowsOpResult {
+                                status: ROWS_OK,
+                                state: ScalarRowsState {
+                                    count: state.count,
+                                    may_have_residents: state.may_have_residents || cell.kind == CELL_RESIDENT,
+                                    version: next_ver
+                                },
+                                index: pos
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (state.count >= rows.length) {
+                        true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
+                        false -> {
+                            let idx: u64 = state.count;
+                            rows[idx] = CellRow { key: key, cell: cell };
+                            ScalarRowsOpResult {
+                                status: ROWS_OK,
+                                state: ScalarRowsState {
+                                    count: state.count + 1u64,
+                                    may_have_residents: state.may_have_residents || cell.kind == CELL_RESIDENT,
+                                    version: next_ver
+                                },
+                                index: idx
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::get_mut`: mutable access to an existing cell
+// conservatively invalidates the shortcut, while a miss leaves it intact.
+public machine scalar_rows_get_mut_cell(
+    rows: @[CellRow],
+    state: ScalarRowsState,
+    key: u64
+) -> ScalarRowsLookupResult {
+    transition (state.count > rows.length) {
+        true -> ScalarRowsLookupResult { found: false, index: 0u64, state: state },
+        false -> {
+            let next_ver: u64 = state.version +% 1u64;
+            let pos: u64 = find_cell_row_loop(rows, state.count, key, 0u64);
+            transition (pos >= state.count || pos >= rows.length) {
+                true ->
+                    ScalarRowsLookupResult {
+                        found: false,
+                        index: 0u64,
+                        state: ScalarRowsState {
+                            count: state.count,
+                            may_have_residents: state.may_have_residents,
+                            version: next_ver
+                        }
+                    },
+                false ->
+                    ScalarRowsLookupResult {
+                        found: true,
+                        index: pos,
+                        state: ScalarRowsState {
+                            count: state.count,
+                            may_have_residents: true,
+                            version: next_ver
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::take`: moves `may_have_residents` to the taken
+// table and clears it on the emptied source.
+public machine scalar_rows_take(
+    state: ScalarRowsState
+) -> ScalarRowsTakeResult {
+    ScalarRowsTakeResult {
+        taken: ScalarRowsState {
+            count: state.count,
+            may_have_residents: state.may_have_residents,
+            version: 0u64
+        },
+        emptied: ScalarRowsState {
+            count: 0u64,
+            may_have_residents: false,
+            version: state.version +% 1u64
+        }
+    }
+}
+
+data AppendLoopResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine append_rows_loop(
+    dst: @mutable [CellRow],
+    dst_count: u64,
+    src: @[CellRow],
+    src_count: u64,
+    idx: u64
+) -> AppendLoopResult
+    requires dst_count <= dst.length
+    requires src_count <= src.length
+    requires idx <= src_count
+    ensures result.count <= dst.length
+    terminates by src_count - idx
+{
+    transition (idx >= src_count) {
+        true -> AppendLoopResult { ok: true, count: dst_count },
+        false -> {
+            let item: CellRow = src[idx];
+            let pos: u64 = find_cell_row_loop(@dst[..], dst_count, item.key, 0u64);
+            transition (pos < dst_count && pos < dst.length) {
+                true -> {
+                    dst[pos] = item;
+                    append_rows_loop(dst, dst_count, src, src_count, idx + 1u64)
+                },
+                false -> {
+                    transition (dst_count >= dst.length) {
+                        true -> AppendLoopResult { ok: false, count: dst_count },
+                        false -> {
+                            dst[dst_count] = item;
+                            append_rows_loop(dst, dst_count + 1u64, src, src_count, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarStorageRows::append`: propagates `may_have_residents` from
+// `src` into `dst` and clears `src`.
+public machine scalar_rows_append(
+    dst: @mutable [CellRow],
+    dst_state: ScalarRowsState,
+    src: @[CellRow],
+    src_state: ScalarRowsState
+) -> ScalarRowsAppendResult {
+    transition (dst_state.count > dst.length || src_state.count > src.length) {
+        true -> ScalarRowsAppendResult { status: ROWS_MALFORMED, dst: dst_state, src: src_state },
+        false -> {
+            transition (src_state.count == 0u64) {
+                true -> ScalarRowsAppendResult { status: ROWS_OK, dst: dst_state, src: src_state },
+                false -> {
+                    let merged: AppendLoopResult = append_rows_loop(dst, dst_state.count, src, src_state.count, 0u64);
+                    transition (!merged.ok) {
+                        true -> ScalarRowsAppendResult {
+                                status: ROWS_CAPACITY_EXCEEDED,
+                                dst: dst_state,
+                                src: src_state
+                            },
+                        false ->
+                            ScalarRowsAppendResult {
+                                status: ROWS_OK,
+                                dst: ScalarRowsState {
+                                    count: merged.count,
+                                    may_have_residents: dst_state.may_have_residents || src_state.may_have_residents,
+                                    version: dst_state.version +% 1u64
+                                },
+                                src: ScalarRowsState {
+                                    count: 0u64,
+                                    may_have_residents: false,
+                                    version: src_state.version +% 1u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ScalarStorageRows::prepare_resident_replacement` with our empty-table fast path.
 public machine prepare_resident_replacement(
     original: @[CellRow],
@@ -188,6 +593,26 @@ public machine prepare_resident_replacement(
                         false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, 0u64, 0u64)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Residency-tracked preflight: skips scanning local-only scalar tables in O(1)
+// when `scalar_rows_may_have_residents(orig_state)` is false (#18591).
+public machine prepare_resident_replacement_tracked(
+    original: @[CellRow],
+    orig_state: ScalarRowsState,
+    incoming: @[CellRow],
+    inc_count: u64,
+    require_full_root_coverage: bool
+) -> ReplacementPreflight {
+    transition (orig_state.count > original.length || inc_count > incoming.length) {
+        true -> ReplacementPreflight { status: REPLACE_MALFORMED, write_count: 0u64 },
+        false -> {
+            transition (!scalar_rows_may_have_residents(orig_state)) {
+                true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
+                false -> prepare_resident_replacement(original, orig_state.count, incoming, inc_count, require_full_root_coverage)
             }
         }
     }
