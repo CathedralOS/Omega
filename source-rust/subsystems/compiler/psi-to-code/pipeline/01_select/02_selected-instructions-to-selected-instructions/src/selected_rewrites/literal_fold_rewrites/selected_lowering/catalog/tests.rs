@@ -318,3 +318,131 @@ fn indexed_load_preserves_one_byte_read_and_faults() {
         }
     }
 }
+
+#[test]
+fn division_and_remainder_require_the_correct_fault_discharge() {
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use Optimization::*;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SaturatingCarrier, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+    };
+    use target::NativeTarget;
+
+    let obligation = ObligationId::new(17).unwrap();
+    let unrelated = ObligationId::new(18).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([37; 32]);
+    let exact = SelectedInstructionKind::ExactDivideU64 {
+        obligation,
+        accepted_fact,
+    };
+    let remainder = SelectedInstructionKind::WrappingRemainderI64 {
+        obligation,
+        accepted_fact,
+    };
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let mut consumer = caller_and_callee(&environment).caller.blocks[0].instructions[0].clone();
+
+    let saturating = SaturatingCarrier::ALL.map(|carrier| {
+        (
+            SelectedInstructionKind::SaturatingDivide {
+                carrier,
+                obligation,
+                accepted_fact,
+            },
+            carrier,
+        )
+    });
+    let exact_kinds = [(exact, SaturatingCarrier::U64)];
+    let remainder_kinds = [(remainder, SaturatingCarrier::I64)];
+    for (selection, literal, kinds) in [
+        (
+            SelectedIncomingExactDivideIdentityCopy,
+            1,
+            exact_kinds.as_slice(),
+        ),
+        (
+            SelectedIncomingExactDivideZeroDividendZeroMaterialization,
+            0,
+            exact_kinds.as_slice(),
+        ),
+        (
+            SelectedIncomingWrappingRemainderOneZeroMaterialization,
+            1,
+            remainder_kinds.as_slice(),
+        ),
+        (
+            SelectedIncomingWrappingRemainderMinusOneZeroMaterialization,
+            u64::MAX,
+            remainder_kinds.as_slice(),
+        ),
+        (
+            SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization,
+            0,
+            remainder_kinds.as_slice(),
+        ),
+        (
+            SelectedIncomingSaturatingDivideOneIdentityCopy,
+            1,
+            saturating.as_slice(),
+        ),
+        (
+            SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization,
+            0,
+            saturating.as_slice(),
+        ),
+    ] {
+        let pairs = pairs_for(selection);
+        assert_eq!(pairs.len(), kinds.len());
+        for &(kind, carrier) in kinds {
+            let mut matching = pairs.iter().filter(|pair| pair.matches_consumer(kind));
+            let pair = *matching.next().expect("missing division or remainder rule");
+            assert!(matching.next().is_none());
+            let divisor = literal != 0;
+            let copy = divisor && kind != remainder;
+            assert_eq!(pair.victim_operand(), u16::from(divisor));
+            assert_eq!(
+                pair.operand_shape().survivor_operand(),
+                Some(u16::from(!divisor))
+            );
+            assert_eq!(pair.operand_shape().result_operand(pair.result()), Some(2));
+            assert_eq!(pair.rewritten_row_roles(), Some((copy, true)));
+            for value in [0, 1, 2, u64::MAX - 1, u64::MAX] {
+                assert_eq!(pair.admits_immediate(value), value == literal);
+            }
+            consumer.kind = kind;
+            for obligations in [vec![], vec![unrelated], vec![unrelated, obligation]] {
+                let expected = divisor || obligations.contains(&obligation);
+                consumer.provenance =
+                    SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                        obligations,
+                        ..Default::default()
+                    });
+                assert_eq!(
+                    pair.machine_effects().admits_consumer_obligation(&consumer),
+                    expected,
+                    "{selection:?} {carrier:?}"
+                );
+            }
+            let folded = pair.fold_immediate(literal).unwrap();
+            let expected = if copy {
+                SelectedInstructionKind::CopyI64
+            } else {
+                assert_eq!(folded, 0);
+                assert_eq!(pair.rewrite_consumer(kind, folded, None), None);
+                SelectedInstructionKind::MaterializeI64 {
+                    value: if carrier.is_signed() {
+                        IntegerValue::Signed(0)
+                    } else {
+                        IntegerValue::Unsigned(0)
+                    },
+                }
+            };
+            let scalar = semantic_vocabulary::ScalarType::Integer(carrier.integer_type());
+            assert_eq!(
+                pair.rewrite_consumer(kind, folded, Some(scalar)),
+                Some(expected)
+            );
+        }
+    }
+}
