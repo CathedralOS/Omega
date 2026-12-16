@@ -590,3 +590,48 @@ public machine test_cross_block_nzcv_dead_compare_and_spill_uses(
     require_true(bufs.insts[1u64].kind == |fs|::INST_MAT_BOOL && bufs.insts[1u64].op0 == 2u64);
     require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |fs|::COND_UGE);
 }
+
+// Mirrors Rust `#19184`: settled blocks skip flag-reuse folding, while the
+// unsettled positive twin reuses the compare flags and eliminates dead insts.
+public machine test_flag_reuse_settlement_guard(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+{
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_EQ);
+    bufs.insts[2u64] = make_cmp_zero(2u64);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.use_counts[2u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    let neg: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+        @mutable bufs.insts[..],
+        4u64,
+        |fs|::term_other(false),
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!neg.changed && neg.kept_len == 4u64);
+
+    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse_guarded(
+        @mutable bufs.insts[..],
+        4u64,
+        |fs|::term_other(false),
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(pos.changed && pos.kept_len == 2u64);
+}
