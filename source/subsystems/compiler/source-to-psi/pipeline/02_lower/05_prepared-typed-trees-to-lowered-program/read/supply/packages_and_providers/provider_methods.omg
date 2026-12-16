@@ -219,12 +219,13 @@ public machine check_provider_method_requirement(
 }
 
 machine insert_pair_sorted_loop(
-    headers: @mutable [|pkg|::SymbolKey; 8],
-    bodies: @mutable [|pkg|::SymbolKey; 8],
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
     pos: u64,
     header: |pkg|::SymbolKey,
     body: |pkg|::SymbolKey
 ) -> bool
+    requires headers.length > 0u64 && bodies.length > 0u64
     terminates by pos
 {
     match pos == 0u64 {
@@ -235,7 +236,7 @@ machine insert_pair_sorted_loop(
         },
         false -> {
             let prev: u64 = pos - 1u64;
-            match prev < 8u64 && pos < 8u64 {
+            match prev < headers.length && pos < headers.length && prev < bodies.length && pos < bodies.length {
                 true ->
                     match |pkg|::sym_key_lt(header, headers[prev]) {
                         true -> {
@@ -256,41 +257,38 @@ machine insert_pair_sorted_loop(
 }
 
 machine has_dup_headers_loop(
-    headers: @[|pkg|::SymbolKey; 8],
+    headers: @[|pkg|::SymbolKey],
     idx: u64,
     count: u64
 ) -> bool
-    requires idx <= 7u64
-    terminates by 7u64 - idx
+    requires idx <= headers.length
+    terminates by headers.length - idx
 {
-    match idx < 7u64 {
+    match headers.length > 1u64 && idx < headers.length - 1u64 && count > 1u64 && idx < count - 1u64 {
         true ->
-            match idx + 1u64 < count {
-                true ->
-                    match |pkg|::sym_key_eq(headers[idx], headers[idx + 1u64]) {
-                        true -> true,
-                        false -> has_dup_headers_loop(headers, idx + 1u64, count)
-                    },
-                false -> false
+            match |pkg|::sym_key_eq(headers[idx], headers[idx + 1u64]) {
+                true -> true,
+                false -> has_dup_headers_loop(headers, idx + 1u64, count)
             },
         false -> false
     }
 }
 
 machine collect_method_bodies_loop(
-    receipts: @[SpecializationReceipt; 8],
+    receipts: @[SpecializationReceipt],
     receipt_count: u64,
     idx: u64,
     supplied_symbol: |pkg|::SymbolKey,
     required_symbol: |pkg|::SymbolKey,
-    headers: @mutable [|pkg|::SymbolKey; 8],
-    bodies: @mutable [|pkg|::SymbolKey; 8],
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
     out_count: @mutable u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires headers.length > 0u64 && bodies.length > 0u64
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
 {
-    match idx < receipt_count && idx < 8u64 {
+    match idx < receipt_count && idx < receipts.length {
         true -> {
             let r: SpecializationReceipt = receipts[idx];
             match !|pkg|::sym_key_eq(r.template, supplied_symbol) {
@@ -320,7 +318,7 @@ machine collect_method_bodies_loop(
                                                 true -> err_lost_instance_machine(),
                                                 false -> {
                                                     let cur: u64 = $out_count;
-                                                    match cur < 8u64 {
+                                                    match cur < headers.length && cur < bodies.length {
                                                         true -> {
                                                             _ = insert_pair_sorted_loop(headers, bodies, cur, r.closed_req_symbol, r.instance);
                                                             $out_count = cur + 1u64;
@@ -356,7 +354,7 @@ public machine conformance_method_bodies(
     keeps_declared_signatures: bool,
     required_symbol: |pkg|::SymbolKey,
     supplied_symbol: |pkg|::SymbolKey,
-    receipts: @[SpecializationReceipt; 8],
+    receipts: @[SpecializationReceipt],
     receipt_count: u64
 ) -> MethodBodiesResult {
     let z: |pkg|::SymbolKey = zero_sym();
@@ -410,8 +408,8 @@ public machine conformance_method_bodies(
                 0u64,
                 supplied_symbol,
                 required_symbol,
-                @mutable headers,
-                @mutable bodies,
+                @mutable headers[..],
+                @mutable bodies[..],
                 @mutable count
             );
             match st != pm_ok() {
@@ -424,7 +422,7 @@ public machine conformance_method_bodies(
                         recorded_generic_template: true
                     },
                 false ->
-                    match count > 1u64 && has_dup_headers_loop(@headers, 0u64, count) {
+                    match count > 1u64 && has_dup_headers_loop(@headers[..], 0u64, count) {
                         true ->
                             MethodBodiesResult {
                                 status: err_duplicate_method_body(),
@@ -447,14 +445,14 @@ public machine conformance_method_bodies(
 }
 
 machine has_relevant_param_loop(
-    params: @[StaticParam; 4],
+    params: @[StaticParam],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= params.length
+    terminates by params.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < params.length {
         true -> {
             let k: u64 = params[idx].kind;
             match k == param_type() || k == param_const() || k == param_value() || k == param_machine() || k == param_impl() {
@@ -467,19 +465,19 @@ machine has_relevant_param_loop(
 }
 
 machine bind_type_and_value_params_loop(
-    pub_params: @[StaticParam; 4],
-    priv_params: @[StaticParam; 4],
-    tmpl_params: @[StaticParam; 4],
+    pub_params: @[StaticParam],
+    priv_params: @[StaticParam],
+    tmpl_params: @[StaticParam],
     has_tmpl: bool,
     count: u64,
     idx: u64,
     type_bindings: @mutable u64,
     source_bindings: @mutable u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= pub_params.length
+    terminates by pub_params.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < pub_params.length && idx < priv_params.length {
         true -> {
             let pu: StaticParam = pub_params[idx];
             let pr: StaticParam = priv_params[idx];
@@ -526,7 +524,7 @@ machine bind_type_and_value_params_loop(
                                         },
                                         false -> {}
                                     };
-                                    match has_tmpl {
+                                    match has_tmpl && idx < tmpl_params.length {
                                         true -> {
                                             let tp: StaticParam = tmpl_params[idx];
                                             match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
@@ -576,16 +574,16 @@ machine bind_type_and_value_params_loop(
 }
 
 machine check_callbacks_and_impls_loop(
-    pub_params: @[StaticParam; 4],
-    priv_params: @[StaticParam; 4],
+    pub_params: @[StaticParam],
+    priv_params: @[StaticParam],
     count: u64,
     idx: u64,
     conformances_emitted: @mutable u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= pub_params.length
+    terminates by pub_params.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < pub_params.length && idx < priv_params.length {
         true -> {
             let pu: StaticParam = pub_params[idx];
             let pr: StaticParam = priv_params[idx];
@@ -641,11 +639,11 @@ machine check_callbacks_and_impls_loop(
 }
 
 public machine check_method_parameters(
-    pub_params: @[StaticParam; 4],
+    pub_params: @[StaticParam],
     pub_count: u64,
-    priv_params: @[StaticParam; 4],
+    priv_params: @[StaticParam],
     priv_count: u64,
-    tmpl_params: @[StaticParam; 4],
+    tmpl_params: @[StaticParam],
     has_tmpl: bool,
     req_bound_total: u64,
     member_bound_total: u64
@@ -723,7 +721,7 @@ public machine check_method_parameters(
 }
 
 machine select_member_loop(
-    receipts: @[SpecializationReceipt; 8],
+    receipts: @[SpecializationReceipt],
     receipt_count: u64,
     idx: u64,
     member: |pkg|::SymbolKey,
@@ -732,10 +730,10 @@ machine select_member_loop(
     found: bool,
     selected: |pkg|::SymbolKey
 ) -> SelectedMemberResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= receipts.length
+    terminates by receipts.length - idx
 {
-    match idx < receipt_count && idx < 8u64 {
+    match idx < receipt_count && idx < receipts.length {
         true -> {
             let r: SpecializationReceipt = receipts[idx];
             match !|pkg|::sym_key_eq(r.template, member) {
@@ -774,7 +772,7 @@ public machine selected_member_instance(
     member: |pkg|::SymbolKey,
     requirement: |pkg|::SymbolKey,
     target: |pkg|::SymbolKey,
-    receipts: @[SpecializationReceipt; 8],
+    receipts: @[SpecializationReceipt],
     receipt_count: u64
 ) -> SelectedMemberResult {
     // Check closed requirement application before looking up generic member state.
