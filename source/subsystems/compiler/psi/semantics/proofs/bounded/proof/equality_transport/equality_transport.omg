@@ -335,7 +335,7 @@ machine first_bool_atom_stack(
     a: @TransportArena,
     stack: @mutable [u32],
     top: u32,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u32
 ) -> u32
     requires top <= 32u32 && rem_unvisited <= 128u32
@@ -350,7 +350,7 @@ machine first_bool_atom_stack(
                 true -> INVALID_U32,
                 _ -> {
                     let term: u32 = stack[next_top as u64];
-                    match term >= a.term_count || term >= 128u32 {
+                    match term >= a.term_count || term >= 128u32 || (term as u64) >= visited.length {
                         true -> first_bool_atom_stack(a, stack, next_top, visited, rem_unvisited),
                         _ ->
                             match visited[term as u64] {
@@ -429,7 +429,7 @@ machine first_bool_atom_loop(
         _ -> 128u32
     };
     stack[0u64] = term;
-    first_bool_atom_stack(a, @mutable stack[..], 1u32, @mutable visited, rem)
+    first_bool_atom_stack(a, @mutable stack[..], 1u32, @mutable visited[..], rem)
 }
 
 machine pick_split_ctx_loop(
@@ -1126,7 +1126,7 @@ machine unpack_hyps_loop(
     ctx: @mutable [CtxEntry],
     ctx_len: @mutable [u32],
     derived: @mutable [u32],
-    unpacked: @mutable [bool; 128],
+    unpacked: @mutable [bool],
     rem_unpacked: u32
 ) -> u8
     requires ctx_len.length >= 1u64 && derived.length >= 1u64 && q_len <= 64u32 && rem_unpacked <= 128u32
@@ -1141,7 +1141,7 @@ machine unpack_hyps_loop(
                 true -> SAT_OPEN,
                 _ -> {
                     let entry: CtxEntry = queue[top as u64];
-                    match entry.ty >= a.term_count || entry.ty >= 128u32 {
+                    match entry.ty >= a.term_count || entry.ty >= 128u32 || (entry.ty as u64) >= unpacked.length {
                         true -> unpack_hyps_loop(a, queue, top, ctx, ctx_len, derived, unpacked, rem_unpacked),
                         _ -> {
                             let row: TermRow = a.terms[entry.ty as u64];
@@ -1475,7 +1475,7 @@ public machine saturate_ctx(
     mutable ctx_len: [u32; 1] = [0u32];
     mutable derived: [u32; 1] = [0u32];
 
-    let st0: u8 = unpack_hyps_loop(a, @mutable queue[..], init_q, ctx, @mutable ctx_len[..], @mutable derived[..], @mutable unpacked, init_rem);
+    let st0: u8 = unpack_hyps_loop(a, @mutable queue[..], init_q, ctx, @mutable ctx_len[..], @mutable derived[..], @mutable unpacked[..], init_rem);
     match st0 != SAT_OPEN {
         true -> SaturateOutcome {
                 status: st0,

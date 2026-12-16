@@ -143,26 +143,26 @@ public machine test_largest_fixed_carrier_checks_every_word()
         bits: 4097u16
     };
     mutable words: [u64; 64];
-    fill(@mutable words, 0u64, 0xffffffffffffffffu64);
+    fill(@mutable words[..], 0u64, 0xffffffffffffffffu64);
     require_true(|bd|::check_integer_carrier_bound_words(unsigned, false, false, @words[..]));
     words[63u64] = 0x7fffffffffffffffu64;
     require_true(|bd|::check_integer_carrier_bound_words(signed, false, false, @words[..]));
     words[17u64] = 0u64;
     require_true(!|bd|::check_integer_carrier_bound_words(signed, false, false, @words[..]));
-    fill(@mutable words, 0u64, 0u64);
+    fill(@mutable words[..], 0u64, 0u64);
     words[63u64] = 0x8000000000000000u64;
     require_true(|bd|::check_integer_carrier_bound_words(signed, true, true, @words[..]));
     require_true(!|bd|::check_integer_carrier_bound(oversized, true, false, 0u64));
 
     machine fill(
-        words: @mutable [u64; 64],
+        words: @mutable [u64],
         index: u64,
         value: u64
     )
-        requires index <= 64u64
-        terminates by 64u64 - index
+        requires index <= words.length
+        terminates by words.length - index
     {
-        match index < 64u64 {
+        match index < words.length {
             true -> {
                 words[index] = value;
                 fill(words, index + 1u64, value)
@@ -1429,14 +1429,19 @@ public machine test_affine_prefix_relative_translation_and_mapping()
 }
 
 machine fill_ambient_assumptions(
-    props: @mutable [|pt|::PropRecord; 34],
-    prop_children: @mutable [u32; 33],
-    ambient: @mutable [u32; 33],
-    steps: @mutable [|pt|::ProofStep; 34],
-    proof_children: @mutable [u32; 33],
+    props: @mutable [|pt|::PropRecord],
+    prop_children: @mutable [u32],
+    ambient: @mutable [u32],
+    steps: @mutable [|pt|::ProofStep],
+    proof_children: @mutable [u32],
     idx: u64
 )
     requires idx <= 33u64
+        && props.length >= 33u64
+        && prop_children.length >= 33u64
+        && ambient.length >= 33u64
+        && steps.length >= 33u64
+        && proof_children.length >= 33u64
     terminates by 33u64 - idx
 {
     match idx < 33u64 {
@@ -1480,7 +1485,7 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
     mutable ambient: [u32; 33];
     mutable steps: [|pt|::ProofStep; 34];
     mutable proof_children: [u32; 33];
-    fill_ambient_assumptions(@mutable props, @mutable prop_children, @mutable ambient, @mutable steps, @mutable proof_children, 0u64);
+    fill_ambient_assumptions(@mutable props[..], @mutable prop_children[..], @mutable ambient[..], @mutable steps[..], @mutable proof_children[..], 0u64);
     props[33u64] = |pt|::PropRecord {
         kind: |pt|::PROP_KIND_CONJUNCTION,
         atom_id: 0u32,

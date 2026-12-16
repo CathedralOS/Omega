@@ -346,7 +346,7 @@ public machine test_wide_additive_literal_rows_and_work_limits()
     require_true(!oversized.ok && !oversized.holds);
 
     mutable literals: [u64; 128];
-    fill_guard(@mutable literals, 0u64);
+    fill_guard(@mutable literals[..], 0u64);
     literals[0u64] = 1u64;
     literals[1u64] = full - 1u64;
     let largest: |aa|::AdditiveResult = increment_under_guard(@literals[..], 4096u16, false);
@@ -356,13 +356,13 @@ public machine test_wide_additive_literal_rows_and_work_limits()
     require_true(!exhausted.ok && !exhausted.holds);
 
     machine fill_guard(
-        literals: @mutable [u64; 128],
+        literals: @mutable [u64],
         position: u64
     )
-        requires position <= 128u64
-        terminates by 128u64 - position
+        requires position <= literals.length
+        terminates by literals.length - position
     {
-        match position < 128u64 {
+        match position < literals.length {
             true -> {
                 literals[position] = match position % 2u64 == 0u64 {
                     true -> 0u64,
