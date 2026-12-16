@@ -132,7 +132,10 @@ public data TypePool {
     // Array rows store the element type in data_a and the one-based
     // length ID in data_b. Substitution can replace the element alone.
     lengths: [FixedArrayLength; MAX_TYPES];
+    length_buckets: [u32; TYPE_HASH_BUCKETS];
     length_count: u32;
+    length_indexed_count: u32;
+    length_epoch: u16;
     kind: [u8; MAX_TYPES];
     data_a: [u32; MAX_TYPES];
     data_b: [u32; MAX_TYPES];
@@ -354,7 +357,10 @@ public data TypedSyntaxSideTable {
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     boundary_applications: [BoundaryApplication; MAX_TYPES];
+    boundary_buckets: [u32; TYPE_HASH_BUCKETS];
     boundary_count: u64;
+    boundary_indexed_count: u64;
+    boundary_epoch: u16;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
@@ -677,13 +683,187 @@ public machine boundary_signature(
     }
 }
 
+machine boundary_bucket(
+    symbol: u32,
+    receiver: u32,
+    member_arguments: u32
+) -> u64
+    ensures result < TYPE_HASH_BUCKETS
+{
+    let a: u64 = mix_type_hash(((symbol as u64) << 32u64) | (receiver as u64));
+    mix_type_hash(a ^ mix_type_hash(member_arguments as u64)) & TYPE_HASH_MASK
+}
+
+machine boundary_index_fresh(
+    typed: @TypedSyntaxSideTable
+) -> bool {
+    typed.boundary_epoch != 0u16 && typed.boundary_indexed_count == typed.boundary_count && typed.boundary_count <= MAX_TYPES
+}
+
+machine boundary_bucket_entry(
+    typed: @TypedSyntaxSideTable,
+    bucket: u64
+) -> u16
+    requires bucket < TYPE_HASH_BUCKETS
+{
+    let word: u32 = typed.boundary_buckets[bucket];
+    transition (word >> 16u32) == (typed.boundary_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_boundary_epoch(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    match typed.boundary_epoch < 65535u16 {
+        true -> {
+            typed.boundary_epoch = typed.boundary_epoch + 1u16;
+        },
+        false -> {
+            typed.boundary_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+            typed.boundary_epoch = 1u16;
+        }
+    };
+}
+
+machine insert_boundary_bucket(
+    buckets: @mutable [u32],
+    epoch: u16,
+    start_bucket: u64,
+    app_id: u32
+)
+    requires buckets.length == TYPE_HASH_BUCKETS && start_bucket < TYPE_HASH_BUCKETS
+{
+    place(buckets, epoch, app_id, start_bucket, 0u64)
+
+    machine place(
+        buckets: @mutable [u32],
+        epoch: u16,
+        app_id: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires buckets.length == TYPE_HASH_BUCKETS && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
+        terminates by TYPE_HASH_BUCKETS - steps
+    {
+        transition steps == TYPE_HASH_BUCKETS {
+            true -> {},
+            false -> {
+                let word: u32 = buckets[bucket];
+                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                transition occupied {
+                    false -> {
+                        buckets[bucket] = ((epoch as u32) << 16u32) | (app_id & 65535u32);
+                    },
+                    true -> place(buckets, epoch, app_id, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_boundary_index(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    bump_boundary_epoch(typed);
+    let limit: u64 = match typed.boundary_count <= MAX_TYPES {
+        true -> typed.boundary_count,
+        false -> MAX_TYPES
+    };
+    reindex(typed, 0u64, limit);
+    typed.boundary_indexed_count = limit;
+
+    machine reindex(
+        typed: @mutable TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let row: BoundaryApplication = typed.boundary_applications[slot];
+                let epoch: u16 = typed.boundary_epoch;
+                let start_bucket: u64 = boundary_bucket(row.symbol, row.receiver, row.member_arguments);
+                insert_boundary_bucket(@mutable typed.boundary_buckets[..], epoch, start_bucket, (slot + 1u64) as u32);
+                reindex(typed, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_retained_boundary(
+    typed: @mutable TypedSyntaxSideTable,
+    slot: u64,
+    app_id: u32,
+    symbol: u32,
+    receiver: u32,
+    member_arguments: u32
+)
+    requires slot < MAX_TYPES
+{
+    transition {
+        typed.boundary_epoch == 0u16 && slot == 0u64 -> {
+            typed.boundary_epoch = 1u16;
+            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments);
+            insert_boundary_bucket(@mutable typed.boundary_buckets[..], 1u16, start_bucket, app_id);
+            typed.boundary_indexed_count = slot + 1u64;
+        },
+        typed.boundary_epoch != 0u16 && typed.boundary_indexed_count == slot -> {
+            let epoch: u16 = typed.boundary_epoch;
+            let start_bucket: u64 = boundary_bucket(symbol, receiver, member_arguments);
+            insert_boundary_bucket(@mutable typed.boundary_buckets[..], epoch, start_bucket, app_id);
+            typed.boundary_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_boundary_index(typed)
+    }
+}
+
 public machine find_boundary_application(
     typed: @TypedSyntaxSideTable,
     symbol: u32,
     receiver: u32,
     member_arguments: u32
 ) -> u32 {
-    scan(typed, symbol, receiver, member_arguments, 0)
+    let limit: u64 = typed.boundary_count;
+    transition limit <= MAX_TYPES && boundary_index_fresh(typed) {
+        true -> probe(typed, symbol, receiver, member_arguments, limit, boundary_bucket(symbol, receiver, member_arguments), 0u64),
+        false -> scan(typed, symbol, receiver, member_arguments, 0)
+    }
+
+    machine probe(
+        typed: @TypedSyntaxSideTable,
+        symbol: u32,
+        receiver: u32,
+        member_arguments: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
+        terminates by TYPE_HASH_BUCKETS - steps
+    {
+        transition steps == TYPE_HASH_BUCKETS {
+            true -> 0u32,
+            false -> {
+                let entry: u16 = boundary_bucket_entry(typed, bucket);
+                transition entry == 0u16 {
+                    true -> 0u32,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && typed.boundary_applications[slot].symbol == symbol && typed.boundary_applications[slot].receiver == receiver
+                                && typed.boundary_applications[slot].member_arguments == member_arguments {
+                            true -> entry as u32,
+                            false -> probe(typed, symbol, receiver, member_arguments, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine scan(
         typed: @TypedSyntaxSideTable,
@@ -723,6 +903,7 @@ public machine retain_boundary_application(
             0
         },
         _ -> {
+            let app_id: u32 = (index + 1) as u32;
             typed.boundary_applications[index] = BoundaryApplication {
                 description_protocol: 0,
                 description_declaration: 0,
@@ -732,7 +913,8 @@ public machine retain_boundary_application(
                 signature: signature
             };
             typed.boundary_count = index + 1;
-            (index + 1) as u32
+            index_retained_boundary(typed, index, app_id, symbol, receiver, member_arguments);
+            app_id
         }
     }
 }
@@ -1104,6 +1286,129 @@ public machine scalar_array_extent(
     }
 }
 
+data LengthProbeResult [copy] {
+    found: bool;
+    slot: u64;
+    bucket: u64;
+}
+
+machine length_bucket(
+    length: FixedArrayLength
+) -> u64
+    ensures result < TYPE_HASH_BUCKETS
+{
+    let h: u64 = match length {
+        FixedArrayLength::Missing -> 0u64,
+        FixedArrayLength::Literal { value } -> mix_type_hash(1u64 ^ mix_type_hash(value)),
+        FixedArrayLength::ConstParameter { symbol } -> mix_type_hash(2u64 ^ mix_type_hash(symbol as u64)),
+        FixedArrayLength::Expression { module, type_reference } ->
+            mix_type_hash(3u64 ^ mix_type_hash(module as u64) ^ mix_type_hash(((type_reference.arena_index as u64) << 32u64) | (type_reference.generation as u64)))
+    };
+    h & TYPE_HASH_MASK
+}
+
+machine length_bucket_entry(
+    pool: @TypePool,
+    bucket: u64
+) -> u16
+    requires bucket < TYPE_HASH_BUCKETS
+{
+    let word: u32 = pool.length_buckets[bucket];
+    transition (word >> 16u32) == (pool.length_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_length_epoch(
+    pool: @mutable TypePool
+) {
+    match pool.length_epoch < 65535u16 {
+        true -> {
+            pool.length_epoch = pool.length_epoch + 1u16;
+        },
+        false -> {
+            pool.length_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+            pool.length_epoch = 1u16;
+        }
+    };
+}
+
+machine probe_length(
+    pool: @TypePool,
+    length: FixedArrayLength,
+    limit: u64
+) -> LengthProbeResult
+    requires limit <= MAX_TYPES
+{
+    probe(pool, length, limit, length_bucket(length), 0u64)
+
+    machine probe(
+        pool: @TypePool,
+        length: FixedArrayLength,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> LengthProbeResult
+        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
+        terminates by TYPE_HASH_BUCKETS - steps
+    {
+        transition steps == TYPE_HASH_BUCKETS {
+            true -> LengthProbeResult { found: false, slot: limit, bucket: TYPE_HASH_BUCKETS },
+            false -> {
+                let entry: u16 = length_bucket_entry(pool, bucket);
+                transition entry == 0u16 {
+                    true -> LengthProbeResult { found: false, slot: limit, bucket: bucket },
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && same_length(pool.lengths[slot], length) {
+                            true -> LengthProbeResult { found: true, slot: slot, bucket: bucket },
+                            false -> probe(pool, length, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_length_index(
+    pool: @mutable TypePool
+) {
+    bump_length_epoch(pool);
+    let raw_count: u64 = pool.length_count as u64;
+    let limit: u64 = match raw_count <= MAX_TYPES {
+        true -> raw_count,
+        false -> MAX_TYPES
+    };
+    insert_all(pool, 0u64, limit);
+    pool.length_indexed_count = limit as u32;
+
+    machine insert_all(
+        pool: @mutable TypePool,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let length: FixedArrayLength = pool.lengths[slot];
+                let probe: LengthProbeResult = probe_length(pool, length, slot);
+                match !probe.found && probe.bucket < TYPE_HASH_BUCKETS {
+                    true -> {
+                        pool.length_buckets[probe.bucket] = ((pool.length_epoch as u32) << 16u32) | ((slot + 1u64) as u32);
+                    },
+                    false -> {}
+                };
+                insert_all(pool, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
 public machine intern_array(
     pool: @mutable TypePool,
     element: u32,
@@ -1113,38 +1418,38 @@ public machine intern_array(
     transition {
         element == TYPE_NONE || length in FixedArrayLength::Missing || used > MAX_TYPES -> TYPE_NONE,
         _ -> {
-            let slot: u64 = find_length(pool, length, 0, used);
-            transition slot < MAX_TYPES {
-                false -> TYPE_NONE,
+            match pool.length_epoch != 0u16 && pool.length_indexed_count == pool.length_count {
+                true -> {},
+                false -> rebuild_length_index(pool)
+            };
+            let probe: LengthProbeResult = probe_length(pool, length, used);
+            transition probe.found {
                 true -> {
-                    let id: u32 = (slot + 1) as u32;
-                    let array: u32 = intern_type(pool, TY_KIND_ARRAY, element, id, 0);
-                    match slot == used && array != TYPE_NONE {
+                    transition probe.slot < MAX_TYPES {
+                        true -> intern_type(pool, TY_KIND_ARRAY, element, (probe.slot + 1u64) as u32, 0),
+                        false -> TYPE_NONE
+                    }
+                },
+                false -> {
+                    transition used < MAX_TYPES && probe.bucket < TYPE_HASH_BUCKETS {
+                        false -> TYPE_NONE,
                         true -> {
-                            pool.lengths[slot] = length;
-                            pool.length_count = id;
-                        },
-                        false -> {}
-                    };
-                    array
+                            let id: u32 = (used + 1u64) as u32;
+                            let array: u32 = intern_type(pool, TY_KIND_ARRAY, element, id, 0);
+                            match array != TYPE_NONE {
+                                true -> {
+                                    pool.lengths[used] = length;
+                                    pool.length_buckets[probe.bucket] = ((pool.length_epoch as u32) << 16u32) | id;
+                                    pool.length_count = id;
+                                    pool.length_indexed_count = id;
+                                },
+                                false -> {}
+                            };
+                            array
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    machine find_length(
-        pool: @TypePool,
-        length: FixedArrayLength,
-        slot: u64,
-        used: u64
-    ) -> u64
-        requires slot <= used && used <= MAX_TYPES
-        terminates by used - slot
-    {
-        transition {
-            slot == used -> used,
-            same_length(pool.lengths[slot], length) -> slot,
-            _ -> find_length(pool, length, slot + 1, used)
         }
     }
 }
@@ -1410,6 +1715,8 @@ public machine init_typed_side_table(
     typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
+    bump_length_epoch(@mutable typed.pool);
+    typed.pool.length_indexed_count = 0u32;
     typed.pool.args_count = 0u32;
     typed.refusal = TypeRefusal {
         evidence: TypeEvidence::None,
@@ -1431,6 +1738,8 @@ public machine init_typed_side_table(
     typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_count = 0;
+    bump_boundary_epoch(typed);
+    typed.boundary_indexed_count = 0u64;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
