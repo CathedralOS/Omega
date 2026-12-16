@@ -247,6 +247,78 @@ public machine test_proof_rule_count_excludes_fixed_premises()
     require_true(!envelope_consumed(@data [..]));
 }
 
+public machine test_operation_citations_use_their_own_sealed_list()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable seed: [u8; 232];
+    companion(@mutable seed[..]);
+    mutable data: [u8; 147];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
+    data [44] = 1;
+    // One Truth in each list. Cite semantic axiom zero for the Truth goal.
+    data [101] = 3;
+    require_true(|bytes|::write_u64(@mutable data [..], 102, 0).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 110, @seed[103..108]).ok);
+    reseal_first(@mutable data [..]);
+    require_true(intact(@data [..], 1));
+    data [102] = 1;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [101] = 4;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    require_true(|bytes|::write_u64(@mutable data [..], 102, 18446744073709551615u64).ok);
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+
+    // Keep the assumption and omit the axiom. Only assumption zero exists.
+    mutable one: [u8; 142];
+    require_true(|bytes|::write_bytes(@mutable one[..], 0, @data [..78]).ok);
+    require_true(|bytes|::write_u32(@mutable one[..], 78, 0).ok);
+    require_true(|bytes|::write_bytes(@mutable one[..], 82, @data [87..115]).ok);
+    require_true(|bytes|::write_u64(@mutable one[..], 97, 0).ok);
+    reseal_first(@mutable one[..]);
+    require_true(intact(@one[..], 1));
+    one[96] = 3;
+    reseal_first(@mutable one[..]);
+    require_true(invalid(@one[..]));
+}
+
+// Exercise scope accounting separately from the logical rule judgments.
+public machine test_proof_scope_is_local_to_each_branch()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 70];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x04\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 42, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 60, "\x09\x01\0\0\0\x01\x02\0\0\0").ok);
+    // The branch has two local assumptions. The disjunction has only one.
+    check_scope(@data [..], 3, 0);
+    data [15] = 4;
+    check_scope(@data [..], 4, 0);
+    data [28] = 3;
+    check_scope(@data [..], 4, 5);
+    data [10] = 3;
+    check_scope(@data [..60], 5, 5);
+
+    machine check_scope(
+        data: @[u8],
+        assumptions: u64,
+        axioms: u64
+    )
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+        let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+        require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
+        require_true(proof.required.assumptions == assumptions && proof.required.axioms == axioms);
+    }
+}
+
 public machine test_sealed_goal_must_equal_the_root_conclusion()
     satisfies OperationEvidenceTests::run
     crashes? Trap

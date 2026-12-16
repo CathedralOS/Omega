@@ -1682,16 +1682,49 @@ machine decode_correlated_branch_witness(
     }
 }
 
-machine decode_proof_rule_arity(
+data ProofRuleRead [copy] {
+    status: u8;
+    tag: u8;
+    children: u64;
+    index: u64;
+}
+
+machine decode_proof_rule(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |wire|::ReadU64Result {
+) -> ProofRuleRead {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let rule: |rules|::ProofRuleLayout = |rules|::proof_rule_layout(tag.value);
-    let kind: u8 = rule.payload;
-    let fixed: u64 = rule.fixed_children;
     transition {
-        tag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: tag.status, value: 0 },
+        tag.status != |codec|::CODEC_OK -> ProofRuleRead { status: tag.status, .. },
+        rule.payload == |rules|::PAYLOAD_INDEX -> {
+            let index: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            ProofRuleRead {
+                status: index.status,
+                tag: tag.value,
+                children: rule.fixed_children,
+                index: index.value
+            }
+        },
+        _ -> {
+            let arity: |wire|::ReadU64Result = decode_proof_payload(reader, bytes, rule.payload, rule.fixed_children);
+            ProofRuleRead {
+                status: arity.status,
+                tag: tag.value,
+                children: arity.value,
+                index: 0
+            }
+        }
+    }
+}
+
+machine decode_proof_payload(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    kind: u8,
+    fixed: u64
+) -> |wire|::ReadU64Result {
+    transition {
         kind == |rules|::PAYLOAD_CHILD_COUNT -> {
             let list: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4);
             transition {
@@ -1714,7 +1747,6 @@ machine decode_proof_rule_arity(
         _ -> {
             let status: u8 = match {
                 kind == |rules|::PAYLOAD_NONE -> |codec|::CODEC_OK,
-                kind == |rules|::PAYLOAD_INDEX -> |wire|::read_u64(reader, bytes).status,
                 kind == |rules|::PAYLOAD_JUDGMENT -> {
                     let judgment: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     match judgment.status != |codec|::CODEC_OK || |rules|::is_valid_primitive_judgment_tag(judgment.value) {
@@ -1785,24 +1817,89 @@ machine decode_correlated_witness(
     }
 }
 
+// Minimum ambient scope for a postorder subtree. A branch binds one
+// assumption for its own body. Semantic axioms are always module supplied.
+public data ProofScope [copy] {
+    assumptions: u64;
+    axioms: u64;
+}
+
+data ProofStack {
+    table: |term_table|::TermTableStack;
+    scopes: [ProofScope; 256];
+}
+
+machine citation_scope(
+    rule: ProofRuleRead
+) -> ProofScope {
+    // Lists and proof tables have u32 lengths. Even after all possible
+    // binders, a maximum u64 index cannot fit in a supplied list.
+    let needed: u64 = match rule.index == MAX_U64 {
+        true -> MAX_U64,
+        false -> rule.index + 1
+    };
+    match rule.tag {
+        |rules|::RULE_SEMANTIC_AXIOM -> ProofScope { axioms: needed, .. },
+        |rules|::RULE_ASSUMPTION -> ProofScope { assumptions: needed, .. },
+        _ -> ProofScope { .. }
+    }
+}
+
+// Fold the same live children consumed by term_table_take_n. The first
+// premise of disjunction elimination proves the disjunction outside
+// every branch. Implication introduction binds only its body.
+machine premise_scope(
+    scopes: @[ProofScope],
+    tag: u8,
+    index: u64,
+    scope: ProofScope
+) -> ProofScope
+    requires index <= scopes.length
+    terminates by scopes.length - index
+{
+    transition index < scopes.length {
+        false -> scope,
+        true -> {
+            let child: ProofScope = scopes[index];
+            let local: bool = tag == |rules|::RULE_IMPLICATION_INTRODUCTION || (tag == |rules|::RULE_DISJUNCTION_ELIMINATION && index != 0);
+            let count: u64 = match local && child.assumptions != 0 {
+                true -> child.assumptions - 1,
+                false -> child.assumptions
+            };
+            let merged: ProofScope = ProofScope {
+                assumptions: match count > scope.assumptions {
+                    true -> count,
+                    false -> scope.assumptions
+                },
+                axioms: match child.axioms > scope.axioms {
+                    true -> child.axioms,
+                    false -> scope.axioms
+                }
+            };
+            premise_scope(scopes, tag, index + 1, merged)
+        }
+    }
+}
+
 // Canonical proof tables are postorder. Only the final row concludes the
 // evidence. Its proposition ends before any handles for its premises.
 public data ProofEnvelope [copy] {
     status: u8;
     conclusion_start: u64;
     conclusion_end: u64;
+    required: ProofScope;
 }
 
 machine invalid_envelope(
     status: u8
 ) -> ProofEnvelope {
-    ProofEnvelope { status: status, conclusion_start: 0, conclusion_end: 0 }
+    ProofEnvelope { status: status, .. }
 }
 
 machine decode_proof_node_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
+    stack: @mutable ProofStack,
     remaining_rows: u32
 ) -> ProofEnvelope
     terminates by remaining_rows
@@ -1810,29 +1907,41 @@ machine decode_proof_node_rows(
     transition remaining_rows == 0u32 {
         true -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
         false -> {
-            let rule: |wire|::ReadU64Result = decode_proof_rule_arity(reader, bytes);
+            let rule: ProofRuleRead = decode_proof_rule(reader, bytes);
             let start: u64 = reader.offset;
             let conclusion: u8 = match rule.status == |codec|::CODEC_OK {
                 true -> decode_proposition_stream(reader, bytes),
                 false -> rule.status
             };
             let end: u64 = reader.offset;
+            let top: u64 = stack.table.len;
             let premises: u8 = match conclusion == |codec|::CODEC_OK {
-                true -> |term_table|::term_table_take_n(stack, reader, bytes, rule.value),
+                true -> |term_table|::term_table_take_n(@mutable stack.table, reader, bytes, rule.children),
                 false -> conclusion
             };
-            let pushed: u8 = match premises == |codec|::CODEC_OK {
-                true -> |term_table|::term_table_push_row(stack),
-                false -> premises
-            };
+            let base: u64 = stack.table.len;
             transition {
-                pushed != |codec|::CODEC_OK -> invalid_envelope(pushed),
-                remaining_rows > 1u32 -> decode_proof_node_rows(reader, bytes, stack, remaining_rows - 1u32),
+                premises != |codec|::CODEC_OK -> invalid_envelope(premises),
+                base > top || top > stack.scopes.length || base >= stack.scopes.length -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
                 _ -> {
-                    let status: u8 = |term_table|::term_table_finish_single_root(stack);
-                    match status == |codec|::CODEC_OK {
-                        true -> ProofEnvelope { status: status, conclusion_start: start, conclusion_end: end },
-                        false -> invalid_envelope(status)
+                    let required: ProofScope = premise_scope(@stack.scopes[base..top], rule.tag, 0, citation_scope(rule));
+                    stack.scopes[base] = required;
+                    let pushed: u8 = |term_table|::term_table_push_row(@mutable stack.table);
+                    transition {
+                        pushed != |codec|::CODEC_OK -> invalid_envelope(pushed),
+                        remaining_rows > 1u32 -> decode_proof_node_rows(reader, bytes, stack, remaining_rows - 1u32),
+                        _ -> {
+                            let status: u8 = |term_table|::term_table_finish_single_root(@stack.table);
+                            match status == |codec|::CODEC_OK {
+                                true -> ProofEnvelope {
+                                        status: status,
+                                        conclusion_start: start,
+                                        conclusion_end: end,
+                                        required: required
+                                    },
+                                false -> invalid_envelope(status)
+                            }
+                        }
                     }
                 }
             }
@@ -1857,7 +1966,8 @@ public machine decode_proof_evidence_envelope(
                     match begin_result.status != |codec|::CODEC_OK {
                         true -> invalid_envelope(begin_result.status),
                         false -> {
-                            mutable stack: |term_table|::TermTableStack = begin_result.stack;
+                            mutable stack: ProofStack;
+                            stack.table = begin_result.stack;
                             decode_proof_node_rows(reader, bytes, @mutable stack, begin_result.stack.row_count)
                         }
                     }
