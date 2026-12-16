@@ -1474,6 +1474,19 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, left, right, strict)) == 1) ||
             (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) {
             true -> return 1
+            _ -> indexed_guard()
+        }
+    }
+    machine indexed_guard() {
+        transition ((self.stable_predicate(state_index, left) == 1) &&
+                (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedOrder(state_index, left, right, strict), guard, truth) == 1)) ||
+                 (self.statement_arm_indexed_goal(state_index, before, right,
+                     OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1))) ||
+            ((self.stable_predicate(state_index, right) == 1) &&
+                (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::IndexedOrder(state_index, left, right, strict), guard, truth) == 1)) ||
+                 (self.statement_arm_indexed_goal(state_index, before, left,
+                     OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1))) {
+            true -> return 1
             _ -> not_equal_strict()
         }
     }
@@ -1620,7 +1633,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                 (self.derived_scalar_order(source, state_index, before, a, b, guard, truth, 0) == 1)) ||
             ((rcell >= 0) && (self.slice_term_proves_order(source, state_index, before, rcell, roff, left, need_strict) == 1)) {
             true -> return 1
-            _ -> not_equal_strict()
+            _ -> indexed_guard()
         }
     }
 }
