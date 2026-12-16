@@ -14,6 +14,26 @@ use std::{
 const PSI_MODULE: &str = "tests::control_flow::optimization::";
 const PSI_TESTS: &str = include_str!("psi-tests.txt");
 const WIRE_MODULE: &str = "verification::obligation_evidence::projection_tests::";
+const SHIFT_PROOFS: &[&str] = &[
+    "bounded_denotation::arithmetic_bounds::tests::shift_bounds_derive_without_rule_axioms",
+    "bounded_denotation::equality::tests::shift_left_with_opaque_unit_value_preserves_compositional_transport",
+    "bounded_denotation::equality::tests::value_equality_transport_derives_wrapping_shifts_without_decisions",
+    "bounded_denotation::equality::tests::wrapping_shift_boolean_match_exhaustiveness_step_budget",
+    "bounded_denotation::tests::closed_exact_shift_left_large_counts_pass_kernel_budget",
+    "bounded_denotation::tests::mixed_width_shift_transport_checks_the_count_and_representability",
+    "bounded_denotation::tests::value_equality_transport_large_pow2_shift_left_with_negative_twin",
+    "bounded_denotation::tests::value_equality_transport_shift_left_passes_kernel_budget",
+    "integer_affine::tests::bound_mapping::a_wide_signed_shift_rounds_negative_endpoints_down",
+    "integer_affine::tests::bound_mapping::direct::direct_shift_bound_replays_count_range_and_sign_oriented_endpoint",
+    "integer_affine::tests::bound_mapping::direct_shift_bound_uses_arithmetic_right_shift_for_signed_endpoints",
+    "integer_affine::tests::bound_mapping::maps_mixed_exact_shift_endpoints_and_rejects_witness_tamper",
+    "integer_rules::integer_shift::seen_value_ids_tests::seen_value_ids_handles_dense_and_sparse_overflow",
+    "integer_rules::integer_shift::tests::normalizes_mixed_directions_and_heterogeneous_independently_landed_counts",
+    "integer_rules::integer_shift::tests::rejects_missing_late_reversed_negative_and_out_of_range_count_facts",
+    "integer_rules::integer_shift::tests::rejects_reordered_discontinuous_nonexact_and_target_drifted_words",
+    "integer_rules::integer_shift::tests::rejects_reusing_one_count_axiom_for_a_distinct_shift_count",
+    "proof::integer_math_normalization::tests::an_exact_left_shift_means_its_mathematical_shift_and_a_wrapping_one_does_not",
+];
 const WIRE_TESTS: &[&str] = &[
     "verification::obligation_evidence::projection_tests::a_restricted_primitive_store_owns_its_receiving_range_seal",
     "verification::obligation_evidence::projection_tests::byte_bounds_seals_belong_to_the_exact_operation_endpoints",
@@ -396,6 +416,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     enum Suite {
         Psi,
         Wire,
+        ShiftProofs,
         Published,
         Selector,
         Optimizer,
@@ -406,6 +427,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     for suite in [
         Suite::Psi,
         Suite::Wire,
+        Suite::ShiftProofs,
         Suite::Published,
         Suite::Selector,
         Suite::Optimizer,
@@ -414,6 +436,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         let (label, required) = match suite {
             Suite::Psi => ("optimizer-rust-psi", psi_tests.as_slice()),
             Suite::Wire => ("optimizer-rust-wire", WIRE_TESTS),
+            Suite::ShiftProofs => ("optimizer-shift-proofs", SHIFT_PROOFS),
             Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
             Suite::Selector => ("optimizer-rust-selector", selector_tests.as_slice()),
             Suite::Optimizer => ("optimizer-tests", REQUIRED),
@@ -422,7 +445,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         let strict = suite == Suite::Minima;
         let filtered = matches!(
             suite,
-            Suite::Psi | Suite::Wire | Suite::Optimizer | Suite::Minima
+            Suite::Psi | Suite::Wire | Suite::ShiftProofs | Suite::Optimizer | Suite::Minima
         );
         let mut command = Command::new("mbx");
         command
@@ -438,6 +461,8 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             ]);
         } else if suite == Suite::Wire {
             command.args(["terminal-wire", "--lib", "--", WIRE_MODULE]);
+        } else if suite == Suite::ShiftProofs {
+            command.args(["proof-admission", "--lib", "--", "shift"]);
         } else if suite == Suite::Selector {
             command.args(["target-operations-to-selected-instructions", "--lib", "--"]);
         } else if suite == Suite::Published {
@@ -512,6 +537,13 @@ mod tests {
     fn qualification_requires_optimizer_outcomes() {
         check_roster(REQUIRED, true);
         check_roster(POSITIVE, true);
+    }
+
+    #[test]
+    fn qualification_requires_shift_proof_admission() {
+        assert!(SHIFT_PROOFS.iter().all(|name| name.contains("shift")));
+        assert!(SHIFT_PROOFS.contains(&"bounded_denotation::tests::mixed_width_shift_transport_checks_the_count_and_representability"));
+        check_roster(SHIFT_PROOFS, true);
     }
 
     #[test]
