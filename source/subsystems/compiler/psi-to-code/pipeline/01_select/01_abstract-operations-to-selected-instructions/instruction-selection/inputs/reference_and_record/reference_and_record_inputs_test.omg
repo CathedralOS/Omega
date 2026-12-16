@@ -1,5 +1,6 @@
 use reference_and_record_inputs.omg as rri;
 use reference_input.omg as ref_in;
+use address_join_input.omg as aj;
 
 public trait ReferenceAndRecordInputsTests {
     machine run()
@@ -290,4 +291,205 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
     assert_true(cross.found && cross.crossing_index == 2u64);
     let lin_cross: |ref_in|::ReferentCrossingResult = |ref_in|::find_last_referent_crossing(@segs[..], |rri|::MultiplicityKind::Linear, false);
     assert_true(!lin_cross.found);
+}
+
+public machine test_address_join_base_root_and_projection()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    // carrier_shape: 16 bytes for scalar storage, 8 bytes otherwise.
+    let cs_scalar: |aj|::CarrierShape = |aj|::carrier_shape(true);
+    let cs_agg: |aj|::CarrierShape = |aj|::carrier_shape(false);
+    assert_true(cs_scalar.byte_size == 16u32 && cs_scalar.alignment == 8u16);
+    assert_true(cs_agg.byte_size == 8u32 && cs_agg.alignment == 8u16);
+
+    // find_address_join: accepts unique non-entry join; rejects entry block and duplicates.
+    let arrivals: [|aj|::ArrivalParamRow; 4] = [
+        |aj|::ArrivalParamRow {
+            block_id: 0u64,
+            place_id: 1u64,
+            position: 0u32,
+            structural_type: 10u64,
+            access: |aj|::ACCESS_MUTABLE_BORROW,
+            is_address_join: true,
+            declares_block_parameter: true
+        },
+        |aj|::ArrivalParamRow {
+            block_id: 2u64,
+            place_id: 2u64,
+            position: 0u32,
+            structural_type: 20u64,
+            access: |aj|::ACCESS_MUTABLE_BORROW,
+            is_address_join: true,
+            declares_block_parameter: true
+        },
+        |aj|::ArrivalParamRow {
+            block_id: 3u64,
+            place_id: 3u64,
+            position: 0u32,
+            structural_type: 30u64,
+            access: |aj|::ACCESS_SHARED_BORROW,
+            is_address_join: true,
+            declares_block_parameter: true
+        },
+        |aj|::ArrivalParamRow {
+            block_id: 4u64,
+            place_id: 3u64,
+            position: 1u32,
+            structural_type: 30u64,
+            access: |aj|::ACCESS_SHARED_BORROW,
+            is_address_join: true,
+            declares_block_parameter: true
+        }
+    ];
+    assert_true(!|aj|::find_address_join(0u64, @arrivals[..], 1u64).found);
+    let j2: |aj|::OptAddressJoin = |aj|::find_address_join(0u64, @arrivals[..], 2u64);
+    assert_true(j2.found && j2.block_id == 2u64 && j2.structural_type == 20u64);
+    assert_true(!|aj|::find_address_join(0u64, @arrivals[..], 3u64).found);
+
+    // storage_base: pointer fast path, unique local slot with bounds & overflow checks, block param excluded.
+    let ptrs: [|aj|::PointerBindingRow; 1] = [|aj|::PointerBindingRow { place_id: 50u64, vreg_id: 500u64 }];
+    let slots: [|aj|::LocalStorageSlotRow; 2] = [
+        |aj|::LocalStorageSlotRow {
+            slot_id: 70u64,
+            has_structural_place: true,
+            structural_place: 60u64,
+            is_structural_block_param: false,
+            byte_size: 32u32
+        },
+        |aj|::LocalStorageSlotRow {
+            slot_id: 71u64,
+            has_structural_place: true,
+            structural_place: 61u64,
+            is_structural_block_param: true,
+            byte_size: 32u32
+        }
+    ];
+    let sb_ptr: |aj|::AddressBaseResult = |aj|::storage_base(50u64, 0u32, 8u32, @ptrs[..], @slots[..]);
+    let sb_loc: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 16u32, 16u32, @ptrs[..], @slots[..]);
+    let sb_oob: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 24u32, 16u32, @ptrs[..], @slots[..]);
+    let sb_ovf: |aj|::AddressBaseResult = |aj|::storage_base(60u64, 4294967290u32, 16u32, @ptrs[..], @slots[..]);
+    let sb_bp: |aj|::AddressBaseResult = |aj|::storage_base(61u64, 0u32, 8u32, @ptrs[..], @slots[..]);
+    assert_true(sb_ptr.kind == |aj|::BASE_KIND_REGISTER && sb_ptr.id == 500u64);
+    assert_true(sb_loc.kind == |aj|::BASE_KIND_LOCAL && sb_loc.id == 70u64);
+    assert_true(sb_oob.kind == |aj|::BASE_KIND_NONE);
+    assert_true(sb_ovf.kind == |aj|::BASE_KIND_NONE);
+    assert_true(sb_bp.kind == |aj|::BASE_KIND_NONE);
+
+    // projection_base consumes first pointer slot (offset 0, empty indices, non-scalar-descriptor) for element view.
+    let pslots: [|aj|::PointerSlotRow; 2] = [
+        |aj|::PointerSlotRow {
+            byte_offset: 0u32,
+            indices_empty: true,
+            scalar_descriptor: false
+        },
+        |aj|::PointerSlotRow {
+            byte_offset: 12u32,
+            indices_empty: true,
+            scalar_descriptor: true
+        }
+    ];
+    let elem_views: [|aj|::ViewHomeRow; 1] = [|aj|::ViewHomeRow { place_id: 80u64, backing_pointer_vreg: 801u64, byte_offset_vreg: 802u64 }];
+    let no_views: [|aj|::ViewHomeRow; 0] = [];
+    let pb_ev: |aj|::AddressBaseResult = |aj|::projection_base(80u64, 0u32, 8u32, @pslots[..], @ptrs[..], @slots[..], @elem_views[..], @no_views[..]);
+    assert_true(pb_ev.kind == |aj|::BASE_KIND_REGISTER && pb_ev.id == 801u64 && pb_ev.has_base_byte_offset && pb_ev.base_byte_offset_vreg == 802u64
+        && pb_ev.consumed_first_pointer_slot);
+
+    // loan_declaration: falls back to address join only for exclusive borrows.
+    let no_sig_params: [|aj|::SigParamRow; 0] = [];
+    let ld_mut: |aj|::OptLoanDecl = |aj|::find_loan_declaration(0u64, @no_sig_params[..], @arrivals[..], 2u64, |aj|::ACCESS_MUTABLE_BORROW);
+    let ld_shr: |aj|::OptLoanDecl = |aj|::find_loan_declaration(0u64, @no_sig_params[..], @arrivals[..], 2u64, |aj|::ACCESS_SHARED_BORROW);
+    assert_true(ld_mut.found && ld_mut.from_join && ld_mut.structural_type == 20u64);
+    assert_true(!ld_shr.found);
+
+    // root_type: linear agg_home rejected for exclusive borrow, accepted for shared borrow.
+    let rt_lin_mut: |aj|::RootTypeSpec = |aj|::RootTypeSpec {
+        requested_access: |aj|::ACCESS_MUTABLE_BORROW,
+        has_agg_home: true,
+        agg_home_is_linear: true,
+        agg_home_type: 99u64,
+        has_join: false,
+        join_type: 0u64,
+        join_access: 0u8,
+        join_permits: false,
+        has_block_home: false,
+        block_home_type: 0u64,
+        block_home_permits: false,
+        has_arrival_param: false,
+        arrival_param_type: 0u64,
+        arrival_is_input_param: false,
+        arrival_is_descriptor_join: false,
+        arrival_permits: false,
+        has_established_view: false,
+        established_view_type: 0u64,
+        has_primitive_local: false,
+        primitive_local_type: 0u64,
+        has_sig_param: false,
+        sig_param_type: 0u64,
+        sig_param_access: 0u8
+    };
+    assert_true(!|aj|::resolve_root_type(rt_lin_mut).found);
+    mutable rt_lin_shr: |aj|::RootTypeSpec = rt_lin_mut;
+    rt_lin_shr.requested_access = |aj|::ACCESS_SHARED_BORROW;
+    let rt_shr_res: |aj|::OptTypeId = |aj|::resolve_root_type(rt_lin_shr);
+    assert_true(rt_shr_res.found && rt_shr_res.type_id == 99u64);
+
+    // compute_address_join_projection: retained scalar descriptor pops last slot and requires path ending with Referent.
+    let proj_spec: |aj|::AddressJoinProjectionSpec = |aj|::AddressJoinProjectionSpec {
+        target_block: 2u64,
+        param_place: 2u64,
+        param_type: 20u64,
+        param_access: |aj|::ACCESS_MUTABLE_BORROW,
+        arg_place: 80u64,
+        arg_access: |aj|::ACCESS_MUTABLE_BORROW,
+        arg_path_empty: false,
+        arg_path_is_address_projection: true,
+        arg_path_last_is_referent: true,
+        is_owner_loan: false,
+        owner_home_matches: false,
+        owner_home_type: 0u64,
+        has_root_type: true,
+        resolved_root_type: 20u64,
+        has_supplied_access: true,
+        supplied_type: 20u64,
+        projection_accessible: true,
+        borrowed_referent_matches_param: true,
+        geometry_ok: true,
+        runtime_indices_match: true,
+        geometry_selected_type: 20u64,
+        geometry_byte_offset: 4u32,
+        lent_byte_size: 8u32,
+        is_scalar: true,
+        borrowed_scalar_source_present: false,
+        has_scalar_codec: false,
+        scalar_codec_byte_size: 0u32,
+        scalar_codec_encoded: 0u64
+    };
+    let res_ok: |aj|::AddressJoinProjectionResult = |aj|::compute_address_join_projection(
+        0u64,
+        @arrivals[..],
+        proj_spec,
+        @pslots[..],
+        @ptrs[..],
+        @slots[..],
+        @elem_views[..],
+        @no_views[..]
+    );
+    assert_true(res_ok.transport_kind == |aj|::TRANSPORT_SCALAR_REF_DESCRIPTOR && res_ok.byte_offset == 12u32 && res_ok.remaining_pointer_slot_start == 1u64
+        && res_ok.remaining_pointer_slot_end == 1u64);
+
+    // Negative control: retained scalar descriptor without trailing Referent fails closed.
+    mutable proj_bad: |aj|::AddressJoinProjectionSpec = proj_spec;
+    proj_bad.arg_path_last_is_referent = false;
+    let res_bad: |aj|::AddressJoinProjectionResult = |aj|::compute_address_join_projection(
+        0u64,
+        @arrivals[..],
+        proj_bad,
+        @pslots[..],
+        @ptrs[..],
+        @slots[..],
+        @elem_views[..],
+        @no_views[..]
+    );
+    assert_true(res_bad.transport_kind == |aj|::TRANSPORT_NONE);
 }
