@@ -122,13 +122,15 @@ public machine establishes(
     pool: @|types|::TypePool,
     inst: |ir|::LoweredInst,
     id: u32,
+    masks: @[u64],
+    bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool {
     let owner: u32 = |types|::type_data_a(pool, inst.type_id);
     transition {
         program.field_bound_count == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
-        _ -> satisfies_all(program, pool, inst, id, owner, verdict, program.field_bound_count)
+        _ -> satisfies_all(program, pool, inst, id, owner, masks, bits, verdict, program.field_bound_count)
     }
 
     machine satisfies_all(
@@ -137,6 +139,8 @@ public machine establishes(
         inst: |ir|::LoweredInst,
         id: u32,
         owner: u32,
+        masks: @[u64],
+        bits: @[u64],
         verdict: @|checks|::CheckedProgramVerdict,
         remaining: u64
     ) -> bool
@@ -147,9 +151,9 @@ public machine establishes(
             remaining > program.field_bounds.length -> false,
             _ -> {
                 let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
-                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, verdict) {
+                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, masks, bits, verdict) {
                     true -> false,
-                    false -> satisfies_all(program, pool, inst, id, owner, verdict, remaining - 1)
+                    false -> satisfies_all(program, pool, inst, id, owner, masks, bits, verdict, remaining - 1)
                 }
             }
         }
@@ -165,6 +169,8 @@ machine establishes_path(
     id: u32,
     bound: |ir|::FieldBound,
     depth: u64,
+    masks: @[u64],
+    bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool
     terminates by depth
@@ -172,15 +178,20 @@ machine establishes_path(
     let kind: u8 = |types|::type_kind(pool, inst.type_id);
     let owner: u32 = |types|::type_data_a(pool, inst.type_id);
     transition {
-        depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper) -> false,
+        depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper && bound.multiple == 0 && bound.equal_field == 0) -> false,
         inst.op != |ir|::OP_STRUCT_INIT || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
         _ -> {
             let value: u32 = argument(program, owner, inst, bound.offsets[depth - 1] as u64);
             let operand: u64 = value as u64;
             transition {
                 operand == 0 || operand > program.insts.length || value >= id -> false,
-                depth == 1 -> proves(bound, operand, verdict),
-                _ -> establishes_path(program, pool, program.insts[operand - 1], value, bound, depth - 1, verdict)
+                bound.equal_field != 0 -> {
+                    let sibling: u32 = argument(program, owner, inst, bound.equal_field -| 1);
+                    sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
+                },
+                depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, program.insts[operand - 1].type_id) -> false,
+                depth == 1 -> proves(bound, operand, masks, bits, verdict),
+                _ -> establishes_path(program, pool, program.insts[operand - 1], value, bound, depth - 1, masks, bits, verdict)
             }
         }
     }
@@ -220,13 +231,15 @@ public machine write(
     store: |ir|::LoweredInst,
     id: u32,
     pending: @mutable Pending,
+    masks: @[u64],
+    bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 )
     requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS
 {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
-            let valid: bool = restored(program, @typed.pool, store, verdict, 0);
+            let valid: bool = restored(program, @typed.pool, store, 0, masks, bits, verdict, 0);
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
             transition {
@@ -234,9 +247,21 @@ public machine write(
                     pending.stores[index] = pending.stores[count - 1];
                     pending.count = count - 1;
                 },
+                !valid && index < count && index < pending.stores.length -> {
+                    pending.stores[index] = id;
+                },
                 !valid && index == count && count < pending.stores.length -> {
-                    pending.stores[count] = id;
-                    pending.count = count + 1;
+                    let partner: u64 = repaired_partner(program, @typed.pool, pending, store, id, masks, bits, verdict);
+                    transition partner < count {
+                        true -> {
+                            pending.stores[partner] = pending.stores[count - 1];
+                            pending.count = count - 1;
+                        },
+                        false -> {
+                            pending.stores[count] = id;
+                            pending.count = count + 1;
+                        }
+                    }
                 },
                 _ -> {}
             }
@@ -299,10 +324,127 @@ machine same_place(
     }
 }
 
+// Recheck both stores against every owner. Equality alone cannot
+// discharge a pending independent bound on either field.
+machine repaired_partner(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    pending: @Pending,
+    store: |ir|::LoweredInst,
+    id: u32,
+    masks: @[u64],
+    bits: @[u64],
+    verdict: @|checks|::CheckedProgramVerdict
+) -> u64 {
+    let count: u64 = pending.count;
+    transition count == 0 || count > pending.stores.length {
+        true -> count,
+        false -> {
+            let previous: u64 = previous_write(program, (id as u64) -| 1);
+            transition previous == 0 || previous > program.insts.length {
+                true -> count,
+                false -> {
+                    let prior: |ir|::LoweredInst = program.insts[previous - 1];
+                    let partner: u64 = find_store(program, pending, prior, 0);
+                    transition {
+                        partner >= count || (pending.stores[partner] as u64) != previous -> count,
+                        !restored(program, pool, store, previous, masks, bits, verdict, 0) -> count,
+                        !restored(program, pool, prior, id as u64, masks, bits, verdict, 0) -> count,
+                        _ -> partner
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pair only consecutive writes. A call, borrow, local store, or other
+// effect breaks the evidence for the first half of the repair.
+machine previous_write(
+    program: @|ir|::LoweredProgram,
+    cursor: u64
+) -> u64
+    terminates by cursor
+{
+    transition {
+        cursor == 0 || cursor > program.insts.length -> 0,
+        _ -> {
+            let instruction: |ir|::LoweredInst = program.insts[cursor - 1];
+            transition {
+                instruction.op == |ir|::OP_FIELD_WRITE -> cursor,
+                instruction.op == |ir|::OP_LOAD_LOCAL || instruction.op == |ir|::OP_CONST_UINT || instruction.op == |ir|::OP_CONST_INT ->
+                    previous_write(program, cursor - 1),
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine equal_values(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    first: u32,
+    second: u32,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    let left: u64 = first as u64;
+    let right: u64 = second as u64;
+    transition {
+        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length || left > verdict.ranges.length || right > verdict.ranges.length ->
+            false,
+        _ -> {
+            let original: |ir|::LoweredInst = program.insts[left - 1];
+            let replacement: |ir|::LoweredInst = program.insts[right - 1];
+            let local: u64 = original.arg_a as u64;
+            let previous: |checks|::Interval = verdict.ranges[left - 1];
+            let current: |checks|::Interval = verdict.ranges[right - 1];
+            transition {
+                original.type_id != replacement.type_id || |types|::type_kind(pool, original.type_id) != |types|::TY_KIND_INT -> false,
+                first == second -> true,
+                previous.known && current.known && previous.minimum == previous.maximum && current.minimum == current.maximum && previous.minimum == current.minimum ->
+                    true,
+                original.op != |ir|::OP_LOAD_LOCAL || replacement.op != |ir|::OP_LOAD_LOCAL || original.arg_a != replacement.arg_a -> false,
+                local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
+                _ -> !program.locals[local - 1].is_mutable && program.locals[local - 1].type_id == original.type_id
+            }
+        }
+    }
+}
+
+machine equal_pair(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    bound: |ir|::FieldBound,
+    store: |ir|::LoweredInst,
+    partner: u64,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    transition {
+        partner == 0 || partner > program.insts.length || !sibling_relation(bound) -> false,
+        _ -> {
+            let other: |ir|::LoweredInst = program.insts[partner - 1];
+            let first: u64 = bound.offsets[0] as u64;
+            let second: u64 = bound.equal_field -| 1;
+            other.op == |ir|::OP_FIELD_WRITE && ((store.imm_u64 == first && other.imm_u64 == second) || (store.imm_u64 == second && other.imm_u64 == first))
+                && same_place(program, store.arg_a, other.arg_a, |ir|::MAX_LOWERED_INSTS) && equal_values(program, pool, store.arg_b, other.arg_b, verdict)
+        }
+    }
+}
+
+machine sibling_relation(
+    bound: |ir|::FieldBound
+) -> bool {
+    bound.depth == 1 && bound.equal_field != 0 && bound.equal_field != (bound.offsets[0] as u64) + 1 && !bound.lower && !bound.upper && !bound.strict
+        && bound.sufficient_case == 0 && bound.multiple == 0
+}
+
 machine restored(
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
     store: |ir|::LoweredInst,
+    partner: u64,
+    masks: @[u64],
+    bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict,
     index: u64
 ) -> bool
@@ -314,21 +456,62 @@ machine restored(
         index >= program.field_bounds.length -> false,
         _ -> {
             let bound: |ir|::FieldBound = program.field_bounds[index];
-            transition affected(program, pool, store, bound, store.arg_a as u64, 1) && !proves(bound, store.arg_b as u64, verdict) {
-                true -> false,
-                false -> restored(program, pool, store, verdict, index + 1)
+            let valid: bool = match {
+                !affected(program, pool, store, bound, store.arg_a as u64, 1) -> true,
+                bound.equal_field != 0 -> equal_pair(program, pool, bound, store, partner, verdict),
+                bound.multiple != 0 && !valid_multiple_store(program, pool, store) -> false,
+                _ -> proves(bound, store.arg_b as u64, masks, bits, verdict)
+            };
+            transition valid {
+                false -> false,
+                true -> restored(program, pool, store, partner, masks, bits, verdict, index + 1)
             }
         }
+    }
+}
+
+public machine unsigned_carrier(
+    pool: @|types|::TypePool,
+    carrier: u32
+) -> bool {
+    let width: u32 = |types|::type_data_b(pool, carrier);
+    |types|::type_kind(pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(pool, carrier) == 0 && width > 0 && width <= 64
+}
+
+machine valid_multiple_store(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    store: |ir|::LoweredInst
+) -> bool {
+    let value: u64 = store.arg_b as u64;
+    value > 0 && value <= program.insts.length && program.insts[value - 1].type_id == store.type_id && unsigned_carrier(pool, store.type_id)
+}
+
+public machine proves_multiple(
+    modulus: u64,
+    value: u64,
+    masks: @[u64],
+    bits: @[u64]
+) -> bool {
+    let required: u64 = modulus -| 1;
+    transition {
+        modulus < 2 || (modulus & required) != 0 || value == 0 || value > masks.length || value > bits.length -> false,
+        _ -> (masks[value - 1] & required) == required && (bits[value - 1] & required) == 0
     }
 }
 
 machine proves(
     bound: |ir|::FieldBound,
     value: u64,
+    masks: @[u64],
+    bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool {
     transition {
-        bound.depth == 0 || value == 0 || value > verdict.ranges.length -> false,
+        bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > verdict.ranges.length -> false,
+        bound.multiple != 0 ->
+            !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits),
+        !bound.upper && !bound.lower -> false,
         _ -> {
             let range: |checks|::Interval = verdict.ranges[value - 1];
             let endpoint: i128 = bound.endpoint as i128;
@@ -360,7 +543,8 @@ machine affected(
             let kind: u8 = |types|::type_kind(pool, ty);
             let owner: bool = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(pool, ty) == bound.owner;
             transition {
-                owner && bound.depth == 0 -> true,
+                owner && (bound.depth == 0 || bound.depth > bound.offsets.length) -> true,
+                owner && depth == 1 && bound.equal_field != 0 && store.imm_u64 == bound.equal_field -| 1 -> true,
                 owner && depth <= bound.depth && bound.depth <= |ir|::MAX_LOWERED_INSTS && path_matches(program, bound, bound.depth - depth, store.imm_u64, store.arg_a as u64) ->
                     true,
                 node.op == |ir|::OP_FIELD_READ && (node.arg_a as u64) < receiver && depth < |ir|::MAX_LOWERED_INSTS ->
