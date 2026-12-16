@@ -168,6 +168,8 @@ public data CallFrame [copy] {
     result_value_id: u64;
     has_struct_result: bool;
     result_place_id: u64;
+    // Last allocated root before binding this activation's arguments.
+    root_base: u64;
     scalar_base: u64;
     scalar_count: u64;
     place_base: u64;
@@ -1017,20 +1019,15 @@ public machine store_payload(
         src_root == 0 || dst_root == 0 || (src_prefix.len as u64) > MAX_PATH_DEPTH || (dst_prefix.len as u64) > MAX_PATH_DEPTH -> false,
         src_root == dst_root && path_equal(src_prefix, dst_prefix) -> replace,
         src_root == dst_root && (has_prefix(src_prefix, dst_prefix) || has_prefix(dst_prefix, src_prefix)) -> false,
-        vm.cell_count > MAX_LEAF_CELLS || vm.case_count > MAX_CASE_CELLS || vm.byte_field_count > MAX_BYTE_FIELDS -> false,
         _ -> {
-            let cells: u64 = vm.cell_count;
-            let cases: u64 = vm.case_count;
-            let views: u64 = vm.byte_field_count;
-            prepare_cells(vm, dst_root, dst_prefix, replace, 0, 0, cells) && prepare_cases(vm, dst_root, dst_prefix, replace, 0, 0, cases) && prepare_views(
+            mutable none: [u64; 0];
+            retire_payload(vm, Retirement::Subtree { root: dst_root, prefix: dst_prefix }, @none[..], replace) && copy_payload(
                 vm,
+                src_root,
+                src_prefix,
                 dst_root,
-                dst_prefix,
-                replace,
-                0,
-                0,
-                views
-            ) && copy_payload(vm, src_root, src_prefix, dst_root, dst_prefix)
+                dst_prefix
+            )
         }
     }
 }
@@ -1042,10 +1039,172 @@ machine has_prefix(
     path.len >= prefix.len && path_has_prefix_loop(path, prefix, 0)
 }
 
+// The callee can append cells to an older root through a mutable
+// argument. Use root ownership, not row positions, when returning.
+data Retirement [copy] {
+    case Subtree(root: u64, prefix: PathKey);
+    case Locals(base: u64, result: u64);
+}
+
+machine contains_root(
+    roots: @[u64],
+    root: u64,
+    index: u64
+) -> bool
+    requires index <= roots.length
+    terminates by roots.length - index
+{
+    transition {
+        index == roots.length -> false,
+        roots[index] == root -> true,
+        _ -> contains_root(roots, root, index + 1)
+    }
+}
+
+machine retires(
+    scope: Retirement,
+    backing: @[u64],
+    root_id: u64,
+    path: PathKey
+) -> bool {
+    match scope {
+        Retirement::Subtree { root, prefix } -> root_id == root && has_prefix(path, prefix),
+        Retirement::Locals { base, result } -> root_id > base && root_id != result && !contains_root(backing, root_id, 0)
+    }
+}
+
+// A surviving record can contain a view of a different root. Follow
+// those descriptors before moving any rows. Each distinct backing root
+// enters the queue once, including when two descriptors refer back.
+data BackingRoots {
+    count: u64;
+    ids: [u64; MAX_BYTE_FIELDS];
+}
+
+machine collect_backing(
+    fields: @[ByteFieldCell],
+    base: u64,
+    result: u64,
+    owner: u64,
+    roots: @mutable BackingRoots,
+    index: u64
+) -> bool
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition index == fields.length {
+        true -> true,
+        false -> {
+            let root: u64 = fields[index].root_id;
+            let child: u64 = fields[index].binding.root_id;
+            let kept: bool = match owner == 0 {
+                true -> root <= base || root == result,
+                false -> root == owner
+            };
+            let count: u64 = roots.count;
+            transition {
+                count > roots.ids.length -> false,
+                !kept || child <= base || child == result || contains_root(@roots.ids[..count], child, 0) ->
+                    collect_backing(fields, base, result, owner, roots, index + 1),
+                count == roots.ids.length -> false,
+                _ -> {
+                    roots.ids[count] = child;
+                    roots.count = count + 1;
+                    collect_backing(fields, base, result, owner, roots, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine follow_backing(
+    fields: @[ByteFieldCell],
+    base: u64,
+    result: u64,
+    roots: @mutable BackingRoots,
+    index: u64
+) -> bool
+    requires index <= MAX_BYTE_FIELDS
+    terminates by MAX_BYTE_FIELDS - index
+{
+    transition {
+        index == roots.count -> true,
+        index >= MAX_BYTE_FIELDS -> false,
+        _ -> {
+            let owner: u64 = roots.ids[index];
+            transition collect_backing(fields, base, result, owner, roots, 0) {
+                true -> follow_backing(fields, base, result, roots, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine retire_payload(
+    vm: @mutable InterpreterState,
+    scope: Retirement,
+    backing: @[u64],
+    replace: bool
+) -> bool {
+    let cells: u64 = vm.cell_count;
+    let cases: u64 = vm.case_count;
+    let views: u64 = vm.byte_field_count;
+    cells <= MAX_LEAF_CELLS && cases <= MAX_CASE_CELLS && views <= MAX_BYTE_FIELDS && prepare_cells(vm, scope, backing, replace, 0, 0, cells)
+        && prepare_cases(vm, scope, backing, replace, 0, 0, cases) && prepare_views(vm, scope, backing, replace, 0, 0, views)
+}
+
+// The embedding still owns the entry result and its input storage. A
+// nested frame keeps the caller's roots and any returned structural home.
+// Root identities remain monotonic after successful calls.
+public machine pop_frame(
+    vm: @mutable InterpreterState,
+    index: u64,
+    returned: u64
+) -> bool {
+    transition {
+        index >= vm.frames.length || vm.frame_depth != index + 1 -> false,
+        _ -> {
+            let frame: CallFrame = vm.frames[index];
+            let base: u64 = frame.root_base;
+            let ok: bool = match {
+                frame.no_normal || base > vm.next_root_id -> false,
+                index == 0 || base == vm.next_root_id -> true,
+                vm.byte_field_count > vm.byte_fields.length -> false,
+                _ -> {
+                    let result: u64 = match vm.frames[index - 1].has_struct_result {
+                        true -> returned,
+                        false -> 0
+                    };
+                    let count: u64 = vm.byte_field_count;
+                    mutable roots: BackingRoots;
+                    let collected: bool = collect_backing(@vm.byte_fields[..count], base, result, 0, @mutable roots, 0) && follow_backing(
+                        @vm.byte_fields[..count],
+                        base,
+                        result,
+                        @mutable roots,
+                        0
+                    );
+                    let n: u64 = roots.count;
+                    collected && n <= roots.ids.length && retire_payload(vm, Retirement::Locals { base: base, result: result }, @roots.ids[..n], true)
+                }
+            };
+            transition ok {
+                false -> false,
+                true -> {
+                    vm.scalar_top = frame.scalar_base;
+                    vm.place_top = frame.place_base;
+                    vm.frame_depth = index;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine prepare_cells(
     vm: @mutable InterpreterState,
-    root: u64,
-    prefix: PathKey,
+    scope: Retirement,
+    backing: @[u64],
     replace: bool,
     cursor: u64,
     kept: u64,
@@ -1061,11 +1220,11 @@ machine prepare_cells(
         },
         false -> {
             let row: LeafCell = vm.cells[cursor];
-            transition row.root_id == root && has_prefix(row.path, prefix) {
+            transition retires(scope, backing, row.root_id, row.path) {
                 true ->
                     match replace {
                         false -> false,
-                        true -> prepare_cells(vm, root, prefix, replace, cursor + 1, kept, count)
+                        true -> prepare_cells(vm, scope, backing, replace, cursor + 1, kept, count)
                     },
                 false -> {
                     match kept < cursor {
@@ -1074,7 +1233,7 @@ machine prepare_cells(
                         },
                         false -> {}
                     };
-                    prepare_cells(vm, root, prefix, replace, cursor + 1, kept + 1, count)
+                    prepare_cells(vm, scope, backing, replace, cursor + 1, kept + 1, count)
                 }
             }
         }
@@ -1083,8 +1242,8 @@ machine prepare_cells(
 
 machine prepare_cases(
     vm: @mutable InterpreterState,
-    root: u64,
-    prefix: PathKey,
+    scope: Retirement,
+    backing: @[u64],
     replace: bool,
     cursor: u64,
     kept: u64,
@@ -1100,11 +1259,11 @@ machine prepare_cases(
         },
         false -> {
             let row: CaseCell = vm.cases[cursor];
-            transition row.root_id == root && has_prefix(row.path, prefix) {
+            transition retires(scope, backing, row.root_id, row.path) {
                 true ->
                     match replace {
                         false -> false,
-                        true -> prepare_cases(vm, root, prefix, replace, cursor + 1, kept, count)
+                        true -> prepare_cases(vm, scope, backing, replace, cursor + 1, kept, count)
                     },
                 false -> {
                     match kept < cursor {
@@ -1113,7 +1272,7 @@ machine prepare_cases(
                         },
                         false -> {}
                     };
-                    prepare_cases(vm, root, prefix, replace, cursor + 1, kept + 1, count)
+                    prepare_cases(vm, scope, backing, replace, cursor + 1, kept + 1, count)
                 }
             }
         }
@@ -1122,8 +1281,8 @@ machine prepare_cases(
 
 machine prepare_views(
     vm: @mutable InterpreterState,
-    root: u64,
-    prefix: PathKey,
+    scope: Retirement,
+    backing: @[u64],
     replace: bool,
     cursor: u64,
     kept: u64,
@@ -1139,11 +1298,11 @@ machine prepare_views(
         },
         false -> {
             let row: ByteFieldCell = vm.byte_fields[cursor];
-            transition row.root_id == root && has_prefix(row.path, prefix) {
+            transition retires(scope, backing, row.root_id, row.path) {
                 true ->
                     match replace {
                         false -> false,
-                        true -> prepare_views(vm, root, prefix, replace, cursor + 1, kept, count)
+                        true -> prepare_views(vm, scope, backing, replace, cursor + 1, kept, count)
                     },
                 false -> {
                     match kept < cursor {
@@ -1152,7 +1311,7 @@ machine prepare_views(
                         },
                         false -> {}
                     };
-                    prepare_views(vm, root, prefix, replace, cursor + 1, kept + 1, count)
+                    prepare_views(vm, scope, backing, replace, cursor + 1, kept + 1, count)
                 }
             }
         }

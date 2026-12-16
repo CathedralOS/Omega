@@ -5031,6 +5031,72 @@ public machine test_store_payload_respects_the_destination_window(
     require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
 }
 
+public machine test_return_keeps_only_reachable_local_storage(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let root: |st|::PathKey = |st|::empty_path();
+    let field: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 1);
+    bufs.vm.cell_count = 0;
+    bufs.vm.case_count = 0;
+    bufs.vm.byte_field_count = 0;
+    bufs.vm.frame_depth = 2;
+    bufs.vm.next_root_id = 7;
+    bufs.vm.frames[0] = |st|::CallFrame { has_struct_result: true, .. };
+    bufs.vm.frames[1] = |st|::CallFrame { root_base: 1, scalar_base: 3, place_base: 1, .. };
+    bufs.vm.scalar_top = 5;
+    bufs.vm.place_top = 4;
+    require_ok(|st|::cell_set(@mutable bufs.vm, 2, root, |vals|::u64_val(20)));
+    require_ok(|st|::case_set(@mutable bufs.vm, 2, root, 20));
+    // A callee writing through a mutable argument can append a caller
+    // cell after local storage. Restoring the old count would drop it.
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, field, |vals|::u64_val(10)));
+    require_ok(|st|::case_set(@mutable bufs.vm, 1, root, 10));
+    require_ok(|st|::case_set(@mutable bufs.vm, 3, root, 30));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 5, root, |vals|::u64_val(50)));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 6, root, |vals|::u64_val(60)));
+    mutable view: |st|::PlaceBinding = |st|::empty_place();
+    view.kind = |st|::PLACE_ELEM_VIEW;
+    view.access = |tags|::ACCESS_SHARED_BORROW;
+    // The returned record reaches 3 -> 4 -> 5 in reverse table order.
+    // The unrelated cycle 6 -> 7 -> 6 has no surviving owner.
+    view.root_id = 7;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 6, field, view));
+    view.root_id = 6;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 7, field, view));
+    view.root_id = 5;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 4, field, view));
+    view.root_id = 4;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 3, field, view));
+    require_ok(!|st|::pop_frame(@mutable bufs.vm, 0, 3));
+    require_ok(bufs.vm.frame_depth == 2 && bufs.vm.cell_count == 4);
+    require_ok(|st|::pop_frame(@mutable bufs.vm, 1, 3));
+    require_ok(bufs.vm.frame_depth == 1 && bufs.vm.scalar_top == 3 && bufs.vm.place_top == 1 && bufs.vm.next_root_id == 7);
+    require_ok(bufs.vm.cell_count == 2 && bufs.vm.case_count == 2 && bufs.vm.byte_field_count == 2);
+    require_ok(!|st|::cell_get(@bufs.vm, 2, root).found && !|st|::case_get(@bufs.vm, 2, root).found);
+    require_ok(!|st|::cell_get(@bufs.vm, 6, root).found && !|st|::byte_field_get(@bufs.vm, 7, field).found);
+    require_ok(|st|::cell_get(@bufs.vm, 1, field).val.lo == 10 && |st|::case_get(@bufs.vm, 1, root).case_id == 10);
+    require_ok(|st|::case_get(@bufs.vm, 3, root).case_id == 30 && |st|::byte_field_get(@bufs.vm, 3, field).binding.root_id == 4);
+    require_ok(|st|::byte_field_get(@bufs.vm, 4, field).binding.root_id == 5 && |st|::cell_get(@bufs.vm, 5, root).val.lo == 50);
+
+    // A subsequent unit return keeps a new view in the caller but
+    // releases an unrelated temporary. Root IDs are never recycled.
+    bufs.vm.frame_depth = 2;
+    bufs.vm.frames[0].has_struct_result = false;
+    bufs.vm.frames[1].root_base = 7;
+    bufs.vm.next_root_id = 9;
+    require_ok(|st|::cell_set(@mutable bufs.vm, 8, root, |vals|::u64_val(80)));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 9, root, |vals|::u64_val(90)));
+    view.root_id = 9;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 1, root, view));
+    require_ok(|st|::pop_frame(@mutable bufs.vm, 1, 0));
+    require_ok(bufs.vm.cell_count == 3 && !|st|::cell_get(@bufs.vm, 8, root).found);
+    require_ok(|st|::cell_get(@bufs.vm, 9, root).val.lo == 90 && |st|::fresh_root_id(@mutable bufs.vm) == 10);
+}
+
 public machine test_literal_call_uses_the_current_machine_declaration(
     bufs: @mutable EngineTestBufs
 )
