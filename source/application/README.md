@@ -56,7 +56,7 @@ a free `main` takes no parameters and returns unit.
 [Source publication](project_build/source_to_native/application_image.omg)
 checks the selected slot. Follow `emit_default_application` to see where
 portable verification and native emission diverge. The same checked Psi can
-supply the [Alpha tape backend](../subsystems/compiler/psi-to-alpha/README.md)
+supply the [Alpha tape backend](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
 for supported scalar programs.
 
 [Source parsing](commands/source.omg) reads through EOF, validates UTF-8
@@ -99,8 +99,8 @@ done
 
 The [bootstrap compiler](../../bootstrap/omega/README.md) must build this
 same application. The hosted CLI can compile standalone scalar programs to
-[Alpha tape](../subsystems/compiler/psi-to-alpha/README.md) using the shared
-frontend and Psi publication path.
+[Alpha tape](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md) using the shared
+frontend, Psi publication and register lowering stages.
 
 ```sh
 /tmp/omega-app/omega-program build --target alpha_bootstrap --build-dir /tmp/omega-alpha example.omg

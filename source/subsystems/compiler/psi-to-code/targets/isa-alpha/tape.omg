@@ -24,6 +24,7 @@ public data Tape {
     writing: bool;
     length: u64;
     labels: [u64; 512];
+    functions: [u64; 8];
 }
 
 public machine byte(

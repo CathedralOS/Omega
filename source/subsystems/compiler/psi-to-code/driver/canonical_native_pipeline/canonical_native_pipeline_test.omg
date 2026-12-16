@@ -957,6 +957,16 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     );
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
+    let alpha_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[..pub_res.written],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(alpha_res.admitted && alpha_res.image_byte_length == 42);
+    require_ok(alpha_res.entry_machine_id == 1 && alpha_res.machine_count == 1);
+    require_ok(|closed_module|::digest32_eq(@alpha_res.program_fingerprint, @pub_res.fingerprint));
+
     // 1. Linux x86-64 ELF64: exact fingerprint, entry_machine_id, machine_count, and `xor eax, eax` zero exit.
     let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
         @bufs.psiart_bytes[0u64..pub_res.written],
@@ -995,4 +1005,61 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
         @mutable bufs.image_output[0u64..1u64]
     );
     require_ok(!mac_small.admitted && mac_small.failed_stage == |driver|::STAGE_EMIT && mac_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+}
+
+// Alpha consumes the same admitted, selected and bound forms as ELF and PE.
+// A predicate drives control flow without acquiring a flags register.
+public machine test_alpha_pipeline_predicate_and_output_custody(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
+    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM32_WASI) == 255u8);
+    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM64_FREESTANDING) == 255u8);
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
+    bufs.input_program.block_count = 3;
+    bufs.input_program.functions[0].blocks_len = 3;
+    bufs.input_program.functions[0].result_kind = 0;
+    bufs.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    bufs.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_CMP_LT;
+    bufs.input_program.operations[2].register_class = |abstract_ir|::REG_CLASS_FLAGS;
+    bufs.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
+    bufs.input_program.blocks[0].terminator_return_kind = 0;
+    bufs.input_program.blocks[0].true_target_block = 2;
+    bufs.input_program.blocks[0].false_target_block = 3;
+    bufs.input_program.blocks[1] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2,
+        operations_start: 3,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+        ..
+    };
+    bufs.input_program.blocks[2] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 3,
+        operations_start: 3,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
+        ..
+    };
+    bufs.image_output[0] = 77;
+    let short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..1]
+    );
+    require_ok(short.failed_stage == |driver|::STAGE_EMIT && short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    require_ok(bufs.image_output[0] == 77);
+    let tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(tape.admitted && tape.failed_stage == |driver|::STAGE_NONE);
+    require_ok(tape.architecture == |target_profile_mod|::ARCH_ALPHA && tape.object_format == |target_profile_mod|::FMT_ALPHA_TAPE);
+    require_ok(tape.abstract_operation_count == 3 && tape.selected_instruction_count == 3 && tape.allocated_vreg_count == 3);
+    require_ok(tape.image_byte_length == tape.text_byte_length && tape.image_byte_length > 42);
+    require_ok(bufs.workspace.bound_program.admitted && bufs.workspace.bound_program.block_count == 3);
+    require_ok(bufs.image_output[20] == 19 && bufs.image_output[21] == 31 && bufs.image_output[29] == 0);
 }

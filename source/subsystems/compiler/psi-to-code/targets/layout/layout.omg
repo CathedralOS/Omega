@@ -87,7 +87,7 @@ public machine layout_target_from_native(
 public machine profile_has_layout_facts(
     profile: u8
 ) -> bool {
-    (profile >= 1u8 && profile <= 5u8) || (profile >= 9u8 && profile <= 15u8)
+    |tp|::profile_layout_target_facts(profile).valid
 }
 
 public machine layout_target_for_profile(

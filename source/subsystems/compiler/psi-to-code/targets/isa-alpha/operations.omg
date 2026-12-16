@@ -1,0 +1,150 @@
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use frame.omg;
+use tape.omg;
+
+// Values stay sign- or zero-extended between instructions. Alpha's signed
+// remainder may be negative. First reduce it into [0, 2^width), then move
+// the high half into the negative range for a signed carrier.
+machine reduce(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst: u8,
+    width: u8,
+    signed: bool
+) -> bool {
+    transition {
+        width == 64 -> true,
+        width == 0 || width >= 63 -> false,
+        _ -> {
+            let modulus: u64 = 1u64 <<% (width as u64);
+            |tape|::immediate(t, out, 3, modulus);
+            |tape|::pair(t, out, |tape|::MOD, dst, 3);
+            |tape|::immediate(t, out, 4, 18446744073709551615u64);
+            skip_if_less(t, out, 4, dst);
+            |tape|::pair(t, out, |tape|::ADD, dst, 3);
+            match signed {
+                true -> {
+                    |tape|::immediate(t, out, 4, modulus >> 1u64);
+                    skip_if_less(t, out, dst, 4);
+                    |tape|::pair(t, out, |tape|::SUB, dst, 3);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine skip_if_less(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left: u8,
+    right: u8
+) {
+    |tape|::pair(t, out, |tape|::JLT, left, right);
+    let next: u64 = t.length +% 8 +% 3;
+    |tape|::word(t, out, next);
+}
+
+// R5 and R6 hold copied operands. The operation may alias either input
+// with its destination, so all destructive work precedes the final store.
+machine compare(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    predicate: u8
+) -> bool {
+    // Selection assigns EQ, signed LT, unsigned LT, signed LE, unsigned LE.
+    let invert: bool = predicate == 3 || predicate == 4;
+    match predicate == 2 || predicate == 4 {
+        true -> {
+            // Bias unsigned words by 2^63 for Alpha's signed JLT.
+            |tape|::immediate(t, out, 3, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::ADD, 5, 3);
+            |tape|::pair(t, out, |tape|::ADD, 6, 3);
+        },
+        false -> {}
+    };
+    let taken: u64 = match invert {
+        true -> 0,
+        false -> 1
+    };
+    |tape|::immediate(t, out, 7, taken);
+    match {
+        predicate == 0 -> |tape|::pair(t, out, |tape|::JEQ, 5, 6),
+        invert -> |tape|::pair(t, out, |tape|::JLT, 6, 5),
+        _ -> |tape|::pair(t, out, |tape|::JLT, 5, 6)
+    };
+    let next: u64 = t.length +% 8 +% 10;
+    |tape|::word(t, out, next);
+    |tape|::immediate(t, out, 7, 1u64 -% taken);
+    predicate <= 4
+}
+
+machine calculate(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> bool {
+    let code: u8 = op.opcode;
+    transition {
+        code == |selected|::SEL_OP_MOV_IMM64 -> {
+            |tape|::immediate(t, out, 7, op.immediate_value);
+            true
+        },
+        !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
+        code == |selected|::SEL_OP_ALPHA_BOOL_NOT -> {
+            |tape|::immediate(t, out, 7, 1);
+            |tape|::pair(t, out, |tape|::SUB, 7, 5);
+            true
+        },
+        _ -> {
+            |tape|::pair(t, out, |tape|::MOV, 7, 5);
+            transition {
+                code == |selected|::SEL_OP_COPY_I64 -> true,
+                code == |selected|::SEL_OP_ZEXT_U8 -> reduce(t, out, 7, 8, false),
+                code == |selected|::SEL_OP_ZEXT_U16 -> reduce(t, out, 7, 16, false),
+                code == |selected|::SEL_OP_ZEXT_U32 -> reduce(t, out, 7, 32, false),
+                code == |selected|::SEL_OP_SEXT_I8 -> reduce(t, out, 7, 8, true),
+                code == |selected|::SEL_OP_SEXT_I16 -> reduce(t, out, 7, 16, true),
+                code == |selected|::SEL_OP_SEXT_I32 -> reduce(t, out, 7, 32, true),
+                _ -> {
+                    let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
+                        || code == |selected|::SEL_OP_MUL_RI;
+                    let ready: bool = match immediate {
+                        true -> {
+                            |tape|::immediate(t, out, 6, op.immediate_value);
+                            true
+                        },
+                        false -> |frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6)
+                    };
+                    transition {
+                        !ready -> false,
+                        code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
+                        op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
+                        _ -> {
+                            let opcode: u8 = match {
+                                code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_ADD_RI -> |tape|::ADD,
+                                code == |selected|::SEL_OP_SUB_RR || code == |selected|::SEL_OP_SUB_RI -> |tape|::SUB,
+                                code == |selected|::SEL_OP_MUL_RR || code == |selected|::SEL_OP_MUL_RI -> |tape|::MUL,
+                                _ -> 0
+                            };
+                            |tape|::pair(t, out, opcode, 7, 6);
+                            opcode != 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> bool {
+    op.opcode == |selected|::SEL_OP_NOP || (calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7))
+}

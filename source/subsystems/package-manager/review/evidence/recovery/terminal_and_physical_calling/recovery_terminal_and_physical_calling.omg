@@ -26,6 +26,7 @@ public const POLICY_DARWIN_AAPCS64: u8 = 5u8;
 public const POLICY_WASM32_CORE: u8 = 6u8;
 public const POLICY_WASM64_CORE: u8 = 7u8;
 public const POLICY_WASM_CANONICAL_ABI: u8 = 8u8;
+public const POLICY_ALPHA: u8 = 9u8;
 
 // Entry control tags.
 public const ENTRY_CALL_RETURN: u8 = 0u8;
@@ -36,6 +37,9 @@ public const ENTRY_INTERRUPT_RETURN: u8 = 2u8;
 public const REG_X86_XMM: u8 = 16u8;
 public const REG_AARCH64_X: u8 = 17u8;
 public const REG_AARCH64_V: u8 = 18u8;
+public const REG_ALPHA: u8 = 19u8;
+
+public const REGIME_ALPHA: u8 = 4u8;
 
 // Boundary value classes (`physical_calling_policy::value_placement`).
 public const VAL_CLASS_INTEGER: u8 = 0u8;
@@ -373,7 +377,7 @@ public machine decode_calling_policy(
             st
         },
         false ->
-            match tag > POLICY_WASM_CANONICAL_ABI {
+            match tag > POLICY_ALPHA {
                 true -> {
                     c.pos = saved_pos;
                     REC_INVALID_TAG
@@ -402,7 +406,7 @@ public machine decode_register(
             match tag <= 15u8 {
                 true -> RegisterValue { status: REC_OK, kind: tag, index: 0u8 },
                 false ->
-                    match tag <= REG_AARCH64_V {
+                    match tag <= REG_ALPHA {
                         true -> {
                             mutable idx: u8 = 0u8;
                             let s1: u8 = read_u8(c, @mutable idx);
@@ -540,7 +544,7 @@ public machine decode_state_plan(
             empty_state_plan_error(s0)
         },
         false ->
-            match regime > 3u8 {
+            match regime > REGIME_ALPHA {
                 true -> {
                     c.pos = saved_pos;
                     empty_state_plan_error(REC_INVALID_TAG)

@@ -103,7 +103,9 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(|sel|::contract_bit(|sel|::CONTRACT_WASM64_FREESTANDING) == 2048u16);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_UEFI_X64) == 8u64);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_LINUX_X86_64) == 3u64);
-    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_COUNT) == 0u64);
+    require_true(|sel|::contract_bit(|sel|::CONTRACT_ALPHA_BOOTSTRAP) == 4096u16);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_ALPHA_BOOTSTRAP) == 3u64);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_COUNT as u8) == 0u64);
 
     let cands_unique: [|sel|::PackageContractCandidate; 2] = [
         |sel|::PackageContractCandidate {
@@ -135,10 +137,10 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(|sel|::select_entry_slot(@mutable selected, |targets|::entry_slot_none(), false) == |sel|::SEED_ERR_UNKNOWN_SLOT);
     require_true(|sel|::select_entry_slot(@mutable selected, |targets|::entry_slot_none(), true) == |sel|::SEED_OK);
     require_true(|sel|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_LOCAL_UNCHECKED), false) == |sel|::SEED_OK);
-    mutable suppliers: [u8; 12];
+    mutable suppliers: [u8; |sel|::CONTRACT_COUNT];
     suppliers[1u64] = |sel|::SUPPLIER_UNIQUE;
-    mutable out_pkg: [u8; 12];
-    mutable out_tc: [u8; 12];
+    mutable out_pkg: [u8; |sel|::CONTRACT_COUNT];
+    mutable out_tc: [u8; |sel|::CONTRACT_COUNT];
     let seed_ok: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers, @mutable out_pkg[..], @mutable out_tc[..]);
     require_true(seed_ok.status == |sel|::SEED_OK);
     require_true(seed_ok.package_seeded_count == 1u64 && out_pkg[0u64] == |sel|::CONTRACT_MACOS_ARM64);

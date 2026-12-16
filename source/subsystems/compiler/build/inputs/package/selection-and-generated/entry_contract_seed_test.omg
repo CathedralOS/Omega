@@ -8,7 +8,7 @@ use package_selection_and_contracts.omg as selection;
 public data Storage {
     bytes: [u8; 204800];
     sources: |seed|::EntryContractSeeds;
-    suppliers: [u8; 12];
+    suppliers: [u8; |selection|::CONTRACT_COUNT];
 }
 
 public trait InstalledContractTests {
@@ -42,7 +42,7 @@ machine require_true(
 }
 
 // Physical source commitments read from the Rust --emit-psi program entry
-// contract for each of the twelve installed target packages.
+// contract for each installed target package.
 machine rust_commitment(
     package: u8
 ) -> [u8; 32] {
@@ -59,6 +59,7 @@ machine rust_commitment(
         10 -> "\x33\x6e\x3a\x4b\x6c\xec\x04\xae\xe4\x8e\x08\xa2\x03\x6b\xed\x3f\x51\xc9\x67\xa1\xb2\x90\x14\x98\x75\x0f\xcc\x0a\xac\xdd\x82\x35",
         11 -> "\xdb\x8d\x68\x32\x09\xcd\x9f\x55\x77\x42\xf4\x52\x9a\x0f\x07\x4f\x5a\x66\xc2\x90\x5b\xaa\x3a\xa3\x1f\xb9\x14\xa5\xe9\xae\xc3\x77",
         12 -> "\x0b\x13\x55\x90\x09\x4d\x11\x71\xd7\x03\xb6\xe6\xbf\x39\x31\xef\x62\xa7\x4e\x4b\x0f\x07\xe9\xdb\x98\x81\x04\x53\x84\x1c\x48\x37",
+        13 -> "\xf2\xbc\x1e\xee\xce\xcb\x1e\xfd\xad\x1d\xb0\xf4\x9d\x34\x78\x2d\x8e\x06\xd1\x8d\x84\xfc\x96\xf9\xcb\xf0\xcd\x16\x60\x7e\x52\xb7",
         _ -> {
             mutable absent: [u8; 32];
             absent
@@ -76,7 +77,7 @@ public machine default_product_contracts(
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
     let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(status == |selection|::SEED_OK && storage.bytes[0] == 57);
-    require_true(storage.sources.file_count == 20 && storage.sources.plan.toolchain_seeded_count == 12 && storage.sources.installed_mask == 4095);
+    require_true(storage.sources.file_count == 21 && storage.sources.plan.toolchain_seeded_count == 13 && storage.sources.installed_mask == 8191);
     check_profiles(storage, 0)
 
     machine check_profiles(
@@ -96,7 +97,7 @@ public machine default_product_contracts(
                 mutable projection: |driver|::SourceTargetProfile;
                 let found: bool = |seed|::project_installed_contract(@storage.sources, profile, @mutable projection);
                 require_true(found == (package != 0) && projection.has_entry_contract == found);
-                match found && package > 0 && package <= 12 {
+                match found && package > 0 && (package as u64) <= |selection|::CONTRACT_COUNT {
                     true -> {
                         let expected: |blake3|::Hash = |blake3|::Hash { bytes: rust_commitment(package) };
                         let actual: |blake3|::Hash = |blake3|::Hash { bytes: projection.entry_contract.source_digest };
@@ -203,7 +204,7 @@ public machine invalid_contract_coordinates(
 {
     mutable selected: |selection|::EntryContractSelection;
     selected.count = 1;
-    selected.contracts[0] = 12;
+    selected.contracts[0] = |selection|::CONTRACT_COUNT as u8;
     let unknown: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(unknown == |selection|::SEED_ERR_UNKNOWN_SLOT);
     selected.contracts[0] = 0;
@@ -214,7 +215,7 @@ public machine invalid_contract_coordinates(
     selected.count = 2;
     let duplicate: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(duplicate == |selection|::SEED_ERR_UNKNOWN_SLOT && storage.sources.file_count == 0);
-    selected.count = 13;
+    selected.count = |selection|::CONTRACT_COUNT + 1;
     let overflow: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
     require_true(overflow == |selection|::SEED_ERR_CAPACITY && storage.sources.file_count == 0);
     storage.suppliers[0] = 3;

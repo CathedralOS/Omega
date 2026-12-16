@@ -98,7 +98,14 @@ machine test_target_profile_and_app_id(
     require_true(facts_wasm32.valid && facts_wasm32.pointer_size == 4u64 && facts_wasm32.pointer_alignment == 4u64 && facts_wasm32.little_endian);
     require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_CROSS_PLATFORM_CLI).valid);
     require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_LOCAL_UNCHECKED).valid);
-    require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_ALPHA_BOOTSTRAP).valid);
+    let alpha_layout: |tp|::TargetLayoutFacts = |tp|::profile_layout_target_facts(|tp|::PROFILE_ALPHA_BOOTSTRAP);
+    require_true(alpha_layout.valid && alpha_layout.pointer_size == 8 && alpha_layout.pointer_alignment == 8 && alpha_layout.little_endian);
+    let alpha: |tp|::NativeTarget = |tp|::profile_native_target(|tp|::PROFILE_ALPHA_BOOTSTRAP, |tp|::target_linux_x64());
+    require_true(|tp|::native_target_eq(alpha, |tp|::target_alpha_bootstrap()));
+    let encoded_alpha: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(alpha);
+    require_true(encoded_alpha.ok && encoded_alpha.bytes[0] == 5 && encoded_alpha.bytes[1] == 6);
+    let decoded_alpha: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded_alpha.bytes);
+    require_true(decoded_alpha.error == |tp|::WIRE_ERR_NONE && |tp|::native_target_eq(decoded_alpha.target, alpha));
     require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_NONE).valid);
 
     let hosted_targets: [|tp|::NativeTarget; 6] = |tp|::native_hosted_targets();
@@ -120,6 +127,7 @@ machine test_target_profile_and_app_id(
         pointer_alignment: 8u64
     };
     require_true(!|tp|::native_target_wire_identity_bytes(bad_nt).ok);
+    require_true(|tp|::machine_model(bad_nt) == |tp|::MACHINE_MODEL_NONE);
     require_true(!|tp|::loader_stack_supply_bytes(bad_nt, 0u64).some);
 
     mutable bad_arch: [u8; 18] = encoded;
@@ -162,6 +170,12 @@ machine test_target_profile_and_app_id(
     require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_LINUX_X64) == 2u64);
     require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_LINUX_ARM64) == 2u64);
     require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_MACOS_ARM64) == 1u64);
+
+    let alpha_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_ALPHA_BOOTSTRAP);
+    require_true(alpha_slot.exists && alpha_slot.visible_param_count == 0u8);
+    require_true(alpha_slot.physical_contract_package == |tp|::ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(alpha_slot), "targets::alpha_bootstrap::AlphaBootstrapPhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(alpha_slot), "targets::alpha_bootstrap::AlphaBootstrapApplication"));
 
     let uefi_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_UEFI_X64);
     require_true(uefi_slot.exists && uefi_slot.schema == |tp|::ENTRY_SCHEMA_PROGRAM_STORAGE_APP && uefi_slot.visible_param_count == 2u8);
@@ -322,6 +336,11 @@ machine test_target_profile_and_app_id(
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 require_true(|tp|::profile_is_valid(p));
+                let model: u8 = |tp|::machine_model(|tp|::profile_native_target(p, |tp|::target_linux_x64()));
+                match |tp|::profile_is_wasm(p) {
+                    true -> require_true(model == |tp|::MACHINE_MODEL_STACK),
+                    false -> require_true(model == |tp|::MACHINE_MODEL_REGISTER)
+                };
                 require_true(|tp|::profile_admit_address_representation(p));
                 require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(p)) == p);
                 require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
@@ -1161,7 +1180,7 @@ machine test_image_request_and_entry_contract(
     );
     require_true(s_bad_intent.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
 
-    // Entry contract digest computation & tamper rejection across all 12 packages.
+    // Entry contract digest computation and tamper rejection.
     let sample_src: @[u8] = "machine enter() {}";
     let d_lin: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src);
     let d_arm: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_ARM64, sample_src);

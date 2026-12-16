@@ -22,6 +22,7 @@ machine to_execution_scope_arch(
         0u8 -> 1u8, // TARGET_ARCH_X86_64 -> target_profile::ARCH_X86_64
         1u8 -> 0u8, // TARGET_ARCH_AARCH64 -> target_profile::ARCH_AARCH64
         2u8 -> 2u8, // TARGET_ARCH_WASM -> target_profile::ARCH_WASM32
+        3u8 -> 4u8, // TARGET_ARCH_ALPHA -> target_profile::ARCH_ALPHA
         _ -> 255u8
     }
 }
@@ -33,6 +34,7 @@ machine to_calling_policy_arch(
         0u8 -> |call_plans|::ARCH_X86_64,
         1u8 -> |call_plans|::ARCH_AARCH64,
         2u8 -> |call_plans|::ARCH_WASM,
+        3u8 -> |call_plans|::ARCH_ALPHA,
         _ -> 255u8
     }
 }

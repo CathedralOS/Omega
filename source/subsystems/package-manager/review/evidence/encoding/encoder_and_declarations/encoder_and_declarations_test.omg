@@ -77,6 +77,10 @@ public machine test_declaration_target_register_and_data_encodings()
     |ead|::encode_optional_u64(@mutable enc, false, 0u64);
     |ead|::encode_optional_u64(@mutable enc, true, 0x1122334455667788u64);
     assert_true(enc.output_len == 22u64);
+    |ead|::encode_representation_target(@mutable enc, |ead|::PROF_ALPHA_BOOTSTRAP, |ead|::REPR_ARCH_ALPHA, |ead|::OBJ_ALPHA_TAPE, 8u16, 8u16);
+    |ead|::encode_machine_register(@mutable enc, |ead|::REG_ALPHA, 255u8);
+    assert_true(enc.output_len == 31u64 && enc.output[22] == 14 && enc.output[23] == 4 && enc.output[24] == 5);
+    assert_true(enc.output[29] == 19 && enc.output[30] == 255);
     assert_true(enc.output[12u64] == 0u8 && enc.output[13u64] == 1u8 && enc.output[14u64] == 0x88u8 && enc.output[21u64] == 0x11u8);
     assert_true(|ead|::encoder_check(enc) == |ead|::ENC_OK);
 }
@@ -112,7 +116,7 @@ public machine test_fail_closed_encoder_and_declarations()
     assert_true(|ead|::encoder_check(bad_reg) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg.output_len == 0u64);
 
     mutable bad_reg_tag: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_machine_register(@mutable bad_reg_tag, 19u8, 0u8);
+    |ead|::encode_machine_register(@mutable bad_reg_tag, 20u8, 0u8);
     assert_true(|ead|::encoder_check(bad_reg_tag) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg_tag.output_len == 0u64);
 
     mutable bad_mult: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);

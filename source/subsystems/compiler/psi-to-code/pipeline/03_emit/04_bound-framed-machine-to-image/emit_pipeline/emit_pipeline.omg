@@ -6,6 +6,7 @@
 // (`{image_macho}`) executable image with zero heap allocations.
 
 use {omega}/language/core/cryptography/sha256.omg;
+use {backend_isa_alpha}/encoding.omg as alpha;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -6548,6 +6549,37 @@ machine emit_container(
 
 // End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
 public machine emit_bound_program_to_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage {
+    transition {
+        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> emit_hosted_image(bound, selected_profile, workspace, image_output),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
+        bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
+            failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        _ ->
+            match |alpha|::encode(bound, image_output) {
+                |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
+                |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
+                |alpha|::Outcome::Ready { length } ->
+                    EmittedNativeImage {
+                        admitted: true,
+                        status: EMIT_OK,
+                        target_profile: selected_profile,
+                        object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
+                        architecture: |target_profile_mod|::ARCH_ALPHA,
+                        encoded_instruction_count: bound.instruction_count,
+                        text_byte_length: length,
+                        image_byte_length: length,
+                        ..
+                    }
+            }
+    }
+}
+
+machine emit_hosted_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable EmitPipelineWorkspace,

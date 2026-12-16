@@ -18,12 +18,14 @@ public const REPR_PROFILE_WINDOWS_X64: u8 = 6u8;
 public const REPR_PROFILE_WINDOWS_ARM64: u8 = 7u8;
 public const REPR_PROFILE_WASM32: u8 = 8u8;
 public const REPR_PROFILE_WASM64: u8 = 9u8;
+public const REPR_PROFILE_ALPHA_BOOTSTRAP: u8 = 14u8;
 
 // Representation architectures (`PackageReviewRepresentationArchitecture`).
 public const REPR_ARCH_AARCH64: u8 = 0u8;
 public const REPR_ARCH_X86_64: u8 = 1u8;
 public const REPR_ARCH_WASM32: u8 = 2u8;
 public const REPR_ARCH_WASM64: u8 = 3u8;
+public const REPR_ARCH_ALPHA: u8 = 4u8;
 
 // Representation object formats (`PackageReviewRepresentationObjectFormat`).
 public const REPR_FMT_ELF: u8 = 0u8;
@@ -31,6 +33,7 @@ public const REPR_FMT_MACHO: u8 = 1u8;
 public const REPR_FMT_COFF: u8 = 2u8;
 public const REPR_FMT_WASM_MODULE: u8 = 3u8;
 public const REPR_FMT_WASM_COMPONENT: u8 = 4u8;
+public const REPR_FMT_ALPHA_TAPE: u8 = 5u8;
 
 // Boundary shape classes (`PackageReviewBoundaryShapeClass`).
 public const SHAPE_INTEGER: u8 = 0u8;
@@ -226,6 +229,7 @@ public machine validate_representation_target(
                 9u8 ->
                     t.architecture == REPR_ARCH_WASM64 && (t.object_format == REPR_FMT_WASM_MODULE || t.object_format == REPR_FMT_WASM_COMPONENT)
                         && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
+                14u8 -> t.architecture == REPR_ARCH_ALPHA && t.object_format == REPR_FMT_ALPHA_TAPE && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
                 _ -> false
             };
             match ok {

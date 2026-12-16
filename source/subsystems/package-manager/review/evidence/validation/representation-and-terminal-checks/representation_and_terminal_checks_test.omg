@@ -40,6 +40,17 @@ public machine test_representation_target_profiles_and_host_geometry()
     };
     require_true(|checks|::validate_representation_target(linux_target) == |checks|::CHECK_OK);
 
+    mutable alpha: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_ALPHA_BOOTSTRAP,
+        architecture: |checks|::ARCH_ALPHA,
+        object_format: |checks|::OBJECT_ALPHA_TAPE,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    require_true(|checks|::validate_representation_target(alpha) == |checks|::CHECK_OK);
+    alpha.architecture = |checks|::ARCH_X86_64;
+    require_true(|checks|::validate_representation_target(alpha) == |checks|::CHECK_ERR_TARGET_COORDINATE_MISMATCH);
+
     let mismatched_target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
         profile: |checks|::PROFILE_LINUX_X86_64,
         architecture: |checks|::ARCH_AARCH64,

@@ -34,12 +34,14 @@ public const REPRESENTATION_ARCH_AARCH64: u8 = 0u8;
 public const REPRESENTATION_ARCH_X86_64: u8 = 1u8;
 public const REPRESENTATION_ARCH_WASM32: u8 = 2u8;
 public const REPRESENTATION_ARCH_WASM64: u8 = 3u8;
+public const REPRESENTATION_ARCH_ALPHA: u8 = 4u8;
 
 public const REPRESENTATION_FORMAT_ELF: u8 = 0u8;
 public const REPRESENTATION_FORMAT_MACHO: u8 = 1u8;
 public const REPRESENTATION_FORMAT_COFF: u8 = 2u8;
 public const REPRESENTATION_FORMAT_WASM_MODULE: u8 = 3u8;
 public const REPRESENTATION_FORMAT_WASM_COMPONENT: u8 = 4u8;
+public const REPRESENTATION_FORMAT_ALPHA_TAPE: u8 = 5u8;
 
 public data RepresentationTargetProjection [copy] {
     admitted: bool;
@@ -137,111 +139,35 @@ public machine declaration_inventory_machine_is_refused(
 public machine project_representation_target(
     target_profile_code: u8
 ) -> RepresentationTargetProjection {
-    match target_profile_code == TARGET_PROFILE_LINUX_ARM64 {
-        true ->
-            RepresentationTargetProjection {
-                admitted: true,
-                architecture: REPRESENTATION_ARCH_AARCH64,
-                object_format: REPRESENTATION_FORMAT_ELF,
-                pointer_size: 8u16,
-                pointer_alignment: 8u16
-            },
-        false ->
-            match target_profile_code == TARGET_PROFILE_LINUX_X64 {
-                true ->
-                    RepresentationTargetProjection {
-                        admitted: true,
-                        architecture: REPRESENTATION_ARCH_X86_64,
-                        object_format: REPRESENTATION_FORMAT_ELF,
-                        pointer_size: 8u16,
-                        pointer_alignment: 8u16
-                    },
-                false ->
-                    match target_profile_code == TARGET_PROFILE_MACOS_ARM64 {
-                        true ->
-                            RepresentationTargetProjection {
-                                admitted: true,
-                                architecture: REPRESENTATION_ARCH_AARCH64,
-                                object_format: REPRESENTATION_FORMAT_MACHO,
-                                pointer_size: 8u16,
-                                pointer_alignment: 8u16
-                            },
-                        false ->
-                            match target_profile_code == TARGET_PROFILE_MACOS_X64 {
-                                true ->
-                                    RepresentationTargetProjection {
-                                        admitted: true,
-                                        architecture: REPRESENTATION_ARCH_X86_64,
-                                        object_format: REPRESENTATION_FORMAT_MACHO,
-                                        pointer_size: 8u16,
-                                        pointer_alignment: 8u16
-                                    },
-                                false ->
-                                    match target_profile_code == TARGET_PROFILE_WINDOWS_X64 || target_profile_code == TARGET_PROFILE_UEFI_X64 {
-                                        true ->
-                                            RepresentationTargetProjection {
-                                                admitted: true,
-                                                architecture: REPRESENTATION_ARCH_X86_64,
-                                                object_format: REPRESENTATION_FORMAT_COFF,
-                                                pointer_size: 8u16,
-                                                pointer_alignment: 8u16
-                                            },
-                                        false ->
-                                            match target_profile_code == TARGET_PROFILE_WINDOWS_ARM64 {
-                                                true ->
-                                                    RepresentationTargetProjection {
-                                                        admitted: true,
-                                                        architecture: REPRESENTATION_ARCH_AARCH64,
-                                                        object_format: REPRESENTATION_FORMAT_COFF,
-                                                        pointer_size: 8u16,
-                                                        pointer_alignment: 8u16
-                                                    },
-                                                false ->
-                                                    match target_profile_code == TARGET_PROFILE_WASM32_WASI || target_profile_code == TARGET_PROFILE_WASM32_FREESTANDING {
-                                                        true ->
-                                                            RepresentationTargetProjection {
-                                                                admitted: true,
-                                                                architecture: REPRESENTATION_ARCH_WASM32,
-                                                                object_format: REPRESENTATION_FORMAT_WASM_MODULE,
-                                                                pointer_size: 4u16,
-                                                                pointer_alignment: 4u16
-                                                            },
-                                                        false ->
-                                                            match target_profile_code == TARGET_PROFILE_WASM32_WASI_P2 {
-                                                                true ->
-                                                                    RepresentationTargetProjection {
-                                                                        admitted: true,
-                                                                        architecture: REPRESENTATION_ARCH_WASM32,
-                                                                        object_format: REPRESENTATION_FORMAT_WASM_COMPONENT,
-                                                                        pointer_size: 4u16,
-                                                                        pointer_alignment: 4u16
-                                                                    },
-                                                                false ->
-                                                                    match target_profile_code == TARGET_PROFILE_WASM64_WASI || target_profile_code == TARGET_PROFILE_WASM64_FREESTANDING {
-                                                                        true ->
-                                                                            RepresentationTargetProjection {
-                                                                                admitted: true,
-                                                                                architecture: REPRESENTATION_ARCH_WASM64,
-                                                                                object_format: REPRESENTATION_FORMAT_WASM_MODULE,
-                                                                                pointer_size: 8u16,
-                                                                                pointer_alignment: 8u16
-                                                                            },
-                                                                        false ->
-                                                                            RepresentationTargetProjection {
-                                                                                admitted: false,
-                                                                                architecture: 0u8,
-                                                                                object_format: 0u8,
-                                                                                pointer_size: 0u16,
-                                                                                pointer_alignment: 0u16
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        target_profile_code == TARGET_PROFILE_LINUX_ARM64 -> fixed(REPRESENTATION_ARCH_AARCH64, REPRESENTATION_FORMAT_ELF, 8),
+        target_profile_code == TARGET_PROFILE_LINUX_X64 -> fixed(REPRESENTATION_ARCH_X86_64, REPRESENTATION_FORMAT_ELF, 8),
+        target_profile_code == TARGET_PROFILE_MACOS_ARM64 -> fixed(REPRESENTATION_ARCH_AARCH64, REPRESENTATION_FORMAT_MACHO, 8),
+        target_profile_code == TARGET_PROFILE_MACOS_X64 -> fixed(REPRESENTATION_ARCH_X86_64, REPRESENTATION_FORMAT_MACHO, 8),
+        target_profile_code == TARGET_PROFILE_WINDOWS_X64 || target_profile_code == TARGET_PROFILE_UEFI_X64 ->
+            fixed(REPRESENTATION_ARCH_X86_64, REPRESENTATION_FORMAT_COFF, 8),
+        target_profile_code == TARGET_PROFILE_WINDOWS_ARM64 -> fixed(REPRESENTATION_ARCH_AARCH64, REPRESENTATION_FORMAT_COFF, 8),
+        target_profile_code == TARGET_PROFILE_WASM32_WASI || target_profile_code == TARGET_PROFILE_WASM32_FREESTANDING ->
+            fixed(REPRESENTATION_ARCH_WASM32, REPRESENTATION_FORMAT_WASM_MODULE, 4),
+        target_profile_code == TARGET_PROFILE_WASM32_WASI_P2 -> fixed(REPRESENTATION_ARCH_WASM32, REPRESENTATION_FORMAT_WASM_COMPONENT, 4),
+        target_profile_code == TARGET_PROFILE_WASM64_WASI || target_profile_code == TARGET_PROFILE_WASM64_FREESTANDING ->
+            fixed(REPRESENTATION_ARCH_WASM64, REPRESENTATION_FORMAT_WASM_MODULE, 8),
+        target_profile_code == TARGET_PROFILE_ALPHA_BOOTSTRAP -> fixed(REPRESENTATION_ARCH_ALPHA, REPRESENTATION_FORMAT_ALPHA_TAPE, 8),
+        _ -> RepresentationTargetProjection { admitted: false, .. }
+    }
+
+    machine fixed(
+        architecture: u8,
+        object_format: u8,
+        pointer_size: u16
+    ) -> RepresentationTargetProjection {
+        RepresentationTargetProjection {
+            admitted: true,
+            architecture: architecture,
+            object_format: object_format,
+            pointer_size: pointer_size,
+            pointer_alignment: pointer_size
+        }
     }
 }
 

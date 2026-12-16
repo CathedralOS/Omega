@@ -898,6 +898,10 @@ public machine test_checked_alpha_application(
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
+    // The application path reaches allocation, including a real direct call.
+    require_ok(buffers.application_workspace.backend_workspace.pipeline_workspace.bound_program.admitted);
+    require_ok(buffers.application_workspace.backend_workspace.pipeline_workspace.bound_program.function_count == 2);
+    require_ok(buffers.application_workspace.backend_workspace.pipeline_workspace.bound_program.allocated_vreg_count > 0);
 }
 
 public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
@@ -916,7 +920,7 @@ public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
         false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
-    ) in |application|::Outcome::UnsupportedAlpha);
+    ) in |application|::Outcome::EmissionFailed);
     require_ok(buffers.image_output[0] == 77);
     retain_saved_targets(buffers);
     require_ok(|application|::emit_saved_application(

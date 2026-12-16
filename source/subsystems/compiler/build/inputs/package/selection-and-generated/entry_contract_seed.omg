@@ -14,15 +14,15 @@ use package_selection_and_contracts.omg as selection;
 
 public data EntryContractSeeds {
     plan: |selection|::SeedPlanOutcome;
-    package_contracts: [u8; 12];
+    package_contracts: [u8; |installed|::ENTRY_PKG_COUNT];
     installed_mask: u16;
-    descriptors: [|driver|::SourceEntryContractDescriptor; 12];
+    descriptors: [|driver|::SourceEntryContractDescriptor; |installed|::ENTRY_PKG_COUNT];
     files: [|driver|::EntryContractSourceFile; |installed|::CONTRACT_SOURCE_COUNT];
     file_count: u64;
     byte_count: u64;
 }
 
-// The first twelve files are the package entries. The shared calling source
+// Package entries come first. The shared calling source
 // belongs to every closure, entry_shapes to all except UEFI, and the remaining
 // six files to UEFI alone. Seed each common dependency exactly once.
 machine required(
@@ -42,7 +42,7 @@ machine required(
 // unchanged on failure. first_source_id follows the caller's existing files.
 public machine seed_entry_contracts(
     selected: @|selection|::EntryContractSelection,
-    supplier_status_by_contract: @[u8; 12],
+    supplier_status_by_contract: @[u8; |installed|::ENTRY_PKG_COUNT],
     installed_root_id: u64,
     first_source_id: u64,
     bytes: @mutable [u8],
@@ -52,7 +52,7 @@ public machine seed_entry_contracts(
     output.file_count = 0;
     output.byte_count = byte_count;
     output.installed_mask = 0;
-    mutable toolchain: [u8; 12];
+    mutable toolchain: [u8; |installed|::ENTRY_PKG_COUNT];
     let plan: |selection|::SeedPlanOutcome = |selection|::partition_seed_contracts(
         selected,
         supplier_status_by_contract,

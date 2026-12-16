@@ -5,6 +5,8 @@
 // - `frame-admission/src/frame_protocol.rs`
 // - `target-x86_64/src/abi/frame_protocol.rs`
 // - `target-aarch64/src/abi/frame_protocol.rs`
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+
 // Frame protocol encoding policies.
 public const POLICY_CANONICAL_FIXED_FRAME_V1: u8 = 1u8;
 
@@ -14,11 +16,13 @@ public const ABI_MICROSOFT_X64: u8 = 2u8;
 public const ABI_AAPCS64: u8 = 3u8;
 public const ABI_DARWIN_AAPCS64: u8 = 4u8;
 public const ABI_WASM: u8 = 5u8;
+public const ABI_ALPHA: u8 = |bound_ir|::BOUND_ABI_ALPHA;
 
 // Frame protocol codecs.
 public const CODEC_NONE: u8 = 0u8;
 public const CODEC_X86_64: u8 = 1u8;
 public const CODEC_AARCH64: u8 = 2u8;
+public const CODEC_ALPHA: u8 = |bound_ir|::BOUND_CODEC_ALPHA;
 
 // Return-address custody kinds.
 public const CUSTODY_CALLER_STACK_SLOT: u8 = 0u8;
@@ -158,7 +162,11 @@ public machine frame_protocol_codec(
         false ->
             match abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 {
                 true -> CODEC_AARCH64,
-                false -> CODEC_NONE
+                false ->
+                    match abi == ABI_ALPHA {
+                        true -> CODEC_ALPHA,
+                        false -> CODEC_NONE
+                    }
             }
     }
 }
@@ -167,7 +175,7 @@ public machine continuation_admits_custody(
     codec: u8,
     custody: u8
 ) -> bool {
-    match codec == CODEC_X86_64 {
+    match codec == CODEC_X86_64 || codec == CODEC_ALPHA {
         true -> custody == CUSTODY_CALLER_STACK_SLOT,
         false ->
             match codec == CODEC_AARCH64 {
