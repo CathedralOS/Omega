@@ -646,6 +646,15 @@ pub struct SideTableCheckedProgram {
     pub stats: FrontendStageStats,
 }
 
+/// Explicit fixed-layout and domain-access policy bindings settled during Stage 04
+/// of the additive side-table pipeline without constructing legacy `TypedTrees`.
+#[derive(Default)]
+pub struct SideTablePolicyBindings {
+    pub layout_target: Option<layout_plans::LayoutTargetFacts>,
+    pub fixed_layout_policies: Vec<(u32, SpecId)>,
+    pub domain_access_policies: Vec<(u32, SpecId, build_model::values::BuildTimeValue)>,
+}
+
 /// Runs Stages `02 -> 03 -> 04 -> 05` over frozen [`syntax_trees::SyntaxTrees`] and additive
 /// side-tables, explicitly dropping `SyntaxTrees` and all side-tables at the Stage 05
 /// translation cliff before returning canonical Terminal Psi ([`Elaboration`]).
@@ -653,13 +662,33 @@ pub fn lower_syntax_to_psi_via_side_tables(
     request: SideTablePipelineRequest,
     stats: Option<&mut FrontendStageStats>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_syntax_to_psi_via_side_tables_with_usage(request, stats, None)
+    lower_syntax_to_psi_via_side_tables_inner(request, stats, None, None)
+}
+
+/// Runs Stages `02 -> 03 -> 04 -> 05` over frozen [`syntax_trees::SyntaxTrees`] and additive
+/// side-tables, settling explicit fixed-layout and domain-access policy bindings during Stage 04
+/// before lowering and dropping all frontend tables at the Stage 05 translation cliff.
+pub fn lower_syntax_to_psi_via_side_tables_with_policies(
+    request: SideTablePipelineRequest,
+    policies: &SideTablePolicyBindings,
+    stats: Option<&mut FrontendStageStats>,
+) -> Result<Elaboration, Vec<Diagnostic>> {
+    lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies))
 }
 
 fn lower_syntax_to_psi_via_side_tables_with_usage(
     request: SideTablePipelineRequest,
+    stats: Option<&mut FrontendStageStats>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+) -> Result<Elaboration, Vec<Diagnostic>> {
+    lower_syntax_to_psi_via_side_tables_inner(request, stats, declaration_usage, None)
+}
+
+fn lower_syntax_to_psi_via_side_tables_inner(
+    request: SideTablePipelineRequest,
     mut stats: Option<&mut FrontendStageStats>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    policies: Option<&SideTablePolicyBindings>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_syntax(&request.resolution.syntax);
@@ -713,33 +742,45 @@ fn lower_syntax_to_psi_via_side_tables_with_usage(
         &typed_program.typed,
         &request.specialization_requests,
     );
-    if !prepared.is_ok() {
+    if let Err(diagnostics) =
+        crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
+            &typed_program,
+            &mut prepared,
+            &request.compile_time_requests,
+        )
+    {
         if let Some(stage_stats) = stats.as_deref_mut() {
             stage_stats.record_prepared_side_table(&prepared);
         }
-        return Err(prepared
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-            })
-            .collect());
+        return Err(diagnostics);
     }
-
-    // Settle explicit compile-time demands (constants, fixed-layout policies,
-    // domain access policies) directly through `compile_time_invocations::side_table`.
-    if !request.compile_time_requests.is_empty() {
-        crate::compile_time_invocations::side_table::settle_side_table_demands(
-            &typed_program.ast,
-            &typed_program.dense_index,
-            &typed_program.resolved,
-            &typed_program.typed,
-            &mut prepared,
-            &request.compile_time_requests,
-        )?;
+    if let Some(policies) = policies {
+        if !policies.fixed_layout_policies.is_empty() {
+            let target = policies.layout_target.as_ref().ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "fixed-layout policy settlement requires explicit LayoutTargetFacts",
+                )]
+            })?;
+            crate::compile_time_invocations::prepare_fixed_layouts_from_side_tables(
+                &typed_program.ast,
+                &typed_program.dense_index,
+                &typed_program.resolved,
+                &typed_program.typed,
+                &mut prepared,
+                target,
+                &policies.fixed_layout_policies,
+            )?;
+        }
+        if !policies.domain_access_policies.is_empty() {
+            crate::compile_time_invocations::prepare_domain_access_plans_from_side_tables(
+                &typed_program.ast,
+                &typed_program.dense_index,
+                &typed_program.resolved,
+                &typed_program.typed,
+                &mut prepared,
+                &policies.domain_access_policies,
+            )?;
+        }
     }
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_prepared_side_table(&prepared);
@@ -809,12 +850,23 @@ fn lower_syntax_to_psi_via_side_tables_with_usage(
 pub fn check_syntax_via_side_tables(
     request: SideTablePipelineRequest,
 ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
+    check_syntax_via_side_tables_with_policies(request, &SideTablePolicyBindings::default())
+}
+
+/// Runs the complete additive side-table pipeline (`Stages 02 -> 06`), settling any explicit
+/// fixed-layout and domain-access policy bindings during Stage 04 and dropping all frontend
+/// tables at the Stage 05 translation cliff before Stage 06 checking (`judge_publication`).
+pub fn check_syntax_via_side_tables_with_policies(
+    request: SideTablePipelineRequest,
+    policies: &SideTablePolicyBindings,
+) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
     let started = Instant::now();
     let optimization = request.optimization.clone();
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let elaboration = lower_syntax_to_psi_via_side_tables(request, Some(&mut stats))?;
+    let elaboration =
+        lower_syntax_to_psi_via_side_tables_with_policies(request, policies, Some(&mut stats))?;
     let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
     let (checked, advisories) = judge_publication(compilation, optimization, proof_policy)?;
 
@@ -1192,4 +1244,128 @@ pub(crate) fn publish_standalone_modular_psi_via_side_tables(
         aligned_summaries,
         stats: checked_program.stats,
     })
+}
+
+#[cfg(test)]
+mod policy_settlement_tests {
+    use super::{
+        SideTablePipelineRequest, SideTablePolicyBindings, check_syntax_via_side_tables,
+        check_syntax_via_side_tables_with_policies,
+    };
+
+    #[test]
+    fn side_table_pipeline_auto_settles_const_helper_calls_and_refuses_unsettled_const() {
+        let positive_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+            &[],
+            &[(
+                "main.omg",
+                "machine compute_limit() -> i64 { 21 +% 21 }\n\
+                 const LIMIT: i64 = compute_limit();\n\
+                 machine main() -> i64 { LIMIT }",
+            )],
+        )
+        .expect("positive source parses");
+        let checked = check_syntax_via_side_tables(positive_request)
+            .expect("const helper call should settle automatically and pass Stage 06");
+        assert!(
+            checked.stats.prepared.constant_count >= 1,
+            "auto-settled const helper call must populate PreparedSideTable constants"
+        );
+
+        let negative_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+            &[],
+            &[(
+                "main.omg",
+                "machine compute(value: i64) -> i64 { value +% 1 }\n\
+                 const UNSETTLED: i64 = compute(1) + compute(2);\n\
+                 machine main() -> i64 { UNSETTLED }",
+            )],
+        )
+        .expect("negative source parses");
+        let diagnostics = match check_syntax_via_side_tables(negative_request) {
+            Ok(_) => panic!("unsettled const must fail closed in side-table pipeline"),
+            Err(diagnostics) => diagnostics,
+        };
+        assert!(
+            diagnostics.iter().any(|diagnostic| diagnostic
+                .message
+                .contains("has no evaluated side-table value")),
+            "expected unevaluated constant diagnostic, got: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn side_table_pipeline_with_policies_fails_closed_on_missing_target_or_declarations() {
+        let make_request = || {
+            SideTablePipelineRequest::from_cached_bundled_core_files(
+                &[],
+                &[("main.omg", "machine main() -> u64 { 1 }")],
+            )
+            .expect("inline source parses")
+        };
+
+        // Positive: empty policy bindings pass cleanly through Stage 06.
+        check_syntax_via_side_tables_with_policies(
+            make_request(),
+            &SideTablePolicyBindings::default(),
+        )
+        .expect("empty policy bindings should pass");
+
+        // Negative twin 1: fixed-layout policy bindings without LayoutTargetFacts fail closed.
+        let missing_target = SideTablePolicyBindings {
+            layout_target: None,
+            fixed_layout_policies: vec![(
+                u32::MAX,
+                prepared_source::side_table::SpecId::from_zero_based(0),
+            )],
+            domain_access_policies: Vec::new(),
+        };
+        let err_missing_target =
+            match check_syntax_via_side_tables_with_policies(make_request(), &missing_target) {
+                Ok(_) => panic!("fixed-layout policies without LayoutTargetFacts must fail closed"),
+                Err(diagnostics) => diagnostics,
+            };
+        assert!(
+            err_missing_target
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("LayoutTargetFacts")),
+            "expected LayoutTargetFacts diagnostic, got: {err_missing_target:?}"
+        );
+
+        // Negative twin 2: fixed-layout policy binding for missing data declaration fails closed.
+        let missing_data = SideTablePolicyBindings {
+            layout_target: Some(layout_plans::LayoutTargetFacts {
+                profile: "x86_64-unknown-linux".into(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true,
+            }),
+            fixed_layout_policies: vec![(
+                u32::MAX,
+                prepared_source::side_table::SpecId::from_zero_based(0),
+            )],
+            domain_access_policies: Vec::new(),
+        };
+        assert!(
+            check_syntax_via_side_tables_with_policies(make_request(), &missing_data).is_err(),
+            "missing data declaration must fail closed"
+        );
+
+        // Negative twin 3: domain-access policy binding for missing domain fails closed.
+        let missing_domain = SideTablePolicyBindings {
+            layout_target: None,
+            fixed_layout_policies: Vec::new(),
+            domain_access_policies: vec![(
+                u32::MAX,
+                prepared_source::side_table::SpecId::from_zero_based(0),
+                build_model::values::BuildTimeValue::Unit,
+            )],
+        };
+        assert!(
+            check_syntax_via_side_tables_with_policies(make_request(), &missing_domain).is_err(),
+            "missing domain declaration must fail closed"
+        );
+    }
 }

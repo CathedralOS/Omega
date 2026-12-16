@@ -69,6 +69,128 @@ pub struct PreparedSideTableSource {
 }
 
 #[allow(dead_code)]
+impl PreparedSideTableSource {
+    /// Reflects, executes, and validates fixed-layout policies for the specified
+    /// `(data_symbol_id, policy_specialization)` bindings directly through
+    /// additive side-tables without reading `TypedTrees`.
+    pub fn settle_fixed_layouts(
+        &mut self,
+        target: &layout_plans::LayoutTargetFacts,
+        policy_bindings: &[(u32, prepared_source::side_table::SpecId)],
+    ) -> Result<usize, Vec<Diagnostic>> {
+        let settled = crate::compile_time_invocations::prepare_fixed_layouts_from_side_tables(
+            &self.typed.ast,
+            &self.typed.dense_index,
+            &self.typed.resolved,
+            &self.typed.typed,
+            &mut self.prepared,
+            target,
+            policy_bindings,
+        )?;
+        Ok(settled.len())
+    }
+
+    /// Executes and decodes domain access-policy plans for the specified
+    /// `(domain_symbol_id, policy_specialization, schema_argument)` bindings
+    /// directly through additive side-tables without reading `TypedTrees`.
+    pub fn settle_domain_access_plans(
+        &mut self,
+        policy_bindings: &[(
+            u32,
+            prepared_source::side_table::SpecId,
+            build_model::values::BuildTimeValue,
+        )],
+    ) -> Result<usize, Vec<Diagnostic>> {
+        let settled =
+            crate::compile_time_invocations::prepare_domain_access_plans_from_side_tables(
+                &self.typed.ast,
+                &self.typed.dense_index,
+                &self.typed.resolved,
+                &self.typed.typed,
+                &mut self.prepared,
+                policy_bindings,
+            )?;
+        Ok(settled.len())
+    }
+}
+
+/// Settles explicit compile-time requests and unevaluated `const` helper-machine
+/// calls against a Stage 04 [`prepared_source::side_table::PreparedSideTable`].
+///
+/// Fails closed immediately on any non-`NonConstExpression` Stage 04 refusal.
+/// Any `NonConstExpression` refusal is discharged only when its exact
+/// `related_symbol_id` receives a settled constant value in `prepared`; any
+/// remaining refusal is restored and returned as a preparation error.
+pub(crate) fn settle_stage04_side_table_constants(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &mut prepared_source::side_table::PreparedSideTable,
+    compile_time_requests: &[crate::compile_time_invocations::side_table::SideTableExecutionRequest],
+) -> Result<(), Vec<Diagnostic>> {
+    use prepared_source::side_table::PrepareRefusalKind;
+
+    let has_fatal_refusal = prepared
+        .refusals()
+        .iter()
+        .any(|refusal| refusal.kind != PrepareRefusalKind::NonConstExpression);
+    if has_fatal_refusal {
+        let diagnostics = prepared
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "side-table preparation refused ({:?})",
+                    refusal.kind
+                ))
+            })
+            .collect();
+        return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
+    }
+
+    let deferred_non_const = std::mem::take(&mut prepared.prepare_refusals);
+    if !compile_time_requests.is_empty() {
+        crate::compile_time_invocations::side_table::settle_side_table_demands(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+            prepared,
+            compile_time_requests,
+        )?;
+    }
+    let const_result = crate::compile_time_invocations::prepare_constants_from_side_tables(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        prepared,
+    );
+    for refusal in deferred_non_const {
+        if refusal.related_symbol_id == 0
+            || prepared
+                .symbol_const_value(refusal.related_symbol_id)
+                .is_none()
+        {
+            prepared.prepare_refusals.push(refusal);
+        }
+    }
+    const_result?;
+    if !prepared.is_ok() {
+        let diagnostics = prepared
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "side-table preparation refused ({:?})",
+                    refusal.kind
+                ))
+            })
+            .collect();
+        return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
 impl SideTablePreparationRequest {
     pub fn prepare(self) -> Result<PreparedSideTableSource, SourcePreparationFailure> {
         self.prepare_with_timings(&mut crate::CompileTimings::default())
@@ -95,29 +217,7 @@ impl SideTablePreparationRequest {
                         &typed.typed,
                         &specialization_requests,
                     );
-                if !prepared.is_ok() {
-                    let diagnostics = prepared
-                        .refusals()
-                        .iter()
-                        .map(|refusal| {
-                            Diagnostic::error(format!(
-                                "side-table preparation refused ({:?})",
-                                refusal.kind
-                            ))
-                        })
-                        .collect();
-                    return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
-                }
-                if !compile_time_requests.is_empty() {
-                    crate::compile_time_invocations::side_table::settle_side_table_demands(
-                        &typed.ast,
-                        &typed.dense_index,
-                        &typed.resolved,
-                        &typed.typed,
-                        &mut prepared,
-                        &compile_time_requests,
-                    )?;
-                }
+                settle_stage04_side_table_constants(&typed, &mut prepared, &compile_time_requests)?;
                 Ok(prepared)
             },
         );
@@ -406,5 +506,126 @@ mod tests {
         .expect("Stage 04 side-table preparation should succeed without TypedTrees");
         assert!(prepared.prepared.is_ok());
         assert!(!prepared.prepared.specs.is_empty());
+    }
+
+    #[test]
+    fn side_table_preparation_auto_settles_const_helper_calls_and_refuses_unsettled_const() {
+        let prepare_inline = |source: &str| {
+            let request =
+                crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+                    &[],
+                    &[("main.omg", source)],
+                )
+                .expect("inline source parses");
+            let resolved =
+                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+            assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+            let typed =
+                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+            assert!(typed.is_ok(), "Stage 03 typing should succeed");
+            super::SideTablePreparationRequest {
+                typed,
+                specialization_requests: Vec::new(),
+                compile_time_requests: Vec::new(),
+                accounting: Default::default(),
+            }
+            .prepare()
+        };
+
+        // Positive: pure helper-machine const initializer settles automatically during Stage 04.
+        let mut prepared = prepare_inline(
+            "machine compute_limit() -> u64 { 21 +% 21 }\n\
+             const LIMIT: u64 = compute_limit();\n\
+             machine main() -> u64 reaches none { LIMIT }",
+        )
+        .expect("const helper call should settle automatically in Stage 04");
+        let limit_symbol_id = prepared
+            .typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find_map(|item_handle| {
+                let syntax_trees::item::Item::Const(constant) =
+                    prepared.typed.ast.items.item(item_handle)
+                else {
+                    return None;
+                };
+                (constant.name.as_str(&prepared.typed.ast) == "LIMIT").then(|| {
+                    prepared
+                        .typed
+                        .resolved
+                        .item_symbol(&prepared.typed.dense_index, item_handle)
+                        .expect("LIMIT symbol resolves")
+                        .raw()
+                })
+            })
+            .expect("LIMIT const exists");
+        assert_eq!(
+            prepared.prepared.symbol_const_value(limit_symbol_id),
+            Some(prepared_source::side_table::PreparedConstValue::Int(42))
+        );
+
+        // Policy settlement fast paths and fail-closed negative twins on PreparedSideTableSource.
+        let target = layout_plans::LayoutTargetFacts {
+            profile: "x86_64-unknown-linux".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        assert_eq!(
+            prepared
+                .settle_fixed_layouts(&target, &[])
+                .expect("empty fixed-layout policy bindings succeed"),
+            0
+        );
+        assert!(
+            prepared
+                .settle_fixed_layouts(
+                    &target,
+                    &[(
+                        u32::MAX,
+                        prepared_source::side_table::SpecId::from_zero_based(0)
+                    )]
+                )
+                .is_err(),
+            "missing data declaration must fail closed in settle_fixed_layouts"
+        );
+        assert_eq!(
+            prepared
+                .settle_domain_access_plans(&[])
+                .expect("empty domain-access policy bindings succeed"),
+            0
+        );
+        assert!(
+            prepared
+                .settle_domain_access_plans(&[(
+                    u32::MAX,
+                    prepared_source::side_table::SpecId::from_zero_based(0),
+                    build_model::values::BuildTimeValue::Unit,
+                )])
+                .is_err(),
+            "missing domain declaration must fail closed in settle_domain_access_plans"
+        );
+
+        // Negative twin: non-foldable non-direct-call const initializer must fail closed.
+        let failure = match prepare_inline(
+            "machine compute(value: u64) -> u64 { value +% 1 }\n\
+             const UNSETTLED: u64 = compute(1) + compute(2);\n\
+             machine main() -> u64 reaches none { UNSETTLED }",
+        ) {
+            Ok(_) => panic!("unsettled non-direct-call const must fail closed in Stage 04"),
+            Err(failure) => failure,
+        };
+        assert!(
+            failure.diagnostics.iter().any(|diagnostic| diagnostic
+                .message
+                .contains("has no evaluated side-table value")),
+            "expected unevaluated constant diagnostic, got: {:?}",
+            failure.diagnostics
+        );
     }
 }
