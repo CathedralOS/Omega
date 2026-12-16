@@ -25,7 +25,7 @@ public machine complete_arguments(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || arguments.count != |types|::type_data_b(@typed.pool, signature) -> 0,
         parameters.start.arena_index == 0 || parameters.count == 0 || prefix >= parameters.count -> 0,
         _ -> {
-            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, 0, typed);
+            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, 0, typed);
             transition ok {
                 false -> {
                     typed.pool.args_count = start;
@@ -45,6 +45,7 @@ public machine complete_arguments(
         written: u32,
         destination: u32,
         arguments: |rel|::PageHandleSpan,
+        start: u32,
         offset: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> bool
@@ -57,9 +58,13 @@ public machine complete_arguments(
             slot > 4294967295u64 -> false,
             _ -> {
                 let binding: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |symbols|::KIND_GENERIC_PARAM);
-                let selected: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
+                let direct: u32 = match offset < |types|::type_data_c(@typed.pool, written) {
                     true -> operand(@typed.pool, |types|::type_data_b(@typed.pool, written), offset),
                     false -> infer(tables, typed, signature, binding, arguments, 0)
+                };
+                let selected: u32 = match direct == |types|::TYPE_NONE && binding != 0 {
+                    true -> infer_const_from_array_equation(tables, resolved, owner, parameters, start, offset, binding, typed),
+                    false -> direct
                 };
                 // A literal can use the destination only when this exact
                 // parameter is also the result. Stage 05 lands and range-checks
@@ -76,7 +81,7 @@ public machine complete_arguments(
                         |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
                         false
                     },
-                    _ -> collect(tables, resolved, owner, parameters, signature, written, destination, arguments, offset + 1, typed)
+                    _ -> collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, offset + 1, typed)
                 }
             }
         }
@@ -100,7 +105,233 @@ machine closed(
     ty: u32
 ) -> bool {
     let kind: u8 = |types|::type_kind(pool, ty);
-    kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_DATA
+    kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_CONST_INTEGER
+}
+
+machine infer_const_from_array_equation(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    start: u32,
+    inferred_count: u32,
+    const_binder: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let count: u64 = tables.expressions.count;
+    transition {
+        |type_declarations|::get_sym_type(typed, const_binder) != |types|::TYPE_U64 -> |types|::TYPE_NONE,
+        count == 0 || count > tables.expressions.nodes.length || count > resolved.expr_syms.length || count > typed.expr_types.length -> |types|::TYPE_NONE,
+        _ -> scan_equations(tables, resolved, owner, parameters, start, inferred_count, const_binder, typed, 0, count, false, 0)
+    }
+
+    machine find_inferred_param(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        start: u32,
+        inferred_count: u32,
+        param_sym: u32,
+        pool: @|types|::TypePool,
+        idx: u32
+    ) -> u32
+        requires idx <= inferred_count
+        terminates by inferred_count - idx
+    {
+        transition idx >= inferred_count || parameters.start.arena_index == 0 {
+            true -> |types|::TYPE_NONE,
+            false -> {
+                let decl_slot: u64 = ((parameters.start.arena_index - 1) as u64) + (idx as u64);
+                transition decl_slot > 4294967295u64 {
+                    true -> |types|::TYPE_NONE,
+                    false -> {
+                        let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, decl_slot as u32, |symbols|::KIND_GENERIC_PARAM);
+                        transition binder == param_sym {
+                            true -> operand(pool, start, idx),
+                            false -> find_inferred_param(resolved, owner, parameters, start, inferred_count, param_sym, pool, idx + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_pair(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        start: u32,
+        inferred_count: u32,
+        const_binder: u32,
+        typed: @|types|::TypedSyntaxSideTable,
+        param_handle: |rel|::PageHandle,
+        array_handle: |rel|::PageHandle
+    ) -> |types|::FixedArrayLength {
+        let pid: u64 = param_handle.arena_index as u64;
+        let aid: u64 = array_handle.arena_index as u64;
+        transition {
+            pid == 0 || aid == 0 || pid > tables.expressions.count || aid > tables.expressions.count || pid > resolved.expr_syms.length || aid > typed.expr_types.length ->
+                |types|::FixedArrayLength::Missing,
+            !(tables.expressions.nodes[pid - 1] in |exprs|::ExpressionNode::Name) || !(tables.expressions.nodes[aid - 1] in |exprs|::ExpressionNode::TypeExpression) ->
+                |types|::FixedArrayLength::Missing,
+            _ -> {
+                let array_ty: u32 = typed.expr_types[aid - 1];
+                match |types|::array_length(@typed.pool, array_ty) {
+                    |types|::FixedArrayLength::ConstParameter { symbol } ->
+                        match symbol == const_binder {
+                            false -> |types|::FixedArrayLength::Missing,
+                            true -> {
+                                let inferred_ty: u32 = find_inferred_param(
+                                    resolved,
+                                    owner,
+                                    parameters,
+                                    start,
+                                    inferred_count,
+                                    resolved.expr_syms[pid - 1],
+                                    @typed.pool,
+                                    0
+                                );
+                                |types|::array_length(@typed.pool, inferred_ty)
+                            }
+                        },
+                    _ -> |types|::FixedArrayLength::Missing
+                }
+            }
+        }
+    }
+
+    machine scan_equations(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        start: u32,
+        inferred_count: u32,
+        const_binder: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        index: u64,
+        limit: u64,
+        has_value: bool,
+        found_value: u64
+    ) -> u32
+        requires index <= limit && limit <= tables.expressions.nodes.length
+        terminates by limit - index
+    {
+        transition index == limit {
+            true ->
+                match has_value {
+                    true -> |types|::intern_u64_argument(@mutable typed.pool, found_value),
+                    false -> |types|::TYPE_NONE
+                },
+            false -> {
+                let node: |exprs|::ExpressionNode = tables.expressions.nodes[index];
+                transition node {
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        transition expression.operator in |exprs|::BinaryOperator::Equal {
+                            false ->
+                                scan_equations(
+                                    tables,
+                                    resolved,
+                                    owner,
+                                    parameters,
+                                    start,
+                                    inferred_count,
+                                    const_binder,
+                                    typed,
+                                    index + 1,
+                                    limit,
+                                    has_value,
+                                    found_value
+                                ),
+                            true -> {
+                                let forward: |types|::FixedArrayLength = match_pair(
+                                    tables,
+                                    resolved,
+                                    owner,
+                                    parameters,
+                                    start,
+                                    inferred_count,
+                                    const_binder,
+                                    typed,
+                                    expression.left,
+                                    expression.right
+                                );
+                                let matched: |types|::FixedArrayLength = match forward in |types|::FixedArrayLength::Literal {
+                                    true -> forward,
+                                    false ->
+                                        match_pair(
+                                            tables,
+                                            resolved,
+                                            owner,
+                                            parameters,
+                                            start,
+                                            inferred_count,
+                                            const_binder,
+                                            typed,
+                                            expression.right,
+                                            expression.left
+                                        )
+                                };
+                                transition matched {
+                                    |types|::FixedArrayLength::Literal { value } -> {
+                                        transition has_value && found_value != value {
+                                            true -> |types|::TYPE_NONE,
+                                            false ->
+                                                scan_equations(
+                                                    tables,
+                                                    resolved,
+                                                    owner,
+                                                    parameters,
+                                                    start,
+                                                    inferred_count,
+                                                    const_binder,
+                                                    typed,
+                                                    index + 1,
+                                                    limit,
+                                                    true,
+                                                    value
+                                                )
+                                        }
+                                    },
+                                    _ ->
+                                        scan_equations(
+                                            tables,
+                                            resolved,
+                                            owner,
+                                            parameters,
+                                            start,
+                                            inferred_count,
+                                            const_binder,
+                                            typed,
+                                            index + 1,
+                                            limit,
+                                            has_value,
+                                            found_value
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ ->
+                        scan_equations(
+                            tables,
+                            resolved,
+                            owner,
+                            parameters,
+                            start,
+                            inferred_count,
+                            const_binder,
+                            typed,
+                            index + 1,
+                            limit,
+                            has_value,
+                            found_value
+                        )
+                }
+            }
+        }
+    }
 }
 
 // Preserve the one-based TypePool handles, including generic argument
