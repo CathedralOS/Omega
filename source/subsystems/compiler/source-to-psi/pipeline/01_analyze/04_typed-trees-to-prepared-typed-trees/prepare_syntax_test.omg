@@ -901,6 +901,28 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     require_ok(|pside|::get_call_route_kind(@prepared, 5) == |spec_app|::ROUTE_SPECIALIZE);
     let generated: u32 = |pside|::machine_spec(prepared.calls[3]);
     require_ok(generated != |pside|::SPEC_NONE && generated == |pside|::machine_spec(prepared.calls[5]));
+
+    // The same application selected by operator syntax must reuse the
+    // ordinary specialization. Constant operands do not make it primitive.
+    let item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, type_symbol, 0, 0);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, item));
+    typed.inferred_calls[3] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, target_sym, first, 1);
+    typed.call_targets[3] = target_sym;
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, generic_target, target_sym, 0, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_caller, caller_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[3].kind == |pside|::CONST_NONE);
+    require_ok(|pside|::machine_spec(prepared.calls[3]) == generated && |pside|::machine_spec(prepared.calls[5]) == generated);
 }
 
 public machine test_generic_specialization_copy_bounds_and_template_validation()

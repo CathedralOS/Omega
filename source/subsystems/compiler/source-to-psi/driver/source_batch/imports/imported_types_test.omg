@@ -799,6 +799,11 @@ public machine test_policy_operators_select_a_unique_declared_signature()
     };
     check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == tagged && typed.call_targets[0] == 11);
     check(|policy_operators|::select(add, tagged, tagged, 1, @mutable typed) == tagged && typed.call_targets[1] == 12);
+    let inferred: u32 = typed.inferred_calls[1];
+    check(|types|::type_kind(@typed.pool, inferred) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, inferred) == 12 && |types|::type_data_c(@typed.pool, inferred) == 1);
+    let first: u64 = |types|::type_data_b(@typed.pool, inferred) as u64;
+    check(first < typed.pool.args.length && typed.pool.args[first] == |types|::TYPE_U64);
     check(|policy_operators|::select(add, tagged, other, 2, @mutable typed) == 0);
     check(|policy_operators|::select(multiply, tagged, |types|::TYPE_I64, 2, @mutable typed) == 0);
     check(|policy_operators|::select(multiply, |types|::TYPE_U64, tagged, 2, @mutable typed) == 0);
