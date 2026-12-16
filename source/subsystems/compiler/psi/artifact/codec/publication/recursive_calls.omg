@@ -1,0 +1,196 @@
+// Ordinary recursive components in the application proof scope. Each
+// member has one contiguous span of checked sites in body summary order.
+// IDs are module-relative and one-based. The call ordinal is zero-based.
+use {wire}/codec_bytes.omg as bytes;
+
+public const MACHINE_LIMIT: u64 = 128;
+public const CALL_LIMIT: u64 = 10240;
+
+data Component [copy] {
+    members: u16;
+    calls: u16;
+}
+
+data Member [copy] {
+    component: u16;
+    first: u16;
+    count: u16;
+}
+
+data Site [copy] {
+    ordinal: u16;
+    callee: u16;
+}
+
+public data Scope {
+    component_count: u64;
+    call_count: u64;
+    components: [Component; MACHINE_LIMIT];
+    members: [Member; MACHINE_LIMIT];
+    calls: [Site; CALL_LIMIT];
+}
+
+public machine reset(
+    scope: @mutable Scope
+) {
+    scope.component_count = 0;
+    scope.call_count = 0;
+    scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
+    scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+}
+
+public machine record(
+    scope: @mutable Scope,
+    component: u64,
+    caller: u64,
+    ordinal: u64,
+    callee: u64
+) -> bool {
+    let index: u64 = scope.call_count;
+    transition {
+        component == 0 || component > MACHINE_LIMIT || caller == 0 || caller > MACHINE_LIMIT || callee == 0 || callee > MACHINE_LIMIT -> false,
+        index >= CALL_LIMIT || ordinal >= CALL_LIMIT -> false,
+        _ -> {
+            let group: Component = scope.components[component - 1];
+            let member: Member = scope.members[caller - 1];
+            let count: u64 = member.count as u64;
+            transition {
+                count != 0 && (member.component as u64 != component || (member.first as u64) + count != index) -> false,
+                count != 0 && (index == 0 || scope.calls[index - 1].ordinal as u64 >= ordinal) -> false,
+                _ -> {
+                    match group.members == 0 {
+                        true -> {
+                            scope.component_count = scope.component_count +| 1;
+                        },
+                        false -> {}
+                    };
+                    match count == 0 {
+                        true -> {
+                            scope.components[component - 1].members = group.members +| 1;
+                            scope.members[caller - 1].first = index as u16;
+                            scope.members[caller - 1].component = component as u16;
+                        },
+                        false -> {}
+                    };
+                    scope.components[component - 1].calls = group.calls +| 1;
+                    scope.members[caller - 1].count = member.count +| 1;
+                    scope.calls[index] = Site { ordinal: ordinal as u16, callee: callee as u16 };
+                    scope.call_count = index + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine word(
+    out: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    value: u32
+) -> |bytes|::WriteResult {
+    transition cursor.ok {
+        true -> |bytes|::write_u32(out, cursor.next_pos, value),
+        false -> cursor
+    }
+}
+
+machine write_sites(
+    scope: @Scope,
+    out: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    caller: u64,
+    member: Member,
+    count: u64,
+    offset: u64
+) -> |bytes|::WriteResult
+    requires offset <= count
+    terminates by count - offset
+{
+    let index: u64 = (member.first as u64) +| offset;
+    transition {
+        !cursor.ok || offset == count -> cursor,
+        caller > MACHINE_LIMIT || index >= CALL_LIMIT || index >= scope.call_count -> |bytes|::WriteResult { .. },
+        _ -> {
+            let site: Site = scope.calls[index];
+            let callee: u64 = site.callee as u64;
+            transition callee == 0 || callee > MACHINE_LIMIT || scope.members[callee - 1].component != member.component {
+                true -> |bytes|::WriteResult { .. },
+                false -> {
+                    let owner: |bytes|::WriteResult = word(out, cursor, caller as u32);
+                    let ordinal: |bytes|::WriteResult = word(out, owner, site.ordinal as u32);
+                    let target: |bytes|::WriteResult = word(out, ordinal, site.callee as u32);
+                    write_sites(scope, out, target, caller, member, count, offset + 1)
+                }
+            }
+        }
+    }
+}
+
+machine write_members(
+    scope: @Scope,
+    out: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    component: u64,
+    machines: u64,
+    slot: u64,
+    sites: bool
+) -> |bytes|::WriteResult
+    requires slot <= machines && machines <= MACHINE_LIMIT
+    terminates by machines - slot
+{
+    transition !cursor.ok || slot == machines {
+        true -> cursor,
+        false -> {
+            let member: Member = scope.members[slot];
+            let next: |bytes|::WriteResult = match {
+                member.component as u64 != component -> cursor,
+                sites -> write_sites(scope, out, cursor, slot + 1, member, member.count as u64, 0),
+                _ -> word(out, cursor, (slot + 1) as u32)
+            };
+            write_members(scope, out, next, component, machines, slot + 1, sites)
+        }
+    }
+}
+
+machine write_components(
+    scope: @Scope,
+    out: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    machines: u64,
+    slot: u64,
+    remaining: u64
+) -> |bytes|::WriteResult
+    requires slot <= machines && machines <= MACHINE_LIMIT
+    terminates by machines - slot
+{
+    transition {
+        !cursor.ok || remaining == 0 -> cursor,
+        slot == machines -> |bytes|::WriteResult { .. },
+        scope.components[slot].members == 0 -> write_components(scope, out, cursor, machines, slot + 1, remaining),
+        _ -> {
+            let group: Component = scope.components[slot];
+            let size: |bytes|::WriteResult = word(out, cursor, group.members as u32);
+            let members: |bytes|::WriteResult = write_members(scope, out, size, slot + 1, machines, 0, false);
+            let count: |bytes|::WriteResult = word(out, members, group.calls as u32);
+            let calls: |bytes|::WriteResult = write_members(scope, out, count, slot + 1, machines, 0, true);
+            write_components(scope, out, calls, machines, slot + 1, remaining - 1)
+        }
+    }
+}
+
+public machine write(
+    scope: @Scope,
+    out: @mutable [u8],
+    offset: u64,
+    machines: u64
+) -> |bytes|::WriteResult {
+    transition machines > MACHINE_LIMIT || scope.component_count > machines {
+        true -> |bytes|::WriteResult { .. },
+        false -> {
+            let count: |bytes|::WriteResult = |bytes|::write_u32(out, offset, scope.component_count as u32);
+            // Pending evaluation conditions precede the component bodies.
+            let pending: |bytes|::WriteResult = word(out, count, 0);
+            write_components(scope, out, pending, machines, 0, scope.component_count)
+        }
+    }
+}

@@ -126,6 +126,7 @@ public data CanonicalPsiPublishWorkspace {
 
 data MachineBlockState [copy] {
     program_base: u64;
+    direct_calls: u64;
     pending_views: u64;
     machine_id: u64;
     next_obligation_id: u64;
@@ -137,6 +138,24 @@ data MachineBlockState [copy] {
     next_value_id: u64;
     next_edge_id: u64;
     crash_mask: u8;
+}
+
+machine record_progress(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    program: @|lowered_ir|::LoweredProgram,
+    state: MachineBlockState,
+    site: |checked_verdict|::ProgressCall
+) -> bool {
+    let base: u64 = state.program_base;
+    let caller: u64 = site.caller as u64;
+    let callee: u64 = site.callee as u64;
+    let component: u64 = site.component as u64;
+    transition {
+        component == 0 -> true,
+        component > program.machine_count as u64 || caller == 0 || caller > program.progress.length || base +| caller != state.machine_id -> false,
+        callee == 0 || callee > program.machine_count as u64 || program.progress[caller - 1].may_diverge -> false,
+        _ -> |canonical_publish|::record_progress(input, base +| component, state.machine_id, state.direct_calls, base +| callee)
+    }
 }
 
 machine block_state_error(
@@ -2608,6 +2627,7 @@ machine translate_program(
                                                         };
                                                         let initial_state: MachineBlockState = MachineBlockState {
                                                             program_base: destination - machine_slot,
+                                                            direct_calls: 0,
                                                             pending_views: 0,
                                                             machine_id: machine_id,
                                                             next_obligation_id: 1,
@@ -3523,6 +3543,8 @@ machine translate_program(
                         transition {
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                             !emitted.ok -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            opcode == |lowered_ir|::OP_CALL && !record_progress(@mutable workspace.input, program, state, verdict.progress_calls[inst_slot]) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
                                 workspace.value_places[inst_slot] = match {
                                     registration -> |projection|::Place { .. },
@@ -3544,6 +3566,14 @@ machine translate_program(
                                     false -> increment_u64_clamped(value)
                                 };
                                 mutable next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
+                                // Ordinals include every direct call, even calls out
+                                // of this component. Boundary calls have no ordinal.
+                                match opcode == |lowered_ir|::OP_CALL {
+                                    true -> {
+                                        next.direct_calls = state.direct_calls +| 1;
+                                    },
+                                    false -> {}
+                                };
                                 let after: u64 = |collection_views|::after_call(
                                     program,
                                     instruction,

@@ -2,6 +2,10 @@
 
 [Canonical publication](publish_canonical_psiart.omg) maps the admitted lowered program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg) to Psi machine bodies and proof evidence.
 
+## Recursive calls
+
+[Stage 06](../06_lowered-program-to-checked-program/README.md#recursive-calls) identifies the proved recursive sites. Publication checks the caller and the emitted callee, then rebases both machine IDs and the component when appending a retained program. The [proof scope](../../../../psi/artifact/codec/publication/recursive_calls.omg) names the zero-based ordinal among all direct calls in the caller's summary. Calls outside the component still consume ordinals. Boundary calls do not.
+
 ## Index bounds
 
 [Stage 06](../06_lowered-program-to-checked-program/README.md#index-bounds) records `index_minimum_length` at the zero-based slot of each proved index instruction. The selector's range belongs to its own definition. A zero minimum supplies no evidence for an index.

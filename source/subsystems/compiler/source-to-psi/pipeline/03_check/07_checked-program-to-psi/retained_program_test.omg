@@ -1,5 +1,6 @@
 use publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/recursive_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
@@ -27,6 +28,48 @@ machine seal(
     let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
     check(written.ok && written.written != 0);
     written.written
+}
+
+public machine verify_progress(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    _ = seal(workspace, bytes);
+    mutable encoded: [u8; 48];
+    let end: u64 = |recursive_calls|::write(@workspace.input.recursion, @mutable encoded[..], 0, workspace.input.machine_count).next_pos;
+    check(expected.length <= 12 && end == expected.length * 4 && end <= encoded.length);
+    check_words(@encoded[..end], expected, 0);
+
+    machine check_words(
+        encoded: @[u8],
+        expected: @[u8],
+        slot: u64
+    )
+        requires slot <= encoded.length
+        terminates by encoded.length - slot
+        crashes? Trap
+    {
+        transition slot < encoded.length {
+            true -> {
+                // All test IDs and ordinals fit in the first byte of a
+                // little-endian u32. Check the other three bytes too.
+                let index: u64 = slot / 4;
+                let byte: u8 = match {
+                    index >= expected.length -> {
+                        crash Trap;
+                    },
+                    slot % 4 == 0 -> expected[index],
+                    _ -> 0
+                };
+                check(encoded[slot] == byte);
+                check_words(encoded, expected, slot + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine verify_scalar(

@@ -26,6 +26,7 @@ public data CallGraph {
     callees: [u16; |ir|::MAX_LOWERED_INSTS];
     tail_callers: [u16; |ir|::MAX_LOWERED_BLOCKS];
     component: [u64; |ir|::MAX_LOWERED_MACHINES];
+    compared_limit: u64;
     has_edges: bool;
     has_preserving_edges: bool;
     has_unproved_edges: bool;
@@ -388,6 +389,27 @@ public machine record(
                 }
             };
             add_csr_edge(graph, caller_slot, callee_slot, kind);
+            // A divergence opt-out is represented as strict in the graph,
+            // but cannot supply an ordinary progress proof to a consumer.
+            match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
+                true -> {
+                    transition value > verdict.progress_calls.length || caller > 255 || callee > 255 {
+                        true -> {
+                            graph.overflowed = true;
+                        },
+                        false -> {
+                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u8, callee: callee as u8, .. };
+                            match graph.compared_limit < value {
+                                true -> {
+                                    graph.compared_limit = value;
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                },
+                false -> {}
+            }
         }
     }
 }
@@ -855,8 +877,8 @@ public machine check(
     transition {
         !|checked|::is_ok(verdict) -> {},
         graph.overflowed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        // O(1) dirty-gated skip: no call edges or all edges strictly decreasing.
-        !graph.has_edges || (!need_components && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
+        // Strict edges need full components when exporting progress evidence.
+        !graph.has_edges || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
             let edge_count: u64 = match graph.edge_count <= MAX_CALL_EDGES {
                 true -> graph.edge_count,
@@ -878,7 +900,7 @@ public machine check(
             mutable scc_size: [u64; |ir|::MAX_LOWERED_MACHINES + 1u64];
             mutable cyclic_fail: [bool; |ir|::MAX_LOWERED_MACHINES];
 
-            match graph.has_unproved_edges || need_components {
+            match graph.has_unproved_edges || need_components || graph.compared_limit != 0 {
                 true -> {
                     _ = tarjan_scc_csr(
                         count,
@@ -931,6 +953,43 @@ public machine check(
             };
 
             report_first_failure(0u64, count, @cyclic_fail[..], verdict);
+            match |checked|::is_ok(verdict) {
+                true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls[..], 0, graph.compared_limit),
+                false -> {}
+            }
+        }
+    }
+
+    // CSR edges coalesce repeated calls. Preserve each checked site so
+    // publication can name its exact ordinal in the body call summary.
+    machine retain_progress(
+        components: @[u64],
+        calls: @mutable [|checked|::ProgressCall],
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        transition slot < limit && slot < calls.length {
+            true -> {
+                let caller: u64 = calls[slot].caller as u64;
+                let callee: u64 = calls[slot].callee as u64;
+                match caller > 0 && caller <= components.length && callee > 0 && callee <= components.length && components[caller - 1] == components[callee - 1] {
+                    true -> {
+                        let component: u64 = components[caller - 1];
+                        match component <= |ir|::MAX_LOWERED_MACHINES {
+                            true -> {
+                                calls[slot].component = component as u16;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                retain_progress(components, calls, slot + 1, limit)
+            },
+            false -> {}
         }
     }
 

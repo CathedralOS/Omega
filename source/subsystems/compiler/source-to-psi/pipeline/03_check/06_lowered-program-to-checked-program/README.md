@@ -21,6 +21,11 @@ Every cyclic call needs a tail position. Every terminating cycle must include
 a strict decrease, and every edge on it must have a proved comparison.
 Explicit `terminates?` callers may call other machines that opt out.
 
+After all cycle checks succeed, the [verdict](../../../representations/checked-program/checked_program_verdict.omg)
+identifies each compared recursive instruction by caller, callee and component.
+Repeated calls share one graph edge but retain distinct instruction slots.
+An opt-out supplies no ordinary progress evidence.
+
 ## Exact arithmetic
 
 [Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
