@@ -122,10 +122,7 @@ machine map_scalar_type(
     match {
         scalar_type.tag == |scalar_body|::unit_result_type().tag -> |abstract_ir|::SCALAR_TYPE_UNIT,
         scalar_type.tag == |scalar_body|::boolean_type().tag -> |abstract_ir|::SCALAR_TYPE_BOOL,
-        scalar_type.signed && scalar_type.width <= 32u16 -> |abstract_ir|::SCALAR_TYPE_I32,
-        scalar_type.signed -> |abstract_ir|::SCALAR_TYPE_I64,
-        scalar_type.width <= 32u16 -> |abstract_ir|::SCALAR_TYPE_U32,
-        _ -> |abstract_ir|::SCALAR_TYPE_U64
+        _ -> |abstract_ir|::integer_type(scalar_type.width, scalar_type.signed)
     }
 }
 
@@ -758,9 +755,7 @@ machine lower_shift_scalar_op(
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
         shift_site: |abstract_ir|::IntegerShiftSite {
             psi_operation: op.id,
-            value_bits: ty.width,
-            count_bits: count_type.width,
-            count_signed: count_type.signed,
+            count_type: map_scalar_type(count_type),
             right: right
         },
         result_value_id: op.result.id,
@@ -1271,9 +1266,7 @@ machine lower_one_scalar_op(
                                 trapping: |abstract_ir|::TrappingInteger {
                                     psi_operation: op.id,
                                     primitive: op.constant as u8,
-                                    result_bits: op.result.scalar_type.width,
-                                    operand_bits: operand.scalar_type.width,
-                                    operand_signed: operand.scalar_type.signed
+                                    operand_type: map_scalar_type(operand.scalar_type)
                                 },
                                 ..
                             };

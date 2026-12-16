@@ -40,13 +40,6 @@ machine to_calling_policy_arch(
     }
 }
 
-machine is_integer_scalar_type(
-    scalar_type: u8
-) -> bool {
-    scalar_type == |abstract_ir|::SCALAR_TYPE_U64 || scalar_type == |abstract_ir|::SCALAR_TYPE_I64 || scalar_type == |abstract_ir|::SCALAR_TYPE_U32
-        || scalar_type == |abstract_ir|::SCALAR_TYPE_I32
-}
-
 machine to_arithmetic_operator(
     operation_kind: u8
 ) -> u8 {
@@ -193,16 +186,16 @@ machine lower_operation_entry(
     let is_storage: bool = op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD;
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
     let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
-    let extend_ok: bool = !is_extend || (is_integer_scalar_type(source_op.result_scalar_type) && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64
+    let extend_ok: bool = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64
         || source_op.immediate_magnitude == 32u64));
-    let minmax_ok: bool = !is_minmax || is_integer_scalar_type(source_op.result_scalar_type);
+    let minmax_ok: bool = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
     let is_known_op: bool = (op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || is_extend || is_minmax
         || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_shift || is_compare || is_call || is_storage)
         && extend_ok && minmax_ok;
     match is_known_op {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {
-            let result_is_int: bool = is_integer_scalar_type(source_op.result_scalar_type);
+            let result_is_int: bool = |abstract_ir|::is_integer(source_op.result_scalar_type);
             let arithmetic: |integer|::OptIntegerArithmetic = match is_arithmetic {
                 true -> |integer|::integer_arithmetic_new(source_op.overflow_policy, to_arithmetic_operator(op_kind), source_op.obligation),
                 false -> |integer|::OptIntegerArithmetic { .. }
@@ -221,12 +214,12 @@ machine lower_operation_entry(
                     let shift_ok: bool = match {
                         !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
                         op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
-                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.result_bits != 0 || source_op.trapping.operand_bits != 0 || source_op.trapping.operand_signed ->
+                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT ->
                             false,
                         is_shift ->
                             source_op.shift_site.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
-                                |abstract_ir|::integer_carrier_matches(source_op.result_scalar_type, source_op.shift_site.value_bits),
-                                |abstract_ir|::integer_width(source_op.shift_site.count_bits),
+                                result_is_int,
+                                |abstract_ir|::is_integer(source_op.shift_site.count_type),
                                 shift
                             ),
                         !is_arithmetic && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,

@@ -230,8 +230,8 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.admitted);
     let op: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
     require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.trapping.psi_operation == 3);
-    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I32);
-    require_ok(op.trapping.result_bits == 16 && op.trapping.operand_bits == 64 && !op.trapping.operand_signed);
+    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I16);
+    require_ok(op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(op.result_value_id == 3 && op.left_value_id == 1 && op.right_value_id == 2);
 
     // Same artifact now lowers, allocates, and emits checked AArch64 trapping right shift across ELF/Mach-O/PE.
