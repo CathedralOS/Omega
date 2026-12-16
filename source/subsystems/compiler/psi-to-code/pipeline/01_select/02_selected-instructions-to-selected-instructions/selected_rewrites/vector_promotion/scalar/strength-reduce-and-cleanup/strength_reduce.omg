@@ -271,3 +271,363 @@ public machine combine_half_open_unsigned_range(
         }
     }
 }
+
+// =========================================================================
+// Unsigned constant division/remainder lowering planner (#16751)
+// Mirrors `strength_reduce.rs` Granlund-Montgomery lowering with both
+// AArch64 3-operand `[lhs, magic, hi]` and x86-64 4-operand
+// `[lhs, magic, low_scratch, hi]` `MultiplyHighU64` forms.
+// =========================================================================
+
+public const STEP_NONE: u8 = 0u8;
+public const STEP_MATERIALIZE_I64: u8 = 1u8;
+public const STEP_MULTIPLY_HIGH_U64_3OP: u8 = 2u8;
+public const STEP_MULTIPLY_HIGH_U64_4OP: u8 = 3u8;
+public const STEP_SHIFT_RIGHT_U64_IMM: u8 = 4u8;
+public const STEP_WRAPPING_SUB_I64: u8 = 5u8;
+public const STEP_WRAPPING_ADD_I64: u8 = 6u8;
+public const STEP_WRAPPING_MUL_I64: u8 = 7u8;
+
+public data DivRemStep [copy] {
+    kind: u8;
+    inst_id: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op3: u32;
+    imm: u64;
+    is_final: bool;
+}
+
+public data DivRemPlan [copy] {
+    ok: bool;
+    step_count: u64;
+    steps: [DivRemStep; 8];
+    next_inst: u32;
+    next_vreg: u32;
+}
+
+machine empty_div_rem_step(
+) -> DivRemStep
+    reaches none
+{
+    DivRemStep {
+        kind: STEP_NONE,
+        inst_id: 0u32,
+        op0: 0u32,
+        op1: 0u32,
+        op2: 0u32,
+        op3: 0u32,
+        imm: 0u64,
+        is_final: false
+    }
+}
+
+machine empty_div_rem_plan(
+    next_inst: u32,
+    next_vreg: u32
+) -> DivRemPlan
+    reaches none
+{
+    let z: DivRemStep = empty_div_rem_step();
+    DivRemPlan {
+        ok: false,
+        step_count: 0u64,
+        steps: [z, z, z, z, z, z, z, z],
+        next_inst: next_inst,
+        next_vreg: next_vreg
+    }
+}
+
+// Mirrors `strength_reduce.rs` `mulhi_row` filter:
+// AArch64 exposes 3 operands `[lhs, magic, hi]`; x86-64 exposes 4 operands
+// `[lhs, magic, low_rax, hi_rdx]`.
+public machine mulhi_operand_count_supported(
+    operand_count: u8
+) -> bool
+    reaches none
+{
+    operand_count == 3u8 || operand_count == 4u8
+}
+
+machine bump_u32_bounded(
+    cur: u32
+) -> u32
+    reaches none
+{
+    match cur < 4294967295u32 {
+        true -> cur + 1u32,
+        false -> cur
+    }
+}
+
+public machine plan_unsigned_div_rem_by_const(
+    divisor: u64,
+    is_rem: bool,
+    mulhi_operand_count: u8,
+    orig_inst_id: u32,
+    lhs_vreg: u32,
+    rhs_vreg: u32,
+    dst_vreg: u32,
+    next_inst_id: u32,
+    next_vreg_id: u32
+) -> DivRemPlan
+    reaches none
+{
+    match divisor >= 3u64 && (divisor & (divisor - 1u64)) != 0u64 && mulhi_operand_count_supported(mulhi_operand_count) && next_inst_id <= 4294967280u32
+            && next_vreg_id <= 4294967280u32 {
+        false -> empty_div_rem_plan(next_inst_id, next_vreg_id),
+        true -> {
+            let magic: UnsignedDivMagic = magic_unsigned_u64(divisor);
+            match magic.add_indicator && magic.shift == 0u8 {
+                true -> empty_div_rem_plan(next_inst_id, next_vreg_id),
+                false -> {
+                    mutable plan: DivRemPlan = empty_div_rem_plan(next_inst_id, next_vreg_id);
+                    plan.ok = true;
+                    mutable ni: u32 = next_inst_id;
+                    mutable nv: u32 = next_vreg_id;
+                    mutable count: u64 = 0u64;
+
+                    // 1. Materialize magic multiplier constant.
+                    let mat_id: u32 = ni;
+                    ni = bump_u32_bounded(ni);
+                    let magic_vreg: u32 = nv;
+                    nv = bump_u32_bounded(nv);
+                    plan.steps[0u64] = DivRemStep {
+                        kind: STEP_MATERIALIZE_I64,
+                        inst_id: mat_id,
+                        op0: magic_vreg,
+                        op1: 0u32,
+                        op2: 0u32,
+                        op3: 0u32,
+                        imm: magic.multiplier,
+                        is_final: false
+                    };
+                    count = 1u64;
+
+                    // 2. High 64 bits of unsigned product: hi = mulhi_u64(lhs, magic).
+                    // x86-64 (4-op) defines low in RAX and high in RDX; AArch64 (3-op) defines only high.
+                    let hi_is_final: bool = !is_rem && !magic.add_indicator && magic.shift == 0u8;
+                    let hi_id: u32 = match hi_is_final {
+                        true -> orig_inst_id,
+                        false -> {
+                            let id: u32 = ni;
+                            ni = bump_u32_bounded(ni);
+                            id
+                        }
+                    };
+                    let hi_vreg: u32 = match hi_is_final {
+                        true -> dst_vreg,
+                        false -> {
+                            let v: u32 = nv;
+                            nv = bump_u32_bounded(nv);
+                            v
+                        }
+                    };
+                    match mulhi_operand_count == 4u8 {
+                        true -> {
+                            let low_vreg: u32 = nv;
+                            nv = bump_u32_bounded(nv);
+                            plan.steps[1u64] = DivRemStep {
+                                kind: STEP_MULTIPLY_HIGH_U64_4OP,
+                                inst_id: hi_id,
+                                op0: lhs_vreg,
+                                op1: magic_vreg,
+                                op2: low_vreg,
+                                op3: hi_vreg,
+                                imm: 0u64,
+                                is_final: hi_is_final
+                            };
+                        },
+                        false -> {
+                            plan.steps[1u64] = DivRemStep {
+                                kind: STEP_MULTIPLY_HIGH_U64_3OP,
+                                inst_id: hi_id,
+                                op0: lhs_vreg,
+                                op1: magic_vreg,
+                                op2: hi_vreg,
+                                op3: 0u32,
+                                imm: 0u64,
+                                is_final: hi_is_final
+                            };
+                        }
+                    };
+                    count = 2u64;
+
+                    // 3. Finish quotient q.
+                    mutable q_vreg: u32 = hi_vreg;
+                    match !magic.add_indicator {
+                        true ->
+                            match magic.shift == 0u8 {
+                                true -> {},
+                                false -> {
+                                    let q_is_final: bool = !is_rem;
+                                    let sh_id: u32 = match q_is_final {
+                                        true -> orig_inst_id,
+                                        false -> {
+                                            let id: u32 = ni;
+                                            ni = bump_u32_bounded(ni);
+                                            id
+                                        }
+                                    };
+                                    let q: u32 = match q_is_final {
+                                        true -> dst_vreg,
+                                        false -> {
+                                            let v: u32 = nv;
+                                            nv = bump_u32_bounded(nv);
+                                            v
+                                        }
+                                    };
+                                    plan.steps[2u64] = DivRemStep {
+                                        kind: STEP_SHIFT_RIGHT_U64_IMM,
+                                        inst_id: sh_id,
+                                        op0: hi_vreg,
+                                        op1: q,
+                                        op2: 0u32,
+                                        op3: 0u32,
+                                        imm: magic.shift as u64,
+                                        is_final: q_is_final
+                                    };
+                                    count = 3u64;
+                                    q_vreg = q;
+                                }
+                            },
+                        false -> {
+                            // t1 = lhs - hi
+                            let sub1_id: u32 = ni;
+                            ni = bump_u32_bounded(ni);
+                            let t1: u32 = nv;
+                            nv = bump_u32_bounded(nv);
+                            plan.steps[2u64] = DivRemStep {
+                                kind: STEP_WRAPPING_SUB_I64,
+                                inst_id: sub1_id,
+                                op0: lhs_vreg,
+                                op1: hi_vreg,
+                                op2: t1,
+                                op3: 0u32,
+                                imm: 0u64,
+                                is_final: false
+                            };
+                            // t2 = t1 >> 1
+                            let sh1_id: u32 = ni;
+                            ni = bump_u32_bounded(ni);
+                            let t2: u32 = nv;
+                            nv = bump_u32_bounded(nv);
+                            plan.steps[3u64] = DivRemStep {
+                                kind: STEP_SHIFT_RIGHT_U64_IMM,
+                                inst_id: sh1_id,
+                                op0: t1,
+                                op1: t2,
+                                op2: 0u32,
+                                op3: 0u32,
+                                imm: 1u64,
+                                is_final: false
+                            };
+                            // t3 = t2 + hi
+                            let t3_is_final: bool = !is_rem && magic.shift == 1u8;
+                            let add1_id: u32 = match t3_is_final {
+                                true -> orig_inst_id,
+                                false -> {
+                                    let id: u32 = ni;
+                                    ni = bump_u32_bounded(ni);
+                                    id
+                                }
+                            };
+                            let t3: u32 = match t3_is_final {
+                                true -> dst_vreg,
+                                false -> {
+                                    let v: u32 = nv;
+                                    nv = bump_u32_bounded(nv);
+                                    v
+                                }
+                            };
+                            plan.steps[4u64] = DivRemStep {
+                                kind: STEP_WRAPPING_ADD_I64,
+                                inst_id: add1_id,
+                                op0: t2,
+                                op1: hi_vreg,
+                                op2: t3,
+                                op3: 0u32,
+                                imm: 0u64,
+                                is_final: t3_is_final
+                            };
+                            count = 5u64;
+                            match magic.shift <= 1u8 {
+                                true -> {
+                                    q_vreg = t3;
+                                },
+                                false -> {
+                                    let q_is_final: bool = !is_rem;
+                                    let sh2_id: u32 = match q_is_final {
+                                        true -> orig_inst_id,
+                                        false -> {
+                                            let id: u32 = ni;
+                                            ni = bump_u32_bounded(ni);
+                                            id
+                                        }
+                                    };
+                                    let q: u32 = match q_is_final {
+                                        true -> dst_vreg,
+                                        false -> {
+                                            let v: u32 = nv;
+                                            nv = bump_u32_bounded(nv);
+                                            v
+                                        }
+                                    };
+                                    plan.steps[5u64] = DivRemStep {
+                                        kind: STEP_SHIFT_RIGHT_U64_IMM,
+                                        inst_id: sh2_id,
+                                        op0: t3,
+                                        op1: q,
+                                        op2: 0u32,
+                                        op3: 0u32,
+                                        imm: (magic.shift - 1u8) as u64,
+                                        is_final: q_is_final
+                                    };
+                                    count = 6u64;
+                                    q_vreg = q;
+                                }
+                            };
+                        }
+                    };
+
+                    // 4. For remainder: prod = q * rhs; dst = lhs - prod.
+                    match is_rem && count <= 6u64 {
+                        false -> {},
+                        true -> {
+                            let prod_id: u32 = ni;
+                            ni = bump_u32_bounded(ni);
+                            let prod_vreg: u32 = nv;
+                            nv = bump_u32_bounded(nv);
+                            plan.steps[count] = DivRemStep {
+                                kind: STEP_WRAPPING_MUL_I64,
+                                inst_id: prod_id,
+                                op0: q_vreg,
+                                op1: rhs_vreg,
+                                op2: prod_vreg,
+                                op3: 0u32,
+                                imm: 0u64,
+                                is_final: false
+                            };
+                            plan.steps[count + 1u64] = DivRemStep {
+                                kind: STEP_WRAPPING_SUB_I64,
+                                inst_id: orig_inst_id,
+                                op0: lhs_vreg,
+                                op1: prod_vreg,
+                                op2: dst_vreg,
+                                op3: 0u32,
+                                imm: 0u64,
+                                is_final: true
+                            };
+                            count = count + 2u64;
+                        }
+                    };
+                    plan.step_count = count;
+                    plan.next_inst = ni;
+                    plan.next_vreg = nv;
+                    plan
+                }
+            }
+        }
+    }
+}
