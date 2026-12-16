@@ -1,0 +1,429 @@
+// Positive and negative twin unit tests for `source/foundation/arena/arena_slab.omg`.
+// Covers ExtentLedger conservation (including >1 GiB zero-cap grants, leak, double-free,
+// zero-byte, invalid grow), TokenStreamView (>4096 tokens), ProgramView (>512 decls &
+// power-of-2 rehash), OutputView (LE/LEB/SLEB/str/fixups/file-mode/ledger-grow), and
+// ImageView (8-byte unrolled copy, 32-byte unrolled zero, ledger-grow).
+
+use arena_slab.omg as slab;
+
+public data ArenaSlabTestBufs {
+    tok_src_kinds: [u16; 128];
+    tok_src_starts: [u64; 128];
+    tok_src_lengths: [u64; 128];
+    tok_dst_kinds: [u16; 4200];
+    tok_dst_starts: [u64; 4200];
+    tok_dst_lengths: [u64; 4200];
+
+    prog_src_kinds: [u8; 64];
+    prog_src_hashes: [u64; 64];
+    prog_src_buckets: [u32; 128];
+    prog_dst_kinds: [u8; 600];
+    prog_dst_hashes: [u64; 600];
+    prog_dst_buckets: [u32; 2048];
+
+    out_small: [u8; 32];
+    out_large: [u8; 128];
+    fix_src_kinds: [u8; 4];
+    fix_src_pos: [u32; 4];
+    fix_src_targets: [u32; 4];
+    fix_dst_kinds: [u8; 16];
+    fix_dst_pos: [u32; 16];
+    fix_dst_targets: [u32; 16];
+
+    img_small: [u8; 64];
+    img_large: [u8; 256];
+}
+
+public trait ArenaSlabTests {
+    machine run(
+        bufs: @mutable ArenaSlabTestBufs
+    )
+        crashes? Trap;
+}
+
+public data ArenaSlabTestFn = machine(bufs: @mutable ArenaSlabTestBufs) crashes? Trap;
+
+public machine with_arena_slab_bufs<const Test: ArenaSlabTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ArenaSlabTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_extent_ledger_conservation_and_refusals(
+    bufs: @mutable ArenaSlabTestBufs
+)
+    satisfies ArenaSlabTests::run
+    crashes? Trap
+{
+    // Positive: grant -> 2x grow -> 2x grow -> release -> exact conservation.
+    mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable ext1: |slab|::SlabExtent = |slab|::extent_grant(@mutable ledger, 4096u64);
+    mutable ext2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable ledger, @mutable ext1);
+    mutable ext3: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable ledger, @mutable ext2);
+    let released: bool = |slab|::extent_release(@mutable ledger, @mutable ext3);
+    require_true(released && ext3.bytes == 16384u64 && !ext1.in_use && !ext2.in_use && !ext3.in_use);
+    require_true(ledger.granted_bytes == 28672u64 && ledger.released_bytes == 28672u64);
+    require_true(|slab|::extent_verify_conservation(@ledger) == |slab|::SLAB_ERR_NONE);
+
+    // Positive (zero hard caps): grant & 2x grow > 1 GiB (2 GiB -> 4 GiB) conserves cleanly.
+    mutable huge_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable huge1: |slab|::SlabExtent = |slab|::extent_grant(@mutable huge_ledger, 2147483648u64);
+    mutable huge2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable huge_ledger, @mutable huge1);
+    require_true(huge2.in_use && huge2.bytes == 4294967296u64);
+    require_true(|slab|::extent_release(@mutable huge_ledger, @mutable huge2));
+    require_true(|slab|::extent_verify_conservation(@huge_ledger) == |slab|::SLAB_ERR_NONE);
+
+    // Negative twin A: leaked extent fails conservation check.
+    mutable leak_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let _leaked: |slab|::SlabExtent = |slab|::extent_grant(@mutable leak_ledger, 4096u64);
+    require_true(|slab|::extent_verify_conservation(@leak_ledger) == |slab|::SLAB_ERR_CONSERVATION);
+
+    // Negative twin B: double release fails closed with SLAB_ERR_DOUBLE_FREE.
+    mutable df_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable df_ext: |slab|::SlabExtent = |slab|::extent_grant(@mutable df_ledger, 1024u64);
+    require_true(|slab|::extent_release(@mutable df_ledger, @mutable df_ext));
+    require_true(!|slab|::extent_release(@mutable df_ledger, @mutable df_ext));
+    require_true(!df_ledger.ok && df_ledger.err_code == |slab|::SLAB_ERR_DOUBLE_FREE);
+
+    // Negative twin C: zero-byte grant fails closed with SLAB_ERR_CAPACITY.
+    mutable zero_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    let zero_ext: |slab|::SlabExtent = |slab|::extent_grant(@mutable zero_ledger, 0u64);
+    require_true(!zero_ext.in_use && !zero_ledger.ok && zero_ledger.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // Negative twin D: growing an already-released extent fails closed with SLAB_ERR_INVALID_GROW.
+    mutable bad_grow_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable bg_ext: |slab|::SlabExtent = |slab|::extent_grant(@mutable bad_grow_ledger, 512u64);
+    require_true(|slab|::extent_release(@mutable bad_grow_ledger, @mutable bg_ext));
+    let bg_next: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable bad_grow_ledger, @mutable bg_ext);
+    require_true(!bg_next.in_use && !bad_grow_ledger.ok && bad_grow_ledger.err_code == |slab|::SLAB_ERR_INVALID_GROW);
+}
+
+machine test_token_stream_view_stack_and_extent_grow(
+    bufs: @mutable ArenaSlabTestBufs
+)
+    satisfies ArenaSlabTests::run
+    crashes? Trap
+{
+    mutable view: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 128u64, 0u32);
+    require_true(view.ok && view.mode == |slab|::SLAB_MODE_STACK);
+    let pushed1: bool = push_tokens(
+        @mutable view,
+        @mutable bufs.tok_src_kinds[..],
+        @mutable bufs.tok_src_starts[..],
+        @mutable bufs.tok_src_lengths[..],
+        0u64,
+        64u64
+    );
+    require_true(pushed1 && view.count == 64u64);
+
+    // Grow from stack (128) to extent (4200) and push past legacy 4096 cap.
+    let grew: bool = |slab|::ts_view_grow_copy(
+        @mutable view,
+        @bufs.tok_src_kinds[..],
+        @bufs.tok_src_starts[..],
+        @bufs.tok_src_lengths[..],
+        @mutable bufs.tok_dst_kinds[..],
+        @mutable bufs.tok_dst_starts[..],
+        @mutable bufs.tok_dst_lengths[..],
+        2u32
+    );
+    require_true(grew && view.ok && view.mode == |slab|::SLAB_MODE_EXTENT && view.cap == 4200u64 && view.growth_count == 1u32 && view.extent_id == 2u32);
+    view.count = 4096u64;
+    let pushed2: bool = push_tokens(
+        @mutable view,
+        @mutable bufs.tok_dst_kinds[..],
+        @mutable bufs.tok_dst_starts[..],
+        @mutable bufs.tok_dst_lengths[..],
+        4096u64,
+        4160u64
+    );
+    require_true(pushed2 && view.ok && view.count == 4160u64);
+    require_true(bufs.tok_dst_kinds[1u64] == 7u16 && bufs.tok_dst_starts[1u64] == 0u64 && bufs.tok_dst_starts[64u64] == 63u64);
+    require_true(bufs.tok_dst_kinds[4097u64] == 7u16 && bufs.tok_dst_starts[4097u64] == 4096u64 && bufs.tok_dst_starts[4160u64] == 4159u64);
+
+    // Negative twin A: pushing past capacity fails closed with SLAB_ERR_CAPACITY.
+    mutable tiny_kinds: [u16; 4];
+    mutable tiny_starts: [u64; 4];
+    mutable tiny_lengths: [u64; 4];
+    mutable tiny_view: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 4u64, 0u32);
+    require_true(push_tokens(@mutable tiny_view, @mutable tiny_kinds[..], @mutable tiny_starts[..], @mutable tiny_lengths[..], 0u64, 3u64));
+    require_true(!|slab|::ts_view_push(@mutable tiny_view, @mutable tiny_kinds[..], @mutable tiny_starts[..], @mutable tiny_lengths[..], 7u16, 99u64, 1u64));
+    require_true(!tiny_view.ok && tiny_view.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // Negative twin B: growing to non-larger slice fails closed with SLAB_ERR_INVALID_GROW.
+    mutable bad_grow_view: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 128u64, 0u32);
+    require_true(!|slab|::ts_view_grow_copy(
+        @mutable bad_grow_view,
+        @bufs.tok_src_kinds[..],
+        @bufs.tok_src_starts[..],
+        @bufs.tok_src_lengths[..],
+        @mutable tiny_kinds[..],
+        @mutable tiny_starts[..],
+        @mutable tiny_lengths[..],
+        9u32
+    ));
+    require_true(!bad_grow_view.ok && bad_grow_view.err_code == |slab|::SLAB_ERR_INVALID_GROW);
+
+    machine push_tokens(
+        view: @mutable |slab|::TokenStreamView,
+        kinds: @mutable [u16],
+        starts: @mutable [u64],
+        lengths: @mutable [u64],
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit
+        terminates by limit - index
+    {
+        transition index < limit {
+            true ->
+                match |slab|::ts_view_push(view, kinds, starts, lengths, 7u16, index, 4u64) {
+                    true -> push_tokens(view, kinds, starts, lengths, index + 1u64, limit),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_program_view_widened_u32_and_rehash_grow(
+    bufs: @mutable ArenaSlabTestBufs
+)
+    satisfies ArenaSlabTests::run
+    crashes? Trap
+{
+    clear_buckets(@mutable bufs.prog_src_buckets[..], 0u64);
+    mutable view: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 64u32, 128u32, 0u32);
+    require_true(view.ok && view.mode == |slab|::SLAB_MODE_STACK);
+    require_true(push_decls(@mutable view, @mutable bufs.prog_src_kinds[..], @mutable bufs.prog_src_hashes[..], @mutable bufs.prog_src_buckets[..], 1u64, 32u64));
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_src_hashes[..], @bufs.prog_src_buckets[..], 1000003u64) == 1u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_src_hashes[..], @bufs.prog_src_buckets[..], 32u64 * 1000003u64) == 32u32);
+
+    // Grow & rehash from stack (64 decls, 128 buckets) -> extent (600 decls, 2048 buckets).
+    let grew: bool = |slab|::prog_view_grow_copy(
+        @mutable view,
+        @bufs.prog_src_kinds[..],
+        @bufs.prog_src_hashes[..],
+        @mutable bufs.prog_dst_kinds[..],
+        @mutable bufs.prog_dst_hashes[..],
+        @mutable bufs.prog_dst_buckets[..],
+        600u32,
+        2048u32,
+        5u32
+    );
+    require_true(grew && view.ok && view.mode == |slab|::SLAB_MODE_EXTENT && view.growth_count == 1u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_dst_hashes[..], @bufs.prog_dst_buckets[..], 1000003u64) == 1u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_dst_hashes[..], @bufs.prog_dst_buckets[..], 32u64 * 1000003u64) == 32u32);
+
+    // Advance past legacy 512 decl cap and push decls 513..=550.
+    view.decl_count = 512u32;
+    require_true(push_decls(
+        @mutable view,
+        @mutable bufs.prog_dst_kinds[..],
+        @mutable bufs.prog_dst_hashes[..],
+        @mutable bufs.prog_dst_buckets[..],
+        513u64,
+        550u64
+    ));
+    require_true(view.decl_count == 550u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_dst_hashes[..], @bufs.prog_dst_buckets[..], 513u64 * 1000003u64) == 513u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_dst_hashes[..], @bufs.prog_dst_buckets[..], 550u64 * 1000003u64) == 550u32);
+    require_true(|slab|::prog_view_lookup_hash(@view, @bufs.prog_dst_hashes[..], @bufs.prog_dst_buckets[..], 999999999u64) == 0u32);
+
+    // Negative twin A: non-power-of-2 bucket capacity rejected.
+    let bad_view: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600u32, 1500u32, 4u32);
+    require_true(!bad_view.ok && bad_view.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // Negative twin B: growing with non-larger decl cap fails closed with SLAB_ERR_INVALID_GROW.
+    mutable shrink_view: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600u32, 2048u32, 4u32);
+    require_true(!|slab|::prog_view_grow_copy(
+        @mutable shrink_view,
+        @bufs.prog_src_kinds[..],
+        @bufs.prog_src_hashes[..],
+        @mutable bufs.prog_dst_kinds[..],
+        @mutable bufs.prog_dst_hashes[..],
+        @mutable bufs.prog_dst_buckets[..],
+        600u32,
+        2048u32,
+        6u32
+    ));
+    require_true(!shrink_view.ok && shrink_view.err_code == |slab|::SLAB_ERR_INVALID_GROW);
+
+    machine clear_buckets(
+        buckets: @mutable [u32],
+        index: u64
+    )
+        requires index <= buckets.length
+        terminates by buckets.length - index
+    {
+        transition index < buckets.length {
+            true -> {
+                buckets[index] = 0u32;
+                clear_buckets(buckets, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine push_decls(
+        view: @mutable |slab|::ProgramView,
+        kinds: @mutable [u8],
+        hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        current: u64,
+        limit: u64
+    ) -> bool
+        requires current <= limit + 1u64 && limit <= 600u64
+        terminates by limit + 1u64 - current
+    {
+        transition current <= limit {
+            true -> {
+                let decl_id: u32 = |slab|::prog_view_push_decl(view, kinds, hashes, buckets, 1u8, current * 1000003u64);
+                match decl_id > 0u32 {
+                    true -> push_decls(view, kinds, hashes, buckets, current + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine test_output_view_encodings_fixups_file_mode_and_grow(
+    bufs: @mutable ArenaSlabTestBufs
+)
+    satisfies ArenaSlabTests::run
+    crashes? Trap
+{
+    mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 32u64, 4u64, 0u32);
+    require_true(view.ok && |slab|::out_view_has_room(@view, 32u64));
+
+    // Push LE u32, LE u64, LEB128(300 -> [0xAC, 0x02]), SLEB128(-1 -> [0x7F]), and length-prefixed string.
+    require_true(|slab|::out_view_push_u32_le(@mutable view, @mutable bufs.out_small[..], 0x12345678u32));
+    require_true(|slab|::out_view_push_u64_le(@mutable view, @mutable bufs.out_small[..], 0x0102030405060708u64));
+    require_true(|slab|::out_view_push_leb_u32(@mutable view, @mutable bufs.out_small[..], 300u32));
+    require_true(|slab|::out_view_push_sleb_u32(@mutable view, @mutable bufs.out_small[..], 4294967295u32));
+    require_true(|slab|::out_view_push_str(@mutable view, @mutable bufs.out_small[..], "omega", 5u64));
+    require_true(view.len == 21u64);
+    require_true(bufs.out_small[0u64] == 0x78u8 && bufs.out_small[3u64] == 0x12u8);
+    require_true(bufs.out_small[12u64] == 0xACu8 && bufs.out_small[13u64] == 0x02u8);
+    require_true(bufs.out_small[14u64] == 0x7Fu8);
+    require_true(bufs.out_small[15u64] == 5u8 && bufs.out_small[16u64] == 111u8 && bufs.out_small[20u64] == 97u8);
+
+    // Patch u32 in-place.
+    require_true(|slab|::out_view_put_u32_le(@mutable view, @mutable bufs.out_small[..], 0u64, 0xAABBCCDDu32));
+    require_true(bufs.out_small[0u64] == 0xDDu8 && bufs.out_small[3u64] == 0xAAu8);
+
+    // Grow bytes via ExtentLedger (32 -> 128) and append 11 bytes (exercises 8-byte unrolled + 3-byte tail).
+    mutable ext: |slab|::SlabExtent = |slab|::out_view_grow_ledger(@mutable view, @mutable ledger, @bufs.out_small[..], @mutable bufs.out_large[..]);
+    require_true(ext.in_use && ext.bytes == 128u64 && view.mode == |slab|::SLAB_MODE_EXTENT && view.cap == 128u64);
+    require_true(|slab|::out_view_append_slice(@mutable view, @mutable bufs.out_large[..], "0123456789A", 11u64));
+    require_true(view.len == 32u64 && bufs.out_large[0u64] == 0xDDu8 && bufs.out_large[21u64] == 48u8 && bufs.out_large[31u64] == 65u8);
+
+    // Push & grow fixups.
+    require_true(|slab|::out_view_push_fixup(
+        @mutable view,
+        @mutable bufs.fix_src_kinds[..],
+        @mutable bufs.fix_src_pos[..],
+        @mutable bufs.fix_src_targets[..],
+        1u8,
+        4u32,
+        70000u32
+    ));
+    require_true(|slab|::out_view_grow_fixups(
+        @mutable view,
+        @bufs.fix_src_kinds[..],
+        @bufs.fix_src_pos[..],
+        @bufs.fix_src_targets[..],
+        @mutable bufs.fix_dst_kinds[..],
+        @mutable bufs.fix_dst_pos[..],
+        @mutable bufs.fix_dst_targets[..]
+    ));
+    require_true(view.fixup_cap == 16u64 && bufs.fix_dst_targets[0u64] == 70000u32);
+
+    // Release extent and verify conservation.
+    require_true(|slab|::extent_release(@mutable ledger, @mutable ext));
+    require_true(|slab|::extent_verify_conservation(@ledger) == |slab|::SLAB_ERR_NONE);
+
+    // File-backed streaming mode (`SLAB_MODE_FILE`) tracks written bytes without RAM cap.
+    mutable file_view: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_FILE, 0u64, 16u64, 0u32);
+    require_true(file_view.ok && file_view.mode == |slab|::SLAB_MODE_FILE);
+    require_true(|slab|::out_view_record_file_write(@mutable file_view, 65536u64));
+    require_true(|slab|::out_view_record_file_write(@mutable file_view, 1048576u64));
+    require_true(file_view.len == 1114112u64);
+
+    // Negative twin: out-of-bounds put_u32_le fails closed with SLAB_ERR_CAPACITY.
+    require_true(!|slab|::out_view_put_u32_le(@mutable view, @mutable bufs.out_large[..], 30u64, 1u32));
+    require_true(!view.ok && view.err_code == |slab|::SLAB_ERR_CAPACITY);
+}
+
+machine test_image_view_unrolled_copy_zero_and_grow(
+    bufs: @mutable ArenaSlabTestBufs
+)
+    satisfies ArenaSlabTests::run
+    crashes? Trap
+{
+    mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 64u64, 0u32);
+    require_true(view.ok);
+
+    // Write u8/u16/u32/u64 LE and 19-byte slice (2x 8-byte unrolled + 3-byte tail).
+    require_true(|slab|::img_view_put_u8(@mutable view, @mutable bufs.img_small[..], 0u64, 0x7Fu8));
+    require_true(|slab|::img_view_put_u16_le(@mutable view, @mutable bufs.img_small[..], 2u64, 0xBEEFu16));
+    require_true(|slab|::img_view_put_u32_le(@mutable view, @mutable bufs.img_small[..], 4u64, 0xCAFEBABEu32));
+    require_true(|slab|::img_view_put_u64_le(@mutable view, @mutable bufs.img_small[..], 8u64, 0x1122334455667788u64));
+    require_true(|slab|::img_view_copy_slice(@mutable view, @mutable bufs.img_small[..], 16u64, "ABCDEFGHIJKLMNOPQRS", 19u64));
+    require_true(bufs.img_small[0u64] == 0x7Fu8 && bufs.img_small[2u64] == 0xEFu8 && bufs.img_small[7u64] == 0xCAu8);
+    require_true(bufs.img_small[8u64] == 0x88u8 && bufs.img_small[15u64] == 0x11u8);
+    require_true(bufs.img_small[16u64] == 65u8 && bufs.img_small[34u64] == 83u8);
+
+    // Grow image view via ExtentLedger (64 -> 256) preserving first 35 bytes.
+    mutable ext: |slab|::SlabExtent = |slab|::img_view_grow_ledger(@mutable view, @mutable ledger, @bufs.img_small[..], @mutable bufs.img_large[..], 35u64);
+    require_true(ext.in_use && view.mode == |slab|::SLAB_MODE_EXTENT && view.cap == 256u64);
+    require_true(bufs.img_large[16u64] == 65u8 && bufs.img_large[34u64] == 83u8);
+
+    // Zero range [16..61] (45 bytes: 32-byte + 8-byte + 5x 1-byte tail) while keeping bytes 0..16 intact.
+    require_true(|slab|::img_view_zero_range(@mutable view, @mutable bufs.img_large[..], 16u64, 61u64));
+    require_true(bufs.img_large[0u64] == 0x7Fu8 && bufs.img_large[15u64] == 0x11u8);
+    require_true(bufs.img_large[16u64] == 0u8 && bufs.img_large[34u64] == 0u8 && bufs.img_large[60u64] == 0u8);
+
+    require_true(|slab|::extent_release(@mutable ledger, @mutable ext));
+    require_true(|slab|::extent_verify_conservation(@ledger) == |slab|::SLAB_ERR_NONE);
+
+    // Negative twin A: inverted zero range fails closed with SLAB_ERR_CAPACITY.
+    require_true(!|slab|::img_view_zero_range(@mutable view, @mutable bufs.img_large[..], 50u64, 40u64));
+    require_true(!view.ok && view.err_code == |slab|::SLAB_ERR_CAPACITY);
+
+    // Negative twin B: failed grow_ledger rolls back extent cleanly (conservation preserved!).
+    mutable rollback_ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
+    mutable shrink_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 256u64, 1u32);
+    let failed_ext: |slab|::SlabExtent = |slab|::img_view_grow_ledger(
+        @mutable shrink_view,
+        @mutable rollback_ledger,
+        @bufs.img_large[..],
+        @mutable bufs.img_small[..],
+        16u64
+    );
+    require_true(!failed_ext.in_use && !shrink_view.ok && shrink_view.err_code == |slab|::SLAB_ERR_INVALID_GROW);
+    require_true(|slab|::extent_verify_conservation(@rollback_ledger) == |slab|::SLAB_ERR_NONE);
+}
