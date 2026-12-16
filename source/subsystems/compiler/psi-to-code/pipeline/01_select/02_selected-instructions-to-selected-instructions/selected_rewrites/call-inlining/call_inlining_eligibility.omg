@@ -259,12 +259,25 @@ public machine match_incoming_slot(
 // 2. Multi-callsite byte-literal growth budget
 // =========================================================================
 
-public machine evaluate_byte_literal_growth_budget(
+machine packed_literal_cost_fits(
+    cost: u64,
+    effective_sites: u64
+) -> bool {
+    cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH && cost * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+}
+
+// Mirrors `call_inlining.rs::packed_literal_fits` (ccb1c7032):
+// Straight-line (1-block) SIMD leaf helpers with byte literals discount `CopyI64`
+// and `PackedCopy128Reg` instructions when exceeding budget, while always charging
+// at least `div_ceil(callee_inst_count, 2)`. Multi-block and scalar callees retain
+// their full instruction estimates.
+public machine evaluate_byte_literal_growth_budget_with_copies(
     callee_call_count_in_body: u64,
     callee_inst_count: u64,
     callee_block_count: u64,
     callee_site_count: u64,
-    callee_has_packed_op: bool
+    callee_has_packed_op: bool,
+    callee_copy_count: u64
 ) -> bool {
     match callee_call_count_in_body > 0 {
         true -> false,
@@ -275,14 +288,53 @@ public machine evaluate_byte_literal_growth_budget(
             };
             match callee_has_packed_op {
                 true ->
-                    callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS && callee_block_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS
-                        && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH && callee_inst_count * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH,
+                    match callee_block_count > MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS {
+                        true -> false,
+                        _ ->
+                            match packed_literal_cost_fits(callee_inst_count, effective_sites) {
+                                true -> true,
+                                _ -> {
+                                    let half_ceil: u64 = (callee_inst_count / 2) + (callee_inst_count & 1);
+                                    match callee_block_count == 1 && packed_literal_cost_fits(half_ceil, effective_sites) {
+                                        false -> false,
+                                        true -> {
+                                            let discounted: u64 = match callee_copy_count < callee_inst_count {
+                                                true -> callee_inst_count - callee_copy_count,
+                                                false -> 0
+                                            };
+                                            let effective_cost: u64 = match discounted >= half_ceil {
+                                                true -> discounted,
+                                                false -> half_ceil
+                                            };
+                                            packed_literal_cost_fits(effective_cost, effective_sites)
+                                        }
+                                    }
+                                }
+                            }
+                    },
                 _ ->
                     callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS && callee_block_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
                         && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH && callee_inst_count * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH
             }
         }
     }
+}
+
+public machine evaluate_byte_literal_growth_budget(
+    callee_call_count_in_body: u64,
+    callee_inst_count: u64,
+    callee_block_count: u64,
+    callee_site_count: u64,
+    callee_has_packed_op: bool
+) -> bool {
+    evaluate_byte_literal_growth_budget_with_copies(
+        callee_call_count_in_body,
+        callee_inst_count,
+        callee_block_count,
+        callee_site_count,
+        callee_has_packed_op,
+        0
+    )
 }
 
 // =========================================================================

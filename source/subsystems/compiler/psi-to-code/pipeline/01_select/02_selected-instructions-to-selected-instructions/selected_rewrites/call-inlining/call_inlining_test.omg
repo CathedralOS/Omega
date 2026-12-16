@@ -745,12 +745,24 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
     dup_slots[1].role = |elig|::OUTGOING_ROLE_ARGUMENT;
     require_true(!|elig|::match_incoming_slot(@dup_slots[..], 2, 20, 4).matched);
 
-    // 2. Byte-literal growth budgets (SIMD vs scalar).
+    // 2. Byte-literal growth budgets (SIMD vs scalar + straight-line SIMD copy discounting).
     require_true(|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 16, true));
     require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 17, true));
     require_true(|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 21, false));
     require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 22, false));
     require_true(!|elig|::evaluate_byte_literal_growth_budget(1, 16, 1, 1, true));
+    // Straight-line SIMD helper: 164 insts with 73 copies at 16 sites -> 91 <= 128 and 91*16=1456 <= 2048.
+    require_true(|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 164, 1, 16, true, 73));
+    // Without enough copies (only 30 -> 134 > 128), refused.
+    require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 164, 1, 16, true, 30));
+    // Multi-block SIMD helper does not discount copies.
+    require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 164, 2, 16, true, 73));
+    // Half-cost floor: 256 insts with 200 copies -> floor is 128 (fits 16 sites = 2048, refuses 17 sites); 258 insts -> floor 129 > 128 refused.
+    require_true(|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 256, 1, 16, true, 200));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 256, 1, 17, true, 200));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 258, 1, 1, true, 250));
+    // Scalar helpers do not discount copies.
+    require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 60, 1, 1, false, 30));
 
     // 3. Caller site & outgoing aliasing checks.
     mutable site: |elig|::CallerSiteEligibilityInput;
