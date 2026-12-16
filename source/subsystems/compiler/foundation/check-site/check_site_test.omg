@@ -45,8 +45,10 @@ machine require_true(
 
 // Writes "a/b.omg" (7 bytes) into `buf`.
 machine write_sample_path(
-    buf: @mutable [u8; 128]
-) {
+    buf: @mutable [u8]
+)
+    requires buf.length >= 7u64
+{
     buf[0u64] = 97u8;
     buf[1u64] = 47u8;
     buf[2u64] = 98u8;
@@ -62,9 +64,9 @@ public machine test_withheld_and_revealed_formatting_and_equality(
     satisfies CheckSiteTests::run
     crashes? Trap
 {
-    write_sample_path(@mutable bufs.path_buf);
-    |cs|::check_site_init(@mutable bufs.a, @bufs.path_buf, 7u64, 42u32, 9u32);
-    |cs|::check_site_init(@mutable bufs.b, @bufs.path_buf, 7u64, 42u32, 9u32);
+    write_sample_path(@mutable bufs.path_buf[..]);
+    |cs|::check_site_init(@mutable bufs.a, @bufs.path_buf[..], 7u64, 42u32, 9u32);
+    |cs|::check_site_init(@mutable bufs.b, @bufs.path_buf[..], 7u64, 42u32, 9u32);
 
     // Identical sites compare equal; raw location data remains readable
     require_true(|cs|::check_site_equals(@bufs.a, @bufs.b));

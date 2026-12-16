@@ -272,7 +272,7 @@ machine write_integer(
     transition {
         !value.is_large -> {
             mutable buffer: [u8; |numbers|::INLINE_INTEGER_CAPACITY];
-            let length: u64 = |numbers|::int_lit_inline_spelling(value, @mutable buffer);
+            let length: u64 = |numbers|::int_lit_inline_spelling(value, @mutable buffer[..]);
             length > 0 && length <= buffer.length && append(source, arena, spelling, @buffer[..length])
         },
         digits.start >= digits.end || digits.end > source.length -> false,

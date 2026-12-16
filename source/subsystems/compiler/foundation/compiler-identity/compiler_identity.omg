@@ -112,14 +112,14 @@ public machine normalize_relative_path_separators(
         true -> path.len,
         _ -> MAX_PATH_BYTES
     };
-    replace_slashes(@mutable path.bytes, 0u64, n);
+    replace_slashes(@mutable path.bytes[..], 0u64, n);
 
     machine replace_slashes(
-        buf: @mutable [u8; 128],
+        buf: @mutable [u8],
         byte_index: u64,
         n: u64
     )
-        requires byte_index <= n && n <= MAX_PATH_BYTES
+        requires byte_index <= n && n <= buf.length
         terminates by n - byte_index
     {
         transition byte_index < n {
