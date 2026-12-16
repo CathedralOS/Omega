@@ -23,6 +23,16 @@ The probe prints diagnostics and can exit successfully on a refusal.
 Require a bound entry, a nonzero program entry, admission and all machines
 checked before continuing to publication. The probe runs on Linux x86-64 and checks all six hosted profiles. It does not execute target images.
 
+For each admitted program, compare the number of structural types, fields,
+cases, translated machines and operations against the previous revision.
+These counters describe partial work, including on refusal. Read the error
+code in [the publisher](../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg).
+A buffer refusal needs a larger output slice before diagnosing the program.
+Unbound publication can choose a different entry. Require nonzero written
+bytes, zero publication error and a matching entry before counting even
+a standalone policy. The application still has to bind the policy to its
+own published machine and the schema's required signatures.
+
 For a missing call target, compare the forwarded specialization with the
 lowered helper body. For a rejected case constructor, check that the
 calling declarations supplied the case and payload rows before lowering
