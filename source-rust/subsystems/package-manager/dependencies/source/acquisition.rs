@@ -482,6 +482,20 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             .map(AcquiredSourceSelection::Source)
     }
 
+    pub(crate) fn is_locked(&self) -> bool {
+        self.locked_source.is_some()
+    }
+
+    pub(crate) fn retain_pre_captured(
+        &mut self,
+        acquired: AcquiredBuildSource,
+    ) -> Result<(), String> {
+        if self.locked_source.is_some() {
+            return Err("cannot retain pre-captured source under locked acquisition".into());
+        }
+        self.retain_source(acquired).map(|_| ())
+    }
+
     pub(super) fn retain_source(
         &mut self,
         acquired: AcquiredBuildSource,

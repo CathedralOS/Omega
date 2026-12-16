@@ -76,9 +76,9 @@ pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
 #[doc(hidden)]
 pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
-    OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
-    PreparedPlanningStage, prepare, prepare_in_project, rechecks_outlive_caller,
-    with_build_rechecks,
+    AssembledPlanningStage, OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest,
+    PlanningSources, PreparedPlanningStage, assemble_in_project, finish_assembled_in_project,
+    prepare, prepare_in_project, rechecks_outlive_caller, with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, WaveScheduleError};
 pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping, SourcePreparation};
