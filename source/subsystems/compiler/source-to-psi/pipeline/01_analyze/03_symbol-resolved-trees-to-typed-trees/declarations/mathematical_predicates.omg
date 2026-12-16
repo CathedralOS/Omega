@@ -67,7 +67,7 @@ public machine strict_sort(
         transition {
             slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
                 0,
-            resolved.first_fixed_core != 0 && (!strict.found || resolved.type_syms[slot] > resolved.symbol_count || (resolved.type_syms[slot] as u64) != (resolved.first_fixed_core as u64) +| strict.ordinal) ->
+            resolved.first_fixed_core != 0 && resolved.type_syms[slot] != 0 && (!strict.found || resolved.type_syms[slot] > resolved.symbol_count || (resolved.type_syms[slot] as u64) != (resolved.first_fixed_core as u64) +| strict.ordinal) ->
                 0,
             _ ->
                 match tables.type_references.nodes[slot] {
@@ -78,7 +78,21 @@ public machine strict_sort(
                                 0,
                             !level_zero(tables, slot_of(tables.type_references.arguments[first].arena_index)) -> 0,
                             _ -> {
-                                let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, resolved.type_syms[slot], 0, 0);
+                                let sort_sym: u32 = match resolved.type_syms[slot] != 0 {
+                                    true -> resolved.type_syms[slot],
+                                    false ->
+                                        match resolved.first_fixed_core != 0 && strict.found {
+                                            true -> {
+                                                let sym64: u64 = (resolved.first_fixed_core as u64) +| strict.ordinal;
+                                                match sym64 <= 4294967295u64 {
+                                                    true -> sym64 as u32,
+                                                    false -> 0u32
+                                                }
+                                            },
+                                            false -> 0u32
+                                        }
+                                };
+                                let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, sort_sym, 0, 0);
                                 typed.type_ref_types[slot] = result;
                                 result
                             }
