@@ -2527,6 +2527,25 @@ impl<'input> SideTableTyper<'input> {
                             type_id: param_ty,
                             is_parameter: true,
                         });
+                    } else if let Some(owner_ident) =
+                        self.ast.items.identifier_path_members(measure.name).first()
+                        && let Some(owner_sym) =
+                            self.lookup_data_symbol_by_name(owner_ident.as_str(self.ast))
+                    {
+                        let fields: Vec<(String, TypeId)> = self
+                            .data_fields
+                            .iter()
+                            .filter(|entry| entry.owner_symbol == owner_sym)
+                            .map(|entry| (entry.field_name.clone(), entry.field_type))
+                            .collect();
+                        for (field_name, field_type) in fields {
+                            self.local_bindings.push(LocalBindingEntry {
+                                symbol_id: None,
+                                name_text: field_name,
+                                type_id: field_type,
+                                is_parameter: true,
+                            });
+                        }
                     }
                     let return_ty = if measure.return_type.is_valid() {
                         self.lower_type_reference(measure.return_type, SourceSpan::default())
@@ -3459,9 +3478,43 @@ impl<'input> SideTableTyper<'input> {
             {
                 return Some(expected);
             }
+            let is_empty_untyped_array = actual_row.kind == TypeKind::Array
+                && self.typed.type_pool.array_extent(actual) == FixedArrayExtent::Literal(0)
+                && TypeId::new(actual_row.data_first) == Some(TypeId::UNIT);
+            if expected_row.kind == TypeKind::Array
+                && is_empty_untyped_array
+                && self.typed.type_pool.array_extent(expected) == FixedArrayExtent::Literal(0)
+            {
+                return Some(expected);
+            }
             if expected_row.kind == TypeKind::Slice
                 && actual_row.kind == TypeKind::Array
-                && expected_row.data_first == actual_row.data_first
+                && (is_empty_untyped_array
+                    || expected_row.data_first == actual_row.data_first
+                    || match (
+                        TypeId::new(expected_row.data_first),
+                        TypeId::new(actual_row.data_first),
+                    ) {
+                        (Some(exp_elem), Some(act_elem)) => {
+                            self.types_compatible_for_conformance(exp_elem, act_elem, 0)
+                                || match (
+                                    self.typed.type_pool.row(exp_elem),
+                                    self.typed.type_pool.row(act_elem),
+                                ) {
+                                    (Some(er), Some(ar)) => {
+                                        matches!(
+                                            er.kind,
+                                            TypeKind::Data | TypeKind::GenericInstance
+                                        ) && matches!(
+                                            ar.kind,
+                                            TypeKind::Data | TypeKind::GenericInstance
+                                        ) && er.data_first == ar.data_first
+                                    }
+                                    _ => false,
+                                }
+                        }
+                        _ => false,
+                    })
             {
                 if let Some(slot) = expression_slot {
                     self.typed.record_coercion(CoercionEntry {
@@ -4021,7 +4074,24 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::Member(member) => {
                 let receiver_type = self.type_expression(member.receiver, None)?;
-                let carrier = self.typed.type_pool.peel_references(receiver_type);
+                let mut carrier = self.typed.type_pool.peel_references(receiver_type);
+                // Unwrap transparent `LayoutStorage<T, Policy>` wrapper to its underlying carrier `T`.
+                if let Some(row) = self.typed.type_pool.row(carrier)
+                    && row.kind == TypeKind::GenericInstance
+                    && row.data_third >= 1
+                    && self
+                        .data_names
+                        .iter()
+                        .any(|(sym, name)| *sym == row.data_first && name == "LayoutStorage")
+                    && let Some(&inner_raw) = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .first()
+                    && let Some(inner_ty) = TypeId::new(inner_raw)
+                {
+                    carrier = self.typed.type_pool.peel_references(inner_ty);
+                }
                 let Some(carrier_row) = self.typed.type_pool.row(carrier) else {
                     self.record_refusal(
                         TypeRefusalKind::UnknownField,
@@ -4274,11 +4344,19 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::Block(block) => {
                 let saved_scope_depth = self.local_bindings.len();
-                for &statement_handle in self.ast.statements.block_statements(block.statements) {
+                let stmts = self.ast.statements.block_statements(block.statements);
+                for &statement_handle in stmts {
                     self.type_statement(statement_handle, expected_type.unwrap_or(TypeId::UNIT));
                 }
                 let result = if block.tail.is_valid() {
                     self.type_expression_with_expected(block.tail, expected_type)
+                } else if stmts.last().is_some_and(|&last| {
+                    matches!(
+                        self.ast.statements.statement(last),
+                        StatementNode::Transition(_) | StatementNode::Dispatch(_)
+                    )
+                }) {
+                    Some(TypeId::NEVER)
                 } else {
                     Some(TypeId::UNIT)
                 };
@@ -4573,6 +4651,36 @@ impl<'input> SideTableTyper<'input> {
                     "load" | "swap" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or"
                     | "fetch_xor" | "fetch_min" | "fetch_max" => Some(element_ty),
                     "compare_exchange" | "compare_exchange_weak" => Some(TypeId::BOOL),
+                    "compare_exchange_once" => {
+                        let outcome = self
+                            .lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
+                            .map(|sym| {
+                                self.typed
+                                    .type_pool
+                                    .intern_generic_instance(sym, &[element_ty.raw()])
+                            })
+                            .unwrap_or(TypeId::BOOL);
+                        Some(outcome)
+                    }
+                    "try_exchange" | "try_exchange_once" => {
+                        let outcome_name = if method_name == "try_exchange_once" {
+                            "AtomicTryExchangeOnceOutcome"
+                        } else {
+                            "AtomicTryExchangeOutcome"
+                        };
+                        let outcome = self
+                            .lookup_data_symbol_by_name(outcome_name)
+                            .or_else(|| {
+                                self.lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
+                            })
+                            .map(|sym| {
+                                self.typed
+                                    .type_pool
+                                    .intern_generic_instance(sym, &[element_ty.raw()])
+                            })
+                            .unwrap_or(TypeId::BOOL);
+                        Some(outcome)
+                    }
                     _ => {
                         self.record_refusal(
                             TypeRefusalKind::NotCallable,
@@ -4976,6 +5084,11 @@ impl<'input> SideTableTyper<'input> {
                 let leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
                 return match leaf {
                     "Identity" | "ensures" | "requires" | "holds" => Some(TypeId::BOOL),
+                    "old" | "separate" => argument_handles
+                        .first()
+                        .and_then(|&arg| self.dense_index.expression_slot(arg))
+                        .and_then(|slot| self.typed.expression_type(slot))
+                        .or(Some(TypeId::UNIT)),
                     "embed" => Some(TypeId::UNTYPED_INT),
                     "size_of" | "align_of" => Some(TypeId::U64),
                     "address_of" => Some(TypeId::ADDRESS),
@@ -5042,6 +5155,25 @@ impl<'input> SideTableTyper<'input> {
             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
             return None;
         };
+
+        // Reflection primitives `|reflect|::callable(decl)` and `|reflect|::field(decl)`
+        // declare a placeholder `declaration: ()` parameter while accepting any declaration path.
+        let callee_leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
+        if matches!(callee_leaf, "callable" | "field")
+            && argument_handles.len() == 1
+            && let Some(sig_row) = self.typed.type_pool.row(signature_type)
+            && sig_row.kind == TypeKind::Machine
+            && sig_row.data_second == 1
+            && self
+                .typed
+                .type_pool
+                .arguments_slice(sig_row.data_first, sig_row.data_second)
+                .first()
+                .copied()
+                == Some(TypeId::UNIT.raw())
+        {
+            return TypeId::new(sig_row.data_third);
+        }
 
         let explicit_args = self.lower_explicit_call_type_arguments(call, span);
         let generic_owner = trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
@@ -5318,6 +5450,12 @@ impl<'input> SideTableTyper<'input> {
                     BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
                 ) {
                     return Some(left_type);
+                }
+                if matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract)
+                    && left_type == TypeId::ADDRESS
+                    && right_type == TypeId::U64
+                {
+                    return Some(TypeId::ADDRESS);
                 }
                 if let Some(unified) = self.typed.type_pool.unify_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);

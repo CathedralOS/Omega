@@ -1378,3 +1378,84 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographic_measure() {
+    let valid = "
+        data Progress [copy] { outer: u64; inner: u64; }
+        measure Progress::Steps lexicographic { outer, inner }
+
+        data Payload [copy] { value: i8; }
+        boundary data LayoutStorage<T, const Policy: u64>;
+        data Pair { packed: LayoutStorage<Payload, 1>; }
+
+        data AtomicCompareExchangeOnceOutcome<T> [copy] {
+            case Exchanged;
+            case Mismatched(observed: T);
+            case Uncommitted(observed: T);
+        }
+        data Cells { selected: AtomicU32; }
+
+        machine advance(base: address, delta: u64) -> address
+        ensures result == old(base) + delta
+        {
+            base + delta
+        }
+
+        machine inspect(pair: @Pair, cells: @Cells) -> i8 {
+            let _outcome: AtomicCompareExchangeOnceOutcome<u32> =
+                cells.selected.compare_exchange_once(10, 99, ReceivePublish, Receive);
+            pair.packed.value
+        }
+
+        data CallableInfo [copy] { tag: u64; }
+        machine callable(declaration: ()) -> CallableInfo { CallableInfo { tag: 0 } }
+        machine accept_slice(items: [CallableInfo]) -> u64 { 0 }
+        machine test_reflect_and_empty_slice() -> u64 {
+            let _c: CallableInfo = callable(advance);
+            accept_slice([])
+        }
+
+        machine diverging_block(flag: bool) -> u64 {
+            transition flag {
+                true -> {
+                    let next: u64 = 1;
+                    transition next == 1 {
+                        true -> done(next),
+                        false -> done(0)
+                    }
+                },
+                false -> 0
+            }
+            machine done(v: u64) -> u64 { v }
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "address + u64, old(base), LayoutStorage field projection, compare_exchange_once, lexicographic measure, and diverging transition blocks must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: a non-diverging block without a tail expression still has type Unit,
+    // so returning it where u64 is expected must fail closed with TypeMismatch.
+    let invalid = "
+        machine bad_block(flag: bool) -> u64 {
+            transition flag {
+                true -> { let _x: u64 = 1; },
+                false -> 0
+            }
+        }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "non-diverging block without tail returning Unit for u64 must fail closed, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
