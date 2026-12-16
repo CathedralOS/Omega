@@ -7,13 +7,13 @@ use crate::source_state::{PlanLaidSchemaField, PlanLaidSchemaFieldKind, TypedTre
 use layout_plans::{LayoutTargetFacts, StorageGeometry};
 
 #[derive(Default)]
-pub(super) struct LayoutSchema {
+pub struct LayoutSchema {
     pub fields: Vec<PlanLaidSchemaField>,
     pub cases: Vec<LayoutCase>,
     pub retired: Vec<u64>,
 }
 
-pub(super) struct LayoutCase {
+pub struct LayoutCase {
     pub symbol: symbols::SymbolHandle,
     pub key: u64,
     pub identity: Option<u64>,
@@ -81,7 +81,7 @@ pub(super) fn layout_schema(
     Ok(schema)
 }
 
-fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
+pub(super) fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
     let mut retired = identities.to_vec();
     if retired.len() <= 1 || retired.windows(2).all(|pair| pair[0] < pair[1]) {
         return Ok(retired);
@@ -93,7 +93,7 @@ fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
     Ok(retired)
 }
 
-fn canonical_order<T>(
+pub(super) fn canonical_order<T>(
     members: &mut [T],
     identity: impl Fn(&T) -> Option<u64>,
     retired: &[u64],

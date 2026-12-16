@@ -9,7 +9,8 @@ use symbol_resolved_trees::side_table::{CallRoute, CallRouteKind, ResolvedSideTa
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument, TableBinaryExpression,
-    TableCallExpression,
+    TableBlockExpression, TableCallExpression, TableCastExpression, TableIndexedExpression,
+    TableMemberExpression, TableStructLiteral, TableStructLiteralField,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
@@ -21,7 +22,8 @@ use typed_trees::side_table::{
 };
 
 use super::{
-    SpecializationRequest, prepare_syntax_side_table, prepare_syntax_side_table_with_requests,
+    ExplicitProviderBinding, PreparationOptions, SpecializationRequest, prepare_syntax_side_table,
+    prepare_syntax_side_table_with_options, prepare_syntax_side_table_with_requests,
 };
 
 fn build_typed_side_table(syntax: &SyntaxTrees, symbol_count: usize) -> TypedSideTable {
@@ -451,5 +453,367 @@ fn explicit_specialization_request_refuses_static_arity_mismatch() {
     assert_eq!(
         prepared.refusals()[0].kind,
         PrepareRefusalKind::StaticArityMismatch
+    );
+}
+
+#[test]
+fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts() {
+    let mut syntax = SyntaxTrees::new(SourceId(4));
+
+    // const WRAP_U8: u8 = 250 +w 10 == 4
+    let lit_250 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(250)));
+    let lit_10 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
+    let wrap_add = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: lit_250,
+            operator: BinaryOperator::Add,
+            right: lit_10,
+            policy: ArithmeticDomain::Wrapping,
+            negation: false,
+        }));
+    let const_wrap = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("WRAP_U8"),
+        initializer: wrap_add,
+        ..Default::default()
+    })));
+
+    // const SAT_U8: u8 = 250 +s 10 == 255
+    let sat_add = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: lit_250,
+            operator: BinaryOperator::Add,
+            right: lit_10,
+            policy: ArithmeticDomain::Saturating,
+            negation: false,
+        }));
+    let const_sat = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("SAT_U8"),
+        initializer: sat_add,
+        ..Default::default()
+    })));
+
+    // const NEG_CMP: bool = !(10 == 10) == false
+    let neg_cmp = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: lit_10,
+            operator: BinaryOperator::Equal,
+            right: lit_10,
+            policy: ArithmeticDomain::Exact,
+            negation: true,
+        }));
+    let const_neg_cmp = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("NEG_CMP"),
+        initializer: neg_cmp,
+        ..Default::default()
+    })));
+
+    // const ARR_PROJ = [10, 250][1] == 250
+    let array_elements = syntax
+        .expressions
+        .insert_expression_handles([lit_10, lit_250]);
+    let array_lit = syntax
+        .expressions
+        .insert(ExpressionNode::ArrayLiteral(array_elements));
+    let lit_one = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let indexed_ok = syntax
+        .expressions
+        .insert(ExpressionNode::Indexed(TableIndexedExpression {
+            collection: array_lit,
+            index: lit_one,
+        }));
+    let const_arr_proj = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("ARR_PROJ"),
+        initializer: indexed_ok,
+        ..Default::default()
+    })));
+
+    // const STRUCT_PROJ = Point { x: 10, y: 250 }.y == 250
+    let fields = syntax.expressions.insert_struct_fields([
+        TableStructLiteralField {
+            qualifier: None,
+            name: Identifier::generated("x"),
+            value: lit_10,
+        },
+        TableStructLiteralField {
+            qualifier: None,
+            name: Identifier::generated("y"),
+            value: lit_250,
+        },
+    ]);
+    let struct_lit = syntax
+        .expressions
+        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            constructor_name: Identifier::generated("Point"),
+            fields,
+        }));
+    let member_proj = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: struct_lit,
+            access_source_span: Default::default(),
+            qualifier: None,
+            member: Identifier::generated("y"),
+            position: None,
+            case_variant: None,
+        }));
+    let const_struct_proj =
+        syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+            name: Identifier::generated("STRUCT_PROJ"),
+            initializer: member_proj,
+            ..Default::default()
+        })));
+
+    // const BLOCK_VAL = { 250 } == 250
+    let block_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Block(TableBlockExpression {
+            statements: HandleSpan::empty(),
+            tail: lit_250,
+        }));
+    let const_block = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("BLOCK_VAL"),
+        initializer: block_expr,
+        ..Default::default()
+    })));
+
+    // const ZERO_BOOL: bool = zero(bool) == false
+    let bool_type_ref = syntax.type_references.insert_unit();
+    let zero_bool = syntax
+        .expressions
+        .insert(ExpressionNode::ZeroValue(bool_type_ref));
+    let const_zero = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("ZERO_BOOL"),
+        initializer: zero_bool,
+        ..Default::default()
+    })));
+
+    // const NARROW_OVERFLOW = 300 as u8 -> ConstOverflow refusal
+    let lit_300 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(300)));
+    let u8_type_ref = syntax.type_references.insert_unit();
+    let bad_cast = syntax
+        .expressions
+        .insert(ExpressionNode::Cast(TableCastExpression {
+            value: lit_300,
+            target_type: u8_type_ref,
+            target_label: HandleSpan::empty(),
+            domain: ArithmeticDomain::Exact,
+            semantic_domain: HandleSpan::empty(),
+            semantic_domain_arguments: HandleSpan::empty(),
+            form: Default::default(),
+        }));
+    let const_bad_cast = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("NARROW_OVERFLOW"),
+        initializer: bad_cast,
+        ..Default::default()
+    })));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_wrap = SymbolId::from_zero_based(1);
+    let sym_sat = SymbolId::from_zero_based(2);
+    let sym_neg = SymbolId::from_zero_based(3);
+    let sym_arr = SymbolId::from_zero_based(4);
+    let sym_struct = SymbolId::from_zero_based(5);
+    let sym_block = SymbolId::from_zero_based(6);
+    let sym_zero = SymbolId::from_zero_based(7);
+    let sym_bad_cast = SymbolId::from_zero_based(8);
+
+    resolved.bind_item_symbol(&dense_index, const_wrap, sym_wrap);
+    resolved.bind_item_symbol(&dense_index, const_sat, sym_sat);
+    resolved.bind_item_symbol(&dense_index, const_neg_cmp, sym_neg);
+    resolved.bind_item_symbol(&dense_index, const_arr_proj, sym_arr);
+    resolved.bind_item_symbol(&dense_index, const_struct_proj, sym_struct);
+    resolved.bind_item_symbol(&dense_index, const_block, sym_block);
+    resolved.bind_item_symbol(&dense_index, const_zero, sym_zero);
+    resolved.bind_item_symbol(&dense_index, const_bad_cast, sym_bad_cast);
+
+    let mut typed = build_typed_side_table(&syntax, 16);
+    typed.bind_expression_type(dense_index.expression_slot(wrap_add).unwrap(), TypeId::U8);
+    typed.bind_expression_type(dense_index.expression_slot(sat_add).unwrap(), TypeId::U8);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(bool_type_ref).unwrap(),
+        TypeId::BOOL,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u8_type_ref).unwrap(),
+        TypeId::U8,
+    );
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+
+    assert_eq!(
+        prepared.symbol_const_value(sym_wrap.raw()),
+        Some(PreparedConstValue::Uint(4))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_sat.raw()),
+        Some(PreparedConstValue::Uint(255))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_neg.raw()),
+        Some(PreparedConstValue::Bool(false))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_arr.raw()),
+        Some(PreparedConstValue::Uint(250))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_struct.raw()),
+        Some(PreparedConstValue::Uint(250))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_block.raw()),
+        Some(PreparedConstValue::Uint(250))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_zero.raw()),
+        Some(PreparedConstValue::Bool(false))
+    );
+    assert_eq!(prepared.metrics.projection_folded_count, 2);
+    assert_eq!(prepared.symbol_const_value(sym_bad_cast.raw()), None);
+    assert!(
+        prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::ConstOverflow
+                && refusal.related_symbol_id == sym_bad_cast.raw())
+    );
+}
+
+#[test]
+fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_reference() {
+    let mut syntax = SyntaxTrees::new(SourceId(5));
+
+    // Generic provider realization machine `impl_op<T>`: body expression has type `@T`.
+    let generic_param_handle = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("T"),
+        ..Default::default()
+    });
+    let generic_param_span = HandleSpan::from_parts(generic_param_handle, 1);
+    let impl_body_expr = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let impl_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(impl_body_expr));
+    let impl_stmt_handle = syntax.items.append_statement_handle(impl_stmt);
+    let impl_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(impl_stmt_handle, 1),
+        ..Default::default()
+    });
+    let impl_state_handle = syntax.items.append_state_handle(impl_state);
+    let impl_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("impl_op"),
+        type_parameters: generic_param_span,
+        states: HandleSpan::from_parts(impl_state_handle, 1),
+        ..Default::default()
+    }));
+
+    // Caller `main` invokes boundary requirement `Req::<u32>()`.
+    let arg_u32_ref = syntax.type_references.insert_unit();
+    let call_req = syntax
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            callee: ExpressionHandle::invalid(),
+            receiver: ExpressionHandle::invalid(),
+            target: Identifier::generated("Req"),
+            target_is_static: false,
+            lifetime_arguments: Box::new([]),
+            machine_arguments: Box::new([StaticMachineArgument {
+                type_reference: arg_u32_ref,
+                ..Default::default()
+            }]),
+            arguments: Default::default(),
+            evidence_arguments: Default::default(),
+            operational_acknowledgement: Default::default(),
+        })));
+    let call_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_req));
+    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
+    let main_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(call_stmt_handle, 1),
+        ..Default::default()
+    });
+    let main_state_handle = syntax.items.append_state_handle(main_state);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("main"),
+        states: HandleSpan::from_parts(main_state_handle, 1),
+        ..Default::default()
+    }));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_impl = SymbolId::from_zero_based(30);
+    let sym_main = SymbolId::from_zero_based(31);
+    let sym_req = SymbolId::from_zero_based(32);
+
+    resolved.bind_item_symbol(&dense_index, impl_item, sym_impl);
+    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
+    resolved.bind_expression_symbol(&dense_index, call_req, sym_req);
+
+    let mut typed = build_typed_side_table(&syntax, 40);
+    let generic_t = typed.type_pool.intern(TypeKind::GenericParam, 1, 0, 0);
+    let ref_generic_t = typed.type_pool.intern_reference(generic_t, 0);
+    let ref_u32 = typed.type_pool.intern_reference(TypeId::U32, 0);
+    let impl_body_slot = dense_index.expression_slot(impl_body_expr).unwrap();
+    typed.bind_expression_type(impl_body_slot, ref_generic_t);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(arg_u32_ref).unwrap(),
+        TypeId::U32,
+    );
+
+    let prepared = prepare_syntax_side_table_with_options(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &typed,
+        PreparationOptions {
+            specialization_requests: &[],
+            explicit_provider_bindings: &[ExplicitProviderBinding {
+                requirement_symbol_id: sym_req.raw(),
+                provider_symbol_id: sym_impl.raw(),
+                kind: ProviderBindingKind::HostService,
+            }],
+        },
+    );
+
+    assert!(prepared.is_ok());
+    let main_spec = prepared
+        .find_monomorphic_specialization(sym_main.raw())
+        .expect("main registered");
+    let call_local = prepared
+        .local_expression_index(main_spec, dense_index.expression_slot(call_req).unwrap())
+        .unwrap();
+    assert_eq!(
+        prepared.closed_call_target(main_spec, call_local),
+        Some(PreparedCallTarget::Provider { binding_index: 0 })
+    );
+    // Provider realization `impl_op::<u32>` was automatically closed and its `@T` substituted to `@u32`!
+    let impl_spec = prepared
+        .find_specialization(sym_impl.raw(), &[TypeId::U32.raw()])
+        .expect("provider realization closed");
+    let impl_local = prepared
+        .local_expression_index(impl_spec, impl_body_slot)
+        .unwrap();
+    assert_eq!(
+        prepared.specialized_type(impl_spec, impl_local),
+        Some(ref_u32.raw())
     );
 }

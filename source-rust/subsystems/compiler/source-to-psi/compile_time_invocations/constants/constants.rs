@@ -2,6 +2,7 @@
 mod arguments;
 mod initializers;
 mod providers;
+pub(crate) mod side_table;
 pub(super) use arguments::Arguments;
 pub(super) use initializers::{Initializers, retain_evaluation_entries};
 

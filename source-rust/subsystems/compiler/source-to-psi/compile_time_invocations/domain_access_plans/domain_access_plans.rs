@@ -39,6 +39,7 @@ use reflection::{
 };
 
 mod returned_plan;
+pub(crate) mod side_table;
 #[cfg(test)]
 mod tests;
 

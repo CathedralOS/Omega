@@ -12,6 +12,7 @@
 //! - Uses flat sorted `Vec`s with O(log K) binary search and zero `HashMap`/`BTreeMap`.
 
 use numeric_literals::EvaluatedConstant;
+use numerics::arithmetic::ArithmeticDomain;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, NONE_SENTINEL, PrepareRefusal, PrepareRefusalKind,
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, ProviderBindingEntry,
@@ -19,7 +20,8 @@ use prepared_source::side_table::{
 };
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, UnaryOperator,
+    BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
+    StaticMachineArgument, UnaryOperator,
 };
 use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine};
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
@@ -40,6 +42,22 @@ pub struct SpecializationRequest {
     pub type_args: Vec<u32>,
 }
 
+/// Explicit provider binding supplied by Build/Product selection to Stage 04 preparation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExplicitProviderBinding {
+    pub requirement_symbol_id: u32,
+    pub provider_symbol_id: u32,
+    pub kind: ProviderBindingKind,
+}
+
+/// Options controlling additive Stage 04 preparation (`specialization_requests`
+/// and Build/Product `explicit_provider_bindings`).
+#[derive(Debug, Clone, Default)]
+pub struct PreparationOptions<'a> {
+    pub specialization_requests: &'a [SpecializationRequest],
+    pub explicit_provider_bindings: &'a [ExplicitProviderBinding],
+}
+
 /// Prepares an additive zero-copy [`PreparedSideTable`] directly over frozen
 /// syntax, resolved, and typed side-tables without cloning any syntax nodes.
 pub fn prepare_syntax_side_table(
@@ -48,7 +66,13 @@ pub fn prepare_syntax_side_table(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
 ) -> PreparedSideTable {
-    prepare_syntax_side_table_with_requests(syntax, dense_index, resolved, typed, &[])
+    prepare_syntax_side_table_with_options(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        PreparationOptions::default(),
+    )
 }
 
 /// Prepares an additive zero-copy [`PreparedSideTable`] with additional explicit
@@ -60,6 +84,28 @@ pub fn prepare_syntax_side_table_with_requests(
     typed: &TypedSideTable,
     requests: &[SpecializationRequest],
 ) -> PreparedSideTable {
+    prepare_syntax_side_table_with_options(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        PreparationOptions {
+            specialization_requests: requests,
+            explicit_provider_bindings: &[],
+        },
+    )
+}
+
+/// Prepares an additive zero-copy [`PreparedSideTable`] with explicit
+/// specialization demands and Build/Product provider bindings.
+pub fn prepare_syntax_side_table_with_options(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    options: PreparationOptions<'_>,
+) -> PreparedSideTable {
+    let requests = options.specialization_requests;
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved);
     let mut prepared = PreparedSideTable::with_capacity(
         index.machines.len().saturating_add(requests.len()),
@@ -67,8 +113,15 @@ pub fn prepare_syntax_side_table_with_requests(
         dense_index.table_counts().expression_count,
     );
 
-    // Pass 1: Record provider bindings from capabilities, boundary machines, and conformances.
-    record_provider_bindings(syntax, dense_index, resolved, &mut prepared);
+    // Pass 1: Record provider bindings from explicit Build overrides, capabilities,
+    // boundary traits/machines, conformances, and domain declarations.
+    record_provider_bindings(
+        syntax,
+        dense_index,
+        resolved,
+        options.explicit_provider_bindings,
+        &mut prepared,
+    );
 
     // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
@@ -283,9 +336,23 @@ fn record_provider_bindings(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    explicit_bindings: &[ExplicitProviderBinding],
     prepared: &mut PreparedSideTable,
 ) {
     let mut next_binding_slot: u32 = 0;
+
+    // Build/Product explicit provider bindings take highest priority.
+    for binding in explicit_bindings {
+        if prepared.record_provider_binding(ProviderBindingEntry {
+            requirement_symbol_id: binding.requirement_symbol_id,
+            specialization: None,
+            provider_symbol_id: binding.provider_symbol_id,
+            kind: binding.kind,
+            binding_slot: next_binding_slot,
+        }) {
+            next_binding_slot = next_binding_slot.saturating_add(1);
+        }
+    }
 
     for &item_handle in &syntax.roots.items {
         let Some(item_symbol) = resolved.item_symbol(dense_index, item_handle) else {
@@ -294,13 +361,28 @@ fn record_provider_bindings(
         let symbol_id = item_symbol.raw();
         match syntax.items.item(item_handle) {
             Item::Capability(_) => {
-                if prepared.record_provider_binding(ProviderBindingEntry {
-                    requirement_symbol_id: symbol_id,
-                    specialization: None,
-                    provider_symbol_id: symbol_id,
-                    kind: ProviderBindingKind::Capability,
-                    binding_slot: next_binding_slot,
-                }) {
+                if prepared.provider_binding(symbol_id, None).is_none()
+                    && prepared.record_provider_binding(ProviderBindingEntry {
+                        requirement_symbol_id: symbol_id,
+                        specialization: None,
+                        provider_symbol_id: symbol_id,
+                        kind: ProviderBindingKind::Capability,
+                        binding_slot: next_binding_slot,
+                    })
+                {
+                    next_binding_slot = next_binding_slot.saturating_add(1);
+                }
+            }
+            Item::Trait(trait_def) if trait_def.is_boundary => {
+                if prepared.provider_binding(symbol_id, None).is_none()
+                    && prepared.record_provider_binding(ProviderBindingEntry {
+                        requirement_symbol_id: symbol_id,
+                        specialization: None,
+                        provider_symbol_id: symbol_id,
+                        kind: ProviderBindingKind::BoundaryRequirement,
+                        binding_slot: next_binding_slot,
+                    })
+                {
                     next_binding_slot = next_binding_slot.saturating_add(1);
                 }
             }
@@ -310,17 +392,40 @@ fn record_provider_bindings(
                 } else {
                     ProviderBindingKind::ExternMachine
                 };
-                if prepared.record_provider_binding(ProviderBindingEntry {
-                    requirement_symbol_id: symbol_id,
-                    specialization: None,
-                    provider_symbol_id: symbol_id,
-                    kind,
-                    binding_slot: next_binding_slot,
-                }) {
+                if prepared.provider_binding(symbol_id, None).is_none()
+                    && prepared.record_provider_binding(ProviderBindingEntry {
+                        requirement_symbol_id: symbol_id,
+                        specialization: None,
+                        provider_symbol_id: symbol_id,
+                        kind,
+                        binding_slot: next_binding_slot,
+                    })
+                {
                     next_binding_slot = next_binding_slot.saturating_add(1);
                 }
             }
             Item::Conformance(conformance) => {
+                // Bind each trait argument's resolved symbol (when present) to this conformance
+                // provider if no explicit Build override already bound it.
+                for &trait_arg in syntax
+                    .type_references
+                    .type_reference_handles(conformance.trait_arguments)
+                {
+                    if let Some(requirement_sym) = resolved.type_symbol(dense_index, trait_arg) {
+                        let req_id = requirement_sym.raw();
+                        if prepared.provider_binding(req_id, None).is_none()
+                            && prepared.record_provider_binding(ProviderBindingEntry {
+                                requirement_symbol_id: req_id,
+                                specialization: None,
+                                provider_symbol_id: symbol_id,
+                                kind: ProviderBindingKind::Capability,
+                                binding_slot: next_binding_slot,
+                            })
+                        {
+                            next_binding_slot = next_binding_slot.saturating_add(1);
+                        }
+                    }
+                }
                 for member in syntax.items.conformance_members(conformance.members) {
                     let kind = match member {
                         ConformanceMember::Machine(_)
@@ -328,18 +433,24 @@ fn record_provider_bindings(
                         | ConformanceMember::Synthesized(_)
                         | ConformanceMember::Selection { .. } => ProviderBindingKind::Capability,
                     };
-                    if prepared.record_provider_binding(ProviderBindingEntry {
-                        requirement_symbol_id: symbol_id,
-                        specialization: None,
-                        provider_symbol_id: symbol_id,
-                        kind,
-                        binding_slot: next_binding_slot,
-                    }) {
+                    if prepared.provider_binding(symbol_id, None).is_none()
+                        && prepared.record_provider_binding(ProviderBindingEntry {
+                            requirement_symbol_id: symbol_id,
+                            specialization: None,
+                            provider_symbol_id: symbol_id,
+                            kind,
+                            binding_slot: next_binding_slot,
+                        })
+                    {
                         next_binding_slot = next_binding_slot.saturating_add(1);
                     }
                     prepared.metrics.conformance_checks_count =
                         prepared.metrics.conformance_checks_count.saturating_add(1);
                 }
+            }
+            Item::Domain(_) => {
+                prepared.metrics.domain_checks_count =
+                    prepared.metrics.domain_checks_count.saturating_add(1);
             }
             _ => {}
         }
@@ -497,6 +608,174 @@ fn evaluate_const_expression(
                 prepared.metrics.const_folded_count.saturating_add(1);
             return Some(value_id);
         }
+        ExpressionNode::String(source_bytes) => {
+            let raw_bytes: &[u8] = source_bytes.as_ref();
+            let encoded = match core::str::from_utf8(raw_bytes) {
+                Ok(text) => format!("string:{text}"),
+                Err(_) => {
+                    let mut hex = String::with_capacity("bytes:".len() + raw_bytes.len() * 2);
+                    hex.push_str("bytes:");
+                    for byte in raw_bytes {
+                        use core::fmt::Write;
+                        let _ = write!(&mut hex, "{byte:02x}");
+                    }
+                    hex
+                }
+            };
+            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            prepared.record_expression_const(expression_slot, value_id);
+            prepared.metrics.const_folded_count =
+                prepared.metrics.const_folded_count.saturating_add(1);
+            return Some(value_id);
+        }
+        ExpressionNode::ZeroValue(type_ref) => {
+            let target_type = dense_index
+                .type_reference_slot(*type_ref)
+                .and_then(|slot| typed.type_reference_type(slot))
+                .or_else(|| typed.expression_type(expression_slot));
+            target_type.and_then(|type_id| zero_value_const(type_id, typed))
+        }
+        ExpressionNode::Block(block) => {
+            if block.statements.is_empty() && block.tail.is_valid() {
+                let tail_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    block.tail,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                prepared.record_expression_const(expression_slot, tail_id);
+                return Some(tail_id);
+            }
+            if require_const {
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::NonConstExpression,
+                    span_start,
+                    span_end,
+                    related_symbol_id: owner_symbol_id,
+                    specialization: None,
+                });
+            }
+            return None;
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let index_id = evaluate_const_expression(
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                index,
+                prepared,
+                indexed.index,
+                require_const,
+                owner_symbol_id,
+            )?;
+            let index_val = match prepared.const_value(index_id)? {
+                PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
+                PreparedConstValue::Int(value) => usize::try_from(value).ok(),
+                _ => None,
+            };
+            let Some(element_index) = index_val else {
+                record_const_refusal_if_required(
+                    require_const,
+                    PrepareRefusalKind::ConstOverflow,
+                    span_start,
+                    span_end,
+                    owner_symbol_id,
+                    prepared,
+                );
+                return None;
+            };
+            if indexed.collection.is_valid()
+                && let ExpressionNode::ArrayLiteral(elements) =
+                    syntax.expressions.expression(indexed.collection)
+            {
+                let handles = syntax.expressions.expression_handles(*elements);
+                let Some(&element_expr) = handles.get(element_index) else {
+                    record_const_refusal_if_required(
+                        require_const,
+                        PrepareRefusalKind::ConstOverflow,
+                        span_start,
+                        span_end,
+                        owner_symbol_id,
+                        prepared,
+                    );
+                    return None;
+                };
+                let element_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    element_expr,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                prepared.record_expression_const(expression_slot, element_id);
+                prepared.metrics.projection_folded_count =
+                    prepared.metrics.projection_folded_count.saturating_add(1);
+                return Some(element_id);
+            }
+            if require_const {
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::NonConstExpression,
+                    span_start,
+                    span_end,
+                    related_symbol_id: owner_symbol_id,
+                    specialization: None,
+                });
+            }
+            return None;
+        }
+        ExpressionNode::Member(member) => {
+            if member.receiver.is_valid()
+                && let ExpressionNode::StructLiteral(literal) =
+                    syntax.expressions.expression(member.receiver)
+            {
+                let fields = syntax.expressions.struct_fields(literal.fields);
+                let target_field = if let Some(position) = member.position {
+                    fields.get(position as usize)
+                } else {
+                    let target_name = member.member.as_str(syntax);
+                    fields
+                        .iter()
+                        .find(|field| field.name.as_str(syntax) == target_name)
+                };
+                if let Some(field) = target_field {
+                    let field_id = evaluate_const_expression(
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        index,
+                        prepared,
+                        field.value,
+                        require_const,
+                        owner_symbol_id,
+                    )?;
+                    prepared.record_expression_const(expression_slot, field_id);
+                    prepared.metrics.projection_folded_count =
+                        prepared.metrics.projection_folded_count.saturating_add(1);
+                    return Some(field_id);
+                }
+            }
+            if require_const {
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::NonConstExpression,
+                    span_start,
+                    span_end,
+                    related_symbol_id: owner_symbol_id,
+                    specialization: None,
+                });
+            }
+            return None;
+        }
         ExpressionNode::Name { .. } => {
             let target_symbol = resolved
                 .expression_symbol(dense_index, expression)
@@ -573,8 +852,14 @@ fn evaluate_const_expression(
             )?;
             let left_value = prepared.const_value(left_id)?;
             let right_value = prepared.const_value(right_id)?;
+            let result_bit_width = typed
+                .expression_type(expression_slot)
+                .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
             evaluate_binary_const(
                 binary.operator,
+                binary.policy,
+                binary.negation,
+                result_bit_width,
                 left_value,
                 right_value,
                 span_start,
@@ -600,7 +885,16 @@ fn evaluate_const_expression(
             let target_type = dense_index
                 .type_reference_slot(cast.target_type)
                 .and_then(|slot| typed.type_reference_type(slot));
-            evaluate_cast_const(inner_value, target_type, typed)
+            evaluate_cast_const(
+                inner_value,
+                target_type,
+                typed,
+                span_start,
+                span_end,
+                owner_symbol_id,
+                require_const,
+                prepared,
+            )
         }
         _ => {
             if require_const {
@@ -623,9 +917,88 @@ fn evaluate_const_expression(
     Some(value_id)
 }
 
+#[inline]
+fn unwrap_carrier_type_row(
+    type_id: TypeId,
+    typed: &TypedSideTable,
+) -> Option<typed_trees::side_table::TypeRow> {
+    let row = typed.type_pool.row(type_id)?;
+    match row.kind {
+        TypeKind::PolicyInteger | TypeKind::ConstInteger => {
+            TypeId::new(row.data_first).and_then(|carrier| typed.type_pool.row(carrier))
+        }
+        _ => Some(row),
+    }
+}
+
+#[inline]
+fn integer_carrier_bit_width(type_id: TypeId, typed: &TypedSideTable) -> Option<u32> {
+    let row = unwrap_carrier_type_row(type_id, typed)?;
+    if row.kind == TypeKind::Int && row.data_second > 0 {
+        Some(row.data_second)
+    } else {
+        None
+    }
+}
+
+fn zero_value_const(type_id: TypeId, typed: &TypedSideTable) -> Option<PreparedConstValue> {
+    let row = unwrap_carrier_type_row(type_id, typed)?;
+    match row.kind {
+        TypeKind::Bool => Some(PreparedConstValue::Bool(false)),
+        TypeKind::Int => {
+            if row.data_first == 1 {
+                Some(PreparedConstValue::Int(0))
+            } else {
+                Some(PreparedConstValue::Uint(0))
+            }
+        }
+        TypeKind::Float => Some(PreparedConstValue::FloatBits(0.0_f64.to_bits())),
+        _ => None,
+    }
+}
+
+#[inline]
+fn unsigned_width_max(bit_width: Option<u32>) -> u64 {
+    match bit_width {
+        Some(width) if width > 0 && width < 64 => (1u64 << width) - 1,
+        _ => u64::MAX,
+    }
+}
+
+#[inline]
+fn signed_width_bounds(bit_width: Option<u32>) -> (i64, i64) {
+    match bit_width {
+        Some(width) if width > 1 && width < 64 => {
+            let max = (1i64 << (width - 1)) - 1;
+            let min = -(1i64 << (width - 1));
+            (min, max)
+        }
+        _ => (i64::MIN, i64::MAX),
+    }
+}
+
+#[inline]
+fn wrap_unsigned_to_width(value: u64, bit_width: Option<u32>) -> u64 {
+    value & unsigned_width_max(bit_width)
+}
+
+#[inline]
+fn wrap_signed_to_width(value: i64, bit_width: Option<u32>) -> i64 {
+    match bit_width {
+        Some(width) if width > 0 && width < 64 => {
+            let shift = 64 - width;
+            (value << shift) >> shift
+        }
+        _ => value,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_binary_const(
     operator: BinaryOperator,
+    policy: ArithmeticDomain,
+    negation: bool,
+    bit_width: Option<u32>,
     left: PreparedConstValue,
     right: PreparedConstValue,
     span_start: u64,
@@ -634,153 +1007,373 @@ fn evaluate_binary_const(
     require_const: bool,
     prepared: &mut PreparedSideTable,
 ) -> Option<PreparedConstValue> {
-    match (left, right) {
-        (PreparedConstValue::Uint(lhs), PreparedConstValue::Uint(rhs)) => match operator {
-            BinaryOperator::Add => match lhs.checked_add(rhs) {
-                Some(result) => Some(PreparedConstValue::Uint(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
+    // Normalize mixed Uint/Int operands when one side fits cleanly in the other's domain.
+    let (left, right) = match (left, right) {
+        (PreparedConstValue::Uint(lhs), PreparedConstValue::Int(rhs)) => {
+            if let Ok(rhs_u64) = u64::try_from(rhs) {
+                (
+                    PreparedConstValue::Uint(lhs),
+                    PreparedConstValue::Uint(rhs_u64),
+                )
+            } else if let Ok(lhs_i64) = i64::try_from(lhs) {
+                (
+                    PreparedConstValue::Int(lhs_i64),
+                    PreparedConstValue::Int(rhs),
+                )
+            } else {
+                (left, right)
+            }
+        }
+        (PreparedConstValue::Int(lhs), PreparedConstValue::Uint(rhs)) => {
+            if let Ok(lhs_u64) = u64::try_from(lhs) {
+                (
+                    PreparedConstValue::Uint(lhs_u64),
+                    PreparedConstValue::Uint(rhs),
+                )
+            } else if let Ok(rhs_i64) = i64::try_from(rhs) {
+                (
+                    PreparedConstValue::Int(lhs),
+                    PreparedConstValue::Int(rhs_i64),
+                )
+            } else {
+                (left, right)
+            }
+        }
+        pair => pair,
+    };
+
+    let raw_result = match (left, right) {
+        (PreparedConstValue::Uint(lhs), PreparedConstValue::Uint(rhs)) => {
+            let max_val = unsigned_width_max(bit_width);
+            match operator {
+                BinaryOperator::Add => match policy {
+                    ArithmeticDomain::Exact => match lhs.checked_add(rhs).filter(|&v| v <= max_val)
+                    {
+                        Some(result) => Some(PreparedConstValue::Uint(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
+                        wrap_unsigned_to_width(lhs.wrapping_add(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Uint(
+                        lhs.saturating_add(rhs).min(max_val),
+                    )),
+                    _ => None,
+                },
+                BinaryOperator::Subtract => match policy {
+                    ArithmeticDomain::Exact => match lhs.checked_sub(rhs) {
+                        Some(result) => Some(PreparedConstValue::Uint(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
+                        wrap_unsigned_to_width(lhs.wrapping_sub(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => {
+                        Some(PreparedConstValue::Uint(lhs.saturating_sub(rhs)))
+                    }
+                    _ => None,
+                },
+                BinaryOperator::Multiply => match policy {
+                    ArithmeticDomain::Exact => match lhs.checked_mul(rhs).filter(|&v| v <= max_val)
+                    {
+                        Some(result) => Some(PreparedConstValue::Uint(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
+                        wrap_unsigned_to_width(lhs.wrapping_mul(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Uint(
+                        lhs.saturating_mul(rhs).min(max_val),
+                    )),
+                    _ => None,
+                },
+                BinaryOperator::Divide => match lhs.checked_div(rhs) {
+                    Some(result) => Some(PreparedConstValue::Uint(result)),
+                    None => {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::DivisionByZero,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    }
+                },
+                BinaryOperator::Modulo => match lhs.checked_rem(rhs) {
+                    Some(result) => Some(PreparedConstValue::Uint(result)),
+                    None => {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::DivisionByZero,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    }
+                },
+                BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Uint(lhs & rhs)),
+                BinaryOperator::BitwiseOr => Some(PreparedConstValue::Uint(lhs | rhs)),
+                BinaryOperator::BitwiseXor => Some(PreparedConstValue::Uint(lhs ^ rhs)),
+                BinaryOperator::ShiftLeft => {
+                    let max_shift = bit_width.unwrap_or(64);
+                    match u32::try_from(rhs)
+                        .ok()
+                        .filter(|&shift| shift < max_shift)
+                        .and_then(|shift| lhs.checked_shl(shift))
+                    {
+                        Some(result) => Some(PreparedConstValue::Uint(wrap_unsigned_to_width(
+                            result, bit_width,
+                        ))),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    }
                 }
-            },
-            BinaryOperator::Subtract => match lhs.checked_sub(rhs) {
-                Some(result) => Some(PreparedConstValue::Uint(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
+                BinaryOperator::ShiftRight => {
+                    let max_shift = bit_width.unwrap_or(64);
+                    match u32::try_from(rhs)
+                        .ok()
+                        .filter(|&shift| shift < max_shift)
+                        .and_then(|shift| lhs.checked_shr(shift))
+                    {
+                        Some(result) => Some(PreparedConstValue::Uint(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    }
                 }
-            },
-            BinaryOperator::Multiply => match lhs.checked_mul(rhs) {
-                Some(result) => Some(PreparedConstValue::Uint(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
+                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
+                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
+                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
+                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
+                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
+                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
+                BinaryOperator::And | BinaryOperator::Or => None,
+            }
+        }
+        (PreparedConstValue::Int(lhs), PreparedConstValue::Int(rhs)) => {
+            let (min_val, max_val) = signed_width_bounds(bit_width);
+            match operator {
+                BinaryOperator::Add => match policy {
+                    ArithmeticDomain::Exact => match lhs
+                        .checked_add(rhs)
+                        .filter(|&v| v >= min_val && v <= max_val)
+                    {
+                        Some(result) => Some(PreparedConstValue::Int(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
+                        wrap_signed_to_width(lhs.wrapping_add(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
+                        lhs.saturating_add(rhs).clamp(min_val, max_val),
+                    )),
+                    _ => None,
+                },
+                BinaryOperator::Subtract => match policy {
+                    ArithmeticDomain::Exact => match lhs
+                        .checked_sub(rhs)
+                        .filter(|&v| v >= min_val && v <= max_val)
+                    {
+                        Some(result) => Some(PreparedConstValue::Int(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
+                        wrap_signed_to_width(lhs.wrapping_sub(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
+                        lhs.saturating_sub(rhs).clamp(min_val, max_val),
+                    )),
+                    _ => None,
+                },
+                BinaryOperator::Multiply => match policy {
+                    ArithmeticDomain::Exact => match lhs
+                        .checked_mul(rhs)
+                        .filter(|&v| v >= min_val && v <= max_val)
+                    {
+                        Some(result) => Some(PreparedConstValue::Int(result)),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    },
+                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
+                        wrap_signed_to_width(lhs.wrapping_mul(rhs), bit_width),
+                    )),
+                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
+                        lhs.saturating_mul(rhs).clamp(min_val, max_val),
+                    )),
+                    _ => None,
+                },
+                BinaryOperator::Divide => {
+                    if rhs == 0 {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::DivisionByZero,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    } else {
+                        match lhs
+                            .checked_div(rhs)
+                            .filter(|&v| v >= min_val && v <= max_val)
+                        {
+                            Some(result) => Some(PreparedConstValue::Int(result)),
+                            None => {
+                                record_const_refusal_if_required(
+                                    require_const,
+                                    PrepareRefusalKind::ConstOverflow,
+                                    span_start,
+                                    span_end,
+                                    owner_symbol_id,
+                                    prepared,
+                                );
+                                None
+                            }
+                        }
+                    }
                 }
-            },
-            BinaryOperator::Divide => match lhs.checked_div(rhs) {
-                Some(result) => Some(PreparedConstValue::Uint(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::DivisionByZero,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
+                BinaryOperator::Modulo => {
+                    if rhs == 0 {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::DivisionByZero,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    } else {
+                        match lhs.checked_rem(rhs) {
+                            Some(result) => Some(PreparedConstValue::Int(result)),
+                            None => {
+                                record_const_refusal_if_required(
+                                    require_const,
+                                    PrepareRefusalKind::ConstOverflow,
+                                    span_start,
+                                    span_end,
+                                    owner_symbol_id,
+                                    prepared,
+                                );
+                                None
+                            }
+                        }
+                    }
                 }
-            },
-            BinaryOperator::Modulo => match lhs.checked_rem(rhs) {
-                Some(result) => Some(PreparedConstValue::Uint(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::DivisionByZero,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
+                BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Int(lhs & rhs)),
+                BinaryOperator::BitwiseOr => Some(PreparedConstValue::Int(lhs | rhs)),
+                BinaryOperator::BitwiseXor => Some(PreparedConstValue::Int(lhs ^ rhs)),
+                BinaryOperator::ShiftLeft => {
+                    let max_shift = bit_width.unwrap_or(64);
+                    match u32::try_from(rhs)
+                        .ok()
+                        .filter(|&shift| shift < max_shift)
+                        .and_then(|shift| lhs.checked_shl(shift))
+                    {
+                        Some(result) => Some(PreparedConstValue::Int(wrap_signed_to_width(
+                            result, bit_width,
+                        ))),
+                        None => {
+                            record_const_refusal_if_required(
+                                require_const,
+                                PrepareRefusalKind::ConstOverflow,
+                                span_start,
+                                span_end,
+                                owner_symbol_id,
+                                prepared,
+                            );
+                            None
+                        }
+                    }
                 }
-            },
-            BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Uint(lhs & rhs)),
-            BinaryOperator::BitwiseOr => Some(PreparedConstValue::Uint(lhs | rhs)),
-            BinaryOperator::BitwiseXor => Some(PreparedConstValue::Uint(lhs ^ rhs)),
-            BinaryOperator::ShiftLeft => u32::try_from(rhs)
-                .ok()
-                .and_then(|shift| lhs.checked_shl(shift))
-                .map(PreparedConstValue::Uint),
-            BinaryOperator::ShiftRight => u32::try_from(rhs)
-                .ok()
-                .and_then(|shift| lhs.checked_shr(shift))
-                .map(PreparedConstValue::Uint),
-            BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-            BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-            BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
-            BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
-            BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
-            BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-            BinaryOperator::And | BinaryOperator::Or => None,
-        },
-        (PreparedConstValue::Int(lhs), PreparedConstValue::Int(rhs)) => match operator {
-            BinaryOperator::Add => match lhs.checked_add(rhs) {
-                Some(result) => Some(PreparedConstValue::Int(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                }
-            },
-            BinaryOperator::Subtract => match lhs.checked_sub(rhs) {
-                Some(result) => Some(PreparedConstValue::Int(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                }
-            },
-            BinaryOperator::Multiply => match lhs.checked_mul(rhs) {
-                Some(result) => Some(PreparedConstValue::Int(result)),
-                None => {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                }
-            },
-            BinaryOperator::Divide => {
-                if rhs == 0 {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::DivisionByZero,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                } else {
-                    match lhs.checked_div(rhs) {
+                BinaryOperator::ShiftRight => {
+                    let max_shift = bit_width.unwrap_or(64);
+                    match u32::try_from(rhs)
+                        .ok()
+                        .filter(|&shift| shift < max_shift)
+                        .and_then(|shift| lhs.checked_shr(shift))
+                    {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
                             record_const_refusal_if_required(
@@ -795,41 +1388,41 @@ fn evaluate_binary_const(
                         }
                     }
                 }
+                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
+                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
+                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
+                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
+                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
+                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
+                BinaryOperator::And | BinaryOperator::Or => None,
             }
-            BinaryOperator::Modulo => {
-                if rhs == 0 {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::DivisionByZero,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                } else {
-                    lhs.checked_rem(rhs).map(PreparedConstValue::Int)
+        }
+        (PreparedConstValue::FloatBits(lhs_bits), PreparedConstValue::FloatBits(rhs_bits)) => {
+            let lhs = f64::from_bits(lhs_bits);
+            let rhs = f64::from_bits(rhs_bits);
+            match operator {
+                BinaryOperator::Add => Some(PreparedConstValue::FloatBits((lhs + rhs).to_bits())),
+                BinaryOperator::Subtract => {
+                    Some(PreparedConstValue::FloatBits((lhs - rhs).to_bits()))
                 }
+                BinaryOperator::Multiply => {
+                    Some(PreparedConstValue::FloatBits((lhs * rhs).to_bits()))
+                }
+                BinaryOperator::Divide => {
+                    Some(PreparedConstValue::FloatBits((lhs / rhs).to_bits()))
+                }
+                BinaryOperator::Modulo => {
+                    Some(PreparedConstValue::FloatBits((lhs % rhs).to_bits()))
+                }
+                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
+                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
+                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
+                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
+                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
+                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
+                _ => None,
             }
-            BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Int(lhs & rhs)),
-            BinaryOperator::BitwiseOr => Some(PreparedConstValue::Int(lhs | rhs)),
-            BinaryOperator::BitwiseXor => Some(PreparedConstValue::Int(lhs ^ rhs)),
-            BinaryOperator::ShiftLeft => u32::try_from(rhs)
-                .ok()
-                .and_then(|shift| lhs.checked_shl(shift))
-                .map(PreparedConstValue::Int),
-            BinaryOperator::ShiftRight => u32::try_from(rhs)
-                .ok()
-                .and_then(|shift| lhs.checked_shr(shift))
-                .map(PreparedConstValue::Int),
-            BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-            BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-            BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
-            BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
-            BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
-            BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-            BinaryOperator::And | BinaryOperator::Or => None,
-        },
+        }
         (PreparedConstValue::Bool(lhs), PreparedConstValue::Bool(rhs)) => match operator {
             BinaryOperator::And => Some(PreparedConstValue::Bool(lhs && rhs)),
             BinaryOperator::Or => Some(PreparedConstValue::Bool(lhs || rhs)),
@@ -838,34 +1431,122 @@ fn evaluate_binary_const(
             _ => None,
         },
         _ => None,
+    };
+
+    match raw_result {
+        Some(PreparedConstValue::Bool(flag)) if negation => Some(PreparedConstValue::Bool(!flag)),
+        other => other,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_cast_const(
     value: PreparedConstValue,
     target_type: Option<TypeId>,
     typed: &TypedSideTable,
+    span_start: u64,
+    span_end: u64,
+    owner_symbol_id: u32,
+    require_const: bool,
+    prepared: &mut PreparedSideTable,
 ) -> Option<PreparedConstValue> {
     let target_type = target_type?;
-    let row = typed.type_pool.row(target_type)?;
+    let row = unwrap_carrier_type_row(target_type, typed)?;
+    let bit_width = (row.kind == TypeKind::Int && row.data_second > 0).then_some(row.data_second);
     match (row.kind, value) {
         (TypeKind::Int, PreparedConstValue::Uint(unsigned_value)) => {
             if row.data_first == 1 {
-                i64::try_from(unsigned_value)
+                let (min_val, max_val) = signed_width_bounds(bit_width);
+                match i64::try_from(unsigned_value)
                     .ok()
-                    .map(PreparedConstValue::Int)
+                    .filter(|&v| v >= min_val && v <= max_val)
+                {
+                    Some(converted) => Some(PreparedConstValue::Int(converted)),
+                    None => {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::ConstOverflow,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    }
+                }
             } else {
-                Some(PreparedConstValue::Uint(unsigned_value))
+                let max_val = unsigned_width_max(bit_width);
+                if unsigned_value <= max_val {
+                    Some(PreparedConstValue::Uint(unsigned_value))
+                } else {
+                    record_const_refusal_if_required(
+                        require_const,
+                        PrepareRefusalKind::ConstOverflow,
+                        span_start,
+                        span_end,
+                        owner_symbol_id,
+                        prepared,
+                    );
+                    None
+                }
             }
         }
         (TypeKind::Int, PreparedConstValue::Int(signed_value)) => {
             if row.data_first == 0 {
-                u64::try_from(signed_value)
-                    .ok()
-                    .map(PreparedConstValue::Uint)
+                let max_val = unsigned_width_max(bit_width);
+                match u64::try_from(signed_value).ok().filter(|&v| v <= max_val) {
+                    Some(converted) => Some(PreparedConstValue::Uint(converted)),
+                    None => {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::ConstOverflow,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    }
+                }
             } else {
-                Some(PreparedConstValue::Int(signed_value))
+                let (min_val, max_val) = signed_width_bounds(bit_width);
+                if signed_value >= min_val && signed_value <= max_val {
+                    Some(PreparedConstValue::Int(signed_value))
+                } else {
+                    record_const_refusal_if_required(
+                        require_const,
+                        PrepareRefusalKind::ConstOverflow,
+                        span_start,
+                        span_end,
+                        owner_symbol_id,
+                        prepared,
+                    );
+                    None
+                }
             }
+        }
+        (TypeKind::Int, PreparedConstValue::Bool(flag)) => {
+            let bit = u64::from(flag);
+            if row.data_first == 1 {
+                Some(PreparedConstValue::Int(bit as i64))
+            } else {
+                Some(PreparedConstValue::Uint(bit))
+            }
+        }
+        (TypeKind::Float, PreparedConstValue::Uint(unsigned_value)) => Some(
+            PreparedConstValue::FloatBits((unsigned_value as f64).to_bits()),
+        ),
+        (TypeKind::Float, PreparedConstValue::Int(signed_value)) => Some(
+            PreparedConstValue::FloatBits((signed_value as f64).to_bits()),
+        ),
+        (TypeKind::Float, PreparedConstValue::FloatBits(bits)) => {
+            let value = f64::from_bits(bits);
+            let narrowed = if row.data_first == 32 {
+                f64::from(value as f32)
+            } else {
+                value
+            };
+            Some(PreparedConstValue::FloatBits(narrowed.to_bits()))
         }
         (TypeKind::Bool, PreparedConstValue::Bool(flag)) => Some(PreparedConstValue::Bool(flag)),
         _ => None,
@@ -1031,17 +1712,30 @@ fn close_specializations(
                     return;
                 }
 
-                // Collect explicit static type arguments for generic call sites.
+                // Collect explicit static type/const arguments from `call.machine_arguments`
+                // and (if present) from an applied `call.callee` name.
                 call_type_args.clear();
-                for static_arg in &call.machine_arguments {
-                    if static_arg.type_reference.is_valid()
-                        && let Some(type_ref_slot) =
-                            dense_index.type_reference_slot(static_arg.type_reference)
-                        && let Some(arg_type) = typed.type_reference_type(type_ref_slot)
-                    {
-                        let concrete_arg = substitute_type_id(arg_type, typed, &active_spec_args);
-                        call_type_args.push(concrete_arg);
-                    }
+                collect_static_call_args(
+                    &call.machine_arguments,
+                    dense_index,
+                    typed,
+                    &active_spec_args,
+                    &mut call_type_args,
+                );
+                if call_type_args.is_empty()
+                    && call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = syntax.expressions.expression(call.callee)
+                {
+                    collect_static_call_args(
+                        &application.arguments,
+                        dense_index,
+                        typed,
+                        &active_spec_args,
+                        &mut call_type_args,
+                    );
                 }
 
                 if let Some(callee_template) = index.machine_by_symbol(callee_symbol_id) {
@@ -1087,6 +1781,27 @@ fn close_specializations(
                     .provider_binding(callee_symbol_id, Some(caller_spec))
                     .or_else(|| prepared.provider_binding(callee_symbol_id, None))
                 {
+                    // If the bound provider resolves to a concrete machine template, ensure
+                    // its specialization is closed on the worklist as well.
+                    if binding.provider_symbol_id != callee_symbol_id
+                        && let Some(provider_template) =
+                            index.machine_by_symbol(binding.provider_symbol_id)
+                        && !provider_template.is_bodyless
+                        && provider_template.generic_param_count == call_type_args.len()
+                    {
+                        let before_count = prepared.specialization_count();
+                        if let Some(provider_spec_id) = prepared.register_specialization(
+                            provider_template.symbol_id,
+                            provider_template.declaration_index,
+                            provider_template.is_nested,
+                            &call_type_args,
+                            provider_template.body_expression_base,
+                            provider_template.body_expression_count,
+                        ) && prepared.specialization_count() > before_count
+                        {
+                            worklist.push(provider_spec_id);
+                        }
+                    }
                     prepared.record_closed_call(
                         caller_spec,
                         local_index,
@@ -1108,19 +1823,70 @@ fn close_specializations(
     }
 }
 
-/// Substitutes a `TypeId` when it refers to a 1-based positional `GenericParam`
-/// in `spec_args`.
-#[inline]
-fn substitute_type_id(type_id: TypeId, typed: &TypedSideTable, spec_args: &[u32]) -> u32 {
-    if let Some(row) = typed.type_pool.row(type_id)
-        && row.kind == TypeKind::GenericParam
-        && let Some(ordinal) = row.data_first.checked_sub(1)
-        && let Some(&concrete_type_id) = spec_args.get(ordinal as usize)
-        && concrete_type_id != NONE_SENTINEL
-    {
-        return concrete_type_id;
+fn collect_static_call_args(
+    arguments: &[StaticMachineArgument],
+    dense_index: &DenseSyntaxIndex,
+    typed: &TypedSideTable,
+    active_spec_args: &[u32],
+    out: &mut Vec<u32>,
+) {
+    for static_arg in arguments {
+        if static_arg.type_reference.is_valid()
+            && let Some(type_ref_slot) = dense_index.type_reference_slot(static_arg.type_reference)
+            && let Some(arg_type) = typed.type_reference_type(type_ref_slot)
+        {
+            let concrete_arg = substitute_type_id(arg_type, typed, active_spec_args);
+            out.push(concrete_arg);
+        } else if let Some(const_literal) = &static_arg.const_literal {
+            // Encode constant integer static arguments stably in the specialization key.
+            let encoded = const_literal
+                .value_u64()
+                .map(|value| (value as u32).max(1))
+                .unwrap_or(1);
+            out.push(encoded);
+        }
     }
-    type_id.raw()
+}
+
+/// Substitutes a `TypeId` when it refers to a 1-based positional `GenericParam`
+/// in `spec_args`, or when it is a compound wrapper (`Reference`, `Slice`, `Array`,
+/// `PolicyInteger`) whose substituted form is already interned in `typed.type_pool`.
+fn substitute_type_id(type_id: TypeId, typed: &TypedSideTable, spec_args: &[u32]) -> u32 {
+    let Some(row) = typed.type_pool.row(type_id) else {
+        return type_id.raw();
+    };
+    match row.kind {
+        TypeKind::GenericParam => {
+            if let Some(ordinal) = row.data_first.checked_sub(1)
+                && let Some(&concrete_type_id) = spec_args.get(ordinal as usize)
+                && concrete_type_id != NONE_SENTINEL
+            {
+                return concrete_type_id;
+            }
+            type_id.raw()
+        }
+        TypeKind::Reference | TypeKind::Slice | TypeKind::Array | TypeKind::PolicyInteger => {
+            let Some(inner_id) = TypeId::new(row.data_first) else {
+                return type_id.raw();
+            };
+            let substituted_inner = substitute_type_id(inner_id, typed, spec_args);
+            if substituted_inner == row.data_first {
+                return type_id.raw();
+            }
+            // Read-only lookup for an already-interned concrete compound type.
+            for (slot_index, existing) in typed.type_pool.rows.iter().enumerate() {
+                if existing.kind == row.kind
+                    && existing.data_first == substituted_inner
+                    && existing.data_second == row.data_second
+                    && existing.data_third == row.data_third
+                {
+                    return TypeId::from_zero_based(slot_index).raw();
+                }
+            }
+            type_id.raw()
+        }
+        _ => type_id.raw(),
+    }
 }
 
 // =============================================================================

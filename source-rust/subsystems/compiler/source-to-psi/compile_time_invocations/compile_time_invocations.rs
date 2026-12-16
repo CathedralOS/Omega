@@ -27,9 +27,15 @@ pub(crate) use constants::validate_constant_evaluations;
 
 #[path = "calls/calls.rs"]
 mod calls;
+pub(crate) mod side_table;
 mod typed_invocation;
 pub(crate) use calls::{
     InvocationTarget, PlannedCall, PreparedBuildMachineEntry, PreparedBuildMachineProgram,
+};
+pub use side_table::{
+    SideTableContext, SideTableEvaluatedValues, decode_access_plan_from_side_tables,
+    evaluate_demanded_values_from_side_tables, lower_invocation_from_side_tables,
+    validate_layout_from_side_tables,
 };
 
 pub(crate) use calls::invocation_error;
