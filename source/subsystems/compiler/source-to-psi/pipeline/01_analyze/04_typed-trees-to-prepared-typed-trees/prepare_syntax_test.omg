@@ -2881,3 +2881,144 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     );
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
+
+public machine test_applied_template_static_arguments_and_open_deferral_twins()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let prov_name: u32 = |rside|::intern_name(@mutable resolved.names, "Provider");
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Plain");
+    let inc_name: u32 = |rside|::intern_name(@mutable resolved.names, "increment");
+    let safe_name: u32 = |rside|::intern_name(@mutable resolved.names, "safe");
+    let op_name: u32 = |rside|::intern_name(@mutable resolved.names, "operate");
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let kind_name: u32 = |rside|::intern_name(@mutable resolved.names, "Kind");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+
+    let prov_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, prov_name, true, 0u32, 0u64, 8u64);
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, plain_name, true, 1u32, 9u64, 14u64);
+    let inc_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, inc_name, true, 0u32, 15u64, 24u64);
+    let safe_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, safe_name, true, 1u32, 25u64, 29u64);
+    let op_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, op_name, true, 2u32, 30u64, 37u64);
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 3u32, 38u64, 43u64);
+    let kind_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, kind_name, false, 0u32, 44u64, 48u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 4u32, 49u64, 53u64);
+
+    match prov_sym > 0u32 && (prov_sym as u64) <= resolved.type_parameters.length && inc_sym > 0u32 && (inc_sym as u64) <= resolved.type_parameters.length
+            && apply_sym > 0u32 && (apply_sym as u64) <= resolved.type_parameters.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.type_parameters[(prov_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.type_parameters[(inc_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.type_parameters[(apply_sym - 1u32) as u64] = make_span(0u64, 1u64);
+        }
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.type_count = 2u32;
+
+    let applied_app: |exprs|::StaticSymbolApplication = |exprs|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. };
+    let empty_app: |exprs|::StaticSymbolApplication = |exprs|::StaticSymbolApplication { .. };
+
+    // Static args:
+    // 0: Provider<Zero> (applied generic conformance)
+    // 1: Kind (open caller generic param)
+    // 2: increment<Kind> (applied generic machine inside generic caller)
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: applied_app };
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: empty_app };
+    tables.expressions.static_arguments[2] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: applied_app };
+    tables.expressions.static_count = 3u32;
+    resolved.static_syms[0] = prov_sym;
+    resolved.static_syms[1] = kind_sym;
+    resolved.static_syms[2] = inc_sym;
+
+    // Expr 0: safe, Expr 1: safe::<Provider<Zero>>()
+    // Expr 2: operate, Expr 3: operate::<Kind, increment<Kind>>()
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            target_is_static: true,
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[2] = make_name_node();
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(2u64),
+            target_is_static: true,
+            machine_arguments: make_span(1u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.count = 4u64;
+    resolved.expr_syms[0] = safe_sym;
+    resolved.expr_syms[2] = op_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let safe_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let op_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+        ..
+    };
+    let apply_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        statements: make_span(1u64, 1u64),
+        ..
+    };
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // Positive: concrete `safe::<Provider<Zero>>()` binds to Machine spec, and generic `apply<Kind>` defers
+    // `operate::<Kind, increment<Kind>>()` as an open call.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, safe_decl, safe_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, op_decl, op_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::machine_spec(prepared.calls[1]) != |pside|::SPEC_NONE);
+    require_ok(prepared.open_count == 1u32);
+
+    // Negative twin 1: applied non-generic conformance (`Plain<Zero>`, type_parameters.count == 0) refuses fail-closed.
+    resolved.static_syms[0] = plain_sym;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, safe_decl, safe_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Negative twin 2: unapplied generic conformance (`Provider` without `<Zero>`) refuses fail-closed.
+    resolved.static_syms[0] = prov_sym;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: empty_app };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, safe_decl, safe_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
