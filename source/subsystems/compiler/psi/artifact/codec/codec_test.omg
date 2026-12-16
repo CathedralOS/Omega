@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {wire}/hashes/digest_encoder.omg as de;
@@ -1819,6 +1820,68 @@ public machine test_physical_entry_storage(
     require_ok(bufs.input.interfaces.calling.parameters[0].identity == 17 && bufs.input.interfaces.calling.parameters[1].identity == 19);
     require_ok(bufs.input.interfaces.calling.parameters[0].access == |decl_tags|::ACCESS_OWNED && bufs.input.interfaces.calling.parameters[0].structural_type == 2
         && bufs.input.interfaces.calling.parameters[1].structural_type == 2);
+}
+
+public machine test_installed_policy_uses_the_retained_body_and_its_own_signatures(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    |entry_fixture|::add_schema(@mutable bufs.input);
+    require_ok(|canon|::append_program_entry(@mutable bufs.input, "linux_x86_64", 0, sample_digest(7)));
+    |entry_fixture|::add_calling(@mutable bufs.input);
+    // Keep the ABI from the fixture and supply a second distinct ABI.
+    // Drop the fixture's synthetic association with the application entry.
+    bufs.input.interfaces.calling.request_count = 0;
+    bufs.input.interfaces.calling.instance_count = 0;
+    let requirement: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Entry::store");
+    let physical: u64 = bufs.input.interfaces.calling.signatures[0];
+    let storage: u64 = |abi_identity|::calling_signature_id_for_application(
+        "Entry::store",
+        "App",
+        @bufs.input.interfaces.calling.operands[0..1],
+        @bufs.input.name_pool[..]
+    );
+    bufs.input.interfaces.calling.abis[1] = bufs.input.interfaces.calling.abis[0];
+    bufs.input.interfaces.calling.abis[1].id = storage;
+    bufs.input.interfaces.calling.abis[1].requirement = requirement;
+    bufs.input.interfaces.calling.abi_count = 2;
+    bufs.input.interfaces.calling.signature_count = 2;
+    bufs.input.interfaces.schemas[0].entry_signatures.first.id = physical;
+    bufs.input.interfaces.schemas[0].entry_signatures.second.id = storage;
+    let nominal: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Policy::plan");
+    let entry: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Policy::plan::plan");
+    let declaration: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "declaration(path(Policy::plan),callable)");
+    bufs.input.interfaces.schemas[0].policy_declaration = declaration;
+    bufs.input.interfaces.schemas[0].policy_machine = nominal;
+    bufs.input.interfaces.schemas[0].policy_entry = entry;
+    bufs.input.interfaces.schemas[0].policy_callable = |ssw|::ByteSpan { start: declaration.start +| 31, len: 8 };
+    bufs.input.interfaces.schemas[0].custody = |publication|::custody_simple(|publication|::CUSTODY_TOOLCHAIN_CONTRACT);
+    bufs.input.machines[1] = bufs.input.machines[0];
+    bufs.input.machines[1].id = 2;
+    bufs.input.machines[1].name_start = nominal.start;
+    bufs.input.machines[1].name_len = nominal.len;
+    bufs.input.machines[1].first_block = 1;
+    bufs.input.machine_count = 2;
+    bufs.input.blocks.rows[1] = bufs.input.blocks.rows[0];
+    bufs.input.blocks.count = 2;
+    bufs.input.interfaces.calling.signatures[1] = physical;
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
+    bufs.input.interfaces.calling.signatures[1] = storage;
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 1));
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 2, 2));
+    bufs.input.machines[1].block_count = 0;
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
+    require_ok(bufs.input.interfaces.calling.request_count == 0 && bufs.input.interfaces.schemas[0].policy_body == 0);
+    bufs.input.machines[1].block_count = 1;
+    require_ok(|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
+    require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
+    require_ok(bufs.input.interfaces.calling.instances[0].declaration == 2 && bufs.input.interfaces.calling.instances[0].machine_id == 2);
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.calling.instances[0].machine_id = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
 public machine test_canonical_entry_contracts(

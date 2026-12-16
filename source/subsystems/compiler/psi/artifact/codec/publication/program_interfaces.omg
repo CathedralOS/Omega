@@ -16,6 +16,7 @@ public data ServiceSchema [copy] {
     entry_signatures: |entry_signatures|::Pair;
     // Exact source-owned identities survive reuse of the selection workspace.
     // They identify the required body, never authority to execute it.
+    policy_body: u64;
     policy_machine: |wire|::ByteSpan;
     policy_entry: |wire|::ByteSpan;
     policy_declaration: |wire|::ByteSpan;
@@ -57,6 +58,92 @@ machine valid_span(
     size: u64
 ) -> bool {
     span.len != 0 && span.start <= size && span.len <= size - span.start
+}
+
+// An installed target contributes one policy instance in schema order.
+// Its two signatures are references into the shared ABI catalog. The
+// checked machine and its proof declaration have the same module ordinal.
+public machine bind_policy(
+    interfaces: @mutable ProgramInterfaces,
+    pool_size: u64,
+    index: u64,
+    entry: u64,
+    machine_id: u64
+) -> bool {
+    transition {
+        entry == 0 || machine_id == 0 || entry == machine_id || machine_id > 128 -> false,
+        interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
+        interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count -> false,
+        interfaces.entries[index].schema_index != index || interfaces.entries[index].machine_id != entry -> false,
+        index != interfaces.calling.request_count || index != interfaces.calling.instance_count -> false,
+        index >= interfaces.calling.requests.length || index >= interfaces.calling.instances.length -> false,
+        !unused(@interfaces.schemas[..index], machine_id, index) -> false,
+        _ -> {
+            let schema: ServiceSchema = interfaces.schemas[index];
+            let first: u64 = index * 2;
+            transition {
+                schema.policy_body != 0 || schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
+                !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
+                !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
+                !valid_span(schema.policy_declaration, pool_size) || !valid_span(schema.policy_callable, pool_size) -> false,
+                interfaces.calling.signature_count != interfaces.schema_count * 2 || first >= interfaces.calling.signatures.length - 1 -> false,
+                schema.entry_signatures.first.id == 0 || schema.entry_signatures.second.id == 0 -> false,
+                interfaces.calling.signatures[first] != schema.entry_signatures.first.id -> false,
+                interfaces.calling.signatures[first + 1] != schema.entry_signatures.second.id -> false,
+                _ -> {
+                    interfaces.calling.requests[index] = |policies|::Request {
+                        declaration: schema.declaration,
+                        custody: schema.custody,
+                        display_name: schema.declaration,
+                        instances: |policies|::Range { first: index, count: 1 },
+                        ..
+                    };
+                    interfaces.calling.instances[index] = |policies|::Instance {
+                        application: schema.application,
+                        declaration: machine_id as u32,
+                        machine_id: machine_id,
+                        signatures: |policies|::Range { first: first, count: 2 },
+                        ..
+                    };
+                    interfaces.schemas[index].policy_body = machine_id;
+                    interfaces.calling.request_count = index + 1;
+                    interfaces.calling.instance_count = index + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine unused(
+        prior: @[ServiceSchema],
+        id: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= prior.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            prior[remaining - 1].policy_body == id -> false,
+            _ -> unused(prior, id, remaining - 1)
+        }
+    }
+}
+
+// Package callables have no installed schema. A bound policy must use
+// the selected source identities instead of synthesized package names.
+public machine policy_schema(
+    interfaces: @ProgramInterfaces,
+    machine_id: u64,
+    count: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        machine_id == 0 || count == 0 || count > interfaces.schemas.length -> interfaces.schema_count,
+        interfaces.schemas[count - 1].policy_body == machine_id -> count - 1,
+        _ -> policy_schema(interfaces, machine_id, count - 1)
+    }
 }
 
 public machine insert(
