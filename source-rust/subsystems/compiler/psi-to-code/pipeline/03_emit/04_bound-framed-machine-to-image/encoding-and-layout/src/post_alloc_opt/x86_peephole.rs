@@ -2475,9 +2475,26 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
         }
         // Pure loads from memory (full XMM/YMM overwrite, zero-extending upper lane if 128-bit):
         (1, 0x10 | 0x28 | 0x6f) if !is_reg && vex.vvvv == 0 => Some((0, 1u16 << reg)),
-        // Reg-reg vector moves (`vmovups`/`vmovaps`/`vmovdqa`/`vmovdqu`):
-        (1, 0x10 | 0x28 | 0x6f) if is_reg && vex.vvvv == 0 => Some((1u16 << rm_reg, 1u16 << reg)),
-        (1, 0x11 | 0x29 | 0x7f) if is_reg && vex.vvvv == 0 => Some((1u16 << reg, 1u16 << rm_reg)),
+        // Reg-reg scalar merge moves (`vmovss`/`vmovsd`, `pp = 2 | 3`): read both `vvvv` and source.
+        (1, 0x10) if is_reg && matches!(vex.pp, 2 | 3) => {
+            Some(((1u16 << vex.vvvv) | (1u16 << rm_reg), 1u16 << reg))
+        }
+        (1, 0x11) if is_reg && matches!(vex.pp, 2 | 3) => {
+            Some(((1u16 << vex.vvvv) | (1u16 << reg), 1u16 << rm_reg))
+        }
+        // Reg-reg full vector moves (`vmovups`/`vmovupd`/`vmovaps`/`vmovapd`/`vmovdqa`/`vmovdqu`):
+        (1, 0x10 | 0x28) if is_reg && matches!(vex.pp, 0 | 1) && vex.vvvv == 0 => {
+            Some((1u16 << rm_reg, 1u16 << reg))
+        }
+        (1, 0x6f) if is_reg && matches!(vex.pp, 1 | 2) && vex.vvvv == 0 => {
+            Some((1u16 << rm_reg, 1u16 << reg))
+        }
+        (1, 0x11 | 0x29) if is_reg && matches!(vex.pp, 0 | 1) && vex.vvvv == 0 => {
+            Some((1u16 << reg, 1u16 << rm_reg))
+        }
+        (1, 0x7f) if is_reg && matches!(vex.pp, 1 | 2) && vex.vvvv == 0 => {
+            Some((1u16 << reg, 1u16 << rm_reg))
+        }
         // `vpxor reg, reg, reg` zero-idiom: reads nothing, writes `reg`.
         (1, 0xef) if is_reg && vex.pp == 1 && vex.vvvv == rm_reg => Some((0, 1u16 << reg)),
         // 2-operand unary VEX ops (`vpabsb/w/d`, `vpmovsxbw/wd/dq`, `vpmovzxbw/wd/dq`, `vpbroadcastb/w/d/q`, `vpermq`):
