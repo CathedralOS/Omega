@@ -933,6 +933,12 @@ public machine test_wrapping_integer_carriers(
     let sum: [u8; 4] = [0x6A, 0xC1, 0x21, 2];
     check(buffers, half, 32767, half, 1, |scalar_body|::WRAPPING_INTEGER_ADD, @sum[..]);
 
+    // A negative count must be reduced before it is narrowed to i32.
+    let odd: |scalar_body|::ScalarType = |scalar_body|::signed_type(24);
+    let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(64);
+    let reduce: [u8; 11] = [0x42, 24, 0x81, 0x42, 24, 0x7C, 0x42, 24, 0x82, 0xA7, 0x74];
+    check(buffers, odd, 3, signed, 18446744073709551615, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @reduce[..]);
+
     machine check(
         buffers: @mutable SavedPsiWasmTestBuffers,
         left_type: |scalar_body|::ScalarType,
@@ -1243,6 +1249,24 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     require_true(refused_component.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE);
     require_true(refused_component.component_byte_length == 0u64 && refused_component.wit_byte_length == 0u64);
     require_true(buffers.component_output[0] == 92u8 && buffers.wit_output[0] == 93u8);
+
+    // A core i24 result has no matching component primitive.
+    let odd: |scalar_body|::ScalarType = |scalar_body|::signed_type(24);
+    let partial: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, odd, 1, odd, 2, true, |scalar_body|::WRAPPING_INTEGER_ADD);
+    require_true(partial.ok && partial.written > 0 && partial.written <= buffers.artifact_bytes.length);
+    buffers.wit_output[0] = 91;
+    buffers.component_output[0] = 92;
+    let refused_width: |wasm_compiler|::CompiledWasmComponent = |wasm_compiler|::compile_saved_psi_to_wasm_component(
+        @buffers.artifact_bytes[..partial.written],
+        load_limits,
+        @pkg_name[..],
+        @raw_export_name[..],
+        @mutable buffers.compile_workspace,
+        @mutable buffers.component_output[..],
+        @mutable buffers.wit_output[..]
+    );
+    require_true(refused_width.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE);
+    require_true(buffers.wit_output[0] == 91 && buffers.component_output[0] == 92);
 }
 
 public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
