@@ -32,7 +32,7 @@ machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) 
         _ -> return -1
     }
     machine place(root: i32, kind: i32) {
-        transition ((kind == 32) || (kind == 64)) && (self.place_fields[value] < 0) &&
+        transition (omega_unsigned_width(kind) > 0) && (self.place_fields[value] < 0) &&
             (self.place_offsets[value] == 0) && (self.place_indirect[value] == 0) &&
             (self.immutable_integer_cell(state, root, kind) == 1) {
             true -> return root

@@ -3396,10 +3396,16 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine subword_add_bounds(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_subword_sum_fits(source, state_index, before, row.left, row.right,
-            omega_subword_ceiling(omega_unsigned_width(expected)),
-            self.value_guard.condition, self.value_guard.truth) {
-            1 -> retain(OmegaCheckedValueKind::ExactAddition, self.parser.expressions[expression].payload0)
+        let width: i32 = omega_unsigned_width(expected);
+        transition (self.prove_subword_sum_fits(source, state_index, before, row.left, row.right,
+            omega_subword_ceiling(width),
+            self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
+                self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) ||
+            (self.variable_sum_upper_slot(source, state_index, before, row.left, row.right,
+                self.value_guard.condition, self.value_guard.truth, 0, width) >= 0) ||
+            (self.field_variable_sum_fits(state_index, before, row.left, row.right, width) == 1) {
+            true -> retain(OmegaCheckedValueKind::ExactAddition, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }
     }
@@ -7760,31 +7766,328 @@ machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index:
     }
 }
 
+data OmegaConstExprCursor {
+    case Fail;
+    case Ok(value: i32, next: i32);
+}
+
+machine omega_const_expr_skip_ws(source: @[u8], pos: i32, limit: i32) -> i32 {
+    transition true { true -> step(pos) }
+    machine step(cursor: i32) {
+        transition cursor < limit {
+            true -> check_ws(cursor, source[cursor])
+            _ -> return cursor
+        }
+    }
+    machine check_ws(cursor: i32, byte: i32) {
+        transition omega_is_whitespace(byte) {
+            1 -> step(cursor + 1)
+            _ -> check_comment(cursor, byte)
+        }
+    }
+    machine check_comment(cursor: i32, byte: i32) {
+        transition (byte == '/') && (cursor + 1 < limit) {
+            true -> comment_kind(cursor, source[cursor + 1])
+            _ -> return cursor
+        }
+    }
+    machine comment_kind(cursor: i32, next_byte: i32) {
+        transition next_byte {
+            '/' -> line_comment(cursor + 2)
+            '*' -> block_comment(cursor + 2)
+            _ -> return cursor
+        }
+    }
+    machine line_comment(cursor: i32) {
+        transition cursor < limit {
+            true -> line_byte(cursor, source[cursor])
+            _ -> return cursor
+        }
+    }
+    machine line_byte(cursor: i32, byte: i32) {
+        transition byte == '\n' {
+            true -> step(cursor + 1)
+            _ -> line_comment(cursor + 1)
+        }
+    }
+    machine block_comment(cursor: i32) {
+        transition cursor + 1 < limit {
+            true -> block_byte(cursor, source[cursor], source[cursor + 1])
+            _ -> return limit
+        }
+    }
+    machine block_byte(cursor: i32, a: i32, b: i32) {
+        transition (a == '*') && (b == '/') {
+            true -> step(cursor + 2)
+            _ -> block_comment(cursor + 1)
+        }
+    }
+}
+
+machine omega_const_expr_ident_end(source: @[u8], pos: i32, limit: i32) -> i32 {
+    transition (pos < limit) && (omega_is_identifier_start(source[pos]) == 1) {
+        true -> step(pos + 1)
+        _ -> return -1
+    }
+    machine step(cursor: i32) {
+        transition (cursor < limit) && (omega_is_identifier_continue(source[cursor]) == 1) {
+            true -> step(cursor + 1)
+            _ -> return cursor
+        }
+    }
+}
+
+// Scan either a bare identifier or a file-qualified reference `|alias|::NAME`.
+machine omega_const_expr_ref_end(source: @[u8], pos: i32, limit: i32) -> i32 {
+    transition pos < limit {
+        true -> kind(source[pos])
+        _ -> return -1
+    }
+    machine kind(byte: i32) {
+        transition byte == '|' {
+            true -> pipe_body(pos + 1)
+            _ -> return omega_const_expr_ident_end(source, pos, limit)
+        }
+    }
+    machine pipe_body(cursor: i32) {
+        transition cursor < limit {
+            true -> pipe_byte(cursor, source[cursor])
+            _ -> return -1
+        }
+    }
+    machine pipe_byte(cursor: i32, byte: i32) {
+        transition byte == '|' {
+            true -> after_pipe(omega_const_expr_skip_ws(source, cursor + 1, limit))
+            _ -> pipe_body(cursor + 1)
+        }
+    }
+    machine after_pipe(cursor: i32) {
+        transition (cursor + 1 < limit) && (source[cursor] == ':') && (source[cursor + 1] == ':') {
+            true -> return omega_const_expr_ident_end(source,
+                omega_const_expr_skip_ws(source, cursor + 2, limit), limit)
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eval_array_length_atom(
+    @mutable self, source: @[u8], pos: i32, limit: i32, depth: i32
+) -> OmegaConstExprCursor {
+    let p: i32 = omega_const_expr_skip_ws(source, pos, limit);
+    transition (p < limit) && (depth < 32) {
+        true -> dispatch(p, source[p])
+        _ -> return OmegaConstExprCursor::Fail
+    }
+    machine dispatch(p: i32, byte: i32) {
+        transition byte {
+            '(' -> paren(self.eval_array_length_add(source, p + 1, limit, depth + 1))
+            _ -> number_or_ref(p, byte)
+        }
+    }
+    machine paren(inner: OmegaConstExprCursor) {
+        transition inner {
+            OmegaConstExprCursor::Ok{value, next} -> paren_close(value, omega_const_expr_skip_ws(source, next, limit))
+            OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine paren_close(value: i32, q: i32) {
+        transition (q < limit) && (source[q] == ')') {
+            true -> return OmegaConstExprCursor::Ok(value, q + 1)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine number_or_ref(p: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') {
+            true -> digits(p, 0, 0)
+            _ -> named_ref(p, omega_const_expr_ref_end(source, p, limit))
+        }
+    }
+    machine digits(cursor: i32, acc: i32, seen: i32) {
+        transition cursor < limit {
+            true -> digit_byte(cursor, acc, seen, source[cursor])
+            _ -> digit_done(cursor, acc, seen)
+        }
+    }
+    machine digit_byte(cursor: i32, acc: i32, seen: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') {
+            true -> digit_add(cursor, acc, byte - '0')
+            _ -> digit_sep(cursor, acc, seen, byte)
+        }
+    }
+    machine digit_add(cursor: i32, acc: i32, d: i32) {
+        transition acc <= (2147483647 - d) / 10 {
+            true -> digits(cursor + 1, acc * 10 + d, 1)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine digit_sep(cursor: i32, acc: i32, seen: i32, byte: i32) {
+        transition byte == '_' {
+            true -> digits(cursor + 1, acc, seen)
+            _ -> digit_suffix(cursor, acc, seen, byte)
+        }
+    }
+    machine digit_suffix(cursor: i32, acc: i32, seen: i32, byte: i32) {
+        transition omega_is_identifier_start(byte) {
+            1 -> check_suffix(cursor, omega_const_expr_ident_end(source, cursor, limit), acc, seen)
+            _ -> digit_done(cursor, acc, seen)
+        }
+    }
+    machine check_suffix(s_start: i32, s_end: i32, acc: i32, seen: i32) {
+        transition (seen == 1) && (s_end > s_start) &&
+            ((self.span_equals(source, s_start, s_end, "u64") == 1) ||
+             (self.span_equals(source, s_start, s_end, "u32") == 1) ||
+             (self.span_equals(source, s_start, s_end, "u16") == 1) ||
+             (self.span_equals(source, s_start, s_end, "u8") == 1) ||
+             (self.span_equals(source, s_start, s_end, "usize") == 1)) {
+            true -> return OmegaConstExprCursor::Ok(acc, s_end)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine digit_done(cursor: i32, acc: i32, seen: i32) {
+        transition seen == 1 {
+            true -> return OmegaConstExprCursor::Ok(acc, cursor)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine named_ref(p: i32, ref_end: i32) {
+        transition ref_end > p {
+            true -> resolve_const(ref_end, self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const))
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine resolve_const(ref_end: i32, const_idx: i32) {
+        transition (const_idx >= 0) && (const_idx < 16384) &&
+            (self.const_states[const_idx] == 2) &&
+            (omega_unsigned_width(self.const_types[const_idx]) > 0) &&
+            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
+            true -> return OmegaConstExprCursor::Ok(self.const_lows[const_idx], ref_end)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eval_array_length_mul(
+    @mutable self, source: @[u8], pos: i32, limit: i32, depth: i32
+) -> OmegaConstExprCursor {
+    transition self.eval_array_length_atom(source, pos, limit, depth) {
+        OmegaConstExprCursor::Ok{value, next} -> more(value, next)
+        OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+    }
+    machine more(acc: i32, cursor: i32) {
+        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition p < limit {
+            true -> op(acc, p, source[p])
+            _ -> return OmegaConstExprCursor::Ok(acc, cursor)
+        }
+    }
+    machine op(acc: i32, p: i32, byte: i32) {
+        transition byte {
+            '*' -> mul_rhs(acc, self.eval_array_length_atom(source, p + 1, limit, depth))
+            '/' -> div_rhs(acc, self.eval_array_length_atom(source, p + 1, limit, depth))
+            _ -> return OmegaConstExprCursor::Ok(acc, p)
+        }
+    }
+    machine mul_rhs(acc: i32, rhs: OmegaConstExprCursor) {
+        transition rhs {
+            OmegaConstExprCursor::Ok{value, next} -> mul_check(acc, value, next)
+            OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine mul_check(acc: i32, val: i32, next: i32) {
+        transition (acc >= 0) && (val >= 0) && ((val == 0) || (acc <= 2147483647 / val)) {
+            true -> more(acc * val, next)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine div_rhs(acc: i32, rhs: OmegaConstExprCursor) {
+        transition rhs {
+            OmegaConstExprCursor::Ok{value, next} -> div_check(acc, value, next)
+            OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine div_check(acc: i32, val: i32, next: i32) {
+        transition (acc >= 0) && (val > 0) {
+            true -> more(acc / val, next)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eval_array_length_add(
+    @mutable self, source: @[u8], pos: i32, limit: i32, depth: i32
+) -> OmegaConstExprCursor {
+    transition self.eval_array_length_mul(source, pos, limit, depth) {
+        OmegaConstExprCursor::Ok{value, next} -> more(value, next)
+        OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+    }
+    machine more(acc: i32, cursor: i32) {
+        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition p < limit {
+            true -> op(acc, p, source[p])
+            _ -> return OmegaConstExprCursor::Ok(acc, cursor)
+        }
+    }
+    machine op(acc: i32, p: i32, byte: i32) {
+        transition byte {
+            '+' -> add_rhs(acc, self.eval_array_length_mul(source, p + 1, limit, depth))
+            '-' -> sub_rhs(acc, self.eval_array_length_mul(source, p + 1, limit, depth))
+            _ -> return OmegaConstExprCursor::Ok(acc, p)
+        }
+    }
+    machine add_rhs(acc: i32, rhs: OmegaConstExprCursor) {
+        transition rhs {
+            OmegaConstExprCursor::Ok{value, next} -> add_check(acc, value, next)
+            OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine add_check(acc: i32, val: i32, next: i32) {
+        transition (acc >= 0) && (val >= 0) && (acc <= 2147483647 - val) {
+            true -> more(acc + val, next)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine sub_rhs(acc: i32, rhs: OmegaConstExprCursor) {
+        transition rhs {
+            OmegaConstExprCursor::Ok{value, next} -> sub_check(acc, value, next)
+            OmegaConstExprCursor::Fail -> return OmegaConstExprCursor::Fail
+        }
+    }
+    machine sub_check(acc: i32, val: i32, next: i32) {
+        transition (val >= 0) && (acc >= val) {
+            true -> more(acc - val, next)
+            _ -> return OmegaConstExprCursor::Fail
+        }
+    }
+}
+
+machine OmegaScalarCompiler::evaluate_array_length_expr(
+    @mutable self, source: @[u8], start: i32, end: i32
+) -> i32 {
+    transition (start >= 0) && (start < end) && (end <= source.len) {
+        true -> eval(self.eval_array_length_add(source, start, end, 0))
+        _ -> return -1
+    }
+    machine eval(res: OmegaConstExprCursor) {
+        transition res {
+            OmegaConstExprCursor::Ok{value, next} -> finish(value, omega_const_expr_skip_ws(source, next, end))
+            OmegaConstExprCursor::Fail -> return -1
+        }
+    }
+    machine finish(value: i32, tail: i32) {
+        transition (tail == end) && (value >= 0) {
+            true -> return value
+            _ -> return -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i32) -> i32 {
     transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].count
         _ -> length_span(self.parser.type_references[self.array_syntax(array)])
     }
     machine length_span(row: OmegaTypeReferenceSyntax) {
-        transition (row.payload1 < row.payload2) && (source[row.payload1] >= '0') && (source[row.payload1] <= '9') {
-            true -> literal(row)
-            _ -> named_const(self.resolve_declaration(source, row.payload1, row.payload2, OmegaDeclarationKind::Const))
-        }
-    }
-    machine named_const(const_idx: i32) {
-        transition (const_idx >= 0) && (const_idx < self.parser.const_count) && (self.const_states[const_idx] == 2) &&
-            ((self.const_types[const_idx] == 8) || (self.const_types[const_idx] == 32) || (self.const_types[const_idx] == 64)) &&
-            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
-            true -> return self.const_lows[const_idx]
-            _ -> return -1
-        }
-    }
-    machine literal(row: OmegaTypeReferenceSyntax) {
-        self.scan_scalar_literal(source, row.payload1, row.payload2, 32);
-        transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> return self.literal_value
-            _ -> return -1
-        }
+        return self.evaluate_array_length_expr(source, row.payload1, row.payload2);
     }
 }
 

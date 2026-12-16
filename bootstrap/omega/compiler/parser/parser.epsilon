@@ -15471,11 +15471,56 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine array_length_token() {
+        transition true { true -> array_length_step(0, 1, -1, 0) }
+    }
+
+    machine array_length_scan(depth: i32, expect_atom: i32, start: i32, end: i32) {
+        transition self.scan_significant_token(source) {
+            OmegaParserScanResult::Token -> array_length_token_ok(depth, expect_atom, start, end)
+            OmegaParserScanResult::End -> array_length_eof(start)
+            OmegaParserScanResult::Internal -> internal_failure()
+        }
+    }
+
+    machine array_length_token_ok(depth: i32, expect_atom: i32, start: i32, end: i32) {
+        transition source[self.scan.token_start] == '\\' {
+            true -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedPathMember,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+            _ -> array_length_step(depth, expect_atom, start, end)
+        }
+    }
+
+    machine array_length_eof(start: i32) {
+        transition start < 0 {
+            true -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedArrayLength,
+                source.len,
+                source.len
+            )
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedArrayEnd,
+                source.len,
+                source.len
+            )
+        }
+    }
+
+    machine array_length_step(depth: i32, expect_atom: i32, start: i32, end: i32) {
+        transition expect_atom {
+            1 -> array_length_atom(depth, start)
+            _ -> array_length_after_atom(depth, start, end)
+        }
+    }
+
+    machine array_length_atom(depth: i32, start: i32) {
         transition self.reference_token(source) {
-            OmegaTokenKind::Integer -> array_length_integer()
-            OmegaTokenKind::Identifier -> retain_array_length()
+            OmegaTokenKind::Integer -> array_length_integer(depth, start)
+            OmegaTokenKind::Identifier -> array_length_keep_atom(depth, start)
             OmegaTokenKind::Keyword -> incomplete_root()
-            OmegaTokenKind::Punctuation -> array_length_punctuation()
+            OmegaTokenKind::Punctuation -> array_length_punctuation(depth, start)
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedArrayLength,
                 self.scan.token_start,
@@ -15484,24 +15529,53 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    machine array_length_integer() {
+    machine array_length_integer(depth: i32, start: i32) {
         transition self.scan.numeric_base {
-            OmegaNumericBase::Decimal -> array_length_decimal_integer()
+            OmegaNumericBase::Decimal -> array_length_decimal_integer(depth, start)
             _ -> incomplete_root()
         }
     }
 
-    machine array_length_decimal_integer() {
+    machine array_length_decimal_integer(depth: i32, start: i32) {
         transition (self.scan.numeric_empty_digits == 0) &&
-            (self.scan.numeric_has_suffix == 0) {
-            true -> retain_array_length()
+            ((self.scan.numeric_has_suffix == 0) ||
+             (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "u64") == 1) ||
+             (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "u32") == 1) ||
+             (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "u16") == 1) ||
+             (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "u8") == 1) ||
+             (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "usize") == 1)) {
+            true -> array_length_keep_atom(depth, start)
             _ -> incomplete_root()
         }
     }
 
-    machine array_length_punctuation() {
+    machine array_length_punctuation(depth: i32, start: i32) {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::RightBracket -> syntax_failure(
+            OmegaPunctuationKind::LeftParen -> array_length_open_paren(depth, start)
+            OmegaPunctuationKind::RightBracket -> array_length_empty_bracket(start)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_open_paren(depth: i32, start: i32) {
+        transition depth < 32 {
+            true -> array_length_push_paren(depth, start)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_push_paren(depth: i32, start: i32) {
+        let next_start: i32 = self.scan.token_start;
+        self.cursor = self.scan.next_cursor;
+        transition start < 0 {
+            true -> array_length_scan(depth + 1, 1, next_start, self.scan.token_end)
+            _ -> array_length_scan(depth + 1, 1, start, self.scan.token_end)
+        }
+    }
+
+    machine array_length_empty_bracket(start: i32) {
+        transition start < 0 {
+            true -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedArrayLength,
                 self.scan.token_start,
                 self.scan.token_end
@@ -15510,13 +15584,65 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    machine retain_array_length() {
-        self.type_array_frames[self.type_array_first + self.type_array_depth - 1].length_start =
-            self.scan.token_start;
-        self.type_array_frames[self.type_array_first + self.type_array_depth - 1].length_end =
-            self.scan.token_end;
+    machine array_length_keep_atom(depth: i32, start: i32) {
+        let first_start: i32 = self.scan.token_start;
+        let last_end: i32 = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(27) }
+        transition start < 0 {
+            true -> array_length_scan(depth, 0, first_start, last_end)
+            _ -> array_length_scan(depth, 0, start, last_end)
+        }
+    }
+
+    machine array_length_after_atom(depth: i32, start: i32, end: i32) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> array_length_after_punct(depth, start, end)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_after_punct(depth: i32, start: i32, end: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightBracket -> array_length_close_bracket(depth, start, end)
+            OmegaPunctuationKind::RightParen -> array_length_close_paren(depth, start)
+            OmegaPunctuationKind::Plus -> array_length_operator(depth, start)
+            OmegaPunctuationKind::Minus -> array_length_operator(depth, start)
+            OmegaPunctuationKind::Asterisk -> array_length_operator(depth, start)
+            OmegaPunctuationKind::Slash -> array_length_operator(depth, start)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_operator(depth: i32, start: i32) {
+        let last_end: i32 = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> array_length_scan(depth, 1, start, last_end) }
+    }
+
+    machine array_length_close_paren(depth: i32, start: i32) {
+        let last_end: i32 = self.scan.token_end;
+        transition depth > 0 {
+            true -> array_length_pop_paren(depth, start, last_end)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_pop_paren(depth: i32, start: i32, last_end: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> array_length_scan(depth - 1, 0, start, last_end) }
+    }
+
+    machine array_length_close_bracket(depth: i32, start: i32, end: i32) {
+        transition (depth == 0) && (start >= 0) {
+            true -> array_length_finish(start, end)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine array_length_finish(start: i32, end: i32) {
+        self.type_array_frames[self.type_array_first + self.type_array_depth - 1].length_start = start;
+        self.type_array_frames[self.type_array_first + self.type_array_depth - 1].length_end = end;
+        transition true { true -> finish_type_array_layer() }
     }
 
     machine array_end_token() {

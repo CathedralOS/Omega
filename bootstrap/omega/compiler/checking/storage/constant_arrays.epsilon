@@ -81,20 +81,51 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         }
     }
     machine count(array: OmegaTypeReferenceSyntax, scalar: i32) {
-        transition (array.payload1 < array.payload2) && (source[array.payload1] >= '0') && (source[array.payload1] <= '9') {
-            true -> resolved(scalar)
-            _ -> named(scalar, self.resolve_declaration(source, array.payload1, array.payload2, OmegaDeclarationKind::Const))
-        }
-    }
-    machine named(scalar: i32, extent: i32) {
-        transition extent >= 0 {
-            true -> evaluate_extent(scalar, extent)
+        transition (array.payload1 >= 0) && (array.payload1 < array.payload2) && (array.payload2 <= source.len) {
+            true -> count_scan(scalar, array.payload1, array.payload2)
             _ -> unsupported()
         }
     }
-    machine evaluate_extent(scalar: i32, extent: i32) {
+    machine count_scan(scalar: i32, cursor: i32, limit: i32) {
+        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition p < limit {
+            true -> count_byte(scalar, p, limit, source[p])
+            _ -> resolved(scalar)
+        }
+    }
+    machine count_byte(scalar: i32, p: i32, limit: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') {
+            true -> count_skip_num(scalar, p + 1, limit)
+            _ -> count_ref(scalar, p, limit, byte)
+        }
+    }
+    machine count_skip_num(scalar: i32, cursor: i32, limit: i32) {
+        transition (cursor < limit) && (omega_is_identifier_continue(source[cursor]) == 1) {
+            true -> count_skip_num(scalar, cursor + 1, limit)
+            _ -> count_scan(scalar, cursor, limit)
+        }
+    }
+    machine count_ref(scalar: i32, p: i32, limit: i32, byte: i32) {
+        transition (byte == '|') || (omega_is_identifier_start(byte) == 1) {
+            true -> count_ref_end(scalar, p, omega_const_expr_ref_end(source, p, limit), limit)
+            _ -> count_scan(scalar, p + 1, limit)
+        }
+    }
+    machine count_ref_end(scalar: i32, p: i32, ref_end: i32, limit: i32) {
+        transition ref_end > p {
+            true -> named(scalar, self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const), ref_end, limit)
+            _ -> unsupported()
+        }
+    }
+    machine named(scalar: i32, extent: i32, next_pos: i32, limit: i32) {
+        transition extent >= 0 {
+            true -> evaluate_extent(scalar, extent, next_pos, limit)
+            _ -> unsupported()
+        }
+    }
+    machine evaluate_extent(scalar: i32, extent: i32, next_pos: i32, limit: i32) {
         transition self.eval_const_decl(source, extent, self.parser.unit_index) {
-            1 -> resolved(scalar)
+            1 -> count_scan(scalar, next_pos, limit)
             _ -> return 0
         }
     }
