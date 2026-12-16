@@ -1,0 +1,59 @@
+// Conformance members stay on their parsed page. Each machine belongs to
+// the alias scope. A selection points to an existing machine and has no body.
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+
+public data Member [copy] {
+    case Invalid;
+    case Selection;
+    case Body(slot: u32, declaration: |machines|::Machine);
+}
+
+public machine read(
+    roots: @|parser|::ParsedRootItems,
+    provider: |machines|::ConformanceItem,
+    offset: u32
+) -> Member {
+    let span: |rel|::PageHandleSpan = provider.members;
+    let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset >= span.count || span.start.arena_index == 0 || span.start.generation == 0 -> Member::Invalid,
+        roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != span.start.generation -> Member::Invalid,
+        _ -> member_at(roots, span.start.generation, at - 1)
+    }
+}
+
+// Convert the one-based handle once. Validate the same zero-based slot
+// against both the live prefix and the backing page before reading it.
+machine member_at(
+    roots: @|parser|::ParsedRootItems,
+    generation: u32,
+    slot: u64
+) -> Member {
+    transition {
+        slot >= roots.conformances.items.length || slot >= (roots.conformances.used as u64) -> Member::Invalid,
+        _ ->
+            match roots.conformances.items[slot] {
+                |machines|::ConformanceMember::Selection { .. } -> Member::Selection,
+                |machines|::ConformanceMember::Machine { declaration, entry } ->
+                    match entry.source_gen == generation {
+                        true -> Member::Body { slot: slot as u32, declaration: declaration },
+                        false -> Member::Invalid
+                    }
+            }
+    }
+}
+
+public machine symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    slot: u32
+) -> u32 {
+    transition {
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> |rside|::SYMBOL_NONE,
+        resolved.symbol_kind[(owner - 1) as u64] != |rside|::KIND_CONFORMANCE -> |rside|::SYMBOL_NONE,
+        _ -> |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_MACHINE)
+    }
+}

@@ -2307,6 +2307,44 @@ machine request_body(
     }
 }
 
+// A concrete implementation argument keeps its own machines alive.
+// No ordinary call site need name them. A requirement on the trait alone
+// does not identify any one of its implementations.
+machine request_implementation(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    owner: u32
+) {
+    let slot: u64 = (owner as u64) -| 1;
+    transition {
+        !resolved.demand_imported_bodies || !is_ok(resolved) || owner == 0 -> {},
+        slot >= MAX_SYMBOLS -> {},
+        // As for an overload group, select by the recorded parent
+        // across the occupied prefix, independent of declaration order.
+        resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE -> children(resolved, owner, 0),
+        _ -> {}
+    }
+
+    machine children(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS
+        terminates by MAX_SYMBOLS - slot
+    {
+        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+            false -> {},
+            true -> {
+                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_MACHINE {
+                    true -> request_body(resolved, (slot + 1) as u32, false, BodyDemand::Reference),
+                    false -> {}
+                };
+                children(resolved, owner, slot + 1)
+            }
+        }
+    }
+}
+
 machine record_call(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
@@ -3401,7 +3439,16 @@ machine enqueue_application(
                             false -> false
                         };
                         match handled_impl {
-                            true -> {},
+                            true -> {
+                                let id: u64 = handle.arena_index as u64;
+                                match is_ok(resolved) && id > 0 && id <= resolved.type_syms.length {
+                                    true -> {
+                                        let selected: u32 = resolved.type_syms[id - 1];
+                                        request_implementation(resolved, selected);
+                                    },
+                                    false -> {}
+                                };
+                            },
                             false -> {
                                 let work_kind: u8 = match formal_is_const_value(tables, target, offset, resolved) {
                                     true -> WORK_CONST_ARG,
@@ -5191,6 +5238,7 @@ machine enqueue_trait_arguments(
                                         true -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, 0, 0, owner, 0),
                                         false -> {
                                             resolved.type_syms[slot - 1] = selected;
+                                            request_implementation(resolved, selected);
                                         }
                                     }
                                 },

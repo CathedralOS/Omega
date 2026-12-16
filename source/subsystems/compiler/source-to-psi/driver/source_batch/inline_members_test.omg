@@ -1,0 +1,217 @@
+use driver/source_batch/type_source_batch.omg as type_batch;
+use {wire}/codec_bytes.omg as wire;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/prepare_source_batch.omg as preparation;
+use driver/source_batch/lower_source_batch.omg as lowering;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use source_to_psi_envelope.omg as envelope;
+use {checked_program}/checked_program_verdict.omg as verdict;
+
+public trait InlineMemberTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_index_refusal(
+    source: @[u8],
+    work: @mutable |envelope|::Stage06Workspace
+)
+    crashes? Trap
+{
+    check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(!work.verdict.admitted && work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_same_member_name_in_distinct_provider_scopes()
+    satisfies InlineMemberTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } machine main() reaches Required { _ = Required::get(); }";
+    check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } machine main() reaches Required { _ = Required::get(); }";
+    require_index_refusal(invalid, @mutable work);
+}
+
+public machine test_check_nested_state_in_provider()
+    satisfies InlineMemberTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } } machine main() reaches Required { _ = Required::get(); }";
+    check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } } machine main() reaches Required { _ = Required::get(); }";
+    require_index_refusal(invalid, @mutable work);
+}
+
+public machine test_inline_signature_and_refined_trait_argument_are_both_checked()
+    satisfies InlineMemberTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let valid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
+    check(|envelope|::parse_resolve_and_type_text(valid, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let owner: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "Selected"),
+        |side|::KIND_CONFORMANCE
+    );
+    let member: u32 = |side|::find_child_by_name_and_kind(@work.resolved, owner, |side|::lookup_name_id(@work.resolved.names, "flush"), |side|::KIND_MACHINE);
+    let id: u64 = member as u64;
+    match id > 0 && id <= work.typed.sym_types.length {
+        false -> {
+            crash Trap;
+        },
+        true -> check(owner != 0 && |types|::type_kind(@work.typed.pool, work.typed.sym_types[id - 1]) == |types|::TY_KIND_MACHINE)
+    };
+
+    let invalid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
+    check(|envelope|::parse_resolve_and_type_text(invalid, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING);
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_selected_implementation_resumes_only_its_own_members()
+    satisfies InlineMemberTests::run
+    crashes? Trap
+{
+    let policy: @[u8] = "public trait Layout<T> { machine get() -> u32 reaches none; } public boundary data Storage<T, const P: Layout<T>>; machine early() -> u32 { 1u32 } public Local satisfies Layout<u8> { machine get() -> u32 { early() } } public Other satisfies Layout<u8> { machine get() -> u32 { missing() } }";
+    let local: @[u8] = "use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>; machine main() {}";
+    imported(local, policy, true, true);
+    imported("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Other>; machine main() {}", policy, true, false);
+    imported(local, policy, false, false);
+}
+
+machine imported(
+    entry: @[u8],
+    policy: @[u8],
+    demand: bool,
+    valid: bool
+)
+    crashes? Trap
+{
+    mutable storage: [u8; 512];
+    let limit: u64 = entry.length +| policy.length;
+    _ = |wire|::write_bytes(@mutable storage[..], 0, entry);
+    _ = |wire|::write_bytes(@mutable storage[..], entry.length, policy);
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, entry.length), file(1, entry.length, policy.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    transition limit <= storage.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bytes: @[u8] = @storage[..limit];
+            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+            transition |resolve_batch|::resolve_imported_with_entry(
+                    entry,
+                    files[0],
+                    @pages[0].parsed.roots,
+                    bytes,
+                    @pages[1..],
+                    |sources|::SourceRoots { demand_imported_bodies: demand, .. },
+                    @imports[..],
+                    @mutable first,
+                    @mutable bindings[..],
+                    @mutable symbols
+                ) {
+                |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+                    check(!valid && source_id == 1 && refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER),
+                |resolve_batch|::ModuleResult::Complete -> {
+                    check(valid && symbols.outstanding_bodies == 0);
+                    let name: u32 = |side|::lookup_name_id(@symbols.names, "get");
+                    let chosen: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[0].root_syms[3], name, |side|::KIND_MACHINE);
+                    let unused: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[0].root_syms[4], name, |side|::KIND_MACHINE);
+                    let early: u32 = bindings[0].root_syms[2];
+                    check(chosen != 0 && unused != 0 && early != 0 && |side|::body_deferred(@symbols, unused));
+                    check(!|side|::body_deferred(@symbols, chosen) && !|side|::body_deferred(@symbols, early));
+                    mutable typed: |types|::TypedSyntaxSideTable;
+                    mutable output: [|type_batch|::TypedPage; 2];
+                    check(|type_batch|::type_with_entry(
+                        entry,
+                        @pages[0].parsed.roots,
+                        @first,
+                        bytes,
+                        @pages[1..],
+                        @bindings[..],
+                        @mutable symbols,
+                        @mutable typed,
+                        @mutable output[..]
+                    ) in |type_batch|::ModuleResult::Complete);
+                    mutable facts: |prepared|::PreparedSyntaxSideTable;
+                    mutable saved: [|preparation|::PreparedPage; 2];
+                    mutable program: |ir|::LoweredProgram;
+                    check(|preparation|::prepare_with_entry(
+                        @pages[0].parsed.roots,
+                        @first,
+                        @pages[1..],
+                        @bindings[..],
+                        @output[..],
+                        @mutable symbols,
+                        @mutable typed,
+                        @mutable facts,
+                        @mutable saved[..]
+                    ) in |preparation|::ModuleResult::Complete);
+                    check(facts.pending_bodies == 0 && facts.prepared_bodies == 1);
+                    check(|lowering|::lower_with_entry(
+                        entry,
+                        @pages[0].parsed,
+                        @first,
+                        bytes,
+                        @pages[1..],
+                        @bindings[..],
+                        @output[..],
+                        @saved[..],
+                        @mutable symbols,
+                        @mutable typed,
+                        @mutable facts,
+                        @mutable program
+                    ) in |lowering|::ModuleResult::Complete);
+                    check(program.machine_count == 3);
+                    check(program.machines[0].sym_id == first.root_syms[2]);
+                    check(program.machines[1].sym_id == early && program.machines[2].sym_id == chosen);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
