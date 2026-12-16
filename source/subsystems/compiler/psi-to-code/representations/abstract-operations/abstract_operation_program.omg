@@ -100,7 +100,7 @@ public const MAX_ABSTRACT_FUNCTIONS: u64 = 128u64;
 // Slot zero is the absent value. The allocator solves two 64-bit words per function.
 public const MAX_ABSTRACT_VREGS: u64 = 128u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
-public const MAX_ABSTRACT_OPERATIONS: u64 = 4096u64;
+public const MAX_ABSTRACT_OPERATIONS: u64 = 8192u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = 2048u64;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
 

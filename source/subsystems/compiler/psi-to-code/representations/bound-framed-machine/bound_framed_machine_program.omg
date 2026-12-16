@@ -25,7 +25,7 @@ public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
 public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 
 public const MAX_BOUND_FUNCTIONS: u64 = 128u64;
-public const MAX_BOUND_INSTRUCTIONS: u64 = 4096u64;
+public const MAX_BOUND_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_BOUND_BLOCKS: u64 = 2048u64;
 
 // Entry moves run after saving the caller state and before any branch target.
