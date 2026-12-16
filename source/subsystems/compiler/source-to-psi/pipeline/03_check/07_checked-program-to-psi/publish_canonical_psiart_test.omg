@@ -5,6 +5,9 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use production/build_requests.omg as requests;
+use production/boundary_calls.omg as boundaries;
+use {compiler_foundation}/language-core/build_ops.omg;
+use {syntax_trees_text}/storage/relocation.omg as handles;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -2439,25 +2442,108 @@ public machine test_dependency_requests_require_the_installed_signature(
         let member: u32 = types.boundary_applications[(application - 1) as u64].symbol;
         |requests|::classify(symbols, types, member, |typed_table|::applied_boundary_signature(types, application))
     }
+}
 
-    machine shared(
-        types: @mutable |typed_table|::TypedSyntaxSideTable,
-        target: u32
-    ) -> u32 {
-        |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_REFERENCE, target, |typed_table|::REF_ACCESS_SHARED, 0)
-    }
+machine shared(
+    types: @mutable |typed_table|::TypedSyntaxSideTable,
+    target: u32
+) -> u32 {
+    |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_REFERENCE, target, |typed_table|::REF_ACCESS_SHARED, 0)
+}
 
-    machine record(
-        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
-        types: @mutable |typed_table|::TypedSyntaxSideTable,
-        name: @[u8]
-    ) -> u32
-        crashes? Trap
-    {
-        let symbol: u32 = declare_symbol(symbols, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, name);
-        require_ok(symbol > 0 && symbol as u64 <= symbols.build_prelude_data.length);
-        symbols.build_prelude_data[(symbol - 1) as u64] = true;
-        |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_DATA, symbol, 0, 0)
+machine record(
+    symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    types: @mutable |typed_table|::TypedSyntaxSideTable,
+    name: @[u8]
+) -> u32
+    crashes? Trap
+{
+    let symbol: u32 = declare_symbol(symbols, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, name);
+    require_ok(symbol > 0 && symbol as u64 <= symbols.build_prelude_data.length);
+    symbols.build_prelude_data[(symbol - 1) as u64] = true;
+    |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_DATA, symbol, 0, 0)
+}
+
+public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entry(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    let subject: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Console");
+    require_ok(owner > 0 && owner as u64 <= resolved.symbol_is_boundary_trait.length);
+    require_ok(subject > 0 && subject as u64 <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.symbol_is_boundary_trait[(subject - 1) as u64] = true;
+    resolved.selection_protocol = owner;
+    resolved.selection_receiver = helper;
+    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    let result: u32 = record(@mutable resolved, @mutable typed, "BoundaryServiceReference");
+    let borrow: u32 = shared(@mutable typed, plan);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    let prepare: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare", first, |typed_table|::TYPE_U64);
+    let next: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "describe_service", next, result);
+    typed.selection_count = 1;
+    typed.selections[0] = |typed_table|::BuildSelection {
+        receiver: |typed_table|::SelectionReceiver::Helper { symbol: helper },
+        route: |resolved_table|::CallRoute {
+            kind: |resolved_table|::CALL_PRODUCT,
+            operation: |build_ops|::BUILD_OP_SERVICE_DESCRIPTION
+        },
+        protocol: |build_ops|::SEL_PROTO_DESCRIBE_SERVICE,
+        names: |handles|::page_handle_span(0, 1, 1),
+        requirement_symbol: subject,
+        prepare: prepare,
+        commit: commit,
+        ..
+    };
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    bufs.workspace.boundaries.collect_requests = true;
+    match request(@resolved, @typed, 1, prepare, bufs) {
+        |requests|::Request::PrepareService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match request(@resolved, @typed, 1, commit, bufs) {
+        |requests|::Request::DescribeService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.boundaries.owners[0] == subject);
+    require_ok(bufs.workspace.input.machine_service_id_count == 0);
+    require_ok(request(@resolved, @typed, 0, commit, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].requirement_symbol = 0;
+    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].requirement_symbol = subject;
+    typed.selections[0].commit = prepare;
+    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].commit = commit;
+    resolved.selection_protocol = subject;
+    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(bufs.workspace.input.service_count == 1);
+
+    machine request(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        types: @|typed_table|::TypedSyntaxSideTable,
+        occurrence: u32,
+        application: u32,
+        buffers: @mutable CanonicalPsiartTestBufs
+    ) -> |requests|::Request {
+        |boundaries|::service_request(symbols, types, occurrence, application, @mutable buffers.workspace.boundaries, @mutable buffers.workspace.input)
     }
 }
 

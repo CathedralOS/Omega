@@ -1,16 +1,21 @@
-// Source-owned companions for the installed dependency requests. A boundary
+// Source-owned companions for the installed Build requests. A boundary
 // declaration can be shared by many invocations. The host needs the emitted
 // machine and operation as well as the boundary to identify a particular call.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
 
 public data Request [copy] {
     case Unsupported;
     case RegisterPath;
     case RegisterBundled;
     case RegisterGit;
+    // The occurrence pairs the activation with its commit. Service is
+    // an artifact catalog id, never a typed symbol or a syntax handle.
+    case PrepareService(occurrence: u32, service: u64);
+    case DescribeService(occurrence: u32, service: u64);
 }
 
 public data Call [copy] {
@@ -56,6 +61,80 @@ machine shared(
     match |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, ty) == |types|::REF_ACCESS_SHARED {
         true -> |types|::type_data_a(pool, ty),
         false -> |types|::TYPE_NONE
+    }
+}
+
+// Stage 06 checked the activation operand against its producer. At the
+// publication boundary also require the installed protocol and the exact
+// declaration named by this occurrence. Deferred Product names have no
+// catalog identity in this Build.
+public machine service_requirement(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    occurrence: u32,
+    application: u32
+) -> u32 {
+    let at: u64 = (occurrence as u64) -| 1;
+    transition {
+        occurrence == 0 || at >= typed.selection_count || at >= typed.selections.length -> 0,
+        resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> 0,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[at];
+            let owner: u32 = row.requirement_symbol;
+            let index: u64 = (owner as u64) -| 1;
+            let installed: bool = match row.receiver {
+                |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
+                _ -> false
+            };
+            transition {
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_SERVICE_DESCRIPTION -> 0,
+                row.protocol != |ops|::SEL_PROTO_DESCRIBE_SERVICE || row.names.count != 1 || row.target != 0 -> 0,
+                application != row.prepare && application != row.commit -> 0,
+                owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> 0,
+                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
+                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
+                !service_member(resolved, typed, row.prepare, true) || !service_member(resolved, typed, row.commit, false) -> 0,
+                _ -> owner
+            }
+        }
+    }
+}
+
+machine service_member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    application: u32,
+    prepare: bool
+) -> bool {
+    let id: u64 = application as u64;
+    let signature: u32 = |types|::applied_boundary_signature(typed, application);
+    let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    let result: u32 = |types|::type_data_c(@typed.pool, signature);
+    transition {
+        id == 0 || id > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> false,
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 -> false,
+        first >= typed.pool.args.length || first >= (typed.pool.args_count as u64) -> false,
+        _ -> {
+            let member: u32 = typed.boundary_applications[id - 1].symbol;
+            let slot: u64 = (member as u64) -| 1;
+            let argument: u32 = typed.pool.args[first];
+            transition {
+                member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> false,
+                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
+                    false,
+                prepare -> {
+                    let plan: u32 = shared(@typed.pool, argument);
+                    result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
+                        && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "prepare")
+                },
+                _ ->
+                    argument == |types|::TYPE_U64 && installed_record(resolved, typed, result, "BoundaryServiceReference") && |symbols|::name_equals(
+                        @resolved.names,
+                        resolved.symbol_name[slot],
+                        "describe_service"
+                    )
+            }
+        }
     }
 }
 
