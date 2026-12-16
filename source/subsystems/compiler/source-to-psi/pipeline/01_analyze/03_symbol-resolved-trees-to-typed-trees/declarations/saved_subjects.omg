@@ -137,16 +137,58 @@ public machine select_field(
         index: u64
     ) -> u32
         requires index <= |symbols|::MAX_SYMBOLS
-        terminates by |symbols|::MAX_SYMBOLS - index
     {
-        transition index < |symbols|::MAX_SYMBOLS && index < (resolved.symbol_count as u64) {
-            false -> 0,
-            true -> {
-                let field: bool = resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |symbols|::KIND_FIELD;
-                transition {
-                    !field -> position(resolved, owner, remaining, index + 1),
-                    remaining == 0 -> (index + 1) as u32,
-                    _ -> position(resolved, owner, remaining - 1, index + 1)
+        transition |symbols|::child_list_ready(resolved) {
+            true -> walk_children(resolved, |symbols|::first_child_symbol(resolved, owner), remaining, index, |symbols|::MAX_SYMBOLS),
+            false -> scan(resolved, owner, remaining, index)
+        }
+
+        machine walk_children(
+            resolved: @|symbols|::ResolvedSyntaxSideTable,
+            cursor: u32,
+            remaining: u32,
+            min_index: u64,
+            fuel: u64
+        ) -> u32
+            terminates by fuel
+        {
+            transition cursor == |symbols|::SYMBOL_NONE || fuel == 0u64 {
+                true -> 0,
+                false -> {
+                    let slot: u64 = (cursor - 1u32) as u64;
+                    transition slot < |symbols|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+                        false -> 0,
+                        true -> {
+                            let field: bool = slot >= min_index && resolved.symbol_kind[slot] == |symbols|::KIND_FIELD;
+                            transition {
+                                !field -> walk_children(resolved, |symbols|::next_sibling_symbol(resolved, cursor), remaining, min_index, fuel - 1u64),
+                                remaining == 0 -> cursor,
+                                _ -> walk_children(resolved, |symbols|::next_sibling_symbol(resolved, cursor), remaining - 1, min_index, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan(
+            resolved: @|symbols|::ResolvedSyntaxSideTable,
+            owner: u32,
+            remaining: u32,
+            index: u64
+        ) -> u32
+            requires index <= |symbols|::MAX_SYMBOLS
+            terminates by |symbols|::MAX_SYMBOLS - index
+        {
+            transition index < |symbols|::MAX_SYMBOLS && index < (resolved.symbol_count as u64) {
+                false -> 0,
+                true -> {
+                    let field: bool = resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |symbols|::KIND_FIELD;
+                    transition {
+                        !field -> scan(resolved, owner, remaining, index + 1),
+                        remaining == 0 -> (index + 1) as u32,
+                        _ -> scan(resolved, owner, remaining - 1, index + 1)
+                    }
                 }
             }
         }

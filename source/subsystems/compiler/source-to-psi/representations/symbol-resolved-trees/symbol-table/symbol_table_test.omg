@@ -383,4 +383,15 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     |side|::rebind_symbol_kind_and_decl(@mutable table, (dup_param as u64) -| 1u64, |side|::KIND_FIELD, true, 9u32);
     require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
     require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 9u32, |side|::KIND_FIELD) == dup_param);
+
+    // Intrusive per-parent child chain and per-(parent, name) chain traverse in ascending order.
+    require_true(|side|::child_list_ready(@table));
+    let second_field: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_FIELD, item_data, y_name, true, 10u32, 0u64, 0u64);
+    require_true(|side|::first_child_symbol(@table, item_data) == dup_param);
+    require_true(|side|::next_sibling_symbol(@table, dup_param) == second_field);
+    require_true(|side|::next_sibling_symbol(@table, second_field) == |side|::SYMBOL_NONE);
+    require_true(|side|::first_parent_name_symbol(@table, |side|::ROOT_SYMBOL, item_name) == item_data);
+    require_true(|side|::next_parent_name_symbol(@table, item_data) == item_const);
+    require_true(|side|::next_parent_name_symbol(@table, item_const) == item_domain);
+    require_true(|side|::next_parent_name_symbol(@table, item_domain) == |side|::SYMBOL_NONE);
 }
