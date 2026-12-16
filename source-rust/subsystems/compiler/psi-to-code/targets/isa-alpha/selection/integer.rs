@@ -2,7 +2,8 @@ use legalized_operations::{
     LegalizedExactIntegerOperator as Operator, LegalizedSaturatingOperator as SaturatingOperator,
     LegalizedScalarComparison as Comparison,
 };
-use semantic_vocabulary::{ClosedScalarType, IntegerSign};
+use semantic_vocabulary::{ClosedScalarType, IntegerSign, ScalarBitOperation};
+use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
 use super::{
     AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, SCRATCH, Selector, TEMP1, TEMP2, TEMP3,
@@ -281,75 +282,13 @@ impl Selector {
                 ]);
             }
         }
-        let loop_head = self.label();
-        let done = self.label();
         if !right {
-            self.code.extend([
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Label(loop_head),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Add(SCRATCH, SCRATCH),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(loop_head),
-                Instruction::Label(done),
-            ]);
+            self.shift_left_loop();
             if bits < 64 && wrapping {
                 self.wrap(bits, signed);
             }
-        } else if signed {
-            // Arithmetic right shift: for negative values, complement before
-            // and after nonnegative division by 2 to round toward -infinity.
-            let nonneg = self.label();
-            let neg_loop = self.label();
-            let neg_done = self.label();
-            self.code.extend([
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, 0),
-                Instruction::JumpLess(SCRATCH, TEMP3, neg_loop),
-                Instruction::Label(nonneg),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(nonneg),
-                Instruction::Label(neg_loop),
-                Instruction::Imm(AUXILIARY, u64::MAX),
-                Instruction::Sub(AUXILIARY, SCRATCH),
-                Instruction::Mov(SCRATCH, AUXILIARY),
-                Instruction::Label(loop_head),
-                Instruction::JumpZero(RIGHT_SCRATCH, neg_done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(loop_head),
-                Instruction::Label(neg_done),
-                Instruction::Imm(AUXILIARY, u64::MAX),
-                Instruction::Sub(AUXILIARY, SCRATCH),
-                Instruction::Mov(SCRATCH, AUXILIARY),
-                Instruction::Label(done),
-            ]);
         } else {
-            // Logical right shift: if bit 63 is set and count > 0, perform the
-            // first shift without signed overflow, then divide by 2 in a loop.
-            let rest = self.label();
-            self.code.extend([
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, u64::MAX),
-                Instruction::JumpLess(TEMP3, SCRATCH, rest),
-                Instruction::Imm(AUXILIARY, 1u64 << 63),
-                Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Imm(AUXILIARY, 1u64 << 62),
-                Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Label(rest),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(rest),
-                Instruction::Label(done),
-            ]);
+            self.shift_right_loop(signed);
         }
         self.code.push(Instruction::Mov(Value(result), SCRATCH));
         Ok(())
@@ -810,6 +749,423 @@ impl Selector {
             Instruction::Imm(SCRATCH, 0),
             Instruction::Label(done),
         ]);
+    }
+
+    pub(super) fn trapping_binary(
+        &mut self,
+        form: TrappingForm,
+        result: ValueId,
+        left: ValueId,
+        right: ValueId,
+    ) -> Result<(), String> {
+        let carrier = form.carrier;
+        let bits = carrier.bits();
+        let signed = carrier.is_signed();
+        let min = carrier.minimum_bits();
+        let max = carrier.maximum_bits();
+        self.code.extend([
+            Instruction::Mov(SCRATCH, Value(left)),
+            Instruction::Mov(RIGHT_SCRATCH, Value(right)),
+        ]);
+        match form.operation {
+            TrappingOperation::Add | TrappingOperation::Subtract => {
+                let is_sub = matches!(form.operation, TrappingOperation::Subtract);
+                if bits == 64 {
+                    self.add_sub_64_checked(is_sub, signed, true);
+                } else {
+                    self.code.push(if is_sub {
+                        Instruction::Sub(SCRATCH, RIGHT_SCRATCH)
+                    } else {
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH)
+                    });
+                    self.check_signed_range_or_trap(min, max);
+                }
+            }
+            TrappingOperation::Multiply => {
+                if (!signed && bits <= 31) || (signed && bits <= 32) {
+                    self.code.push(Instruction::Mul(SCRATCH, RIGHT_SCRATCH));
+                    self.check_signed_range_or_trap(min, max);
+                } else {
+                    self.mul_wide_checked(bits, signed, true);
+                }
+            }
+            TrappingOperation::Divide | TrappingOperation::Remainder => {
+                let is_rem = matches!(form.operation, TrappingOperation::Remainder);
+                let trap = self.label();
+                let ok = self.label();
+                self.code.push(Instruction::JumpZero(RIGHT_SCRATCH, trap));
+                if !signed {
+                    if bits == 64 {
+                        self.div_rem_u64(is_rem);
+                    } else {
+                        self.code.push(if is_rem {
+                            Instruction::Mod(SCRATCH, RIGHT_SCRATCH)
+                        } else {
+                            Instruction::Div(SCRATCH, RIGHT_SCRATCH)
+                        });
+                    }
+                    self.code.extend([
+                        Instruction::Jump(ok),
+                        Instruction::Label(trap),
+                        Instruction::Trap,
+                        Instruction::Label(ok),
+                    ]);
+                } else {
+                    let do_div = self.label();
+                    self.code.extend([
+                        Instruction::Imm(AUXILIARY, u64::MAX),
+                        Instruction::JumpEqual(RIGHT_SCRATCH, AUXILIARY, do_div),
+                        if is_rem {
+                            Instruction::Mod(SCRATCH, RIGHT_SCRATCH)
+                        } else {
+                            Instruction::Div(SCRATCH, RIGHT_SCRATCH)
+                        },
+                        Instruction::Jump(ok),
+                        Instruction::Label(do_div),
+                        // Trap on signed MIN /! -1 and MIN %! -1 for all signed widths.
+                        Instruction::Imm(TEMP1, min),
+                        Instruction::JumpEqual(SCRATCH, TEMP1, trap),
+                        if is_rem {
+                            Instruction::Imm(SCRATCH, 0)
+                        } else {
+                            Instruction::Mul(SCRATCH, AUXILIARY)
+                        },
+                        Instruction::Jump(ok),
+                        Instruction::Label(trap),
+                        Instruction::Trap,
+                        Instruction::Label(ok),
+                    ]);
+                }
+            }
+            TrappingOperation::ShiftLeft => {
+                // Count must satisfy 0 <= count < bits (in 64-bit signed order,
+                // negative counts and unsigned counts >= 2^63 are < 0).
+                let trap = self.label();
+                let count_ok = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(TEMP1, 0),
+                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, trap),
+                    Instruction::Imm(TEMP1, u64::from(bits)),
+                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, count_ok),
+                    Instruction::Label(trap),
+                    Instruction::Trap,
+                    Instruction::Label(count_ok),
+                ]);
+                if bits < 64 {
+                    // For narrow carriers (u8..u32, i8..i32) with count < bits,
+                    // the exact shifted value fits in signed 64-bit without wrapping.
+                    self.shift_left_loop();
+                    self.check_signed_range_or_trap(min, max);
+                } else {
+                    // 64-bit round-trip overflow check: (x << k) >> k == x.
+                    let rt_ok = self.label();
+                    self.code.extend([
+                        Instruction::Mov(TEMP5, SCRATCH),
+                        Instruction::Mov(TEMP6, RIGHT_SCRATCH),
+                    ]);
+                    self.shift_left_loop();
+                    self.code.extend([
+                        Instruction::Mov(TEMP7, SCRATCH),
+                        Instruction::Mov(RIGHT_SCRATCH, TEMP6),
+                    ]);
+                    self.shift_right_loop(signed);
+                    self.code.extend([
+                        Instruction::JumpEqual(SCRATCH, TEMP5, rt_ok),
+                        Instruction::Trap,
+                        Instruction::Label(rt_ok),
+                        Instruction::Mov(SCRATCH, TEMP7),
+                    ]);
+                }
+                self.code.push(Instruction::Label(done));
+            }
+            TrappingOperation::ShiftRight => {
+                let trap = self.label();
+                let count_ok = self.label();
+                self.code.extend([
+                    Instruction::Imm(TEMP1, 0),
+                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, trap),
+                    Instruction::Imm(TEMP1, u64::from(bits)),
+                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, count_ok),
+                    Instruction::Label(trap),
+                    Instruction::Trap,
+                    Instruction::Label(count_ok),
+                ]);
+                self.shift_right_loop(signed);
+            }
+            TrappingOperation::Convert { .. } => {
+                return Err("Alpha trapping binary cannot execute Convert form".into());
+            }
+        }
+        self.code.push(Instruction::Mov(Value(result), SCRATCH));
+        Ok(())
+    }
+
+    pub(super) fn trapping_convert(
+        &mut self,
+        form: TrappingForm,
+        source: SaturatingCarrier,
+        result: ValueId,
+        operand: ValueId,
+    ) -> Result<(), String> {
+        let TrappingOperation::Convert {
+            source: form_source,
+        } = form.operation
+        else {
+            return Err("Alpha trapping convert requires Convert form".into());
+        };
+        if form_source != source.sign() {
+            return Err("Alpha trapping convert source sign mismatch".into());
+        }
+        let target = form.carrier;
+        let target_signed = target.is_signed();
+        let target_bits = target.bits();
+        let min = target.minimum_bits();
+        let max = target.maximum_bits();
+        self.code.push(Instruction::Mov(SCRATCH, Value(operand)));
+        match source.sign() {
+            IntegerSign::Signed => {
+                if target_signed {
+                    if target_bits < 64 {
+                        self.check_signed_range_or_trap(min, max);
+                    }
+                } else {
+                    let trap = self.label();
+                    let nonneg = self.label();
+                    self.code.extend([
+                        Instruction::Imm(AUXILIARY, 0),
+                        Instruction::JumpLess(SCRATCH, AUXILIARY, trap),
+                        Instruction::Jump(nonneg),
+                        Instruction::Label(trap),
+                        Instruction::Trap,
+                        Instruction::Label(nonneg),
+                    ]);
+                    if target_bits < 64 {
+                        self.check_signed_range_or_trap(0, max);
+                    }
+                }
+            }
+            IntegerSign::Unsigned => {
+                if !(target_bits == 64 && !target_signed) {
+                    // Target maximum is <= i64::MAX < 2^63, so unsigned input fits
+                    // iff it is >= 0 and <= max in signed 64-bit order.
+                    self.check_signed_range_or_trap(0, max);
+                }
+            }
+        }
+        self.code.push(Instruction::Mov(Value(result), SCRATCH));
+        Ok(())
+    }
+
+    pub(super) fn bit_op(
+        &mut self,
+        operation: ScalarBitOperation,
+        integer: IntegerType,
+        result: ValueId,
+        operand: ValueId,
+    ) -> Result<(), String> {
+        let bits = width(integer)?;
+        if integer.sign() != IntegerSign::Unsigned {
+            return Err(format!(
+                "Alpha scalar bit operation requires an unsigned integer, got {integer:?}"
+            ));
+        }
+        self.code.push(Instruction::Mov(SCRATCH, Value(operand)));
+        match operation {
+            ScalarBitOperation::LeadingZeros => {
+                // Align the declared width's MSB to bit 63, then count zero bits.
+                let pad = 64 - u64::from(bits);
+                if pad > 0 {
+                    self.code.push(Instruction::Imm(RIGHT_SCRATCH, pad));
+                    self.shift_left_loop();
+                }
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(TEMP1, 0),
+                    Instruction::Imm(TEMP2, u64::from(bits)),
+                    Instruction::Imm(TEMP3, 0),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(TEMP2, done),
+                    Instruction::JumpLess(SCRATCH, TEMP3, done),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Add(SCRATCH, SCRATCH),
+                    Instruction::Sub(TEMP2, TEMP4),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                    Instruction::Mov(SCRATCH, TEMP1),
+                ]);
+            }
+            ScalarBitOperation::TrailingZeros => {
+                let is_zero = self.label();
+                let loop_head = self.label();
+                let nonneg = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(SCRATCH, is_zero),
+                    Instruction::Imm(TEMP1, 0),
+                    Instruction::Imm(TEMP2, 2),
+                    Instruction::Imm(TEMP3, 0),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpLess(SCRATCH, TEMP3, nonneg),
+                    // Nonnegative SCRATCH: check LSB via MOD 2, shift right via DIV 2.
+                    Instruction::Mov(AUXILIARY, SCRATCH),
+                    Instruction::Mod(AUXILIARY, TEMP2),
+                    Instruction::JumpEqual(AUXILIARY, TEMP4, done),
+                    Instruction::Div(SCRATCH, TEMP2),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Jump(loop_head),
+                    // Bit 63 set: t = SCRATCH + 2^63 has same parity; SCRATCH >> 1 = t / 2 + 2^62.
+                    Instruction::Label(nonneg),
+                    Instruction::Imm(AUXILIARY, 1u64 << 63),
+                    Instruction::Add(SCRATCH, AUXILIARY),
+                    Instruction::Mov(AUXILIARY, SCRATCH),
+                    Instruction::Mod(AUXILIARY, TEMP2),
+                    Instruction::JumpEqual(AUXILIARY, TEMP4, done),
+                    Instruction::Div(SCRATCH, TEMP2),
+                    Instruction::Imm(AUXILIARY, 1u64 << 62),
+                    Instruction::Add(SCRATCH, AUXILIARY),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(is_zero),
+                    Instruction::Imm(TEMP1, u64::from(bits)),
+                    Instruction::Label(done),
+                    Instruction::Mov(SCRATCH, TEMP1),
+                ]);
+            }
+            ScalarBitOperation::SwapBytes => {
+                if !matches!(bits, 8 | 16 | 32 | 64) {
+                    return Err(format!(
+                        "Alpha SwapBytes requires 8, 16, 32, or 64 bits, got {bits}"
+                    ));
+                }
+                let n_bytes = u64::from(bits / 8);
+                let loop_head = self.label();
+                let high_bit = self.label();
+                let next_byte = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(TEMP1, 0),
+                    Instruction::Imm(TEMP2, n_bytes),
+                    Instruction::Imm(TEMP3, 256),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Imm(TEMP5, 0),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(TEMP2, done),
+                    Instruction::JumpLess(SCRATCH, TEMP5, high_bit),
+                    // Nonnegative SCRATCH: low byte = SCRATCH % 256, SCRATCH /= 256.
+                    Instruction::Mov(AUXILIARY, SCRATCH),
+                    Instruction::Mod(AUXILIARY, TEMP3),
+                    Instruction::Div(SCRATCH, TEMP3),
+                    Instruction::Jump(next_byte),
+                    // Bit 63 set: t = SCRATCH + 2^63 has same mod 256; SCRATCH >> 8 = t / 256 + 2^55.
+                    Instruction::Label(high_bit),
+                    Instruction::Imm(AUXILIARY, 1u64 << 63),
+                    Instruction::Add(SCRATCH, AUXILIARY),
+                    Instruction::Mov(AUXILIARY, SCRATCH),
+                    Instruction::Mod(AUXILIARY, TEMP3),
+                    Instruction::Div(SCRATCH, TEMP3),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 55),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Label(next_byte),
+                    Instruction::Mul(TEMP1, TEMP3),
+                    Instruction::Add(TEMP1, AUXILIARY),
+                    Instruction::Sub(TEMP2, TEMP4),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                    Instruction::Mov(SCRATCH, TEMP1),
+                ]);
+            }
+        }
+        self.code.push(Instruction::Mov(Value(result), SCRATCH));
+        Ok(())
+    }
+
+    fn check_signed_range_or_trap(&mut self, min: u64, max: u64) {
+        let trap = self.label();
+        let ok = self.label();
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, min),
+            Instruction::JumpLess(SCRATCH, AUXILIARY, trap),
+            Instruction::Imm(AUXILIARY, max),
+            Instruction::JumpLess(AUXILIARY, SCRATCH, trap),
+            Instruction::Jump(ok),
+            Instruction::Label(trap),
+            Instruction::Trap,
+            Instruction::Label(ok),
+        ]);
+    }
+
+    fn shift_left_loop(&mut self) {
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(TEMP1, 1),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(RIGHT_SCRATCH, done),
+            Instruction::Add(SCRATCH, SCRATCH),
+            Instruction::Sub(RIGHT_SCRATCH, TEMP1),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+    }
+
+    fn shift_right_loop(&mut self, signed: bool) {
+        let loop_head = self.label();
+        let done = self.label();
+        if signed {
+            let nonneg = self.label();
+            let neg_loop = self.label();
+            let neg_done = self.label();
+            self.code.extend([
+                Instruction::Imm(TEMP1, 1),
+                Instruction::Imm(TEMP2, 2),
+                Instruction::Imm(TEMP3, 0),
+                Instruction::JumpLess(SCRATCH, TEMP3, neg_loop),
+                Instruction::Label(nonneg),
+                Instruction::JumpZero(RIGHT_SCRATCH, done),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
+                Instruction::Jump(nonneg),
+                Instruction::Label(neg_loop),
+                Instruction::Imm(AUXILIARY, u64::MAX),
+                Instruction::Sub(AUXILIARY, SCRATCH),
+                Instruction::Mov(SCRATCH, AUXILIARY),
+                Instruction::Label(loop_head),
+                Instruction::JumpZero(RIGHT_SCRATCH, neg_done),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
+                Instruction::Jump(loop_head),
+                Instruction::Label(neg_done),
+                Instruction::Imm(AUXILIARY, u64::MAX),
+                Instruction::Sub(AUXILIARY, SCRATCH),
+                Instruction::Mov(SCRATCH, AUXILIARY),
+                Instruction::Label(done),
+            ]);
+        } else {
+            let rest = self.label();
+            self.code.extend([
+                Instruction::JumpZero(RIGHT_SCRATCH, done),
+                Instruction::Imm(TEMP1, 1),
+                Instruction::Imm(TEMP2, 2),
+                Instruction::Imm(TEMP3, u64::MAX),
+                Instruction::JumpLess(TEMP3, SCRATCH, rest),
+                Instruction::Imm(AUXILIARY, 1u64 << 63),
+                Instruction::Add(SCRATCH, AUXILIARY),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Imm(AUXILIARY, 1u64 << 62),
+                Instruction::Add(SCRATCH, AUXILIARY),
+                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
+                Instruction::Label(rest),
+                Instruction::JumpZero(RIGHT_SCRATCH, done),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
+                Instruction::Jump(rest),
+                Instruction::Label(done),
+            ]);
+        }
     }
 }
 

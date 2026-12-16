@@ -602,6 +602,204 @@ fn saturating_arithmetic_executes_all_operators_and_carriers() {
 }
 
 #[test]
+fn trapping_operations_execute_and_trap_across_all_forms() {
+    use target_vocabulary::{SaturatingCarrier as C, TrappingForm, TrappingOperation as Op};
+
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+
+    let run_bin = |op: Op, carrier: C, a: u64, b: u64| {
+        let mut sel = selector();
+        sel.trapping_binary(
+            TrappingForm {
+                operation: op,
+                carrier,
+            },
+            out,
+            left,
+            right,
+        )
+        .unwrap();
+        eval_selected(&sel.code, &[(left, a), (right, b)], out)
+    };
+    let run_conv = |source: C, target: C, a: u64| {
+        let mut sel = selector();
+        sel.trapping_convert(
+            TrappingForm {
+                operation: Op::Convert {
+                    source: source.sign(),
+                },
+                carrier: target,
+            },
+            source,
+            out,
+            left,
+        )
+        .unwrap();
+        eval_selected(&sel.code, &[(left, a)], out)
+    };
+
+    // Add / Sub / Mul (narrow + 64-bit)
+    assert_eq!(run_bin(Op::Add, C::I8, 100, 27), Ok(127));
+    assert_eq!(run_bin(Op::Add, C::I8, 100, 28), Err(()));
+    assert_eq!(run_bin(Op::Subtract, C::U8, 5, 5), Ok(0));
+    assert_eq!(run_bin(Op::Subtract, C::U8, 5, 6), Err(()));
+    assert_eq!(run_bin(Op::Add, C::U64, u64::MAX - 1, 1), Ok(u64::MAX));
+    assert_eq!(run_bin(Op::Add, C::U64, u64::MAX, 1), Err(()));
+    assert_eq!(run_bin(Op::Subtract, C::U64, 0, 1), Err(()));
+    assert_eq!(run_bin(Op::Add, C::I64, i64::MAX as u64, 1), Err(()));
+    assert_eq!(run_bin(Op::Subtract, C::I64, i64::MIN as u64, 1), Err(()));
+    assert_eq!(
+        run_bin(Op::Multiply, C::U32, 65_535, 65_535),
+        Ok(65_535 * 65_535)
+    );
+    assert_eq!(run_bin(Op::Multiply, C::U32, 65_536, 65_536), Err(()));
+    assert_eq!(
+        run_bin(Op::Multiply, C::I64, i64::MIN as u64, 1),
+        Ok(i64::MIN as u64)
+    );
+    assert_eq!(
+        run_bin(Op::Multiply, C::I64, i64::MIN as u64, (-1i64) as u64),
+        Err(())
+    );
+    assert_eq!(run_bin(Op::Multiply, C::U64, u64::MAX, 2), Err(()));
+
+    // Div / Rem (zero divisor and signed MIN / -1 & MIN % -1 trap)
+    assert_eq!(run_bin(Op::Divide, C::U64, u64::MAX, 3), Ok(u64::MAX / 3));
+    assert_eq!(run_bin(Op::Divide, C::U64, 42, 0), Err(()));
+    assert_eq!(run_bin(Op::Remainder, C::U64, 42, 0), Err(()));
+    assert_eq!(
+        run_bin(Op::Divide, C::I8, (-128i64) as u64, (-1i64) as u64),
+        Err(())
+    );
+    assert_eq!(
+        run_bin(Op::Remainder, C::I8, (-128i64) as u64, (-1i64) as u64),
+        Err(())
+    );
+    assert_eq!(
+        run_bin(Op::Divide, C::I64, i64::MIN as u64, (-1i64) as u64),
+        Err(())
+    );
+    assert_eq!(
+        run_bin(Op::Remainder, C::I64, i64::MIN as u64, (-1i64) as u64),
+        Err(())
+    );
+    assert_eq!(
+        run_bin(Op::Remainder, C::I64, (-7i64) as u64, (-1i64) as u64),
+        Ok(0)
+    );
+
+    // ShiftLeft / ShiftRight (count bounds + ShiftLeft overflow round-trip)
+    assert_eq!(run_bin(Op::ShiftLeft, C::U8, 1, 7), Ok(128));
+    assert_eq!(run_bin(Op::ShiftLeft, C::U8, 2, 7), Err(()));
+    assert_eq!(run_bin(Op::ShiftLeft, C::U8, 1, 8), Err(()));
+    assert_eq!(run_bin(Op::ShiftLeft, C::U8, 1, (-1i64) as u64), Err(()));
+    assert_eq!(
+        run_bin(Op::ShiftLeft, C::I8, (-1i64) as u64, 7),
+        Ok((-128i64) as u64)
+    );
+    assert_eq!(run_bin(Op::ShiftLeft, C::I8, 1, 7), Err(()));
+    assert_eq!(run_bin(Op::ShiftLeft, C::U64, 1, 63), Ok(1u64 << 63));
+    assert_eq!(run_bin(Op::ShiftLeft, C::U64, 2, 63), Err(()));
+    assert_eq!(
+        run_bin(Op::ShiftLeft, C::I64, (-1i64) as u64, 63),
+        Ok(i64::MIN as u64)
+    );
+    assert_eq!(run_bin(Op::ShiftLeft, C::I64, 1, 63), Err(()));
+    assert_eq!(run_bin(Op::ShiftRight, C::U64, 1u64 << 63, 63), Ok(1));
+    assert_eq!(run_bin(Op::ShiftRight, C::U64, 1, 64), Err(()));
+    assert_eq!(
+        run_bin(Op::ShiftRight, C::I64, i64::MIN as u64, 63),
+        Ok((-1i64) as u64)
+    );
+
+    // Convert (signed <-> unsigned, narrow <-> wide)
+    assert_eq!(run_conv(C::I64, C::U8, 255), Ok(255));
+    assert_eq!(run_conv(C::I64, C::U8, 256), Err(()));
+    assert_eq!(run_conv(C::I64, C::U8, (-1i64) as u64), Err(()));
+    assert_eq!(
+        run_conv(C::I64, C::U64, i64::MAX as u64),
+        Ok(i64::MAX as u64)
+    );
+    assert_eq!(run_conv(C::I64, C::U64, (-1i64) as u64), Err(()));
+    assert_eq!(
+        run_conv(C::U64, C::I64, i64::MAX as u64),
+        Ok(i64::MAX as u64)
+    );
+    assert_eq!(run_conv(C::U64, C::I64, 1u64 << 63), Err(()));
+    assert_eq!(run_conv(C::U64, C::I8, 127), Ok(127));
+    assert_eq!(run_conv(C::U64, C::I8, 128), Err(()));
+    assert_eq!(
+        run_conv(C::I64, C::I8, (-128i64) as u64),
+        Ok((-128i64) as u64)
+    );
+    assert_eq!(run_conv(C::I64, C::I8, (-129i64) as u64), Err(()));
+}
+
+#[test]
+fn bit_operations_execute_clz_ctz_and_bswap() {
+    use semantic_vocabulary::ScalarBitOperation as BitOp;
+
+    let input = ValueId::new(1).unwrap();
+    let out = ValueId::new(2).unwrap();
+
+    let run = |op: BitOp, bits: u16, x: u64| {
+        let ty = IntegerType::new(IntegerSign::Unsigned, bits).unwrap();
+        let mut sel = selector();
+        sel.bit_op(op, ty, out, input).unwrap();
+        eval_selected(&sel.code, &[(input, x)], out).unwrap()
+    };
+
+    // LeadingZeros across u8, u32, u64
+    assert_eq!(run(BitOp::LeadingZeros, 8, 0), 8);
+    assert_eq!(run(BitOp::LeadingZeros, 8, 1), 7);
+    assert_eq!(run(BitOp::LeadingZeros, 8, 0x80), 0);
+    assert_eq!(run(BitOp::LeadingZeros, 32, 0), 32);
+    assert_eq!(run(BitOp::LeadingZeros, 32, 0x0010_0000), 11);
+    assert_eq!(run(BitOp::LeadingZeros, 64, 0), 64);
+    assert_eq!(run(BitOp::LeadingZeros, 64, 1), 63);
+    assert_eq!(run(BitOp::LeadingZeros, 64, 1u64 << 63), 0);
+
+    // TrailingZeros across u8, u32, u64
+    assert_eq!(run(BitOp::TrailingZeros, 8, 0), 8);
+    assert_eq!(run(BitOp::TrailingZeros, 8, 1), 0);
+    assert_eq!(run(BitOp::TrailingZeros, 8, 0x80), 7);
+    assert_eq!(run(BitOp::TrailingZeros, 32, 0), 32);
+    assert_eq!(run(BitOp::TrailingZeros, 32, 0x0010_0000), 20);
+    assert_eq!(run(BitOp::TrailingZeros, 64, 0), 64);
+    assert_eq!(run(BitOp::TrailingZeros, 64, 1u64 << 63), 63);
+    assert_eq!(run(BitOp::TrailingZeros, 64, u64::MAX), 0);
+
+    // SwapBytes across u8, u16, u32, u64
+    assert_eq!(run(BitOp::SwapBytes, 8, 0xab), 0xab);
+    assert_eq!(run(BitOp::SwapBytes, 16, 0x1234), 0x3412);
+    assert_eq!(run(BitOp::SwapBytes, 32, 0x1234_5678), 0x7856_3412);
+    assert_eq!(
+        run(BitOp::SwapBytes, 64, 0x8102_0304_0506_0708),
+        0x0807_0605_0403_0281
+    );
+    assert_eq!(
+        run(BitOp::SwapBytes, 64, 0x0123_4567_89ab_cdef),
+        0xefcd_ab89_6745_2301
+    );
+
+    // Signed bit_op and non-byte-multiple SwapBytes fail closed.
+    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    assert!(
+        selector()
+            .bit_op(BitOp::LeadingZeros, i32_ty, out, input)
+            .is_err()
+    );
+    let u24_ty = IntegerType::new(IntegerSign::Unsigned, 24).unwrap();
+    assert!(
+        selector()
+            .bit_op(BitOp::SwapBytes, u24_ty, out, input)
+            .is_err()
+    );
+}
+
+#[test]
 fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
     let machine = selector().machine;
     let id = |index| BlockId::new(index).unwrap();

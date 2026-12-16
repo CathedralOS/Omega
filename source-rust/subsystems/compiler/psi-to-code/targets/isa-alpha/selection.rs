@@ -391,6 +391,22 @@ impl Selector {
                 };
                 self.saturating_binary(*operator, integer.as_checking(), result()?, *left, *right)?;
             }
+            Operation::TrappingBinary { form, left, right } => {
+                self.trapping_binary(*form, result()?, *left, *right)?;
+            }
+            Operation::TrappingConvert {
+                form,
+                source,
+                operand,
+            } => {
+                self.trapping_convert(*form, *source, result()?, *operand)?;
+            }
+            Operation::BitOp { operation, operand } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha bit operation requires an integer result".into());
+                };
+                self.bit_op(*operation, integer.as_checking(), result()?, *operand)?;
+            }
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 self.local_address(result.place)?;
                 self.code
