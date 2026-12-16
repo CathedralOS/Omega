@@ -291,11 +291,42 @@ fn misdirecting_only_the_duplicate_result_fails_validation() {
     check(1, &case, &environment, &rows, &region, &outputs);
 }
 
+// Preserve the pairwise prefix. Starting with its uncovered triples, repeatedly
+// select the case in 847..5925 covering the most new triples, breaking ties
+// by lower index. These are the selected indices, sorted for reproducibility.
+// Swap instead of copying so larger runs never repeat a case or lose its seed.
+const PAIR_PREFIX: usize = 847;
+const SUPPLEMENT: &[usize] = &[
+    1269, 1305, 1393, 1397, 1398, 1405, 1501, 1661, 1725, 1757, 1778, 1874, 1899, 1927, 2034, 2373,
+    2533, 2554, 2616, 2631, 2681, 2706, 2716, 2747, 2748, 2751, 2752, 2809, 2837, 2876, 2882, 2900,
+    2917, 2922, 2930, 2948, 2952, 2955, 2957, 2985, 2992, 2993, 3007, 3017, 3030, 3037, 3042, 3052,
+    3097, 3120, 3124, 3134, 3156, 3166, 3204, 3228, 3231, 3254, 3258, 3267, 3272, 3276, 3280, 3290,
+    3293, 3357, 3396, 3410, 3421, 3481, 3592, 3641, 3865, 3897, 3912, 3956, 3976, 3990, 4011, 4036,
+    4157, 4228, 4242, 4250, 4318, 4335, 4388, 4421, 4477, 4541, 4555, 4566, 4580, 4612, 4637, 4668,
+    4683, 4685, 4694, 4722, 4781, 4825, 4829, 4876, 4926, 4957, 4986, 4989, 5074, 5125, 5145, 5220,
+    5221, 5234, 5252, 5285, 5337, 5377, 5393, 5402, 5412, 5434, 5441, 5483, 5497, 5501, 5527, 5541,
+    5572, 5586, 5594, 5598, 5657, 5661, 5669, 5732, 5744, 5747, 5757, 5821, 5857, 5868, 5924,
+];
+
+fn case_index(position: usize) -> usize {
+    if position < PAIR_PREFIX || position > SUPPLEMENT[SUPPLEMENT.len() - 1] {
+        return position;
+    }
+    if let Some(&index) = SUPPLEMENT.get(position - PAIR_PREFIX) {
+        return index;
+    }
+    SUPPLEMENT
+        .binary_search(&position)
+        .map_or(position, |slot| PAIR_PREFIX + slot)
+}
+
 // Count the settings actually consumed by emission, independently of the
 // generator's stride. One bit per full tuple detects repeats even in a sweep.
 struct Coverage {
     seen: Vec<u64>,
     pairs: [[u64; 9]; 9],
+    // 84 choices of three positions, each with at most 6³ values.
+    triples: [[u64; 4]; 84],
 }
 
 impl Coverage {
@@ -303,6 +334,7 @@ impl Coverage {
         Self {
             seen: vec![0; CASES.div_ceil(64)],
             pairs: [[0; 9]; 9],
+            triples: [[0; 4]; 84],
         }
     }
 
@@ -313,18 +345,32 @@ impl Coverage {
         settings[7] = case.branch;
         settings[8] = case.demand;
         let mut key = 0;
+        let mut triple = 0;
         for (position, radix) in [6, 6, 6, 6, 6, 6, 2, 4, 4].into_iter().enumerate() {
             let value = settings[position];
             assert!(value < radix, "invalid matrix setting");
             key = key * radix + value;
             for (prior, &other) in settings[..position].iter().enumerate() {
                 self.pairs[position][prior] |= 1 << (6 * value + other);
+                for &earlier in &settings[..prior] {
+                    let bit = (6 * value + other) * 6 + earlier;
+                    self.triples[triple][bit / 64] |= 1 << (bit % 64);
+                    triple += 1;
+                }
             }
         }
         let mask = 1 << (key % 64);
         let word = &mut self.seen[key / 64];
         assert_eq!(*word & mask, 0, "duplicate matrix case");
         *word |= mask;
+    }
+
+    fn triple_count(&self) -> u32 {
+        self.triples
+            .iter()
+            .flatten()
+            .map(|bits| bits.count_ones())
+            .sum()
     }
 
     fn pair_count(&self) -> u32 {
@@ -348,7 +394,29 @@ fn qualification_covers_each_pair_of_matrix_settings() {
     assert!(std::panic::catch_unwind(move || coverage.record(&Case::new(0))).is_err());
 }
 
-pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut(String)) -> u32 {
+#[test]
+fn supplement_covers_all_triples_without_repeating_cases() {
+    assert!(SUPPLEMENT.is_sorted());
+    assert!(SUPPLEMENT[0] >= PAIR_PREFIX + SUPPLEMENT.len());
+    for position in 0..=SUPPLEMENT[SUPPLEMENT.len() - 1] {
+        assert_eq!(case_index(case_index(position)), position);
+    }
+    let mut coverage = Coverage::new();
+    for index in 0..PAIR_PREFIX {
+        coverage.record(&Case::new(index));
+    }
+    assert_eq!(coverage.triple_count(), 10_349);
+    for position in PAIR_PREFIX..PAIR_PREFIX + SUPPLEMENT.len() {
+        coverage.record(&Case::new(case_index(position)));
+    }
+    assert_eq!(coverage.triple_count(), 10_904);
+}
+
+pub(super) fn generate(
+    target: NativeTarget,
+    count: usize,
+    mut visit: impl FnMut(String),
+) -> (u32, u32) {
     assert!((1..=CASES).contains(&count));
     let environment = baseline_target_register_environment(target).unwrap();
     let rows = EmitRows::resolve(
@@ -362,7 +430,7 @@ pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut
     let mut temporaries = Vec::new();
     let mut region = Vec::with_capacity(13);
     let mut coverage = Coverage::new();
-    for index in 0..count {
+    for index in (0..count).map(case_index) {
         region.clear();
         temporaries.clear();
         let case = Case::new(index);
@@ -408,5 +476,5 @@ pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut
         }
         visit(capture.row(target.architecture, &region, rewrite));
     }
-    coverage.pair_count()
+    (coverage.pair_count(), coverage.triple_count())
 }
