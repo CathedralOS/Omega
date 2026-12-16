@@ -564,6 +564,65 @@ pub fn prepare_in_project(
             started.elapsed().as_micros(),
         );
     }
+    if let Some(build_source) = assembled.build_source
+        && inputs.is_none()
+        && supplied_libraries.is_empty()
+        && assembled.anonymous_owner.is_none()
+        && assembled.build_source_acquisition.is_none()
+        && assembled.generated_source_custody.is_empty()
+        && preparations.stages[preparations.first_stage_in_package..].is_empty()
+        && let Ok(stage) = assembled.build_stage_source()
+    {
+        let mut scratch = if timings.is_enabled() {
+            CompileTimings::enabled()
+        } else {
+            CompileTimings::default()
+        };
+        if let Ok(judgment) = stage.compile_side_table_with_timings(&mut scratch)
+            && let Some(query_authors) = judgment.invocation.accepted.source_map().cloned()
+            && can_admit_side_table_build_without_moving_execution(
+                &judgment.invocation,
+                request.root,
+                &execution,
+            )
+        {
+            timings.extend(&scratch);
+            let side_table_usage = judgment.declaration_usage;
+            let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
+                crate::build_execution::SideTableBuildEvaluationRequest {
+                    execution_purpose: BuildExecutionPurpose::Source,
+                    root_path: request.root,
+                    invocation: judgment.invocation,
+                    execution,
+                    artifact_only: request.artifact_only,
+                    default_source: build_source.is_default(),
+                },
+                &mut timings,
+            )
+            .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
+            let file_imports = std::mem::take(&mut preparations.file_imports);
+            let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
+            declaration_usage.extend(&side_table_usage);
+            declaration_usage.extend(evaluation.declaration_usage());
+            return Ok(PreparedPlanningStage {
+                preparations,
+                evaluation,
+                source: PlanningSource {
+                    file_imports,
+                    declaration_usage,
+                    supplied_libraries,
+                    query_authors: Some(query_authors),
+                    query_inputs: Vec::new(),
+                    query_frontiers: Vec::new(),
+                    deferred: deferred(assembled)?,
+                    preparation,
+                    timings,
+                    original: inputs.cloned(),
+                    profile,
+                },
+            });
+        }
+    }
     let started = timings.is_enabled().then(std::time::Instant::now);
     let interval = resolve(
         &assembled,
@@ -747,6 +806,84 @@ fn resolve(
     let prepared =
         stage.prepare_with_timings(preparation, profile.target_name(), scope, check, timings);
     prepared.map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
+}
+
+/// Pre-check that a compiled [`source_compiler::SideTableBuildInvocation`] can
+/// be admitted by the zero-`TypedTrees` Build host before moving `execution`
+/// out of `prepare_in_project`.
+fn can_admit_side_table_build_without_moving_execution(
+    invocation: &source_compiler::SideTableBuildInvocation,
+    root_path: &Path,
+    execution: &BuildExecutionInputs,
+) -> bool {
+    let artifact = invocation.produced.view();
+    if artifact.module().identities.invocation_scope().is_none() {
+        return false;
+    }
+    let Ok(program) = terminal_interpreter::TerminalProgram::borrow(artifact) else {
+        return false;
+    };
+    let Ok(supplies) =
+        program.admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            installation: None,
+            native_code_layouts: None,
+            host_imports: &[],
+            external_completions: &[],
+            entry: None,
+            x86_flags: None,
+            memory_ordering: None,
+            target_machines: None,
+            target_layouts: None,
+        })
+    else {
+        return false;
+    };
+    let Ok(demand) = program.execution_requirements(Some(&supplies)) else {
+        return false;
+    };
+    if !demand.imports.is_empty() {
+        return false;
+    }
+    let fallback_sources = SourceMap::from_files(Vec::new());
+    let sources = invocation
+        .accepted
+        .source_map()
+        .map(Arc::as_ref)
+        .unwrap_or(&fallback_sources);
+    crate::build_execution::prepare_filesystem_scope(
+        root_path,
+        None,
+        None,
+        sources,
+        execution.profile,
+        execution.directory.as_deref(),
+        execution.filesystem_sponsor.clone(),
+        execution.snapshot.as_ref(),
+    )
+    .is_ok()
+}
+
+/// Compile, execute, and settle an eligible [`source_compiler::BuildStageSource`]
+/// directly through the zero-`TypedTrees` side-table pipeline without
+/// constructing [`TypedBuildInterval`].
+#[allow(dead_code)]
+pub fn evaluate_build_stage_via_side_tables(
+    stage: source_compiler::BuildStageSource,
+    root_path: &Path,
+    execution: BuildExecutionInputs,
+    artifact_only: bool,
+    default_source: bool,
+    timings: &mut CompileTimings,
+) -> Result<EvaluatedBuild, CompileFailure> {
+    crate::build_execution::evaluate_build_stage_via_side_tables(
+        stage,
+        BuildExecutionPurpose::Source,
+        root_path,
+        execution,
+        artifact_only,
+        default_source,
+        timings,
+    )
 }
 
 /// Resolve and type an assembled Build stage over frozen `SyntaxTrees` and
@@ -1112,5 +1249,69 @@ machine build() -> u64 ensures result == 1 { 2 }
                 .is_err(),
             "invalid Build postcondition must fail closed"
         );
+    }
+
+    #[test]
+    fn planning_source_executes_and_settles_build_stage_without_typed_trees() {
+        let source_text = r#"
+data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+}
+
+data BuildPackageRoot {
+    case Current;
+}
+
+data BuildDirectories {}
+
+data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "planning_side_table" };
+}
+"#;
+        let stage = standalone_build_stage(source_text, "build");
+        let mut timings = CompileTimings::enabled();
+        let evaluated = evaluate_build_stage_via_side_tables(
+            stage.clone(),
+            Path::new("."),
+            BuildExecutionInputs::default(),
+            false,
+            false,
+            &mut timings,
+        )
+        .expect("planning/source executes BuildStageSource end-to-end without TypedTrees");
+        match evaluated.configuration.project_declaration.as_ref() {
+            Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) => {
+                assert_eq!(package.name.as_str(), "planning_side_table");
+            }
+            other => panic!("expected Package(\"planning_side_table\"), got {other:?}"),
+        }
+
+        let declaration = evaluated
+            .configuration
+            .selected_build_declaration()
+            .expect("settled build retains selected declaration")
+            .clone();
+        let mut recheck_timings = CompileTimings::enabled();
+        let rejoined = build_recheck::rejoin_build_stage_via_side_tables(
+            stage,
+            None,
+            &declaration,
+            &mut recheck_timings,
+        )
+        .expect("rejoin build stage via side tables without TypedTrees");
+        crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+            &evaluated.constants,
+            &crate::build_execution::BuildConstants::default(),
+            &rejoined.invocation,
+            evaluated.subject_validation,
+        )
+        .expect("settle rejoined build slice via side tables");
     }
 }
