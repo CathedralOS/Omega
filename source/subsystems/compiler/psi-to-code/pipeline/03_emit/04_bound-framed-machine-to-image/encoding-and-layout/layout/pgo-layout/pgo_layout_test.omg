@@ -1304,3 +1304,132 @@ public machine test_block_frequencies_priors_and_clamped_samples()
     );
     require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == 65u64 && weights[2u64] == 3u64);
 }
+
+public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    // B0 branches conditionally to B2 (taken, hot=10000) or B1 (fallthrough, cold=1).
+    // Negative twin: B1 uses TERM_FALLTHROUGH -> B2, so B0 MUST NOT flip to steal B2 ahead of B1.
+    mutable blocks: [|pgo|::BlockSummary; 3] = [
+        |pgo|::BlockSummary {
+            block_id: 0u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 2u64,
+            fallthrough: 1u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 1u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_FALLTHROUGH,
+            taken_or_jump: 0u64,
+            fallthrough: 2u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 2u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: true,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        }
+    ];
+    let prof: [|pgo|::EmpiricalEdge; 2] = [
+        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
+    ];
+    mutable is_cold: [bool; 3];
+    mutable in_loop: [bool; 3];
+    mutable dfs_state: [u8; 3];
+    mutable dfs_node: [u64; 3];
+    mutable dfs_edge: [u8; 3];
+    mutable back_tails: [u64; 3];
+    mutable back_headers: [u64; 3];
+    mutable loop_queue: [u64; 3];
+    mutable following: [u64; 3];
+    mutable preceding: [u64; 3];
+    mutable flip_cands: [|pgo|::FlipCandidate; 3];
+    mutable jump_cands: [|pgo|::JumpCandidate; 3];
+    mutable flipped_out: [bool; 3];
+    mutable placed: [bool; 3];
+    mutable order_out: [u64; 3];
+
+    let r_locked: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+        @blocks[..],
+        3u64,
+        @prof[..],
+        2u64,
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(r_locked.order_len == 3u64 && r_locked.flipped_count == 0u64 && order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+
+    // Positive twin: changing B1 to TERM_NONE (explicit return) allows B0 to flip to [0, 2, 1].
+    blocks[1u64].term_kind = |pgo|::TERM_NONE;
+    blocks[1u64].has_return = true;
+    let r_flipped: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+        @blocks[..],
+        3u64,
+        @prof[..],
+        2u64,
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(r_flipped.order_len == 3u64 && r_flipped.flipped_count == 1u64 && order_out[0u64] == 0u64 && order_out[1u64] == 2u64 && order_out[2u64] == 1u64);
+
+    // Coldness propagates backward across TERM_FALLTHROUGH in Kahn worklist.
+    blocks[1u64].term_kind = |pgo|::TERM_FALLTHROUGH;
+    blocks[1u64].has_return = false;
+    blocks[2u64].directly_cold = true;
+    mutable rem_warm: [u64; 3];
+    mutable pred_counts: [u64; 3];
+    mutable pred_offsets: [u64; 4];
+    mutable pred_targets: [u64; 6];
+    mutable worklist: [u64; 3];
+    let cold_cnt: u64 = |pgo|::propagate_cold_blocks_kahn_worklist(
+        @blocks[..],
+        3u64,
+        @mutable is_cold[..],
+        @mutable rem_warm[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..]
+    );
+    require_ok(cold_cnt == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
+}
