@@ -290,6 +290,7 @@ struct TraitMethodEntry {
     name: String,
     signature_type: TypeId,
     method_generic_owner: u32,
+    parameter_domains: Vec<Option<SymbolId>>,
     has_default: bool,
     effects: MethodEffects,
 }
@@ -1899,10 +1900,21 @@ impl<'input> SideTableTyper<'input> {
             let sig = self.ast.items.state_signature(sig_handle);
             let (sig_type, method_generic_owner) =
                 self.lower_state_signature_type_with_owner(sig, sig.name.source_span());
+            let parameter_domains = self
+                .ast
+                .items
+                .state_parameters(sig.parameters)
+                .iter()
+                .map(|&param_handle| {
+                    let param = self.ast.items.state_parameter(param_handle);
+                    self.binding_domain(param.type_reference)
+                })
+                .collect();
             methods.push(TraitMethodEntry {
                 name: sig.name.as_str(self.ast).to_owned(),
                 signature_type: sig_type,
                 method_generic_owner,
+                parameter_domains,
                 has_default: sig.default_body.is_some(),
                 effects: MethodEffects {
                     blocks: sig.block_modality,
@@ -4169,15 +4181,35 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn binding_domain(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
-        if reference.is_valid()
-            && matches!(
-                self.ast.type_references.type_reference(reference),
-                TypeReferenceNode::Constrained { .. }
-            )
-        {
-            self.resolved.type_symbol(self.dense_index, reference)
-        } else {
-            None
+        if !reference.is_valid() {
+            return None;
+        }
+        match self.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Constrained { constraints, .. } => self
+                .resolved
+                .type_symbol(self.dense_index, reference)
+                .or_else(|| {
+                    let first = self.ast.type_references.constraints(*constraints).first()?;
+                    let leaf = first.name.as_str(self.ast).rsplit("::").next()?;
+                    self.lookup_domain_symbol_by_name(leaf)
+                        .and_then(SymbolId::new)
+                }),
+            TypeReferenceNode::Reference { referee, .. } => self.binding_domain(*referee),
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => {
+                let leaf = base_name.as_str(self.ast).rsplit("::").next().unwrap_or("");
+                if leaf == "Atomic"
+                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
+                {
+                    self.binding_domain(*inner)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
     }
 
@@ -4839,7 +4871,8 @@ impl<'input> SideTableTyper<'input> {
                 && actual_row.kind != TypeKind::Reference
                 && let Some(exp_inner) = TypeId::new(expected_row.data_first)
                 && (self.typed.type_pool.types_compatible(exp_inner, actual)
-                    || self.is_generic_parameter_type(exp_inner))
+                    || (self.is_generic_parameter_type(exp_inner)
+                        && !self.is_rigid_active_generic_parameter(exp_inner)))
             {
                 return Some(expected);
             }
@@ -6281,6 +6314,38 @@ impl<'input> SideTableTyper<'input> {
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
                 }
+                let atomic_domain = match self.ast.expressions.expression(call.receiver) {
+                    ExpressionNode::Name { .. } => self
+                        .named_binding(call.receiver)
+                        .and_then(|binding| binding.domain),
+                    _ => None,
+                };
+                if atomic_domain.is_some() {
+                    match method_name {
+                        "store" | "swap" if !argument_handles.is_empty() => {
+                            self.check_binding_domain(
+                                element_ty,
+                                atomic_domain,
+                                argument_handles[0],
+                            );
+                        }
+                        "compare_exchange" | "compare_exchange_weak" | "compare_exchange_once"
+                            if argument_handles.len() >= 2 =>
+                        {
+                            self.check_binding_domain(
+                                element_ty,
+                                atomic_domain,
+                                argument_handles[0],
+                            );
+                            self.check_binding_domain(
+                                element_ty,
+                                atomic_domain,
+                                argument_handles[1],
+                            );
+                        }
+                        _ => {}
+                    }
+                }
                 return match method_name {
                     "store" => Some(TypeId::UNIT),
                     "load" | "swap" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or"
@@ -7049,6 +7114,29 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        if let Some(method_owner) = trait_method_generic_owner {
+            let param_domains: Vec<Option<SymbolId>> = self
+                .trait_schemas
+                .iter()
+                .rev()
+                .flat_map(|schema| schema.methods.iter())
+                .find(|method| method.method_generic_owner == method_owner)
+                .map(|method| method.parameter_domains.clone())
+                .unwrap_or_default();
+            for (index, &arg_handle) in argument_handles.iter().enumerate() {
+                if let Some(Some(expected_domain)) = param_domains.get(index)
+                    && let Some(supplied) = self.known_supplied_domain(arg_handle)
+                    && supplied != Some(*expected_domain)
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::DomainConstraint,
+                        self.ast.expressions.source_span(arg_handle),
+                        None,
+                        None,
+                    );
+                }
+            }
+        }
         self.check_signature_call(
             handle,
             signature_type,

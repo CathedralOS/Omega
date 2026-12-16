@@ -3433,6 +3433,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     installed_interrupt: None,
                                 }
                             } else {
+                                self.context.check_reflect_schema_visibility(
+                                    self.machine_id,
+                                    self.source,
+                                    machine_id,
+                                    source,
+                                )?;
                                 CallTarget::Machine(machine_id)
                             }
                         }
@@ -5806,8 +5812,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(None);
                 };
                 let mut val = self.lower_expression(arg_handles[0])?;
-                if val.result != Some(resident_ty) {
+                if val.result != Some(resident_ty) && resident_qual.domains.is_empty() {
                     self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                }
+                if val.result != Some(resident_ty) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        val.source,
+                        "atomic operand must have the cell's exact resident type, including its domains",
+                    ));
                 }
                 (
                     terminal_psi::AtomicAccessEvent::Store { value: 0, ordering },
@@ -5824,8 +5837,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(None);
                 };
                 let mut val = self.lower_expression(arg_handles[0])?;
-                if val.result != Some(resident_ty) {
+                if val.result != Some(resident_ty) && resident_qual.domains.is_empty() {
                     self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                }
+                if val.result != Some(resident_ty) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        val.source,
+                        "atomic operand must have the cell's exact resident type, including its domains",
+                    ));
                 }
                 (
                     terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering },
@@ -5874,12 +5894,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(None);
                 };
                 let mut expected = self.lower_expression(arg_handles[0])?;
-                if expected.result != Some(resident_ty) {
+                if expected.result != Some(resident_ty) && resident_qual.domains.is_empty() {
                     self.coerce_literal_expression(arg_handles[0], &mut expected, resident_ty);
                 }
+                if expected.result != Some(resident_ty) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        expected.source,
+                        "atomic operand must have the cell's exact resident type, including its domains",
+                    ));
+                }
                 let mut replacement = self.lower_expression(arg_handles[1])?;
-                if replacement.result != Some(resident_ty) {
+                if replacement.result != Some(resident_ty) && resident_qual.domains.is_empty() {
                     self.coerce_literal_expression(arg_handles[1], &mut replacement, resident_ty);
+                }
+                if replacement.result != Some(resident_ty) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        replacement.source,
+                        "atomic operand must have the cell's exact resident type, including its domains",
+                    ));
                 }
                 let (event, custody) = if method_name == "compare_exchange" {
                     (

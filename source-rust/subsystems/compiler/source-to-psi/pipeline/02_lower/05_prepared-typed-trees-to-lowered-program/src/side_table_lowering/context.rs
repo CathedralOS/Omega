@@ -745,6 +745,98 @@ impl<'a> SideTableContext<'a> {
         boundary_id
     }
 
+    /// Enforce lexical author visibility for `|reflect|::schema::<T>()`:
+    /// inspecting a private `data` declaration from a different source module
+    /// than the lexical author of the `schema::<T>()` call must be refused
+    /// (`wiki/spec/language/reflection.md#access-owner-and-delegation`).
+    pub(crate) fn check_reflect_schema_visibility(
+        &self,
+        caller_machine_id: MachineId,
+        caller_source: MachineSource,
+        callee_machine_id: MachineId,
+        origin: crate::SourceOrigin,
+    ) -> terminal_check_tables::Checked<()> {
+        let Some(callee_plan) = self
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == callee_machine_id)
+        else {
+            return Ok(());
+        };
+        let MachineSource::Item(callee_item) = callee_plan.source else {
+            return Ok(());
+        };
+        let syntax_trees::item::Item::Machine(callee_decl) = self.syntax.items.item(callee_item)
+        else {
+            return Ok(());
+        };
+        if callee_decl.name.as_str(self.syntax) != "schema" {
+            return Ok(());
+        }
+        let callee_source_id = callee_decl.name.source_span().source_id;
+        let is_reflect_module = self.syntax.root_items().any(|item| {
+            matches!(
+                item,
+                syntax_trees::item::Item::Data(def)
+                    if def.name.source_span().source_id == callee_source_id
+                        && def.name.as_str(self.syntax) == "TypeSchema"
+            )
+        });
+        if !is_reflect_module {
+            return Ok(());
+        }
+        let Some(spec_id) = callee_plan.spec_id else {
+            return Ok(());
+        };
+        let type_args = self.prepared.specialization_type_args(spec_id);
+        let Some(&raw_selected) = type_args.first() else {
+            return Ok(());
+        };
+        let Some(selected_ty) = typed_trees::side_table::TypeId::new(raw_selected) else {
+            return Ok(());
+        };
+        let carrier = self.typed.type_pool.peel_references(selected_ty);
+        let Some(row) = self.typed.type_pool.row(carrier) else {
+            return Ok(());
+        };
+        if !matches!(
+            row.kind,
+            typed_trees::side_table::TypeKind::Data
+                | typed_trees::side_table::TypeKind::GenericInstance
+        ) {
+            return Ok(());
+        }
+        let Some(data_item) = self.item_for_symbol(row.data_first) else {
+            return Ok(());
+        };
+        let syntax_trees::item::Item::Data(data_def) = self.syntax.items.item(data_item) else {
+            return Ok(());
+        };
+        if data_def.is_public {
+            return Ok(());
+        }
+        let caller_source_id = match caller_source {
+            MachineSource::Item(item) => match self.syntax.items.item(item) {
+                syntax_trees::item::Item::Machine(m) => m.name.source_span().source_id,
+                _ => return Ok(()),
+            },
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            } => match self.syntax.items.item(conformance_item) {
+                syntax_trees::item::Item::Conformance(c) => c.trait_name.source_span().source_id,
+                _ => return Ok(()),
+            },
+        };
+        if data_def.name.source_span().source_id != caller_source_id {
+            return Err(crate::reject(
+                caller_machine_id,
+                origin,
+                "cannot reflect a private type outside its lexical author's scope",
+            ));
+        }
+        Ok(())
+    }
+
     #[inline]
     pub(crate) fn boundary_for_symbol(&self, symbol_id: u32) -> Option<BoundaryMachineId> {
         if symbol_id == 0 {

@@ -1094,14 +1094,74 @@ fn lower_from_side_tables_internal(
             },
         }));
     }
+    // Propagate authored `reaches` ceilings on boundary requirements (e.g.
+    // `boundary trait Mark { machine read() -> u64 reaches Mark; }`) onto their
+    // published `BoundaryMachineDeclaration` so Stage 06 enforces caller ceilings.
+    let mut updated_boundary_reach = false;
+    for (boundary_id, boundary_source) in context.boundaries.rows.iter() {
+        if let crate::body::Ceiling::Authored(reaches) = &boundary_source.signature.reaches
+            && !reaches.is_empty()
+            && let Some(published) = elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter_mut()
+                .find(|entry| entry.id == boundary_id)
+        {
+            for &service_id in reaches {
+                if !published.fixed_service_reach.contains(&service_id) {
+                    published.fixed_service_reach.push(service_id);
+                    updated_boundary_reach = true;
+                }
+                if !published.published_service_ceiling.contains(&service_id) {
+                    published.published_service_ceiling.push(service_id);
+                    updated_boundary_reach = true;
+                }
+            }
+            published.fixed_service_reach.sort_unstable();
+            published.published_service_ceiling.sort_unstable();
+            if let Some(boundary_env) = elaboration
+                .module
+                .execution
+                .callables
+                .boundary_envelopes
+                .iter_mut()
+                .flatten()
+                .find(|entry| entry.boundary == boundary_id)
+            {
+                boundary_env.envelope.service_reach = published.published_service_ceiling.clone();
+            }
+        }
+    }
+    if updated_boundary_reach {
+        for machine in &mut elaboration.module.machines {
+            machine.contract.published_writes = None;
+        }
+        crate::lower::publish_write_frames(
+            &mut elaboration.module,
+            &elaboration.tables,
+            &[],
+            &mut [],
+        )?;
+    }
+
     // Register a canonical `ServiceDeclaration` for every `ServiceId` referenced
-    // in machine ceilings or callable envelopes so Stage 06 (`callable_envelopes.rs`)
-    // validates every service authority without returning "unknown authority".
+    // in machine ceilings, boundary ceilings, or callable envelopes so Stage 06
+    // (`callable_envelopes.rs`) validates every service authority without returning
+    // "unknown authority".
     let mut required_services: Vec<semantic_vocabulary::ServiceId> = elaboration
         .module
         .machines
         .iter()
         .flat_map(|machine| machine.published_service_ceiling.iter().copied())
+        .chain(
+            elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .flat_map(|boundary| boundary.published_service_ceiling.iter().copied()),
+        )
         .chain(
             machine_envelopes
                 .iter()
