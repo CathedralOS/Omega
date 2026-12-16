@@ -130,9 +130,50 @@ fn execute(
     }
 }
 
+const ARITHMETIC_USAGE: &str =
+    "mbx xtask qualify arithmetic <omega-path> <new-directory> [decimal-seed]";
+
+// The focused run uses a caller-selected compiler. Keep its evidence distinct
+// from full qualification, which prepares and verifies its own producer.
+fn arithmetic_run(root: &Path, args: &[String]) -> Result<(), String> {
+    let (cli, output, seed) = match args {
+        [cli, output] => (cli, output, bridge::arithmetic::DEFAULT_SEED),
+        [cli, output, seed] => (
+            cli,
+            output,
+            seed.parse::<u64>()
+                .map_err(|_| "expected a decimal u64 seed")?,
+        ),
+        _ => return Err(ARITHMETIC_USAGE.to_owned()),
+    };
+    let host = producer::host_target();
+    if host == "unsupported" {
+        return Err("arithmetic comparison requires a hosted target".to_owned());
+    }
+    let cli = fs::canonicalize(cli).map_err(|error| format!("{cli}: {error}"))?;
+    let directory = std::path::absolute(output).map_err(|error| error.to_string())?;
+    fs::create_dir(&directory).map_err(|error| format!("reserve {output}: {error}"))?;
+    execution::write_json(
+        &directory.join("arithmetic-request.json"),
+        &json!({
+            "host": host, "seed": seed, "cli": cli, "sha256": execution::digest(&cli)?
+        }),
+    )?;
+    println!(
+        "Arithmetic comparison on {host} with seed {seed} in {}",
+        directory.display()
+    );
+    bridge::arithmetic::verify(root, &directory, &cli, host, seed)?;
+    println!("Arithmetic comparisons passed with optimizations enabled and disabled");
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     let result = (|| {
         let root = crate::repository::current()?;
+        if args.first().is_some_and(|command| command == "arithmetic") {
+            return arithmetic_run(&root, &args[1..]);
+        }
         let mut selection = Vec::new();
         let mut directory = None;
         let mut target = producer::host_target().to_owned();
@@ -141,7 +182,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         while argument_index < args.len() {
             if matches!(args[argument_index].as_str(), "--help" | "-h") {
                 println!(
-                    "usage: mbx xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]"
+                    "usage: mbx xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]\n       {ARITHMETIC_USAGE}"
                 );
                 return Ok(());
             }

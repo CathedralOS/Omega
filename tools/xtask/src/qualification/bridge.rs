@@ -8,6 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+pub(super) mod arithmetic;
+
 struct Suite {
     label: &'static str,
     build: &'static str,
@@ -413,6 +415,14 @@ fn comparisons<'report>(
     report: &'report str,
     host: &str,
 ) -> Result<BTreeSet<&'report str>, String> {
+    compare_roster(&suite.tests().collect::<Vec<_>>(), report, host)
+}
+
+fn compare_roster<'report>(
+    roster: &[(&str, &str)],
+    report: &'report str,
+    host: &str,
+) -> Result<BTreeSet<&'report str>, String> {
     let mut planned = BTreeSet::new();
     let mut passed = BTreeSet::new();
     let mut target = None;
@@ -437,7 +447,7 @@ fn comparisons<'report>(
         let (name, group) = test
             .split_once("` in group `")
             .ok_or_else(|| format!("missing comparison group: {line}"))?;
-        if !suite.tests().any(|expected| expected == (group, name)) {
+        if !roster.contains(&(group, name)) {
             return Err(format!(
                 "unregistered comparison {group} {name} in qualification/bridge.rs"
             ));
@@ -449,18 +459,19 @@ fn comparisons<'report>(
     if target != Some(host) || planned != passed {
         return Err("comparison target or roster mismatch".into());
     }
-    for (_, name) in suite.tests() {
+    for &(_, name) in roster {
         if !passed.contains(name) {
             return Err(format!("missing comparison: {name}"));
         }
     }
-    if passed.len() != suite.tests().count() {
+    if passed.len() != roster.len() {
         return Err("duplicate required comparison name".into());
     }
     Ok(passed)
 }
 
 pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> Result<(), String> {
+    arithmetic::verify(root, directory, cli, host, arithmetic::DEFAULT_SEED)?;
     for suite in SUITES {
         let label = suite.label;
         let report = directory.join(format!("{label}.txt"));
