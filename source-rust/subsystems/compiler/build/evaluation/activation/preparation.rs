@@ -95,6 +95,7 @@ impl PreparedBuildExecution {
         evaluation_sponsor: Option<BuildEvaluationSponsor>,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
+        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<super::OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -122,7 +123,7 @@ impl PreparedBuildExecution {
             filesystem_scope,
             host_issued: false,
             default_source,
-            default_sources: None,
+            default_sources,
             execution_profile,
         })
     }
@@ -170,6 +171,7 @@ impl PreparedBuildExecution {
                 self.network,
                 self.execution_profile,
                 self.default_source,
+                self.default_sources.clone(),
                 self.original_sources.clone(),
                 self.arguments.clone(),
             ),

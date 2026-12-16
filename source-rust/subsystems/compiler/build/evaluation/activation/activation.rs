@@ -539,6 +539,7 @@ impl TerminalBuildHost {
         network: package_compilation::build_execution::BuildNetworkInvocation,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
+        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Arc<Self>, String> {
@@ -555,7 +556,7 @@ impl TerminalBuildHost {
             network,
             execution_profile,
             default_source,
-            None,
+            default_sources,
             original_sources,
             arguments,
         )

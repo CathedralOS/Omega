@@ -314,7 +314,7 @@ pub fn prepare_build_evaluation(
                 prepared,
                 execution_purpose,
                 execution,
-                None,
+                SideTableCustodyInputs::default(),
                 false,
                 artifact_only,
                 build_source.is_default(),
@@ -639,13 +639,27 @@ fn try_prepare_side_table_for_entry(
         entry,
     };
     let judgment = stage.compile_side_table_with_timings(timings).ok()?;
-    admit_side_table_build_judgment(judgment, root_path, execution, None).ok()
+    admit_side_table_build_judgment(judgment, root_path, execution, None, None).ok()
+}
+
+#[derive(Default)]
+struct SideTableCustodyInputs<'request> {
+    preceding_entries: Vec<&'request source_admission::RetainedDeclaration>,
+    package_inputs: Option<&'request PackageCompilationInputs>,
+    anonymous_source: Option<&'request package_compilation::AnonymousSourceCapture>,
+    generated_source_custody: &'request [(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )],
+    source_acquisition:
+        Option<&'request package_compilation::source_assembly::BuildStageAcquisition>,
 }
 
 fn admit_side_table_build_judgment(
     judgment: source_compiler::SideTableBuildJudgment,
     root_path: &Path,
     execution: &BuildExecutionInputs,
+    package_inputs: Option<&PackageCompilationInputs>,
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
 ) -> Result<AdmittedSideTableBuild, CompileFailure> {
     let module = judgment.invocation.produced.view().module();
@@ -666,7 +680,7 @@ fn admit_side_table_build_judgment(
         .unwrap_or(&fallback_sources);
     let filesystem_scope = crate::build_execution::prepare_filesystem_scope(
         root_path,
-        None,
+        package_inputs,
         anonymous_source,
         sources,
         execution.profile,
@@ -701,11 +715,18 @@ fn finish_admitted_side_table_build_evaluation(
     admitted: AdmittedSideTableBuild,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     execution: BuildExecutionInputs,
-    anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
+    custody: SideTableCustodyInputs<'_>,
     needs_owner_check: bool,
     artifact_only: bool,
     default_source: bool,
 ) -> Result<PreparedBuildEvaluation, CompileFailure> {
+    let SideTableCustodyInputs {
+        preceding_entries,
+        package_inputs,
+        anonymous_source,
+        generated_source_custody,
+        source_acquisition,
+    } = custody;
     let AdmittedSideTableBuild {
         judgment,
         filesystem_scope,
@@ -798,13 +819,45 @@ fn finish_admitted_side_table_build_evaluation(
             });
         }
     }
-    let original_sources = anonymous_source
-        .and_then(|owner| {
-            let map = judgment.invocation.accepted.source_map()?;
-            owner.acquired_for_sources(map)
+    let invocation_sources = judgment.invocation.accepted.source_map();
+    let base_source_consumption_commitment = package_inputs
+        .map(|packages| {
+            let map = invocation_sources.ok_or_else(|| {
+                vec![
+                    Diagnostic::error("package Build evaluation lost its source map")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]
+            })?;
+            package_compilation::derive_package_compilation_subject(
+                map.selected_files(),
+                packages,
+                generated_source_custody,
+            )
+            .map(|subject| subject.source_consumption_commitment())
         })
+        .transpose()?;
+    let capture = anonymous_source
+        .filter(|_| package_inputs.is_none())
+        .and_then(|owner| invocation_sources.and_then(|map| owner.acquired_for_sources(map)));
+    let libraries = match source_acquisition {
+        Some(stage) => capture
+            .and_then(|capture| {
+                invocation_sources
+                    .and_then(|map| stage.supplied_libraries_for_sources(capture, map))
+            })
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "the Build library inputs belong to another source activation",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]
+            })?,
+        None => Arc::default(),
+    };
+    let original_sources = capture
         .map(|capture| {
-            let map = judgment.invocation.accepted.source_map().ok_or_else(|| {
+            let map = invocation_sources.ok_or_else(|| {
                 vec![
                     Diagnostic::error("selected declaration lost its source custody")
                         .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
@@ -824,7 +877,7 @@ fn finish_admitted_side_table_build_evaluation(
             let build_entries = package_compilation::PackageBuildEntries::from_selected(
                 capture.canonical_live_root(),
                 capture.tree(),
-                [&declaration],
+                preceding_entries.into_iter().chain([&declaration]),
             )
             .map_err(|reason| {
                 vec![
@@ -835,12 +888,15 @@ fn finish_admitted_side_table_build_evaluation(
             Ok::<_, Vec<Diagnostic>>(Arc::new(
                 crate::build_execution::activation::OriginalBuildSources {
                     capture: capture.clone(),
-                    libraries: Arc::default(),
+                    libraries,
                     build_entries,
                 },
             ))
         })
         .transpose()?;
+    let default_sources = package_inputs
+        .filter(|_| default_source)
+        .map(PackageCompilationInputs::source_inputs);
     let arguments = snapshot
         .map(|request| request.arguments())
         .unwrap_or_default();
@@ -855,6 +911,7 @@ fn finish_admitted_side_table_build_evaluation(
         evaluation_sponsor,
         execution_profile,
         default_source,
+        default_sources,
         original_sources,
         arguments,
     )?;
@@ -868,7 +925,7 @@ fn finish_admitted_side_table_build_evaluation(
     Ok(PreparedBuildEvaluation {
         execution,
         restricted_build_requests,
-        base_source_consumption_commitment: None,
+        base_source_consumption_commitment,
         constants: crate::build_evaluation_result::BuildConstants::default(),
         interpreter_providers,
         source_completion_accounting: Default::default(),
@@ -890,12 +947,12 @@ pub fn prepare_build_stage_evaluation(
     timings: &mut CompileTimings,
 ) -> Result<PreparedBuildEvaluation, CompileFailure> {
     let judgment = stage.compile_side_table_with_timings(timings)?;
-    let admitted = admit_side_table_build_judgment(judgment, root_path, &execution, None)?;
+    let admitted = admit_side_table_build_judgment(judgment, root_path, &execution, None, None)?;
     finish_admitted_side_table_build_evaluation(
         admitted,
         execution_purpose,
         execution,
-        None,
+        SideTableCustodyInputs::default(),
         false,
         artifact_only,
         default_source,
@@ -928,10 +985,18 @@ pub fn evaluate_build_stage_via_side_tables(
 /// Request for preparing a zero-`TypedTrees` Build evaluation directly from a
 /// compiled [`source_compiler::SideTableBuildInvocation`].
 pub struct SideTableBuildEvaluationRequest<'request> {
+    pub preceding_entries: Vec<&'request source_admission::RetainedDeclaration>,
     pub execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     pub root_path: &'request Path,
     pub invocation: source_compiler::SideTableBuildInvocation,
+    pub package_inputs: Option<&'request PackageCompilationInputs>,
     pub anonymous_source: Option<&'request package_compilation::AnonymousSourceCapture>,
+    pub generated_source_custody: &'request [(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )],
+    pub source_acquisition:
+        Option<&'request package_compilation::source_assembly::BuildStageAcquisition>,
     pub needs_owner_check: bool,
     pub execution: BuildExecutionInputs,
     pub artifact_only: bool,
@@ -951,10 +1016,14 @@ pub fn prepare_side_table_build_evaluation(
     _timings: &mut CompileTimings,
 ) -> Result<PreparedBuildEvaluation, CompileFailure> {
     let SideTableBuildEvaluationRequest {
+        preceding_entries,
         execution_purpose,
         root_path,
         invocation,
+        package_inputs,
         anonymous_source,
+        generated_source_custody,
+        source_acquisition,
         needs_owner_check,
         execution,
         artifact_only,
@@ -965,13 +1034,24 @@ pub fn prepare_side_table_build_evaluation(
         declaration_usage: Default::default(),
         stats: Default::default(),
     };
-    let admitted =
-        admit_side_table_build_judgment(judgment, root_path, &execution, anonymous_source)?;
+    let admitted = admit_side_table_build_judgment(
+        judgment,
+        root_path,
+        &execution,
+        package_inputs,
+        anonymous_source,
+    )?;
     finish_admitted_side_table_build_evaluation(
         admitted,
         execution_purpose,
         execution,
-        anonymous_source,
+        SideTableCustodyInputs {
+            preceding_entries,
+            package_inputs,
+            anonymous_source,
+            generated_source_custody,
+            source_acquisition,
+        },
         needs_owner_check,
         artifact_only,
         default_source,
@@ -1122,11 +1202,15 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let mut timings = CompileTimings::default();
         let evaluated = evaluate_side_table_build_invocation(
             SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
                 execution_purpose:
                     artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
+                package_inputs: None,
                 anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
                 needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
@@ -1173,11 +1257,15 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let mut timings = CompileTimings::default();
         let refusal = prepare_side_table_build_evaluation(
             SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
                 execution_purpose:
                     artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
+                package_inputs: None,
                 anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
                 needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: true,
@@ -1193,11 +1281,15 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let judgment = compile_build_stage_via_side_tables(source);
         let mut prepared = prepare_side_table_build_evaluation(
             SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
                 execution_purpose:
                     artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
+                package_inputs: None,
                 anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
                 needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
@@ -1246,11 +1338,15 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let mut timings = CompileTimings::default();
         let evaluated = evaluate_side_table_build_invocation(
             SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
                 execution_purpose:
                     artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
+                package_inputs: None,
                 anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
                 needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
@@ -1353,11 +1449,15 @@ machine build(builder: @mutable BuildPlan) {
             .expect("compile Build::bind sample via additive side tables without TypedTrees");
         let evaluated = evaluate_side_table_build_invocation(
             SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
                 execution_purpose:
                     artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
                 root_path: Path::new("."),
                 invocation: judgment.invocation,
+                package_inputs: None,
                 anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: None,
                 needs_owner_check: false,
                 execution: BuildExecutionInputs::default(),
                 artifact_only: false,
@@ -1471,7 +1571,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             admitted,
             artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
             BuildExecutionInputs::default(),
-            None,
+            SideTableCustodyInputs::default(),
             false,
             false,
             false,
