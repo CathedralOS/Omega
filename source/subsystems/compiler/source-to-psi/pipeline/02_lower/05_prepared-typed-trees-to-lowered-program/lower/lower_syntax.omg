@@ -3215,9 +3215,14 @@ machine lower_single_machine(
         let start: u64 = specs.arg_start[slot] as u64;
         let count: u64 = specs.arg_count[slot] as u64;
         let used: u64 = specs.type_args_count as u64;
-        owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) && resolved.generic_binders[owner - 1].plain_types
-            && resolved.type_parameters[owner - 1].count == specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
-            && closed_arguments(resolved, typed, specs, start, count)
+        transition owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) {
+            false -> false,
+            true -> {
+                let plain_types: bool = resolved.generic_binders[owner - 1].plain_types;
+                resolved.type_parameters[owner - 1].count == specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
+                    && closed_arguments(resolved, typed, specs, start, count, plain_types)
+            }
+        }
     }
 
     machine closed_arguments(
@@ -3225,7 +3230,8 @@ machine lower_single_machine(
         typed: @|tside|::TypedSyntaxSideTable,
         specs: @|pside|::SpecializationTable,
         start: u64,
-        count: u64
+        count: u64,
+        plain_types: bool
     ) -> bool
         terminates by count
     {
@@ -3240,11 +3246,11 @@ machine lower_single_machine(
                     true -> symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
                     false ->
                         id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
-                            && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA)
-                            && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
+                            && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA
+                            || (!plain_types && resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE)) && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
                 };
                 transition valid {
-                    true -> closed_arguments(resolved, typed, specs, start + 1, count - 1),
+                    true -> closed_arguments(resolved, typed, specs, start + 1, count - 1, plain_types),
                     false -> false
                 }
             }
