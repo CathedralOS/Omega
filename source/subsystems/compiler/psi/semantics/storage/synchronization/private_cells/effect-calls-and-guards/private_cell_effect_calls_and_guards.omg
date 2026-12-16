@@ -132,7 +132,7 @@ machine maybe_push_callee(
 }
 
 machine dfs_loop(
-    nodes: @[MachineCallNode; 4],
+    nodes: @[MachineCallNode],
     state: @mutable VisitState,
     rem: u64
 )
@@ -152,7 +152,7 @@ machine dfs_loop(
                     dfs_loop(nodes, state, rem - 1u64)
                 },
                 false -> {
-                    transition (id >= 4u64) {
+                    transition (id >= 4u64 || id >= nodes.length) {
                         true -> dfs_loop(nodes, state, rem - 1u64),
                         false -> {
                             transition (state.visited[id]) {
@@ -176,11 +176,11 @@ machine dfs_loop(
 }
 
 public machine schedule_normal_effects(
-    nodes: @[MachineCallNode; 4],
+    nodes: @[MachineCallNode],
     entry: u64
 ) -> CallScheduleResult {
     mutable order: [u64; 4] = [CALL_NONE, CALL_NONE, CALL_NONE, CALL_NONE];
-    transition (entry >= 4u64) {
+    transition (entry >= 4u64 || entry >= nodes.length) {
         true ->
             CallScheduleResult {
                 used_leaf_fast_path: false,
@@ -286,14 +286,14 @@ public machine schedule_normal_effects(
 }
 
 machine all_unconditional_loop(
-    branches: @[BranchOutcome; 4],
+    branches: @[BranchOutcome],
     idx: u64,
     count: u64,
     rem: u64
 ) -> bool
     terminates by rem
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (rem == 0u64 || idx >= count || idx >= branches.length) {
         true -> true,
         false -> {
             transition (branches[idx].when_count == 0u64) {
@@ -305,7 +305,7 @@ machine all_unconditional_loop(
 }
 
 machine join_branches_loop(
-    branches: @[BranchOutcome; 4],
+    branches: @[BranchOutcome],
     idx: u64,
     count: u64,
     skipped_common: bool,
@@ -320,7 +320,7 @@ machine join_branches_loop(
 ) -> JoinReplayResult
     terminates by rem
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (rem == 0u64 || idx >= count || idx >= branches.length) {
         true -> {
             transition (feasible_count == 0u64) {
                 true ->
@@ -499,10 +499,10 @@ machine join_branches_loop(
 }
 
 public machine apply_normal_effects_join(
-    branches: @[BranchOutcome; 4],
+    branches: @[BranchOutcome],
     count: u64
 ) -> JoinReplayResult {
-    transition (count == 0u64 || count > 4u64) {
+    transition (count == 0u64 || count > branches.length) {
         true -> JoinReplayResult {
                 status: BRANCH_OPAQUE,
                 has_scalar: false,
@@ -518,14 +518,14 @@ public machine apply_normal_effects_join(
 }
 
 machine all_reading_borrows_loop(
-    accesses: @[u64; 4],
+    accesses: @[u64],
     idx: u64,
     count: u64,
     rem: u64
 ) -> bool
     terminates by rem
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (rem == 0u64 || idx >= count || idx >= accesses.length) {
         true -> true,
         false -> {
             let a: u64 = accesses[idx];
@@ -542,12 +542,12 @@ public machine precheck_guard_locks(
     destructor_struct_params: u64,
     destructor_guard_access: u64,
     destructor_type_matches: bool,
-    ctor_struct_accesses: @[u64; 4],
+    ctor_struct_accesses: @[u64],
     ctor_struct_count: u64
 ) -> GuardPrecheckResult {
     let destructor_ok: bool = destructor_scalar_params == 0u64 && destructor_struct_params == 1u64 && destructor_guard_access == ACCESS_OWNED
         && destructor_type_matches;
-    transition (!destructor_ok || ctor_struct_count == 0u64 || ctor_struct_count > 4u64) {
+    transition (!destructor_ok || ctor_struct_count == 0u64 || ctor_struct_count > ctor_struct_accesses.length) {
         true -> GuardPrecheckResult { valid: false, allocated_analysis: false },
         false -> {
             let borrows_ok: bool = all_reading_borrows_loop(ctor_struct_accesses, 0u64, ctor_struct_count, ctor_struct_count);

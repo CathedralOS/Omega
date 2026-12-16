@@ -514,31 +514,31 @@ public machine test_held_join_all_subsets()
                 mutable right: [|lot|::HeldLock; 6];
                 mutable expected: [|lot|::HeldLock; 6];
                 mutable out: [|lot|::HeldLock; 6];
-                let n: u64 = fill(@mutable left, x, 0, 0);
-                let m: u64 = fill(@mutable right, y, 0, 0);
-                let count: u64 = fill(@mutable expected, x | y, 0, 0);
+                let n: u64 = fill(@mutable left[..], x, 0, 0);
+                let m: u64 = fill(@mutable right[..], y, 0, 0);
+                let count: u64 = fill(@mutable expected[..], x | y, 0, 0);
                 let added: bool = (x | y) != x;
                 let merged: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@left[..], n, @right[..], m, @mutable out[..]);
-                require_true(!merged.overflow && merged.changed == added && merged.new_len == count && agrees(@out, @expected, count));
+                require_true(!merged.overflow && merged.changed == added && merged.new_len == count && agrees(@out[..], @expected[..], count));
                 let joined: |lot|::SetOpOut = |lot|::union_held_locks(@mutable left[..], n, @right[0..m]);
-                require_true(!joined.overflow && joined.changed == added && joined.new_len == count && agrees(@left, @expected, count));
+                require_true(!joined.overflow && joined.changed == added && joined.new_len == count && agrees(@left[..], @expected[..], count));
                 check_pair(pair + 1)
             },
             _ -> {}
         }
     }
     machine fill(
-        items: @mutable [|lot|::HeldLock; 6],
+        items: @mutable [|lot|::HeldLock],
         bits: u64,
         i: u64,
         n: u64
     ) -> u64
-        requires i <= 6, n <= 6
-        ensures result <= 6
+        requires i <= 6, n <= items.length
+        ensures result <= items.length
         terminates by 6u64 - i
     {
         transition {
-            i >= 6 || n >= 6 -> n,
+            i >= 6 || n >= items.length -> n,
             (bits & 1) == 0 -> fill(items, bits >> 1, i + 1, n),
             _ -> {
                 items[n] = |lot|::HeldLock { resource_id: i >> 1, condition: i & 1 };
@@ -547,11 +547,11 @@ public machine test_held_join_all_subsets()
         }
     }
     machine agrees(
-        items: @[|lot|::HeldLock; 6],
-        expected: @[|lot|::HeldLock; 6],
+        items: @[|lot|::HeldLock],
+        expected: @[|lot|::HeldLock],
         n: u64
     ) -> bool
-        requires n <= 6
+        requires n <= items.length, n <= expected.length
         terminates by n
     {
         transition {

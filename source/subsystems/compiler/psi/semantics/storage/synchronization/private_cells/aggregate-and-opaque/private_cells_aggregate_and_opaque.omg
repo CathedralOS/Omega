@@ -137,12 +137,12 @@ public machine plan_establish_aggregate(
 }
 
 machine has_duplicate_case_id_inner(
-    cases: @[CaseEdgeSpec; 8],
+    cases: @[CaseEdgeSpec],
     count: u64,
     first_idx: u64,
     idx: u64
 ) -> bool
-    requires count <= 8u64 && first_idx < count && idx <= count
+    requires count <= cases.length && first_idx < count && idx <= count
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -157,11 +157,11 @@ machine has_duplicate_case_id_inner(
 }
 
 machine has_duplicate_case_id_loop(
-    cases: @[CaseEdgeSpec; 8],
+    cases: @[CaseEdgeSpec],
     count: u64,
     idx: u64
 ) -> bool
-    requires count <= 8u64 && idx <= count
+    requires count <= cases.length && idx <= count
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -176,16 +176,16 @@ machine has_duplicate_case_id_loop(
 }
 
 machine find_case_arm_loop(
-    cases: @[CaseEdgeSpec; 8],
+    cases: @[CaseEdgeSpec],
     count: u64,
     idx: u64,
     target_case: u64
 ) -> u64
-    requires count <= 8u64 && idx <= count
+    requires count <= cases.length && idx <= count
     terminates by count - idx
 {
     transition (idx >= count) {
-        true -> 8u64,
+        true -> cases.length,
         false -> {
             transition (cases[idx].case_id == target_case) {
                 true -> idx,
@@ -246,11 +246,11 @@ machine count_admitted_arms_loop(
 }
 
 machine finalize_selected_arm(
-    cases: @[CaseEdgeSpec; 8],
+    cases: @[CaseEdgeSpec],
     arm_idx: u64,
     has_location: bool
 ) -> DispatchOutcome {
-    transition (arm_idx >= 8u64) {
+    transition (arm_idx >= cases.length) {
         true -> DispatchOutcome {
                 kind: DISPATCH_NONE,
                 selected_arm: 0u64,
@@ -284,7 +284,7 @@ machine finalize_selected_arm(
 // first case, known tag, or fork across admitted tags; payload projection
 // skipped when `payload_field_count == 0` or `has_location == false`).
 public machine dispatch_structural_case(
-    cases: @[CaseEdgeSpec; 8],
+    cases: @[CaseEdgeSpec],
     count: u64,
     has_selected_arm: bool,
     selected_arm: u64,
@@ -293,7 +293,7 @@ public machine dispatch_structural_case(
     admitted_mask: u64,
     has_location: bool
 ) -> DispatchOutcome {
-    transition (count == 0u64 || count > 8u64) {
+    transition (count == 0u64 || count > 8u64 || count > cases.length) {
         true -> DispatchOutcome {
                 kind: DISPATCH_NONE,
                 selected_arm: 0u64,
@@ -382,13 +382,13 @@ public machine returns_without_new_authority(
 }
 
 machine scan_opaque_loans_loop(
-    params: @[StructuralParamPair; 8],
+    params: @[StructuralParamPair],
     count: u64,
     idx: u64,
     unknown_effects: bool,
     loans: u64
 ) -> u64
-    requires count <= 8u64 && idx <= count && loans <= idx
+    requires count <= params.length && count <= 8u64 && idx <= count && loans <= idx
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -418,10 +418,10 @@ machine scan_opaque_loans_loop(
 // Mirrors `opaque_calls.rs::normal_return`.
 public machine frame_opaque_normal_return(
     spec: OpaqueCallSpec,
-    params: @[StructuralParamPair; 8],
+    params: @[StructuralParamPair],
     param_count: u64
 ) -> OpaqueReturnOutcome {
-    transition (param_count > 8u64 || !returns_without_escaping_loans(spec)) {
+    transition (param_count > 8u64 || param_count > params.length || !returns_without_escaping_loans(spec)) {
         true -> OpaqueReturnOutcome { kind: RETURN_NONE, clobbered_loans: 0u64 },
         false -> {
             let unknown_effects: bool = !spec.pending_provider && (!spec.fixed_service_reach_empty || !spec.published_service_ceiling_empty);

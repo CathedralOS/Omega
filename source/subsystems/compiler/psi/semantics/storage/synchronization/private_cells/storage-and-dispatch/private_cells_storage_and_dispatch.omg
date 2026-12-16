@@ -145,7 +145,7 @@ public machine classify_unsigned_extent(
 }
 
 machine scan_blocking_homes_loop(
-    homes: @[CandidateHome; 8],
+    homes: @[CandidateHome],
     count: u64,
     idx: u64,
     caller: bool,
@@ -153,7 +153,7 @@ machine scan_blocking_homes_loop(
 ) -> bool
     terminates by rem
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (rem == 0u64 || idx >= count || idx >= homes.length) {
         true -> caller,
         false -> {
             let h: CandidateHome = homes[idx];
@@ -174,10 +174,10 @@ machine scan_blocking_homes_loop(
 // Mirrors `storage.rs::Storage::only_caller_can_block` with early exit as soon
 // as a blocking local candidate is encountered.
 public machine only_caller_can_block(
-    homes: @[CandidateHome; 8],
+    homes: @[CandidateHome],
     count: u64
 ) -> bool {
-    transition (count > 8u64) {
+    transition (count > homes.length) {
         true -> false,
         false -> scan_blocking_homes_loop(homes, count, 0u64, false, count)
     }
