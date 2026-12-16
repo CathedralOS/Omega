@@ -791,6 +791,28 @@ fn lower_machine_signature(
     machine_decl: &Machine,
     state: Option<&State>,
 ) -> Checked<Signature> {
+    let prev_active_tparams = context.active_type_parameters;
+    context.active_type_parameters = Some(machine_decl.type_parameters);
+    let result = lower_machine_signature_inner(
+        context,
+        machine_id,
+        machine_decl,
+        declaration_symbol_id,
+        state,
+        spec_id,
+    );
+    context.active_type_parameters = prev_active_tparams;
+    result
+}
+
+fn lower_machine_signature_inner(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    declaration_symbol_id: u32,
+    state: Option<&State>,
+    spec_id: Option<SpecId>,
+) -> Checked<Signature> {
     let spec_type_args: Vec<u32> = spec_id
         .map(|id| context.prepared.specialization_type_args(id).to_vec())
         .unwrap_or_default();

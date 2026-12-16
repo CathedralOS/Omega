@@ -6311,3 +6311,307 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         terminal_check_tables::RefusalReason::Violation
     );
 }
+
+#[test]
+fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id() {
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // data Gate<const Number: u64> { code: u8; }
+    let u64_ref_data = make_named_type(&mut syntax, "u64");
+    let data_tparam = syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("Number", 1),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_ref_data,
+        },
+        bounds: DataProperties::default(),
+    });
+    let u8_ref = make_named_type(&mut syntax, "u8");
+    let gate_members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("code", 2),
+            type_reference: u8_ref,
+            ..Default::default()
+        })],
+    );
+    let gate_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Gate", 3),
+        is_public: false,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::from_parts(data_tparam, 1),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties::default(),
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: HandleSpan::empty(),
+        members: gate_members,
+    }));
+
+    // machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code }
+    let u64_ref_fn = make_named_type(&mut syntax, "u64");
+    let fn_tparam = syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("Selected", 10),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_ref_fn,
+        },
+        bounds: DataProperties::default(),
+    });
+    let selected_ref = make_named_type(&mut syntax, "Selected");
+    let gate_sel_args = syntax
+        .type_references
+        .insert_type_reference_handles([selected_ref]);
+    let gate_sel_ref = syntax.type_references.insert(TypeReferenceNode::Generic {
+        base_name: make_ident("Gate", 11),
+        lifetime_arguments: Vec::new(),
+        arguments: gate_sel_args,
+    });
+    let ref_gate_sel = syntax.type_references.insert(TypeReferenceNode::Reference {
+        referee: gate_sel_ref,
+        access: language_core::ReferenceAccess::Shared,
+        lifetime: None,
+    });
+    let gate_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("gate", 12),
+            type_reference: ref_gate_sel,
+            ..Default::default()
+        });
+    let gate_params = push_params(&mut syntax, &[gate_param]);
+    let gate_name = make_name_expr(&mut syntax, &["gate"]);
+    let gate_code = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: gate_name,
+            access_source_span: dummy_span(13, 18),
+            qualifier: None,
+            member: make_ident("code", 14),
+            position: None,
+            case_variant: None,
+        }));
+    let read_ret_u8 = make_named_type(&mut syntax, "u8");
+    let read_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(gate_code));
+    let read_stmts = push_statements(&mut syntax, &[read_tail]);
+    let read_state = syntax.items.insert_state(&State {
+        name: make_ident("read_gate", 15),
+        parameters: gate_params,
+        return_type: read_ret_u8,
+        statements: read_stmts,
+        ..Default::default()
+    });
+    let read_states = push_states(&mut syntax, &[read_state]);
+    let read_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("read_gate", 15),
+        type_parameters: HandleSpan::from_parts(fn_tparam, 1),
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: read_states,
+        ..Default::default()
+    }));
+
+    // machine main() -> u8 { let value: Gate<0>; read_gate(@value) }
+    let zero_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let zero_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::ConstExpression(zero_expr));
+    let gate_zero_args = syntax
+        .type_references
+        .insert_type_reference_handles([zero_ref]);
+    let gate_zero_ref = syntax.type_references.insert(TypeReferenceNode::Generic {
+        base_name: make_ident("Gate", 20),
+        lifetime_arguments: Vec::new(),
+        arguments: gate_zero_args,
+    });
+    let local_value = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: make_ident("value", 21),
+            type_reference: gate_zero_ref,
+            initial_value: ExpressionHandle::invalid(),
+            is_mutable: false,
+            ..Default::default()
+        }));
+    let value_expr = make_name_expr(&mut syntax, &["value"]);
+    let borrow_value = syntax.expressions.insert(ExpressionNode::Borrow(
+        syntax_trees::expression::TableBorrowExpression {
+            target: value_expr,
+            access: language_core::ReferenceAccess::Shared,
+        },
+    ));
+    let callee_read = make_name_expr(&mut syntax, &["read_gate"]);
+    let call_args = syntax.expressions.insert_expression_handles([borrow_value]);
+    let call_read =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: callee_read,
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("read_gate", 22),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: call_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let main_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(call_read));
+    let main_stmts = push_statements(&mut syntax, &[local_value, main_tail]);
+    let main_ret_u8 = make_named_type(&mut syntax, "u8");
+    let main_state = syntax.items.insert_state(&State {
+        name: make_ident("main", 25),
+        parameters: HandleSpan::empty(),
+        return_type: main_ret_u8,
+        statements: main_stmts,
+        ..Default::default()
+    });
+    let main_states = push_states(&mut syntax, &[main_state]);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 25),
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: main_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let gate_sym = SymbolId::new(2).unwrap();
+    let read_sym = SymbolId::new(3).unwrap();
+    let main_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, gate_item, gate_sym);
+    resolved.bind_item_symbol(&dense_index, read_item, read_sym);
+    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+
+    let const_zero_ty = typed.type_pool.intern_const_u64(0);
+    let gate_zero_ty = typed
+        .type_pool
+        .intern_generic_instance(gate_sym.raw(), &[const_zero_ty.raw()]);
+    // Stage 03 lowers const generic params (like `Selected`) to their carrier scalar (`TypeId::U64`).
+    let gate_sel_ty = typed
+        .type_pool
+        .intern_generic_instance(gate_sym.raw(), &[TypeId::U64.raw()]);
+    let ref_gate_sel_ty = typed.type_pool.intern_reference(
+        gate_sel_ty,
+        typed_trees::side_table::REFERENCE_ACCESS_SHARED,
+    );
+    let ref_gate_zero_ty = typed.type_pool.intern_reference(
+        gate_zero_ty,
+        typed_trees::side_table::REFERENCE_ACCESS_SHARED,
+    );
+
+    typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(read_ret_u8).unwrap(),
+        TypeId::U8,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(main_ret_u8).unwrap(),
+        TypeId::U8,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(gate_sel_ref).unwrap(),
+        gate_sel_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ref_gate_sel).unwrap(),
+        ref_gate_sel_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(gate_zero_ref).unwrap(),
+        gate_zero_ty,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(gate_name).unwrap(),
+        ref_gate_sel_ty,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(gate_code).unwrap(), TypeId::U8);
+    typed.bind_expression_type(
+        dense_index.expression_slot(value_expr).unwrap(),
+        gate_zero_ty,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(borrow_value).unwrap(),
+        ref_gate_zero_ty,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(call_read).unwrap(), TypeId::U8);
+
+    let main_spec = prepared
+        .register_monomorphic_specialization(
+            main_sym.raw(),
+            2,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        )
+        .unwrap();
+    let read_spec = prepared
+        .register_specialization(
+            read_sym.raw(),
+            1,
+            false,
+            &[const_zero_ty.raw()],
+            0,
+            dense_index.expressions.len() as u32,
+        )
+        .unwrap();
+    let call_slot = dense_index.expression_slot(call_read).unwrap();
+    prepared.record_closed_call(
+        main_spec,
+        call_slot,
+        PreparedCallTarget::Machine { spec_id: read_spec },
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: Some(main_spec),
+    })
+    .expect("read_gate<Selected=0>(@Gate<0>) must share a single StructuralTypeId");
+
+    let read_gate_param_ty = elaboration
+        .module
+        .machines
+        .iter()
+        .find_map(|machine| {
+            machine
+                .structural_parameters
+                .first()
+                .map(|p| p.structural_type)
+        })
+        .expect("read_gate must publish a structural parameter");
+    let main_local_ty = elaboration
+        .module
+        .machines
+        .iter()
+        .find_map(|machine| {
+            if machine.structural_parameters.is_empty() {
+                machine.structural_places.iter().find_map(|p| match p.kind {
+                    semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        structural_type,
+                        ..
+                    } => Some(structural_type),
+                    _ => None,
+                })
+            } else {
+                None
+            }
+        })
+        .expect("main must publish a structural local for Gate<0>");
+    assert_eq!(
+        read_gate_param_ty, main_local_ty,
+        "Gate<0> and Gate<Selected> specialized to 0 must reuse one canonical StructuralTypeId"
+    );
+}

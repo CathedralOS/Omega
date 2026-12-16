@@ -4472,6 +4472,15 @@ fn unify_type_param_from_reference(
         TypeReferenceNode::Named(ident) => {
             (ident.as_str(syntax) == target_param_name).then_some(actual_type_id)
         }
+        TypeReferenceNode::ConstExpression(expr) => {
+            if let ExpressionNode::Name { members, .. } = syntax.expressions.expression(*expr) {
+                let idents = syntax.expressions.identifier_path_members(*members);
+                if idents.len() == 1 && idents[0].as_str(syntax) == target_param_name {
+                    return Some(actual_type_id);
+                }
+            }
+            None
+        }
         TypeReferenceNode::Reference { referee, .. } => {
             let row = actual_row?;
             if row.kind == TypeKind::Reference {
