@@ -657,6 +657,72 @@ impl DeclarationIndex {
         None
     }
 
+    fn find_conformance_method_by_name(
+        &self,
+        syntax: &SyntaxTrees,
+        conformance_name: &str,
+        method_name: &str,
+    ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if conformance_name.is_empty() || method_name.is_empty() {
+            return None;
+        }
+        for record in &self.conformance_methods {
+            let Item::Conformance(conformance) = syntax.items.item(record.conformance_item) else {
+                continue;
+            };
+            let alias_matches = conformance
+                .alias
+                .as_ref()
+                .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
+            if alias_matches
+                && let Some(machine) =
+                    conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                && machine.name.as_str(syntax) == method_name
+                && let Some(template) = self.machine_by_symbol(record.method_symbol_id)
+            {
+                return Some((template, record.conformance_item));
+            }
+        }
+        None
+    }
+
+    fn find_conformance_method_by_tag(
+        &self,
+        syntax: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        raw_tag: u32,
+        method_name: &str,
+    ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if (raw_tag & 0x4000_0000) == 0 || method_name.is_empty() {
+            return None;
+        }
+        // First try FNV-1a match against conformance alias names (e.g. `Selected`, `TraversalCode`).
+        for record in &self.conformance_methods {
+            let Item::Conformance(conformance) = syntax.items.item(record.conformance_item) else {
+                continue;
+            };
+            let Some(alias) = conformance.alias.as_ref() else {
+                continue;
+            };
+            let name = alias.as_str(syntax);
+            let mut hash: u32 = 2_166_136_261;
+            for byte in name.as_bytes() {
+                hash ^= u32::from(*byte);
+                hash = hash.wrapping_mul(16_777_619);
+            }
+            if ((hash & 0x3fff_ffff) | 0x4000_0000) == raw_tag
+                && let Some(machine) =
+                    conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                && machine.name.as_str(syntax) == method_name
+                && let Some(template) = self.machine_by_symbol(record.method_symbol_id)
+            {
+                return Some((template, record.conformance_item));
+            }
+        }
+        let _ = dense_index;
+        None
+    }
+
     fn machine_syntax<'a>(
         &self,
         syntax: &'a SyntaxTrees,
@@ -3749,7 +3815,7 @@ fn close_specializations(
                     .and_then(|slot| typed.expression_type(slot))
                     .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
                     .unwrap_or(NONE_SENTINEL);
-                let direct_or_conformance_template =
+                let mut direct_or_conformance_template =
                     index.machine_by_symbol(callee_symbol_id).or_else(|| {
                         let method_name = call.target.as_str(syntax);
                         index.find_conformance_method(
@@ -3758,6 +3824,147 @@ fn close_specializations(
                             method_name,
                         )
                     });
+
+                // Resolve static calls on a named conformance (`TraversalCode::traverse::<quiet>`)
+                // or on a `const` generic trait parameter (`Implementation::read()`,
+                // `Implementation::value::<7>(7)`) to their concrete conformance member template.
+                if direct_or_conformance_template.is_none() {
+                    let static_qualifier: Option<(&str, &str)> = if call.receiver.is_valid()
+                        && call.target_is_static
+                        && let ExpressionNode::Name { members, .. } =
+                            syntax.expressions.expression(call.receiver)
+                        && let Some(recv_ident) =
+                            syntax.expressions.identifier_path_members(*members).last()
+                    {
+                        Some((recv_ident.as_str(syntax), call.target.as_str(syntax)))
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name { members, .. } =
+                            syntax.expressions.expression(call.callee)
+                    {
+                        let idents = syntax.expressions.identifier_path_members(*members);
+                        if idents.len() >= 2 {
+                            Some((
+                                idents[idents.len() - 2].as_str(syntax),
+                                idents[idents.len() - 1].as_str(syntax),
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((qualifier, method_name)) = static_qualifier {
+                        let qual_leaf = qualifier.rsplit("::").next().unwrap_or(qualifier);
+                        if let Some((template, _)) =
+                            index.find_conformance_method_by_name(syntax, qual_leaf, method_name)
+                        {
+                            direct_or_conformance_template = Some(template);
+                        } else if let Some((param_idx, caller_param)) = caller_type_params
+                            .iter()
+                            .enumerate()
+                            .find(|(_, tp)| tp.name.as_str(syntax) == qual_leaf)
+                            && let Some(&raw_tag) = active_spec_args.get(param_idx)
+                            && let Some((template, conf_item)) = index
+                                .find_conformance_method_by_tag(
+                                    syntax,
+                                    dense_index,
+                                    raw_tag,
+                                    method_name,
+                                )
+                        {
+                            // Match conformance header type/const parameters from the caller's
+                            // `const Implementation: Trait<Args...>` constraint against
+                            // `Conformance<Params...> satisfies Trait<TraitArgs...>`.
+                            let mut conf_args = Vec::new();
+                            if let Item::Conformance(conformance) = syntax.items.item(conf_item) {
+                                let conf_tparams =
+                                    syntax.items.type_parameters(conformance.type_parameters);
+                                if !conf_tparams.is_empty() {
+                                    let conf_trait_args = syntax
+                                        .type_references
+                                        .type_reference_handles(conformance.trait_arguments);
+                                    let param_trait_args: &[TypeReferenceHandle] =
+                                        match caller_param.kind {
+                                            TypeParameterKind::Const { type_reference }
+                                                if type_reference.is_valid() =>
+                                            {
+                                                match syntax
+                                                    .type_references
+                                                    .type_reference(type_reference)
+                                                {
+                                                    TypeReferenceNode::Generic {
+                                                        arguments,
+                                                        ..
+                                                    } => syntax
+                                                        .type_references
+                                                        .type_reference_handles(*arguments),
+                                                    _ => &[],
+                                                }
+                                            }
+                                            _ => &[],
+                                        };
+                                    for conf_tp in conf_tparams {
+                                        let conf_tp_name = conf_tp.name.as_str(syntax);
+                                        let matched_arg = conf_trait_args
+                                            .iter()
+                                            .zip(param_trait_args.iter())
+                                            .find_map(|(&c_arg, &p_arg)| {
+                                                let c_name = match syntax
+                                                    .type_references
+                                                    .type_reference(c_arg)
+                                                {
+                                                    TypeReferenceNode::Named(ident) => {
+                                                        Some(ident.as_str(syntax))
+                                                    }
+                                                    _ => None,
+                                                }?;
+                                                if c_name != conf_tp_name {
+                                                    return None;
+                                                }
+                                                let p_name = match syntax
+                                                    .type_references
+                                                    .type_reference(p_arg)
+                                                {
+                                                    TypeReferenceNode::Named(ident) => {
+                                                        Some(ident.as_str(syntax))
+                                                    }
+                                                    _ => None,
+                                                }?;
+                                                caller_type_params
+                                                    .iter()
+                                                    .position(|tp| tp.name.as_str(syntax) == p_name)
+                                                    .and_then(|idx| active_spec_args.get(idx))
+                                                    .copied()
+                                                    .or_else(|| {
+                                                        // Top-level `const` item (e.g. `Reader<Zero>`).
+                                                        let const_val = syntax.root_item_handles().iter().find_map(|&h| {
+                                                            let Item::Const(c) = syntax.items.item(h) else {
+                                                                return None;
+                                                            };
+                                                            if c.name.as_str(syntax) != p_name {
+                                                                return None;
+                                                            }
+                                                            let sym = resolved.item_symbol(dense_index, h)?;
+                                                            prepared.symbol_const_value(sym.raw())
+                                                        })?;
+                                                        let cid = prepared.push_const_value(const_val);
+                                                        Some(prepared_source::side_table::encode_spec_const_value(cid))
+                                                    })
+                                            });
+                                        if let Some(arg_val) = matched_arg {
+                                            conf_args.push(arg_val);
+                                        }
+                                    }
+                                }
+                            }
+                            if !conf_args.is_empty() {
+                                conf_args.extend(call_type_args.iter().copied());
+                                call_type_args = conf_args;
+                            }
+                            direct_or_conformance_template = Some(template);
+                        }
+                    }
+                }
 
                 if let Some(callee_template) = direct_or_conformance_template {
                     let callee_machine = index.machine_syntax(syntax, callee_template);
@@ -4395,12 +4602,41 @@ fn collect_static_call_args(
                 out.push((hash & 0x3fff_ffff) | 0x4000_0000);
             }
         } else if static_arg.type_reference.is_valid() {
-            // Unlowered const-expression or applied conformance type reference (e.g. `Base + 4`,
-            // `Selected<Base + 4>`): encode by its type-reference slot so arity is preserved.
-            let slot = dense_index
-                .type_reference_slot(static_arg.type_reference)
-                .unwrap_or(1);
-            out.push((slot & 0x3fff_ffff) | 0x4000_0000);
+            // If this is an applied conformance type reference (e.g. `Selected<Base + 4>`,
+            // `Second<Cell>`), encode its conformance alias with the same FNV-1a tag as bare
+            // conformance names so `Implementation::method(...)` resolves it uniformly.
+            let conformance_base =
+                match syntax
+                    .type_references
+                    .type_reference(static_arg.type_reference)
+                {
+                    TypeReferenceNode::Generic { base_name, .. } => {
+                        let raw = base_name.as_str(syntax);
+                        let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                        index.conformance_methods.iter().any(|rec| {
+                        matches!(
+                            syntax.items.item(rec.conformance_item),
+                            Item::Conformance(conf)
+                                if conf.alias.as_ref().is_some_and(|a| a.as_str(syntax) == leaf)
+                        )
+                    }).then_some(leaf)
+                    }
+                    _ => None,
+                };
+            if let Some(name) = conformance_base {
+                let mut hash: u32 = 2_166_136_261;
+                for byte in name.as_bytes() {
+                    hash ^= u32::from(*byte);
+                    hash = hash.wrapping_mul(16_777_619);
+                }
+                out.push((hash & 0x3fff_ffff) | 0x4000_0000);
+            } else {
+                // Unlowered const-expression or type reference: encode by slot so arity is preserved.
+                let slot = dense_index
+                    .type_reference_slot(static_arg.type_reference)
+                    .unwrap_or(1);
+                out.push((slot & 0x3fff_ffff) | 0x4000_0000);
+            }
         } else if static_arg.evidence_projection.is_some() || static_arg.application.is_some() {
             // Runtime value projection or applied static symbol argument (e.g. `held.count`):
             // encode stably by its selected member path so specialization arity is preserved.

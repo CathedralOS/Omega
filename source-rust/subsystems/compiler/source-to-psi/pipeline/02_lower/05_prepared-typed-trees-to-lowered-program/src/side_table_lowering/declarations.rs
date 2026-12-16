@@ -397,6 +397,16 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             if let Some(decl) = context.machine_decl(source)
                 && (!decl.type_parameters.is_empty()
+                    || matches!(
+                        source,
+                        MachineSource::ConformanceMember {
+                            conformance_item,
+                            ..
+                        } if matches!(
+                            context.syntax.items.item(conformance_item),
+                            Item::Conformance(conf) if !conf.type_parameters.is_empty()
+                        )
+                    )
                     || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
                     || is_imported_proof_machine(context, decl)
                     || machine_has_uninstantiated_generic_param(context, decl, &[]))
@@ -409,6 +419,16 @@ pub(crate) fn lower_declarations_and_signatures(
         for &(symbol_id, source) in &machine_sources {
             if let Some(decl) = context.machine_decl(source)
                 && (!decl.type_parameters.is_empty()
+                    || matches!(
+                        source,
+                        MachineSource::ConformanceMember {
+                            conformance_item,
+                            ..
+                        } if matches!(
+                            context.syntax.items.item(conformance_item),
+                            Item::Conformance(conf) if !conf.type_parameters.is_empty()
+                        )
+                    )
                     || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
                     || is_imported_proof_machine(context, decl)
                     || machine_has_uninstantiated_generic_param(context, decl, &[]))
