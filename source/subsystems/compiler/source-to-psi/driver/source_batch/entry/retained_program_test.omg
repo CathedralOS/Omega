@@ -113,3 +113,31 @@ public machine appends_guarantee_to_its_own_machine()
     check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
+
+public machine publishes_builtin_numeric_policy_and_refuses_abort_conformance()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let positive: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 requires lhs <= 80u8 && rhs <= 20u8 { let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating; let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating; let s: u8 in |numeric_policy|::Saturating = a + b; s as - |numeric_policy|::Saturating } machine main() { let r: u8 = add_sat(10u8, 20u8); transition r == 30u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
+    check(|frontend|::parse_through_check_text(positive, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    let ok_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        2,
+        @storage.source,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(ok_pub.ok);
+
+    let negative: @[u8] = "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none; } BadGate satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}";
+    check(|frontend|::parse_through_check_text(negative, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    let bad_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        2,
+        @storage.source,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(!bad_pub.ok);
+}
