@@ -170,7 +170,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     mutable operations: [|body|::ScalarOperation; 3];
     mutable table: |body|::ScalarBlocks;
     let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations, @mutable table);
-    require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_shift && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
+    require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_integer && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
     require_true(!row.has_empty_write_frame && !|body|::supports_scalar_output(@row));
     require_true(|body|::supports_native_output(@row));
     mutable mixed: |body|::ScalarBodyResult = row;
@@ -214,6 +214,13 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     encoded[275] = 2;
     require_true(!read(@encoded[0..282], @mutable operations, @mutable table).ok);
     encoded[266] = 5;
+    require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
+    // Remainder requires a matching second operand, unlike shifts.
+    encoded[205] = 64;
+    require_true(read(@encoded[..], @mutable operations, @mutable table).ok && operations[2].constant == 5);
+    encoded[266] = 1;
+    require_true(read(@encoded[..], @mutable operations, @mutable table).ok && operations[2].constant == 1);
+    encoded[266] = 0;
     require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
     encoded[266] = 8;
     require_true(!read(@encoded[..], @mutable operations, @mutable table).ok);
@@ -706,14 +713,14 @@ public machine test_checked_rust_machine()
     let row: |body|::ScalarBodyResult = read_tick(@encoded[..], 1, @mutable types[..], @mutable parameters[..], @mutable operations[..], @mutable table);
     require_true(row.ok && row.next_offset == 466 && row.parameter_count == 1 && row.operation_count == 2);
     require_true(row.entry_block == 1 && row.block_count == 1 && row.result.id == 2 && row.result.scalar_type.width == 32);
-    require_true(row.has_empty_write_frame && !row.has_trapping_shift && |body|::supports_scalar_output(@row));
+    require_true(row.has_empty_write_frame && !row.has_trapping_integer && |body|::supports_scalar_output(@row));
     // Removing the explicit empty frame from an ordinary body preserves
     // the conservative ceiling and keeps that body out of scalar output.
     mutable no_frame: [u8; 462];
     require_true(|bytes|::write_bytes(@mutable no_frame[..], 0, @encoded[0..416]).ok);
     require_true(|bytes|::write_bytes(@mutable no_frame[..], 416, @encoded[420..466]).ok);
     let opaque: |body|::ScalarBodyResult = decode(@no_frame[..]);
-    require_true(opaque.ok && !opaque.has_trapping_shift && !opaque.has_empty_write_frame && !|body|::supports_scalar_output(@opaque));
+    require_true(opaque.ok && !opaque.has_trapping_integer && !opaque.has_empty_write_frame && !|body|::supports_scalar_output(@opaque));
     require_true(
         match table.rows[0].exit {
             |body|::ScalarExit::Return { edge, value } -> (edge == 1 && value == 4),

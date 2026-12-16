@@ -10,7 +10,6 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use zeroed_record_fields.omg as record_fields;
@@ -1250,7 +1249,7 @@ machine lower_one_scalar_op(
             },
         // TrappingInteger keeps both original carriers. In particular, never
         // mask the count or normalize the input through wrapping shift lowering.
-        |scalar_body|::is_trapping_shift(@op) -> {
+        |scalar_body|::is_trapping_binary(@op) -> {
             let left_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
                 blocks_table,
                 first_block,
@@ -1275,14 +1274,10 @@ machine lower_one_scalar_op(
                 machine_op_count,
                 op.right
             );
-            match dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type)
-                    && |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) {
+            match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type)
+                    && is_supported_fixed_int(right_raw.scalar_type) && |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
-                    let primitive: u8 = match op.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64) {
-                        true -> |abstract_ir|::TRAPPING_SHIFT_LEFT,
-                        false -> |abstract_ir|::TRAPPING_SHIFT_RIGHT
-                    };
                     out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
                         result_value_id: op.result.id,
@@ -1292,10 +1287,10 @@ machine lower_one_scalar_op(
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         trapping: |abstract_ir|::TrappingInteger {
                             psi_operation: op.id,
-                            primitive: primitive,
+                            primitive: op.constant as u8,
                             value_bits: left_raw.scalar_type.width,
-                            count_bits: right_raw.scalar_type.width,
-                            count_signed: right_raw.scalar_type.signed
+                            right_bits: right_raw.scalar_type.width,
+                            right_signed: right_raw.scalar_type.signed
                         },
                         ..
                     };

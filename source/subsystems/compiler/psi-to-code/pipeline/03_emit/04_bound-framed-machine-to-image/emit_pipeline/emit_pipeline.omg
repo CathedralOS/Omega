@@ -5,6 +5,7 @@
 // ELF64 (`{native_image_elf}`), PE64 (`{image_pe}`), or ad-hoc signed Mach-O
 // (`{image_macho}`) executable image with zero heap allocations.
 
+use {target_vocabulary}/arithmetic.omg;
 use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -2127,7 +2128,7 @@ machine encode_x86_64_test_rr(
     }
 }
 
-machine append_x86_shift_input(
+machine append_x86_trapping_input(
     text_store: @mutable [u8],
     src: u8,
     dst: u8,
@@ -2169,14 +2170,18 @@ machine append_x86_shift_input(
     }
 }
 
-machine encode_x86_trapping_shift(
+machine encode_trapping_integer(
     text_store: @mutable [u8],
+    arch: u8,
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: EncodeCursor,
     workspace: @mutable EmitScratch
 ) -> EncodeCursor {
-    let shape: |bound_ir|::TrappingShift = inst.trapping_shift;
+    let site_info: |bound_ir|::TrappingInteger = inst.trapping;
+    let form: |arithmetic|::TrappingForm = site_info.form;
+    let layout: |selected_ir|::TrappingRegisters = |selected_ir|::trapping_registers(arch, form);
+    let pair: bool = layout.fixed_pair;
     let dst: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
@@ -2187,8 +2192,10 @@ machine encode_x86_trapping_shift(
         encoded_count: cursor.encoded_count
     };
     transition {
-        shape.psi_operation == 0 || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags -> bad_form,
-        lhs >= 16 || rhs >= 16 || dst >= 16 || reserved(lhs) || reserved(rhs) || reserved(dst) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+        site_info.psi_operation == 0 || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags -> bad_form,
+        form.operation > |arithmetic|::TRAP_OP_SHIFT_RIGHT || form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || site_info.right_carrier >= |arithmetic|::SAT_CARRIER_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && form.carrier != site_info.right_carrier) ->
+            bad_form,
+        (arch == |selected_ir|::SEL_ARCH_X86_64 && (lhs >= 16 || rhs >= 16 || dst >= 16 || lhs == 4 || rhs == 4 || dst == 4)) || lhs > 30 || rhs > 30 || dst > 30 || layout.left > 30 || layout.right > 30 || layout.scratch > 30 || (pair && lhs == layout.right) || (!pair && (rhs == layout.left || dst == layout.left || dst == layout.right || dst == layout.scratch)) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
             EncodeCursor {
                 status: EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2196,46 +2203,88 @@ machine encode_x86_trapping_shift(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let first: u64 = append_x86_shift_input(text_store, lhs, 10, shape.value_bits, shape.value_signed, cursor.text_len, workspace);
-            let second: u64 = append_x86_shift_input(text_store, rhs, 1, shape.count_bits, shape.count_signed, first, workspace);
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_binary(
-                match shape.left {
-                    true -> |x86_effects|::TRAP_OP_SHIFT_LEFT,
-                    false -> |x86_effects|::TRAP_OP_SHIFT_RIGHT
+            let bits: u16 = |arithmetic|::saturating_carrier_bits(form.carrier);
+            let signed: bool = |arithmetic|::saturating_carrier_is_signed(form.carrier);
+            let right_bits: u16 = |arithmetic|::saturating_carrier_bits(site_info.right_carrier);
+            let right_signed: bool = |arithmetic|::saturating_carrier_is_signed(site_info.right_carrier);
+            transition {
+                arch == |selected_ir|::SEL_ARCH_AARCH64 && lhs <= 30 && rhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
+                    let first: u64 = append_aarch64_trapping_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace);
+                    let second: u64 = append_aarch64_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, first, workspace);
+                    // The AArch64 table numbers unsigned carriers first. The target vocabulary numbers signed carriers first.
+                    let carrier: u8 = form.carrier ^ |arm64_scalar|::CARRIER_I8;
+                    let enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_trapping_integer_form(
+                        form.operation,
+                        carrier,
+                        layout.left,
+                        layout.right,
+                        dst,
+                        layout.scratch,
+                        @mutable workspace.instruction_scratch[..]
+                    );
+                    let end: u64 = match enc.ok && second <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, text_store),
+                        false -> INVALID_OFFSET
+                    };
+                    finish(end, cursor, site)
                 },
-                shape.value_signed,
-                shape.value_bits,
-                10,
-                1,
-                dst,
-                11,
-                @mutable workspace.instruction_scratch[..]
-            );
-            let end: u64 = match enc.ok && second <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
-                true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, text_store),
-                false -> INVALID_OFFSET
-            };
-            transition end <= REL32_SPAN {
-                true -> EncodeCursor {
-                        status: EMIT_OK,
-                        site: 0,
-                        text_len: end,
-                        encoded_count: cursor.encoded_count +% 1
-                    },
-                false -> EncodeCursor {
-                        status: EMIT_REFUSAL_CODE_ENCODING,
-                        site: site,
-                        text_len: 0,
-                        encoded_count: cursor.encoded_count
+                arch == |selected_ir|::SEL_ARCH_X86_64 && lhs < 16 && rhs < 16 && dst < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
+                    let prepared: u64 = match pair {
+                        true -> {
+                            let first: u64 = append_x86_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, cursor.text_len, workspace);
+                            append_x86_trapping_input(text_store, lhs, layout.left, bits, signed, first, workspace)
+                        },
+                        false -> {
+                            let first: u64 = append_x86_trapping_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace);
+                            append_x86_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, first, workspace)
+                        }
+                    };
+                    let result_reg: u8 = match pair {
+                        true -> layout.left,
+                        false -> dst
+                    };
+                    // Binary target forms start at Add. The x86 table reserves zero for Convert.
+                    let regs: [u8; 4] = [layout.left, layout.right, result_reg, layout.scratch];
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_integer_form(
+                        form.operation +% |x86_effects|::TRAP_OP_ADD,
+                        form.carrier,
+                        signed,
+                        @regs[..],
+                        @mutable workspace.instruction_scratch[..]
+                    );
+                    let encoded: u64 = match enc.ok && prepared <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, prepared, text_store),
+                        false -> INVALID_OFFSET
+                    };
+                    transition result_reg < 16 && dst < 16 {
+                        true -> finish(append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site),
+                        false -> bad_form
                     }
+                },
+                _ -> bad_form
             }
         }
     }
 
-    machine reserved(
-        reg: u8
-    ) -> bool {
-        reg == 1 || reg == 4 || reg == 10 || reg == 11
+    machine finish(
+        end: u64,
+        cursor: EncodeCursor,
+        site: u64
+    ) -> EncodeCursor {
+        transition end <= REL32_SPAN {
+            true -> EncodeCursor {
+                    status: EMIT_OK,
+                    site: 0,
+                    text_len: end,
+                    encoded_count: cursor.encoded_count +% 1
+                },
+            false -> EncodeCursor {
+                    status: EMIT_REFUSAL_CODE_ENCODING,
+                    site: site,
+                    text_len: 0,
+                    encoded_count: cursor.encoded_count
+                }
+        }
     }
 }
 
@@ -2252,7 +2301,7 @@ machine encode_x86_64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
-        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_x86_trapping_shift(text_store, inst, site, cursor, workspace),
+        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_trapping_integer(text_store, |selected_ir|::SEL_ARCH_X86_64, inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
             let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < REL32_SPAN {
                 true -> {
@@ -4389,7 +4438,7 @@ machine encode_aarch64_cmp_rr_word(
     }
 }
 
-machine append_aarch64_shift_input(
+machine append_aarch64_trapping_input(
     text_store: @mutable [u8],
     src: u8,
     dst: u8,
@@ -4437,102 +4486,6 @@ machine append_aarch64_shift_input(
     }
 }
 
-machine encode_aarch64_trapping_shift(
-    text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
-    site: u64,
-    cursor: EncodeCursor,
-    workspace: @mutable EmitScratch
-) -> EncodeCursor {
-    let shape: |bound_ir|::TrappingShift = inst.trapping_shift;
-    let dst: u8 = inst.destination_preg;
-    let lhs: u8 = inst.source_left_preg;
-    let rhs: u8 = inst.source_right_preg;
-    let bad_form: EncodeCursor = EncodeCursor {
-        status: EMIT_REFUSAL_UNSUPPORTED_OP,
-        site: site,
-        text_len: 0u64,
-        encoded_count: cursor.encoded_count
-    };
-    let carrier_valid: bool = shape.value_bits == 8u16 || shape.value_bits == 16u16 || shape.value_bits == 32u16 || shape.value_bits == 64u16;
-    let carrier: u8 = match shape.value_bits {
-        8u16 ->
-            match shape.value_signed {
-                true -> |arm64_scalar|::CARRIER_I8,
-                false -> |arm64_scalar|::CARRIER_U8
-            },
-        16u16 ->
-            match shape.value_signed {
-                true -> |arm64_scalar|::CARRIER_I16,
-                false -> |arm64_scalar|::CARRIER_U16
-            },
-        32u16 ->
-            match shape.value_signed {
-                true -> |arm64_scalar|::CARRIER_I32,
-                false -> |arm64_scalar|::CARRIER_U32
-            },
-        _ ->
-            match shape.value_signed {
-                true -> |arm64_scalar|::CARRIER_I64,
-                false -> |arm64_scalar|::CARRIER_U64
-            }
-    };
-    let trap_op: u8 = match shape.left {
-        true -> |arm64_scalar|::TRAP_OP_SHL,
-        false -> |arm64_scalar|::TRAP_OP_SHR
-    };
-    transition {
-        shape.psi_operation == 0u64 || !carrier_valid || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags ->
-            bad_form,
-        lhs > 30u8 || rhs > 30u8 || dst > 30u8 || reserved(lhs) || reserved(rhs) || reserved(dst) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
-            EncodeCursor {
-                status: EMIT_REFUSAL_INVALID_PREG,
-                site: site,
-                text_len: 0u64,
-                encoded_count: cursor.encoded_count
-            },
-        _ -> {
-            // Extend value into x14 and count into x15 using each operand's own carrier,
-            // then encode the checked AArch64 trapping shift with x16 as overflow scratch.
-            let first: u64 = append_aarch64_shift_input(text_store, lhs, 14u8, shape.value_bits, shape.value_signed, cursor.text_len, workspace);
-            let second: u64 = append_aarch64_shift_input(text_store, rhs, 15u8, shape.count_bits, shape.count_signed, first, workspace);
-            let enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_trapping_integer_form(
-                trap_op,
-                carrier,
-                14u8,
-                15u8,
-                dst,
-                16u8,
-                @mutable workspace.instruction_scratch[..]
-            );
-            let end: u64 = match enc.ok && second <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
-                true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, text_store),
-                false -> INVALID_OFFSET
-            };
-            transition end <= REL32_SPAN {
-                true -> EncodeCursor {
-                        status: EMIT_OK,
-                        site: 0u64,
-                        text_len: end,
-                        encoded_count: cursor.encoded_count +% 1u64
-                    },
-                false -> EncodeCursor {
-                        status: EMIT_REFUSAL_CODE_ENCODING,
-                        site: site,
-                        text_len: 0u64,
-                        encoded_count: cursor.encoded_count
-                    }
-            }
-        }
-    }
-
-    machine reserved(
-        reg: u8
-    ) -> bool {
-        reg == 14u8 || reg == 15u8 || reg == 16u8
-    }
-}
-
 machine encode_aarch64_instruction(
     text_store: @mutable [u8],
     inst: |bound_ir|::BoundInstructionEntry,
@@ -4545,7 +4498,7 @@ machine encode_aarch64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
-        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_aarch64_trapping_shift(text_store, inst, site, cursor, workspace),
+        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_trapping_integer(text_store, |selected_ir|::SEL_ARCH_AARCH64, inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
             let next_len: u64 = append_u32_le_text(ARM64_OPC_NOP, cursor.text_len, text_store);
             match next_len > REL32_SPAN {

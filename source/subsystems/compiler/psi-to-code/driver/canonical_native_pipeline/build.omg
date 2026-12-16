@@ -1,13 +1,14 @@
 use {omega}/build/dependency.omg;
 use canonical_native_pipeline_test.omg as test;
 use zeroed_record_fields_test.omg as record_test;
-use trapping_shift_test.omg as shift_test;
+use trapping_integer_test.omg as integer_test;
 use psiart_multifunc_bridge_test.omg as multifunc_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
@@ -43,7 +44,7 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/codecs/machines/block_wire" }));
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
-    _ = builder.tests.group::<|shift_test|::TrappingShiftTests::run, |shift_test|::with_shift_bufs>();
+    _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
 }

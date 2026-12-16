@@ -36,9 +36,8 @@ data VregAllocationState {
     problem: SelectedDomains;
     homes: [u64; 128];
     planned: bool;
-    // Checked trapping shifts reserve fixed scratch registers (x86-64: RCX/R10/R11; AArch64: x14/x15/x16).
-    abi: u8;
-    trapping_live: [u64; 2];
+    // Only the planned assignment respects fixed-register constraints.
+    has_fixed_registers: bool;
     domain_of: [u64; 1025];
     vregs: [u64; 128];
     graph: ControlFlow;
@@ -150,8 +149,7 @@ machine init_vreg_state(
     state.graph.parameters = [0u64, 0u64];
     state.return_vreg = 0u64;
     state.planned = false;
-    state.abi = abi;
-    state.trapping_live = [0, 0];
+    state.has_fixed_registers = false;
     clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
@@ -348,6 +346,7 @@ machine record_definition(
                     state.domain_of[vreg] = index;
                     state.vregs[index] = vreg;
                     state.problem.copy_peer[index] = index;
+                    state.problem.domain_masks[index] = 18446744073709551615u64;
                     state.graph.conflicts[index * 2u64] = 0u64;
                     state.graph.conflicts[index * 2u64 + 1u64] = 0u64;
                     match parameter {
@@ -443,20 +442,11 @@ machine build_domains(
                 true -> false,
                 false -> {
                     let pool: u64 = (1u64 << state.pool_len) -% 1u64;
-                    let available: u64 = match crosses_call(@state.graph, domain) {
+                    let available: u64 = match needs_saved_home(@state.graph, domain) {
                         true -> state.saved_views,
                         false -> pool
                     };
-                    let trapped: bool = (state.trapping_live[domain >> 6] & (1u64 << (domain & 63))) != 0;
-                    let is_x86_abi: bool = state.abi == |frame_proto|::ABI_SYSV_AMD64 || state.abi == |frame_proto|::ABI_MICROSOFT_X64;
-                    let trap_clobber_mask: u64 = match is_x86_abi {
-                        true -> pinned_mask(state, 1u8, 0u64) | pinned_mask(state, 10u8, 0u64) | pinned_mask(state, 11u8, 0u64),
-                        false -> pinned_mask(state, 14u8, 0u64) | pinned_mask(state, 15u8, 0u64) | pinned_mask(state, 16u8, 0u64)
-                    };
-                    let allowed: u64 = match trapped {
-                        true -> available & ~trap_clobber_mask,
-                        false -> available
-                    };
+                    let allowed: u64 = available & state.problem.domain_masks[domain];
                     let mask: u64 = match
                     state.defined[vreg] {
                         true -> allowed & pinned_mask(state, state.assigned_preg[vreg], 0u64), false -> allowed
@@ -471,22 +461,48 @@ machine build_domains(
             }
         }
     }
+}
 
-    machine pinned_mask(
-        state: @VregAllocationState,
-        preg: u8,
-        slot: u64
-    ) -> u64
-        requires slot <= MAX_PHYS_POOL
-        terminates by MAX_PHYS_POOL - slot
-    {
-        transition slot < MAX_PHYS_POOL && slot < state.pool_len {
-            false -> 0u64,
-            true ->
-                match state.pool_reg_codes[slot] == preg {
-                    true -> 1u64 << slot,
-                    false -> pinned_mask(state, preg, slot + 1u64)
-                }
+machine pinned_mask(
+    state: @VregAllocationState,
+    preg: u8,
+    slot: u64
+) -> u64
+    requires slot <= MAX_PHYS_POOL
+    terminates by MAX_PHYS_POOL - slot
+{
+    transition slot < MAX_PHYS_POOL && slot < state.pool_len {
+        false -> 0u64,
+        true ->
+            match state.pool_reg_codes[slot] == preg {
+                true -> 1u64 << slot,
+                false -> pinned_mask(state, preg, slot + 1u64)
+            }
+    }
+}
+
+// Constrain every definition that must survive the fixed-register sequence.
+// A dying input may use its own staging register. Only the second input
+// must avoid the register overwritten by the first copy.
+machine exclude_views(
+    problem: @mutable SelectedDomains,
+    domain: u64,
+    affected: u64,
+    mask: u64
+)
+    requires domain <= 128
+    terminates by 128 - domain
+{
+    transition domain < 128 && affected != 0 {
+        false -> {},
+        true -> {
+            match (affected & 1) != 0 {
+                true -> {
+                    problem.domain_masks[domain] = problem.domain_masks[domain] & (~mask);
+                },
+                false -> {}
+            };
+            exclude_views(problem, domain + 1, affected >> 1, mask)
         }
     }
 }
@@ -640,7 +656,7 @@ machine place_with_exchanges(
     }
 }
 
-// A call-crossing domain can use only saved slots. If each conflicts with
+// A domain crossing a clobber can require a saved slot. If each conflicts with
 // all earlier crossing domains, one saved slot per domain is unavoidable.
 // Check both conflict directions because layout order need not be dominance
 // order. Stop once the clique exceeds the number of saved slots.
@@ -655,7 +671,7 @@ machine crossing_clique(
     transition {
         needed == 0u64 -> true,
         domain >= 128u64 -> false,
-        !crosses_call(graph, domain) -> crossing_clique(graph, domain + 1u64, needed),
+        !needs_saved_home(graph, domain) -> crossing_clique(graph, domain + 1u64, needed),
         !conflicts_with_previous(graph, domain, 0u64) -> false,
         _ -> crossing_clique(graph, domain + 1u64, needed - 1u64)
     }
@@ -670,7 +686,7 @@ machine crossing_clique(
     {
         transition {
             peer == domain -> true,
-            crosses_call(graph, peer) && !conflicts(graph, domain, peer) -> false,
+            needs_saved_home(graph, peer) && !conflicts(graph, domain, peer) -> false,
             _ -> conflicts_with_previous(graph, domain, peer + 1u64)
         }
     }
@@ -969,7 +985,25 @@ machine scan_reverse(
             let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
             match emit && inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER {
                 true -> {
-                    state.trapping_live[word] = state.trapping_live[word] | through | reads | written;
+                    let layout: |selected_ir|::TrappingRegisters = |selected_ir|::trapping_registers(program.target_arch, inst.trapping.form);
+                    let lhs: u64 = pinned_mask(state, layout.left, 0);
+                    let rhs: u64 = pinned_mask(state, layout.right, 0);
+                    let fixed: u64 = lhs | rhs | pinned_mask(state, layout.scratch, 0);
+                    let second: u64 = match layout.fixed_pair {
+                        true -> domain_bit(state, inst.source_left_vreg, word),
+                        false -> domain_bit(state, inst.source_right_vreg, word)
+                    };
+                    let first_mask: u64 = match layout.fixed_pair {
+                        true -> rhs,
+                        false -> lhs
+                    };
+                    let protected: u64 = match layout.fixed_pair {
+                        true -> through,
+                        false -> through | written
+                    };
+                    state.has_fixed_registers = true;
+                    exclude_views(@mutable state.problem, word * 64, protected, fixed);
+                    exclude_views(@mutable state.problem, word * 64, second, first_mask);
                 },
                 false -> {}
             };
@@ -1127,7 +1161,7 @@ machine conflicts(
     blocks_home(graph, left, right) || blocks_home(graph, right, left)
 }
 
-machine crosses_call(
+machine needs_saved_home(
     graph: @ControlFlow,
     domain: u64
 ) -> bool {
@@ -1310,7 +1344,7 @@ machine allocate_destination_vreg(
     {
         transition slot_index < limit {
             true ->
-                match (!crosses_call(@target.graph, domain) || target.pool_is_callee_saved[slot_index]) && domain < 128u64 && slot_available(
+                match (!needs_saved_home(@target.graph, domain) || target.pool_is_callee_saved[slot_index]) && domain < 128u64 && slot_available(
                         target,
                         domain,
                         target.pool_reg_codes[slot_index],
@@ -1325,7 +1359,8 @@ machine allocate_destination_vreg(
 }
 
 // Incoming registers have fixed locations only at the ABI boundary. A
-// parameter live across a call needs a preserved home from function entry.
+// parameter live across a call or a clobber of its incoming register
+// needs a preserved home from function entry.
 // The source registers are volatile, so these moves cannot form a cycle.
 machine unpin_crossing_parameters(
     state: @mutable VregAllocationState,
@@ -1338,10 +1373,16 @@ machine unpin_crossing_parameters(
         false -> {},
         true -> {
             let vreg: u64 = state.vregs[domain];
-            match vreg < MAX_TRACKED_VREGS && crosses_call(@state.graph, domain) {
+            let clobbered: bool = match
+            state.has_fixed_registers && vreg < MAX_TRACKED_VREGS {
+                true -> (pinned_mask(state, state.assigned_preg[vreg], 0) & state.problem.domain_masks[domain]) == 0, false -> false
+            }
+            ;
+            match vreg < MAX_TRACKED_VREGS && (clobbered || needs_saved_home(@state.graph, domain)) {
                 false -> {},
                 true -> {
                     state.defined[vreg] = false;
+                    state.graph.crossing[0] = state.graph.crossing[0] | (1u64 << domain);
                     state.graph.conflicts[domain * 2u64] = state.graph.conflicts[domain * 2u64] | state.graph.parameters[0];
                     match state.allocated_vregs > 0u64 {
                         true -> {
@@ -1369,7 +1410,7 @@ machine publish_parameter_moves(
     transition index < 8u64 && (state.graph.parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
-            let next: u8 = match crosses_call(@state.graph, index) {
+            let next: u8 = match needs_saved_home(@state.graph, index) {
                 false -> mask,
                 true -> {
                     program.parameter_moves[function_index * 8u64 + index] = |bound_ir|::ParameterMove {
@@ -1401,7 +1442,7 @@ machine bind_domains(
                 false -> false,
                 true -> {
                     let vreg: u64 = state.vregs[domain];
-                    transition vreg < MAX_TRACKED_VREGS && !(state.defined[vreg] && crosses_call(@state.graph, domain)) {
+                    transition vreg < MAX_TRACKED_VREGS && !(state.defined[vreg] && needs_saved_home(@state.graph, domain)) {
                         false -> false,
                         true -> {
                             let binding: OperandBinding = allocate_destination_vreg(state, vreg);
@@ -1727,13 +1768,10 @@ public machine allocate_selected_instructions(
                                             false -> {
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
                                                     opcode: inst.opcode,
-                                                    trapping_shift: |bound_ir|::TrappingShift {
-                                                        psi_operation: inst.trapping_shift.psi_operation,
-                                                        left: inst.trapping_shift.left,
-                                                        value_bits: inst.trapping_shift.value_bits,
-                                                        value_signed: inst.trapping_shift.value_signed,
-                                                        count_bits: inst.trapping_shift.count_bits,
-                                                        count_signed: inst.trapping_shift.count_signed
+                                                    trapping: |bound_ir|::TrappingInteger {
+                                                        psi_operation: inst.trapping.psi_operation,
+                                                        form: inst.trapping.form,
+                                                        right_carrier: inst.trapping.right_carrier
                                                     },
                                                     register_class: inst.register_class,
                                                     destination_preg: dst_bind.preg,
@@ -1897,8 +1935,8 @@ public machine allocate_selected_instructions(
                                         unpin_crossing_parameters(state, 0u64);
                                         let planned: bool = valid && plan_registers(state);
                                         state.planned = planned;
-                                        // Renaming slots after solving would invalidate fixed shift clobbers.
-                                        let has_trap: bool = (state.trapping_live[0] | state.trapping_live[1]) != 0;
+                                        // Renaming slots after solving would invalidate fixed-register constraints.
+                                        let has_trap: bool = state.has_fixed_registers;
                                         match !has_trap {
                                             true -> {
                                                 prefer_return_register(state);
