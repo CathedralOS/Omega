@@ -1309,19 +1309,19 @@ machine entry(ticket: Ticket) reaches Kernel {
 ",
     );
     let effect = |module: &terminal_psi::TerminalModule| {
-        let (caller, release) =
-            module
-                .machines
-                .iter()
-                .find_map(|machine| {
-                    machine.operations().find(|operation| matches!(
-                &operation.kind,
-                terminal_psi::OperationKind::BoundaryCall { completion_receipts, .. }
-                    if !completion_receipts.is_empty()
-            )).map(|operation| (machine, operation))
-                })
-                .expect("the release must consume the ticket with a receipt");
-        boundary_call_write_effect(module, caller, release)
+        for caller in &module.machines {
+            for operation in caller.operations() {
+                if let terminal_psi::OperationKind::BoundaryCall {
+                    completion_receipts,
+                    ..
+                } = &operation.kind
+                    && !completion_receipts.is_empty()
+                {
+                    return boundary_call_write_effect(module, caller, operation);
+                }
+            }
+        }
+        panic!("the release must consume the ticket with a receipt");
     };
     let provider = module.interfaces.provider_candidates[0].candidate;
     assert_eq!(
@@ -1335,7 +1335,18 @@ machine entry(ticket: Ticket) reaches Kernel {
         ProviderWriteEffect::CheckedProvider(provider)
     );
 
-    // An unselected implementation is no evidence of the caller's effects.
+    let mut open = received;
+    let boundary = module.interfaces.provider_candidates[0].boundary;
+    let declaration = open
+        .interfaces
+        .boundary_machines
+        .iter_mut()
+        .find(|row| row.id == boundary)
+        .unwrap();
+    declaration.service_reach_is_installation_bound = true;
+    assert_eq!(effect(&open), ProviderWriteEffect::Opaque);
+
+    // An unselected candidate cannot supply the call's write effects.
     module.interfaces.provider_selections.clear();
     assert_eq!(effect(&module), ProviderWriteEffect::Opaque);
 }
