@@ -1,6 +1,7 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as record_types;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -25,6 +26,7 @@ public data ScalarProgram {
     identity: |loading|::TerminalPsiIdentity;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
+    contract: |providers|::ProgramEntryContractRow;
     count: u64;
     machines: [MachineSummary; 128];
 }
@@ -214,10 +216,11 @@ machine close_scalar(
     );
     let identities: @[|prefix|::IdentitySlot] = @scratch.ids[..count];
     let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
-    let root: u64 = match selected && module.status == |codec|::CODEC_OK {
-        true -> |contracts|::entry_for_target(bytes, @scratch.tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
-        false -> 0
+    let contract: |providers|::ProgramEntryContractRow = match selected && module.status == |codec|::CODEC_OK {
+        true -> |contracts|::selected_contract(bytes, @module.counts, @scratch.tables, identities, target, native_admission),
+        false -> |providers|::ProgramEntryContractRow { .. }
     };
+    let root: u64 = contract.entry;
     // Only lend the selected catalog to the native reader when its layout
     // inventory matches. A scalar-only closure never needs those places.
     let record_count: u64 = match native_admission && (!selected || (module.status == |codec|::CODEC_OK && |scope|::natural_layouts(
@@ -268,6 +271,7 @@ machine close_scalar(
             };
             scratch.summary.identity = layout.semantic_identity;
             scratch.summary.entry = layout.entry;
+            scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
             mutable reach: Reachability = Reachability { .. };
             transition {

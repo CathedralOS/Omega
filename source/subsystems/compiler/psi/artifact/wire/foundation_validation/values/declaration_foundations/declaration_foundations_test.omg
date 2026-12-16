@@ -527,17 +527,34 @@ public machine test_program_entry_uses_only_one_live_target()
     crashes? Trap
 {
     let names: @[u8] = "linux_arm64linux_x86_64";
-    mutable rows: [|providers|::ProgramEntryContractRow; 3];
-    rows[0] = |providers|::ProgramEntryContractRow { target_start: 0, target_length: 11, entry: 43, .. };
-    rows[1] = |providers|::ProgramEntryContractRow { target_start: 11, target_length: 12, entry: 17, .. };
-    rows[2] = rows[0];
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_arm64"), 43);
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64"), 17);
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux"), 0);
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 3, "linux_arm64"), 0);
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 4, "linux_x86_64"), 0);
-    rows[1].target_length = 13;
-    assert_entry(|entries|::entry_for_target(names, @rows[..], 2, "linux_x86_64"), 0);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { program_entry_contract_count: 2, .. };
+    let ids: [|prefix|::IdentitySlot; 0] = [];
+    tables.program_entry_contracts[0] = |providers|::ProgramEntryContractRow { target_start: 0, target_length: 11, entry: 43, .. };
+    tables.program_entry_contracts[1] = |providers|::ProgramEntryContractRow {
+        target_start: 11,
+        target_length: 12,
+        entry: 17,
+        schema_declaration: 3,
+        schema_application: 11,
+        ..
+    };
+    tables.program_entry_contracts[1].physical_source_digest[31] = 99;
+    tables.program_entry_contracts[2] = tables.program_entry_contracts[0];
+    let x64: |providers|::ProgramEntryContractRow = |entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false);
+    assert_entry(x64.entry, 17);
+    assert_entry(x64.schema_declaration as u64, 3);
+    assert_entry(x64.schema_application as u64, 11);
+    assert_entry(x64.physical_source_digest[31] as u64, 99);
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_arm64", false).entry, 43);
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux", false).entry, 0);
+    counts.program_entry_contract_count = 3;
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_arm64", false).entry, 0);
+    counts.program_entry_contract_count = tables.program_entry_contracts.length +| 1;
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false).entry, 0);
+    counts.program_entry_contract_count = 2;
+    tables.program_entry_contracts[1].target_length = 13;
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false).entry, 0);
 }
 
 public machine test_program_entry_requires_one_callable_policy()
@@ -601,7 +618,7 @@ public machine test_program_entry_requires_one_callable_policy()
         instances_start: 4,
         ..
     };
-    assert_entry(|entries|::entry_for_target(@bytes[..], @tables.program_entry_contracts[..], 1, "test"), 1);
+    assert_entry(|entries|::selected_contract(@bytes[..], @counts, @tables, @names[..], "test", false).entry, 1);
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
     counts.calling_policy_request_count = 1;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
