@@ -183,9 +183,9 @@ public machine walk_refusal_new(
 public machine walk_refusal_origin(
     refusal: WalkRefusal,
     has_sources: bool,
-    op_origins: @[u64; 16],
+    op_origins: @[u64],
     op_count: u64,
-    edge_origins: @[u64; 16],
+    edge_origins: @[u64],
     edge_count: u64
 ) -> OriginLookup {
     match has_sources {
@@ -193,12 +193,12 @@ public machine walk_refusal_origin(
         true ->
             match refusal.concerns_kind {
                 1u64 ->
-                    match (refusal.concerns_id < op_count) && (refusal.concerns_id < 16u64) {
+                    match (refusal.concerns_id < op_count) && (refusal.concerns_id < op_origins.length) {
                         true -> OriginLookup { found: true, origin_id: op_origins[refusal.concerns_id] },
                         false -> OriginLookup { found: false, origin_id: 0u64 }
                     },
                 2u64 ->
-                    match (refusal.concerns_id < edge_count) && (refusal.concerns_id < 16u64) {
+                    match (refusal.concerns_id < edge_count) && (refusal.concerns_id < edge_origins.length) {
                         true -> OriginLookup { found: true, origin_id: edge_origins[refusal.concerns_id] },
                         false -> OriginLookup { found: false, origin_id: 0u64 }
                     },
@@ -229,18 +229,18 @@ public data ScheduleSummary [copy] {
 }
 
 public machine can_wave_schedule(
-    specs: @[MachineSpec; 16],
+    specs: @[MachineSpec],
     count: u64,
     workers: u64,
     idx: u64
 ) -> bool
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= specs.length
+    terminates by specs.length - idx
 {
     match (count >= 2u64) && (workers > 1u64) {
         false -> false,
         true ->
-            match (idx < count) && (idx < 16u64) {
+            match (idx < count) && (idx < specs.length) {
                 false -> true,
                 true -> {
                     let spec: MachineSpec = specs[idx];
@@ -254,23 +254,23 @@ public machine can_wave_schedule(
 }
 
 machine reads_all_ready(
-    deps: @[u64; 64],
-    unapplied: @[bool; 16],
+    deps: @[u64],
+    unapplied: @[bool],
     self_id: u64,
     pos: u64,
     end: u64
 ) -> bool
-    requires pos <= 64u64
-    terminates by 64u64 - pos
+    requires pos <= deps.length
+    terminates by deps.length - pos
 {
-    match (pos < end) && (pos < 64u64) {
+    match (pos < end) && (pos < deps.length) {
         false -> true,
         true -> {
             let dep: u64 = deps[pos];
             let dep_ready: bool = match dep == self_id {
                 true -> true,
                 false ->
-                    match dep < 16u64 {
+                    match dep < unapplied.length {
                         true -> !unapplied[dep],
                         false -> true
                     }
@@ -284,19 +284,19 @@ machine reads_all_ready(
 }
 
 machine reads_any_mutated(
-    deps: @[u64; 64],
-    mutated: @[bool; 16],
+    deps: @[u64],
+    mutated: @[bool],
     pos: u64,
     end: u64
 ) -> bool
-    requires pos <= 64u64
-    terminates by 64u64 - pos
+    requires pos <= deps.length
+    terminates by deps.length - pos
 {
-    match (pos < end) && (pos < 64u64) {
+    match (pos < end) && (pos < deps.length) {
         false -> false,
         true -> {
             let dep: u64 = deps[pos];
-            let hit: bool = match dep < 16u64 {
+            let hit: bool = match dep < mutated.length {
                 true -> mutated[dep],
                 false -> false
             };
@@ -314,24 +314,27 @@ public data PartitionCounts [copy] {
 }
 
 machine partition_wave_loop(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
-    unapplied: @[bool; 16],
-    remaining: @[u64; 16],
+    specs: @[MachineSpec],
+    deps: @[u64],
+    unapplied: @[bool],
+    remaining: @[u64],
     rem_len: u64,
     pos: u64,
-    wave: @mutable [u64; 16],
+    wave: @mutable [u64],
     wave_len: u64,
-    next: @mutable [u64; 16],
+    next: @mutable [u64],
     next_len: u64
 ) -> PartitionCounts
-    requires rem_len <= 16u64
+    requires rem_len <= 1000u64
+    requires rem_len <= remaining.length
+    requires rem_len <= wave.length
+    requires rem_len <= next.length
     requires pos <= rem_len
-    requires wave_len <= 16u64
-    requires next_len <= 16u64
+    requires wave_len <= rem_len
+    requires next_len <= rem_len
     requires wave_len + next_len <= pos
-    ensures result.wave_len <= 16u64
-    ensures result.next_len <= 16u64
+    ensures result.wave_len <= rem_len
+    ensures result.next_len <= rem_len
     ensures result.wave_len + result.next_len <= rem_len
     terminates by rem_len - pos
 {
@@ -339,13 +342,13 @@ machine partition_wave_loop(
         false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
         true -> {
             let slot: u64 = remaining[pos];
-            let ready: bool = match slot < 16u64 {
+            let ready: bool = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
                     match spec.reads_known {
                         false -> false,
                         true ->
-                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                            match (spec.read_start <= deps.length) && (spec.read_len <= (deps.length - spec.read_start)) {
                                 true -> reads_all_ready(deps, unapplied, slot, spec.read_start, spec.read_start + spec.read_len),
                                 false -> false
                             }
@@ -368,15 +371,16 @@ machine partition_wave_loop(
 }
 
 machine shift_left_u64(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     len: u64,
     pos: u64
 ) -> u64
-    requires pos <= 15u64
+    requires arr.length > 0u64
+    requires pos <= arr.length - 1u64
     ensures (len == 0u64 && result == 0u64) || (len > 0u64 && result == len - 1u64)
-    terminates by 15u64 - pos
+    terminates by arr.length - pos
 {
-    match (pos < 15u64) && ((pos + 1u64) < len) {
+    match (pos < arr.length - 1u64) && ((pos + 1u64) < len) {
         false ->
             match len > 0u64 {
                 true -> len - 1u64,
@@ -390,15 +394,15 @@ machine shift_left_u64(
 }
 
 machine copy_u64_slice(
-    dst: @mutable [u64; 16],
-    src: @[u64; 16],
+    dst: @mutable [u64],
+    src: @[u64],
     len: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= dst.length
+    terminates by dst.length - pos
 {
-    match (pos < len) && (pos < 16u64) {
+    match (pos < len) && (pos < dst.length) && (pos < src.length) {
         false -> true,
         true -> {
             dst[pos] = src[pos];
@@ -408,28 +412,28 @@ machine copy_u64_slice(
 }
 
 machine count_stale_in_wave(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
-    mutated: @[bool; 16],
-    wave: @[u64; 16],
+    specs: @[MachineSpec],
+    deps: @[u64],
+    mutated: @[bool],
+    wave: @[u64],
     wave_len: u64,
     pos: u64,
     acc: u64
 ) -> u64
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= wave.length
+    terminates by wave.length - pos
 {
-    match (pos < wave_len) && (pos < 16u64) && (acc < 1000u64) {
+    match (pos < wave_len) && (pos < wave.length) && (acc < 1000u64) {
         false -> acc,
         true -> {
             let slot: u64 = wave[pos];
-            let is_stale: bool = match slot < 16u64 {
+            let is_stale: bool = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
                     match spec.reads_known {
                         false -> true,
                         true ->
-                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                            match (spec.read_start <= deps.length) && (spec.read_len <= (deps.length - spec.read_start)) {
                                 true -> reads_any_mutated(deps, mutated, spec.read_start, spec.read_start + spec.read_len),
                                 false -> true
                             }
@@ -454,21 +458,21 @@ public data WaveApplyDelta [copy] {
 }
 
 machine apply_wave_loop(
-    specs: @[MachineSpec; 16],
-    wave: @[u64; 16],
+    specs: @[MachineSpec],
+    wave: @[u64],
     wave_len: u64,
     pos: u64,
-    unapplied: @mutable [bool; 16],
-    mutated: @mutable [bool; 16],
+    unapplied: @mutable [bool],
+    mutated: @mutable [bool],
     applied: u64,
     committed: u64,
     dirty: u64,
     mutated_added: u64
 ) -> WaveApplyDelta
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= wave.length
+    terminates by wave.length - pos
 {
-    match (pos < wave_len) && (pos < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+    match (pos < wave_len) && (pos < wave.length) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
         false -> WaveApplyDelta {
                 applied: applied,
                 committed: committed,
@@ -477,7 +481,7 @@ machine apply_wave_loop(
             },
         true -> {
             let slot: u64 = wave[pos];
-            match slot < 16u64 {
+            match (slot < specs.length) && (slot < unapplied.length) && (slot < mutated.length) {
                 false -> apply_wave_loop(specs, wave, wave_len, pos + 1u64, unapplied, mutated, applied, committed, dirty, mutated_added),
                 true -> {
                     unapplied[slot] = false;
@@ -507,13 +511,13 @@ machine apply_wave_loop(
 machine init_wave_state(
     count: u64,
     pos: u64,
-    remaining: @mutable [u64; 16],
-    unapplied: @mutable [bool; 16]
+    remaining: @mutable [u64],
+    unapplied: @mutable [bool]
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= remaining.length
+    terminates by remaining.length - pos
 {
-    match (pos < count) && (pos < 16u64) {
+    match (pos < count) && (pos < remaining.length) && (pos < unapplied.length) {
         false -> true,
         true -> {
             remaining[pos] = pos;
@@ -524,14 +528,14 @@ machine init_wave_state(
 }
 
 machine run_wave_schedule_loop(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
-    remaining: @mutable [u64; 16],
+    specs: @[MachineSpec],
+    deps: @[u64],
+    remaining: @mutable [u64],
     rem_len: u64,
-    wave: @mutable [u64; 16],
-    next: @mutable [u64; 16],
-    unapplied: @mutable [bool; 16],
-    mutated: @mutable [bool; 16],
+    wave: @mutable [u64],
+    next: @mutable [u64],
+    unapplied: @mutable [bool],
+    mutated: @mutable [bool],
     mutated_total: u64,
     wave_count: u64,
     replan_count: u64,
@@ -541,7 +545,13 @@ machine run_wave_schedule_loop(
     dirty_count: u64,
     round_builds: u64
 ) -> ScheduleSummary
-    requires rem_len <= 16u64
+    requires rem_len <= 1000u64
+    requires remaining.length > 0u64
+    requires wave.length > 0u64
+    requires next.length > 0u64
+    requires rem_len <= remaining.length
+    requires rem_len <= wave.length
+    requires rem_len <= next.length
     terminates by rem_len
 {
     match (rem_len > 0u64) && (wave_count < 1000u64) && (replan_count < 1000u64) && (stale_scans < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64)
@@ -559,7 +569,7 @@ machine run_wave_schedule_loop(
                 round_builds: round_builds
             },
         true -> {
-            let parts: PartitionCounts = partition_wave_loop(specs, deps, @$unapplied, @$remaining, rem_len, 0u64, wave, 0u64, next, 0u64);
+            let parts: PartitionCounts = partition_wave_loop(specs, deps, @unapplied[..], @remaining[..], rem_len, 0u64, wave, 0u64, next, 0u64);
             let actual_wave_len: u64 = match (parts.wave_len == 0u64) && (parts.next_len > 0u64) {
                 true -> {
                     wave[0u64] = next[0u64];
@@ -575,7 +585,7 @@ machine run_wave_schedule_loop(
             // skip scanning every read set in the wave.
             let stale_count: u64 = match mutated_total == 0u64 {
                 true -> 0u64,
-                false -> count_stale_in_wave(specs, deps, @$mutated, @$wave, actual_wave_len, 0u64, 0u64)
+                false -> count_stale_in_wave(specs, deps, @mutated[..], @wave[..], actual_wave_len, 0u64, 0u64)
             };
             let next_scans: u64 = match mutated_total == 0u64 {
                 true -> stale_scans,
@@ -589,8 +599,8 @@ machine run_wave_schedule_loop(
                 true -> replan_count + stale_count,
                 false -> 1000u64
             };
-            let delta: WaveApplyDelta = apply_wave_loop(specs, @$wave, actual_wave_len, 0u64, unapplied, mutated, 0u64, 0u64, 0u64, 0u64);
-            _ = copy_u64_slice(remaining, @$next, actual_next_len, 0u64);
+            let delta: WaveApplyDelta = apply_wave_loop(specs, @wave[..], actual_wave_len, 0u64, unapplied, mutated, 0u64, 0u64, 0u64, 0u64);
+            _ = copy_u64_slice(remaining, @next[..], actual_next_len, 0u64);
             let next_dirty: u64 = match stale_count > 0u64 {
                 true -> delta.dirty,
                 false ->
@@ -635,8 +645,8 @@ machine run_wave_schedule_loop(
 
 machine advance_entry_usable(
     spec: MachineSpec,
-    deps: @[u64; 64],
-    changed: @[bool; 16],
+    deps: @[u64],
+    changed: @[bool],
     changed_count: u64,
     slot: u64
 ) -> bool {
@@ -646,14 +656,14 @@ machine advance_entry_usable(
             match changed_count == 0u64 {
                 true -> true,
                 false -> {
-                    let self_unchanged: bool = match slot < 16u64 {
+                    let self_unchanged: bool = match slot < changed.length {
                         true -> !changed[slot],
                         false -> true
                     };
                     match self_unchanged && spec.reads_known {
                         false -> false,
                         true ->
-                            match (spec.read_start <= 64u64) && (spec.read_len <= (64u64 - spec.read_start)) {
+                            match (spec.read_start <= deps.length) && (spec.read_len <= (deps.length - spec.read_start)) {
                                 true -> !reads_any_mutated(deps, changed, spec.read_start, spec.read_start + spec.read_len),
                                 false -> false
                             }
@@ -674,23 +684,24 @@ public data SeqEpochResult [copy] {
 }
 
 machine seq_in_place_prefix(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
+    specs: @[MachineSpec],
+    deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool; 16],
+    changed: @mutable [bool],
     changed_count: u64,
     applied: u64,
     committed: u64,
     dirty: u64,
     mutated_added: u64
 ) -> SeqEpochResult
-    requires ordinal <= 16u64
+    requires ordinal <= specs.length
+    requires specs.length <= changed.length
     ensures result.next_ordinal >= ordinal
-    ensures result.next_ordinal <= 16u64
-    terminates by 16u64 - ordinal
+    ensures result.next_ordinal <= specs.length
+    terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < 16u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -703,7 +714,7 @@ machine seq_in_place_prefix(
             },
         true -> {
             let spec: MachineSpec = specs[ordinal];
-            match advance_entry_usable(spec, deps, @$changed, changed_count, ordinal) {
+            match advance_entry_usable(spec, deps, @changed[..], changed_count, ordinal) {
                 false ->
                     SeqEpochResult {
                         next_ordinal: ordinal,
@@ -754,23 +765,24 @@ machine seq_in_place_prefix(
 }
 
 machine seq_borrowed_round(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
+    specs: @[MachineSpec],
+    deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool; 16],
+    changed: @mutable [bool],
     changed_count: u64,
     replans: u64,
     applied: u64,
     committed: u64,
     dirty: u64
 ) -> SeqEpochResult
-    requires ordinal <= 16u64
+    requires ordinal <= specs.length
+    requires specs.length <= changed.length
     ensures result.next_ordinal >= ordinal
-    ensures result.next_ordinal <= 16u64
-    terminates by 16u64 - ordinal
+    ensures result.next_ordinal <= specs.length
+    terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < 16u64) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -783,7 +795,7 @@ machine seq_borrowed_round(
             },
         true -> {
             let spec: MachineSpec = specs[ordinal];
-            let usable: bool = advance_entry_usable(spec, deps, @$changed, changed_count, ordinal);
+            let usable: bool = advance_entry_usable(spec, deps, @changed[..], changed_count, ordinal);
             let next_replans: u64 = match usable {
                 true -> replans,
                 false -> replans + 1u64
@@ -819,11 +831,11 @@ machine seq_borrowed_round(
 }
 
 machine run_sequential_loop(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
+    specs: @[MachineSpec],
+    deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool; 16],
+    changed: @mutable [bool],
     changed_count: u64,
     replan_count: u64,
     applied_count: u64,
@@ -831,11 +843,12 @@ machine run_sequential_loop(
     dirty_count: u64,
     round_builds: u64
 ) -> ScheduleSummary
-    requires ordinal <= 16u64
-    terminates by 16u64 - ordinal
+    requires ordinal <= specs.length
+    requires specs.length <= changed.length
+    terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < 16u64) && (replan_count < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64) && (dirty_count < 1000u64)
-            && (round_builds < 1000u64) && (changed_count < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (replan_count < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64)
+            && (dirty_count < 1000u64) && (round_builds < 1000u64) && (changed_count < 1000u64) {
         false ->
             ScheduleSummary {
                 used_wave_mode: false,
@@ -866,7 +879,7 @@ machine run_sequential_loop(
                 true -> changed_count + prefix.mutated_added,
                 false -> 1000u64
             };
-            match (prefix.next_ordinal >= count) || (prefix.next_ordinal >= 16u64) {
+            match (prefix.next_ordinal >= count) || (prefix.next_ordinal >= specs.length) {
                 true ->
                     ScheduleSummary {
                         used_wave_mode: false,
@@ -898,7 +911,7 @@ machine run_sequential_loop(
                         false -> 1000u64
                     };
                     let next_ord: u64 = round.next_ordinal;
-                    match (16u64 - next_ord) < (16u64 - ordinal) {
+                    match (specs.length - next_ord) < (specs.length - ordinal) {
                         true ->
                             run_sequential_loop(
                                 specs,
@@ -933,14 +946,18 @@ machine run_sequential_loop(
 }
 
 public machine plan_then_apply_from_advance_outcomes(
-    specs: @[MachineSpec; 16],
-    deps: @[u64; 64],
+    specs: @[MachineSpec],
+    deps: @[u64],
     count: u64,
     workers: u64
 ) -> ScheduleSummary {
-    let clamped_count: u64 = match count <= 16u64 {
-        true -> count,
+    let available: u64 = match specs.length <= 16u64 {
+        true -> specs.length,
         false -> 16u64
+    };
+    let clamped_count: u64 = match count <= available {
+        true -> count,
+        false -> available
     };
     match can_wave_schedule(specs, count, workers, 0u64) {
         true -> {
@@ -949,16 +966,16 @@ public machine plan_then_apply_from_advance_outcomes(
             mutable next: [u64; 16];
             mutable unapplied: [bool; 16];
             mutable mutated: [bool; 16];
-            _ = init_wave_state(clamped_count, 0u64, @mutable remaining, @mutable unapplied);
+            _ = init_wave_state(clamped_count, 0u64, @mutable remaining[..], @mutable unapplied[..]);
             run_wave_schedule_loop(
                 specs,
                 deps,
-                @mutable remaining,
+                @mutable remaining[..],
                 clamped_count,
-                @mutable wave,
-                @mutable next,
-                @mutable unapplied,
-                @mutable mutated,
+                @mutable wave[..],
+                @mutable next[..],
+                @mutable unapplied[..],
+                @mutable mutated[..],
                 0u64,
                 0u64,
                 0u64,
@@ -971,7 +988,7 @@ public machine plan_then_apply_from_advance_outcomes(
         },
         false -> {
             mutable changed: [bool; 16];
-            run_sequential_loop(specs, deps, count, 0u64, @mutable changed, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+            run_sequential_loop(@specs[0u64..clamped_count], deps, clamped_count, 0u64, @mutable changed[..], 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
         }
     }
 }

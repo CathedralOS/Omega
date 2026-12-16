@@ -94,9 +94,9 @@ machine is_binary_rank_op(
 }
 
 machine same_rank_stack_loop(
-    nodes: @[RankOpNode; 16],
-    stack_left: @mutable [u64; 16],
-    stack_right: @mutable [u64; 16],
+    nodes: @[RankOpNode],
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64],
     top: u64,
     budget: u64,
     remaining_steps: u64
@@ -106,7 +106,7 @@ machine same_rank_stack_loop(
     match top == 0u64 {
         true -> SameRankResult { equal: true, remaining_budget: budget },
         false ->
-            match (top <= 16u64) && (remaining_steps > 0u64) {
+            match (top <= stack_left.length) && (top <= stack_right.length) && (remaining_steps > 0u64) {
                 false -> SameRankResult { equal: false, remaining_budget: budget },
                 true -> {
                     let next_top: u64 = top - 1u64;
@@ -119,7 +119,7 @@ machine same_rank_stack_loop(
                                 true -> SameRankResult { equal: false, remaining_budget: 0u64 },
                                 false -> {
                                     let next_budget: u64 = budget - 1u64;
-                                    match (left < 16u64) && (right < 16u64) {
+                                    match (left < nodes.length) && (right < nodes.length) {
                                         false -> SameRankResult { equal: false, remaining_budget: next_budget },
                                         true -> {
                                             let ln: RankOpNode = nodes[left];
@@ -143,7 +143,7 @@ machine same_rank_stack_loop(
                                                                 false -> SameRankResult { equal: false, remaining_budget: next_budget }
                                                             },
                                                         false ->
-                                                            match is_binary_rank_op(ln.op_kind) && (next_top < 15u64) {
+                                                            match is_binary_rank_op(ln.op_kind) && (next_top + 1u64 < stack_left.length) && (next_top + 1u64 < stack_right.length) {
                                                                 false -> SameRankResult { equal: false, remaining_budget: next_budget },
                                                                 true -> {
                                                                     stack_left[next_top] = ln.right_val;
@@ -173,7 +173,7 @@ machine same_rank_stack_loop(
 }
 
 public machine same_rank_computation(
-    nodes: @[RankOpNode; 16],
+    nodes: @[RankOpNode],
     left: u64,
     right: u64,
     budget: u64
@@ -186,7 +186,7 @@ public machine same_rank_computation(
         true -> (budget * 2u64) + 1u64,
         false -> 18446744073709551615u64
     };
-    same_rank_stack_loop(nodes, @mutable stack_left, @mutable stack_right, 1u64, budget, step_limit)
+    same_rank_stack_loop(nodes, @mutable stack_left[..], @mutable stack_right[..], 1u64, budget, step_limit)
 }
 
 public machine fixed_bound_ok_same_value(
@@ -239,15 +239,15 @@ public machine non_tail_err_carrier(
 }
 
 machine check_rank_carriers_loop(
-    before: @[RankValue; 8],
-    after: @[RankValue; 8],
+    before: @[RankValue],
+    after: @[RankValue],
     count: u64,
     pos: u64
 ) -> bool
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= before.length
+    terminates by before.length - pos
 {
-    match (pos < count) && (pos < 8u64) {
+    match (pos < count) && (pos < before.length) && (pos < after.length) {
         false -> true,
         true ->
             match before[pos].integer_type == after[pos].integer_type {
@@ -258,9 +258,9 @@ machine check_rank_carriers_loop(
 }
 
 public machine check_non_tail_rank_validity(
-    before: @[RankValue; 8],
+    before: @[RankValue],
     before_len: u64,
-    after: @[RankValue; 8],
+    after: @[RankValue],
     after_len: u64,
     member_bounds_len: u64,
     callee_bounds_len: u64
@@ -310,15 +310,15 @@ public data CalleePurityInfo [copy] {
 }
 
 machine in_head_members(
-    heads: @[u64; 8],
+    heads: @[u64],
     head_count: u64,
     target: u64,
     pos: u64
 ) -> bool
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= heads.length
+    terminates by heads.length - pos
 {
-    match (pos < head_count) && (pos < 8u64) {
+    match (pos < head_count) && (pos < heads.length) {
         false -> false,
         true ->
             match heads[pos] == target {
@@ -330,7 +330,7 @@ machine in_head_members(
 
 public machine check_ranking_call_purity(
     self_id: u64,
-    head_members: @[u64; 8],
+    head_members: @[u64],
     head_count: u64,
     info: CalleePurityInfo
 ) -> u64 {
@@ -391,14 +391,14 @@ public data LookupResult [copy] {
 }
 
 machine any_block_has_rank(
-    block_ranks: @[BlockRankEntry; 16],
+    block_ranks: @[BlockRankEntry],
     block_count: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= block_ranks.length
+    terminates by block_ranks.length - pos
 {
-    match (pos < block_count) && (pos < 16u64) {
+    match (pos < block_count) && (pos < block_ranks.length) {
         false -> false,
         true ->
             match block_ranks[pos].has_rank {
@@ -409,15 +409,15 @@ machine any_block_has_rank(
 }
 
 machine find_head_member(
-    heads: @[HeadBinding; 8],
+    heads: @[HeadBinding],
     head_count: u64,
     target_block: u64,
     pos: u64
 ) -> LookupResult
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= heads.length
+    terminates by heads.length - pos
 {
-    match (pos < head_count) && (pos < 8u64) {
+    match (pos < head_count) && (pos < heads.length) {
         false -> LookupResult {
                 found: false,
                 value: 0u64,
@@ -436,16 +436,16 @@ machine find_head_member(
 }
 
 machine find_transfer(
-    transfers: @[TransferRank; 16],
+    transfers: @[TransferRank],
     transfer_count: u64,
     source_block: u64,
     target_key: u64,
     pos: u64
 ) -> LookupResult
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= transfers.length
+    terminates by transfers.length - pos
 {
-    match (pos < transfer_count) && (pos < 16u64) {
+    match (pos < transfer_count) && (pos < transfers.length) {
         false -> LookupResult {
                 found: false,
                 value: 0u64,
@@ -460,27 +460,27 @@ machine find_transfer(
 }
 
 machine publish_edges_loop(
-    nodes: @[RankOpNode; 16],
+    nodes: @[RankOpNode],
     value_budget: u64,
-    block_ranks: @[BlockRankEntry; 16],
+    block_ranks: @[BlockRankEntry],
     block_count: u64,
-    heads: @[HeadBinding; 8],
+    heads: @[HeadBinding],
     head_count: u64,
-    successor_transfers: @[TransferRank; 16],
+    successor_transfers: @[TransferRank],
     successor_transfer_count: u64,
-    assembly_transfers: @[TransferRank; 16],
+    assembly_transfers: @[TransferRank],
     assembly_transfer_count: u64,
-    edges: @[CycleEdge; 16],
+    edges: @[CycleEdge],
     edge_count: u64,
     pos: u64,
     strict_edges: u64,
     preserving_edges: u64,
     same_comp_calls: u64
 ) -> PublishRankingSummary
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= edges.length
+    terminates by edges.length - pos
 {
-    match (pos < edge_count) && (pos < 16u64) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
+    match (pos < edge_count) && (pos < edges.length) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
         false ->
             PublishRankingSummary {
                 ok: true,
@@ -499,8 +499,8 @@ machine publish_edges_loop(
             },
         true -> {
             let e: CycleEdge = edges[pos];
-            let valid_blocks: bool = (e.source_block < block_count) && (e.source_block < 16u64) && (e.target_block < block_count) && (e.target_block < 16u64)
-                && block_ranks[e.source_block].has_rank && block_ranks[e.target_block].has_rank;
+            let valid_blocks: bool = (e.source_block < block_count) && (e.source_block < block_ranks.length) && (e.target_block < block_count)
+                && (e.target_block < block_ranks.length) && block_ranks[e.source_block].has_rank && block_ranks[e.target_block].has_rank;
             match valid_blocks {
                 false ->
                     PublishRankingSummary {
@@ -601,18 +601,18 @@ machine publish_edges_loop(
 }
 
 public machine publish_rankings(
-    nodes: @[RankOpNode; 16],
+    nodes: @[RankOpNode],
     value_budget: u64,
-    block_ranks: @[BlockRankEntry; 16],
+    block_ranks: @[BlockRankEntry],
     block_count: u64,
     component_count: u64,
-    heads: @[HeadBinding; 8],
+    heads: @[HeadBinding],
     head_count: u64,
-    successor_transfers: @[TransferRank; 16],
+    successor_transfers: @[TransferRank],
     successor_transfer_count: u64,
-    assembly_transfers: @[TransferRank; 16],
+    assembly_transfers: @[TransferRank],
     assembly_transfer_count: u64,
-    edges: @[CycleEdge; 16],
+    edges: @[CycleEdge],
     edge_count: u64
 ) -> PublishRankingSummary {
     match any_block_has_rank(block_ranks, block_count, 0u64) {
