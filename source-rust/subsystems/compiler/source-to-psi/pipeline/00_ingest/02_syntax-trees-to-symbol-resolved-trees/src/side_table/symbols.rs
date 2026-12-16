@@ -157,8 +157,8 @@ pub(crate) struct SideTableSymbolIndex {
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
-    "bool", "char", "str", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32",
-    "i64", "i128", "f32", "f64", "Never", "Unit",
+    "bool", "char", "str", "address", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8",
+    "i16", "i32", "i64", "i128", "f32", "f64", "Never", "Unit",
 ];
 
 impl SideTableSymbolIndex {
@@ -612,6 +612,15 @@ impl SideTableSymbolIndex {
             symbol: current,
             public_only: require_public,
         }
+    }
+
+    pub(crate) fn is_data_or_alias(&self, symbol: SymbolId) -> bool {
+        self.record(symbol).is_some_and(|record| {
+            matches!(
+                record.kind,
+                SideTableSymbolKind::Data | SideTableSymbolKind::TypeAlias
+            )
+        })
     }
 
     pub(crate) fn follow_alias_target(&self, mut symbol: SymbolId) -> SymbolId {
