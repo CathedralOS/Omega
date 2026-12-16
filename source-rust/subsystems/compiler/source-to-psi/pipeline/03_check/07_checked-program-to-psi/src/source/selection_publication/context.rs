@@ -1500,6 +1500,7 @@ pub struct SourceFreeSelectionContext {
     pub symbols: Vec<SourceFreeSymbolEntry>,
     pub package_bindings: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
     pub package_witness_scopes: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
+    pub builtin_intrinsics: Vec<(SymbolHandle, String)>,
 }
 
 impl SourceFreeSelectionContext {
@@ -1597,9 +1598,13 @@ impl SelectionSourceContext for SourceFreeSelectionContext {
     }
 
     fn declaration_custody(&self, symbol: SymbolHandle) -> Result<DeclarationCustody, String> {
-        self.entry(symbol)
-            .map(|entry| entry.custody)
-            .ok_or_else(|| "declaration custody is unavailable in source-free context".into())
+        let entry = self.entry(symbol).ok_or_else(|| {
+            "declaration custody is unavailable in source-free context".to_owned()
+        })?;
+        if entry.span.is_none() {
+            return Err("source declaration has no retained source provenance".to_owned());
+        }
+        Ok(entry.custody)
     }
 
     fn normalized_hermetic_symbol_identity(&self, symbol: SymbolHandle) -> Result<String, String> {
@@ -1640,9 +1645,12 @@ impl SelectionSourceContext for SourceFreeSelectionContext {
 
     fn builtin_intrinsic_identity(
         &self,
-        _symbol: SymbolHandle,
+        symbol: SymbolHandle,
     ) -> Result<Option<String>, Diagnostic> {
-        Ok(None)
+        Ok(self
+            .builtin_intrinsics
+            .iter()
+            .find_map(|(candidate, identity)| (*candidate == symbol).then(|| identity.clone())))
     }
 
     fn classify_invocation_node(
@@ -1772,6 +1780,7 @@ mod tests {
             }],
             package_bindings: vec![(callable_symbol, state_symbol, witness_symbol)],
             package_witness_scopes: Vec::new(),
+            builtin_intrinsics: Vec::new(),
         };
 
         let mut identities = TerminalIdentityTableBuilder::default();
