@@ -156,6 +156,80 @@ pub fn prepare_syntax_side_table_with_options(
         }
     }
 
+    // Seed generic machine calls used as top-level `const` initializers
+    // (e.g. `const BOUND = |compact_binary|::scalar_bound::<inspect>()`).
+    for &const_record in &index.consts {
+        if !const_record.initializer.is_valid() {
+            continue;
+        }
+        let ExpressionNode::Call(call) = syntax.expressions.expression(const_record.initializer)
+        else {
+            continue;
+        };
+        let Some(callee_symbol_id) = resolved
+            .expression_symbol(dense_index, const_record.initializer)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| resolved.expression_symbol(dense_index, call.callee))
+                    .flatten()
+            })
+            .map(|symbol| symbol.raw())
+        else {
+            continue;
+        };
+        let Some(callee_template) = index.machine_by_symbol(callee_symbol_id) else {
+            continue;
+        };
+        if callee_template.is_bodyless || callee_template.generic_param_count == 0 {
+            continue;
+        }
+        let explicit_static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
+            &call.machine_arguments
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = syntax.expressions.expression(call.callee)
+        {
+            &application.arguments
+        } else {
+            &[]
+        };
+        if explicit_static_args.len() != callee_template.generic_param_count {
+            continue;
+        }
+        let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
+        collect_static_call_args(
+            explicit_static_args,
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            &index,
+            &mut prepared,
+            &[],
+            &[],
+            &[],
+            const_record.symbol_id,
+            &mut const_call_type_args,
+        );
+        if const_call_type_args.len() == callee_template.generic_param_count {
+            let existing_count = prepared.specialization_count();
+            if let Some(spec_id) = prepared.register_specialization(
+                callee_template.symbol_id,
+                callee_template.declaration_index,
+                callee_template.is_nested,
+                &const_call_type_args,
+                callee_template.body_expression_base,
+                callee_template.body_expression_count,
+            ) && prepared.specialization_count() > existing_count
+            {
+                worklist.push(spec_id);
+            }
+        }
+    }
+
     for request in requests {
         if let Some(record) = index.machine_by_symbol(request.declaration_symbol_id) {
             if record.generic_param_count != request.type_args.len() {
@@ -1240,6 +1314,101 @@ fn validate_call_static_binder_contracts(
         return Some(refusal);
     }
     None
+}
+
+/// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
+/// primitives (`inspect_record_fields`, `visit_runtime_fields`, `visit_runtime_fields_mut`)
+/// so Stage 05 can expand each call directly into typed visitor calls in declaration order.
+#[allow(clippy::too_many_arguments)]
+fn seed_reflection_visitor_specializations(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    callee_machine: &Machine,
+    explicit_static_args: &[StaticMachineArgument],
+    prepared: &mut PreparedSideTable,
+    worklist: &mut Vec<SpecId>,
+) {
+    let include_erased = match callee_machine.name.as_str(syntax) {
+        "inspect_record_fields" => true,
+        "visit_runtime_fields" | "visit_runtime_fields_mut" => false,
+        _ => return,
+    };
+    let Some(subject_name) = explicit_static_args
+        .first()
+        .and_then(|arg| single_static_arg_name(syntax, arg))
+    else {
+        return;
+    };
+    let Some(visitor_arg) = explicit_static_args.get(1) else {
+        return;
+    };
+    let Some(visitor_name) = visitor_arg.path.last().map(|ident| {
+        let raw = ident.as_str(syntax);
+        raw.rsplit_once("::").map_or(raw, |(_, tail)| tail)
+    }) else {
+        return;
+    };
+    let Some(subject_data) = syntax.roots.items.iter().find_map(|&item_handle| {
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            return None;
+        };
+        (data.name.as_str(syntax) == subject_name).then_some(data)
+    }) else {
+        return;
+    };
+    let members = syntax.items.data_members(subject_data.members);
+    if members.iter().any(|m| matches!(m, DataMember::Variant(_))) {
+        return;
+    }
+    let visitor_template = index.machines.iter().find(|t| {
+        let m = match t.body_source {
+            MachineBodySource::RootItem(h) => match syntax.items.item(h) {
+                Item::Machine(m) => Some(m),
+                _ => None,
+            },
+            _ => None,
+        };
+        m.is_some_and(|m| m.name.as_str(syntax) == visitor_name)
+    });
+    let Some(visitor_template) = visitor_template else {
+        return;
+    };
+    if visitor_template.is_bodyless {
+        return;
+    }
+    for member in members {
+        let DataMember::Field(field) = member else {
+            continue;
+        };
+        if !include_erased && field.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        let Some(field_slot) = dense_index.type_reference_slot(field.type_reference) else {
+            continue;
+        };
+        let Some(field_ty) = typed.type_reference_type(field_slot) else {
+            continue;
+        };
+        let visitor_args: Vec<u32> = match visitor_template.generic_param_count {
+            0 => Vec::new(),
+            1 => vec![field_ty.raw()],
+            _ => continue,
+        };
+        let before_count = prepared.specialization_count();
+        if let Some(visitor_spec_id) = prepared.register_specialization(
+            visitor_template.symbol_id,
+            visitor_template.declaration_index,
+            visitor_template.is_nested,
+            &visitor_args,
+            visitor_template.body_expression_base,
+            visitor_template.body_expression_count,
+        ) && prepared.specialization_count() > before_count
+        {
+            worklist.push(visitor_spec_id);
+        }
+    }
 }
 
 /// Validates that a reflection field-visitation primitive's visitor callback accepts every
@@ -3666,6 +3835,18 @@ fn close_specializations(
                                     spec_id: callee_spec_id,
                                 },
                             );
+                            if let Some(callee_m) = callee_machine {
+                                seed_reflection_visitor_specializations(
+                                    syntax,
+                                    dense_index,
+                                    typed,
+                                    index,
+                                    callee_m,
+                                    explicit_static_args,
+                                    prepared,
+                                    worklist,
+                                );
+                            }
                         }
                     } else if callee_template.generic_param_count != call_type_args.len() {
                         let arg_handles = syntax.expressions.expression_handles(call.arguments);
@@ -3744,6 +3925,18 @@ fn close_specializations(
                                         spec_id: callee_spec_id,
                                     },
                                 );
+                                if let Some(callee_m) = callee_machine {
+                                    seed_reflection_visitor_specializations(
+                                        syntax,
+                                        dense_index,
+                                        typed,
+                                        index,
+                                        callee_m,
+                                        explicit_static_args,
+                                        prepared,
+                                        worklist,
+                                    );
+                                }
                             }
                         } else {
                             prepared.record_refusal(PrepareRefusal {
@@ -4292,9 +4485,14 @@ fn substitute_type_id(type_id: TypeId, typed: &TypedSideTable, spec_args: &[u32]
     };
     match row.kind {
         TypeKind::GenericParam => {
-            if let Some(ordinal) = row.data_first.checked_sub(1)
-                && let Some(&concrete_type_id) = spec_args.get(ordinal as usize)
+            let ordinal = row
+                .data_first
+                .checked_sub(1)
+                .filter(|&ord| (ord as usize) < spec_args.len() && row.data_second == 0)
+                .unwrap_or(row.data_second);
+            if let Some(&concrete_type_id) = spec_args.get(ordinal as usize)
                 && concrete_type_id != NONE_SENTINEL
+                && (concrete_type_id & 0xC000_0000) == 0
             {
                 return concrete_type_id;
             }

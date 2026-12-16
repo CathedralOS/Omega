@@ -664,18 +664,59 @@ pub(crate) fn lower_machine_contracts(
             .type_param_bindings
             .extend(type_param_bindings);
     } else {
+        let effective_type_params = if machine_decl.type_parameters.is_empty()
+            && !spec_type_args.is_empty()
+        {
+            let target_span = machine_decl.name.source_span();
+            fn find_enclosing_type_params(
+                syntax: &syntax_trees::SyntaxTrees,
+                machine: &syntax_trees::item::Machine,
+                target_span: source_text::SourceSpan,
+            ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+                for nested in machine.nested_machines.handles() {
+                    if let Item::Machine(child) = syntax.items.item(nested) {
+                        if child.name.source_span() == target_span {
+                            return Some(machine.type_parameters);
+                        }
+                        if let Some(found) = find_enclosing_type_params(syntax, child, target_span)
+                        {
+                            return if !found.is_empty() {
+                                Some(found)
+                            } else {
+                                Some(machine.type_parameters)
+                            };
+                        }
+                    }
+                }
+                None
+            }
+            context
+                .syntax
+                .roots
+                .items
+                .iter()
+                .find_map(|&root_handle| {
+                    let Item::Machine(root_m) = context.syntax.items.item(root_handle) else {
+                        return None;
+                    };
+                    if root_m.type_parameters.is_empty() {
+                        return None;
+                    }
+                    find_enclosing_type_params(context.syntax, root_m, target_span)
+                })
+                .unwrap_or(machine_decl.type_parameters)
+        } else {
+            machine_decl.type_parameters
+        };
         let const_bindings =
-            const_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
+            const_bindings_from_type_params(context, effective_type_params, spec_type_args);
         let composite_bindings = composite_const_bindings_from_type_params(
             context,
-            machine_decl.type_parameters,
+            effective_type_params,
             spec_type_args,
         );
-        let type_param_bindings = type_param_bindings_from_type_params(
-            context,
-            machine_decl.type_parameters,
-            spec_type_args,
-        );
+        let type_param_bindings =
+            type_param_bindings_from_type_params(context, effective_type_params, spec_type_args);
         requires_scope.const_bindings.extend(const_bindings.clone());
         ensures_scope.const_bindings.extend(const_bindings);
         requires_scope
@@ -4894,6 +4935,34 @@ fn resolve_type_expr_to_type_id(
                 };
                 if let Some(prim_ty) = primitive {
                     return Some((prim_ty, false));
+                }
+            }
+            if let Some(last) = idents.last() {
+                let raw_name = last.as_str(context.syntax);
+                let leaf_name = raw_name
+                    .rsplit_once("::")
+                    .map_or(raw_name, |(_, tail)| tail);
+                if let Some(data_sym) = context.syntax.roots.items.iter().find_map(|&item_handle| {
+                    let Item::Data(data) = context.syntax.items.item(item_handle) else {
+                        return None;
+                    };
+                    (data.name.as_str(context.syntax) == leaf_name).then(|| {
+                        context
+                            .resolved
+                            .item_symbol(context.dense_index, item_handle)
+                            .map(|s| s.raw())
+                    })?
+                }) {
+                    for (slot, row) in context.typed.type_pool.rows.iter().enumerate() {
+                        if matches!(
+                            row.kind,
+                            typed_trees::side_table::TypeKind::Data
+                                | typed_trees::side_table::TypeKind::GenericInstance
+                        ) && row.data_first == data_sym
+                        {
+                            return Some((TypeId::from_zero_based(slot), true));
+                        }
+                    }
                 }
             }
             if let Some(raw) = context.effective_expression_type(None, expr_handle) {

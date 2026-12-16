@@ -3061,3 +3061,40 @@ fn trait_param_nominal_domains_and_target_family_contract_twins() {
         );
     }
 }
+
+#[test]
+fn reflection_capacity_and_wire_protocol_twins() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+
+    let library_root = repo_root.join("source/library");
+    let run = |rel: &str| publish_sample_entry_with_imports(&repo_root, rel, &library_root);
+
+    let pos_rc = run("samples/spec/language/reflection_capacity/local/main.omg");
+    assert!(
+        pos_rc.is_ok(),
+        "expected reflection_capacity/local to publish cleanly, got: {:?}",
+        pos_rc.err()
+    );
+
+    let neg_rc = run("samples/spec/language/reflection_capacity/invalid_local/main.omg");
+    assert!(
+        neg_rc.is_err(),
+        "expected reflection_capacity/invalid_local to fail closed"
+    );
+
+    let wp = run("samples/programs/systems/wire_protocol/main.omg");
+    if let Err(diags) = wp {
+        assert!(
+            !diags.iter().any(|d| matches!(
+                d.refusal_kind,
+                Some(diagnostics::RefusalKind::Driver(
+                    diagnostics::DriverRefusalKind::CompileTimeInvocationFailed
+                ))
+            )),
+            "expected wire_protocol to clear CompileTimeInvocationFailed, got: {diags:?}"
+        );
+    }
+}

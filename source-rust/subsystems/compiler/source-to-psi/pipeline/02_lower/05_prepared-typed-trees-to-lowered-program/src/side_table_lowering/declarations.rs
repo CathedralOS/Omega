@@ -200,6 +200,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 primary_source_id,
                 &machine_sources,
                 extra_root_symbols,
+                entry_specialization.is_none(),
             ))
         } else {
             None
@@ -1383,6 +1384,7 @@ fn collect_reachable_machine_sources(
     primary_source_id: Option<source_text::SourceId>,
     all_sources: &[(u32, MachineSource)],
     extra_root_symbols: &[u32],
+    seed_primary_file: bool,
 ) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
@@ -1403,10 +1405,32 @@ fn collect_reachable_machine_sources(
         {
             seed_source_id = Some(entry_decl.name.source_span().source_id);
         }
+        // Also seed any static callback machines passed as FNV-1a tags in `entry_spec`'s
+        // type arguments (e.g. `const BOUND = |compact_binary|::scalar_bound::<inspect>()`).
+        for &raw_arg in context.prepared.specialization_type_args(spec) {
+            if (raw_arg & 0x4000_0000) != 0
+                && let Some(cb_decl) = super::contracts::find_machine_by_fnv_tag(context, raw_arg)
+            {
+                let cb_name = cb_decl.name.as_str(context.syntax);
+                let cb_span = cb_decl.name.source_span();
+                for &(_, candidate) in all_sources {
+                    if let Some(cand_decl) = context.machine_decl(candidate)
+                        && cand_decl.name.as_str(context.syntax) == cb_name
+                        && cand_decl.name.source_span() == cb_span
+                        && !reachable.contains(&candidate)
+                    {
+                        reachable.push(candidate);
+                        worklist.push(candidate);
+                    }
+                }
+            }
+        }
     }
     // Seed all machines declared in the primary user file so every authored user machine
     // (including uncalled helpers and negative-test targets without `main`) stays checked.
-    if let Some(entry_source_id) = seed_source_id {
+    // For explicit compile-time entry invocations (`entry_spec.is_some()`), keep reachability
+    // rooted strictly at `entry_spec` and its transitive callees/callbacks.
+    if seed_primary_file && let Some(entry_source_id) = seed_source_id {
         for &(_, candidate) in all_sources {
             if let Some(cand_decl) = context.machine_decl(candidate)
                 && cand_decl.name.source_span().source_id == entry_source_id
@@ -1448,6 +1472,33 @@ fn collect_reachable_machine_sources(
         let Some(machine_decl) = context.machine_decl(source) else {
             continue;
         };
+        // Any static callback machine passed as an FNV-1a tag in a specialization of this
+        // reachable machine (e.g. `scalar_bound::<inspect>`, `compact_length_field::<Measure, Write>`)
+        // is reachable from this machine.
+        for spec_slot in 0..context.prepared.specialization_count() {
+            let spec_id = SpecId::from_zero_based(spec_slot);
+            let spec_entry = context.prepared.specs[spec_slot];
+            if context.machine_source_for_symbol(spec_entry.declaration_symbol_id) != Some(source) {
+                continue;
+            }
+            for &raw_arg in context.prepared.specialization_type_args(spec_id) {
+                if (raw_arg & 0x4000_0000) != 0
+                    && let Some(cb_decl) =
+                        super::contracts::find_machine_by_fnv_tag(context, raw_arg)
+                {
+                    let cb_name = cb_decl.name.as_str(context.syntax);
+                    let cb_span = cb_decl.name.source_span();
+                    for &(_, candidate) in all_sources {
+                        if let Some(cand_decl) = context.machine_decl(candidate)
+                            && cand_decl.name.as_str(context.syntax) == cb_name
+                            && cand_decl.name.source_span() == cb_span
+                        {
+                            enqueue(candidate, &mut reachable, &mut worklist);
+                        }
+                    }
+                }
+            }
+        }
         // Any nested machine declared directly inside a reachable machine is potentially reachable.
         for nested_handle in machine_decl.nested_machines.handles() {
             if matches!(context.syntax.items.item(nested_handle), Item::Machine(_)) {
@@ -1654,6 +1705,32 @@ fn collect_machine_refs_in_expr(
                     collect_machine_refs_in_expr(context, builder_arg, symbols, names, qualified);
                 }
                 return;
+            }
+            let mut record_static_arg = |arg: &syntax_trees::expression::StaticMachineArgument| {
+                if let Some(last) = arg.path.last() {
+                    let raw = last.as_str(context.syntax);
+                    if let Some((qual, leaf)) = raw.rsplit_once("::") {
+                        if !leaf.is_empty() {
+                            qualified.push((qual.to_owned(), leaf.to_owned()));
+                            names.push(leaf.to_owned());
+                        }
+                    } else if !raw.is_empty() {
+                        names.push(raw.to_owned());
+                    }
+                }
+            };
+            for arg in &call.machine_arguments {
+                record_static_arg(arg);
+            }
+            if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = context.syntax.expressions.expression(call.callee)
+            {
+                for arg in &app.arguments {
+                    record_static_arg(arg);
+                }
             }
             let target_name = call.target.as_str(context.syntax);
             if !target_name.is_empty() {
