@@ -3947,7 +3947,6 @@ public machine test_canonical_publish_domains_and_services(
 
     // Restored fixture still publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    check_boundary_directory(bufs, @mutable tables);
 }
 
 // Distinct applications of one requirement need distinct declarations,
@@ -4000,10 +3999,10 @@ machine check_boundary_directory(
         transition index < 256 {
             false -> {},
             true -> {
-                let name: u64 = |canon|::push_name_bytes(input, "pkg::RecordCarrier::stepAA");
-                require_ok(name <= input.name_pool.length && 26 <= input.name_pool.length - name);
-                input.name_pool[name + 24] = (65 + index / 16) as u8;
-                input.name_pool[name + 25] = (65 + index % 16) as u8;
+                let suffix: [u8; 2] = [(65 + index / 16) as u8, (65 + index % 16) as u8];
+                let name: u64 = |canon|::push_name_bytes(input, "pkg::RecordCarrier::step");
+                let end: u64 = |canon|::push_name_bytes(input, @suffix[..]);
+                require_ok(name < input.name_pool.length && end == name + 24 && input.name_len == name + 26);
                 let first: u64 = index * 3;
                 let pair: u64 = index * 2;
                 input.boundary_param_order[first] = |acall|::PARAMETER_KIND_SCALAR;
@@ -4622,6 +4621,7 @@ public machine test_canonical_publish_boundary_machines(
 
     // Restored fixture still publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    check_boundary_directory(bufs, @mutable tables);
 }
 
 // Populate both cases of every type. The final field, case and type
