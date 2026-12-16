@@ -2925,3 +2925,116 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
+
+#[test]
+fn reuses_body_lowering_scratch_buffers_across_machines() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let mut machine_items = Vec::new();
+    let mut ret_types = Vec::new();
+    let mut param_types = Vec::new();
+    let mut exprs = Vec::new();
+
+    for index in 0..4_usize {
+        let param_ty = make_named_type(&mut syntax, "u64");
+        let ret_ty = make_named_type(&mut syntax, "u64");
+        param_types.push(param_ty);
+        ret_types.push(ret_ty);
+
+        let param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("input", 1 + index * 20),
+                type_reference: param_ty,
+                ..Default::default()
+            });
+        let params = push_params(&mut syntax, &[param]);
+        let input_ref = make_name_expr(&mut syntax, &["input"]);
+        let addend =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
+                    index as i64 + 1,
+                )));
+        let sum_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: input_ref,
+                operator: BinaryOperator::Add,
+                right: addend,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        exprs.extend([input_ref, addend, sum_expr]);
+
+        let target = syntax
+            .statements
+            .insert_transition_target(TransitionTargetNode::Value(sum_expr));
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Transition(TableTransition {
+                target,
+                guard: TransitionGuardNode::Always,
+                exit: TransitionExit::Ordinary,
+                ends_dispatch: true,
+                source_span: dummy_span(index * 20, index * 20 + 15),
+                ..Default::default()
+            }));
+        let stmts = push_statements(&mut syntax, &[stmt]);
+        let state_name = format!("worker_{index}");
+        let state = syntax.items.insert_state(&State {
+            name: make_ident(&state_name, 1 + index * 20),
+            parameters: params,
+            return_type: ret_ty,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident(&state_name, 1 + index * 20),
+            is_public: true,
+            terminates_guarantee: true,
+            declares_no_crash_route: false,
+            states,
+            ..Default::default()
+        }));
+        machine_items.push(machine_item);
+    }
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    for (index, item) in machine_items.iter().copied().enumerate() {
+        let symbol = SymbolId::new(2 + index as u32).unwrap();
+        resolved.bind_item_symbol(&dense_index, item, symbol);
+        prepared.register_monomorphic_specialization(
+            symbol.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+    }
+    for ty_ref in param_types.into_iter().chain(ret_types) {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in exprs {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+
+    let (_elaboration, _calls, scratch_stats) =
+        super::lower_from_side_tables_with_metrics(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("multi-machine lowering with scratch reuse should succeed");
+
+    assert_eq!(scratch_stats.machines_lowered, 4);
+    assert_eq!(scratch_stats.scratch_resets, 4);
+    assert!(scratch_stats.peak_slot_capacity >= 1);
+    assert!(scratch_stats.peak_name_slot_capacity >= 1);
+}

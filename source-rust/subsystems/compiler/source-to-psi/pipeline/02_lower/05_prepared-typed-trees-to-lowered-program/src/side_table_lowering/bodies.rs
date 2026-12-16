@@ -39,14 +39,78 @@ pub struct SideTableCallSite {
     pub span: source_text::SourceSpan,
 }
 
+/// Telemetry from Stage 05's reset-and-reuse per-machine body lowering scratch buffers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SideTableScratchStats {
+    pub machines_lowered: usize,
+    pub scratch_resets: usize,
+    pub peak_slot_capacity: usize,
+    pub peak_symbol_slot_capacity: usize,
+    pub peak_name_slot_capacity: usize,
+    pub peak_saved_subjects_capacity: usize,
+    pub peak_statement_scratch_capacity: usize,
+}
+
+/// Reusable per-machine lowering scratch buffers kept hot in L1/L2 across machines
+/// (`clear()` resets length to 0 while preserving allocated capacities).
+#[derive(Default)]
+pub(crate) struct BodyLoweringScratch {
+    pub(crate) scope: SlotScope,
+    pub(crate) spec_type_args: Vec<u32>,
+    pub(crate) saved_subjects: Vec<(Handle<MatchSubjectCapture>, Expression)>,
+    pub(crate) ranking_subject_handles: Vec<ExpressionHandle>,
+    pub(crate) ranking_view_arg_handles: Vec<ExpressionHandle>,
+    pub(crate) statement_handles: Vec<StatementHandle>,
+    pub(crate) stats: SideTableScratchStats,
+}
+
+impl BodyLoweringScratch {
+    /// Resets every scratch vector's length to 0 while preserving heap capacities.
+    pub(crate) fn reset_for_machine(&mut self, formal_types: &[ValueType]) {
+        self.scope.reset_for_formals(formal_types);
+        self.spec_type_args.clear();
+        self.saved_subjects.clear();
+        self.ranking_subject_handles.clear();
+        self.ranking_view_arg_handles.clear();
+        self.statement_handles.clear();
+        self.stats.scratch_resets += 1;
+    }
+
+    pub(crate) fn record_machine_watermarks(&mut self) {
+        self.stats.machines_lowered += 1;
+        self.stats.peak_slot_capacity = self
+            .stats
+            .peak_slot_capacity
+            .max(self.scope.slots.capacity());
+        self.stats.peak_symbol_slot_capacity = self
+            .stats
+            .peak_symbol_slot_capacity
+            .max(self.scope.symbol_slots.capacity());
+        self.stats.peak_name_slot_capacity = self
+            .stats
+            .peak_name_slot_capacity
+            .max(self.scope.name_slots.capacity());
+        self.stats.peak_saved_subjects_capacity = self
+            .stats
+            .peak_saved_subjects_capacity
+            .max(self.saved_subjects.capacity());
+        self.stats.peak_statement_scratch_capacity = self
+            .stats
+            .peak_statement_scratch_capacity
+            .max(self.statement_handles.capacity());
+    }
+}
+
 /// Lowers every planned machine/state/specialization body into `IdTable<MachineId, Body>`,
-/// populating ranking clauses on `signatures` and recording emitted call metadata.
+/// reusing a single [`BodyLoweringScratch`] across all machines, populating ranking clauses
+/// on `signatures`, and recording emitted call metadata.
 pub(crate) fn lower_machine_bodies(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
     collected_calls: &mut Vec<SideTableCallSite>,
-) -> Checked<IdTable<MachineId, Body>> {
+) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
+    let mut scratch = BodyLoweringScratch::default();
     let plans = context.machine_plans.clone();
 
     for plan in plans {
@@ -60,7 +124,8 @@ pub(crate) fn lower_machine_bodies(
                 )
             })?
             .clone();
-        let (body, ranking) = lower_single_machine(context, plan, &signature, collected_calls)?;
+        let (body, ranking) =
+            lower_single_machine(context, plan, &signature, &mut scratch, collected_calls)?;
         if let (Some(ranking_clause), Some(sig_mut)) =
             (ranking, signatures.get_mut(plan.machine_id))
         {
@@ -70,24 +135,24 @@ pub(crate) fn lower_machine_bodies(
         debug_assert_eq!(pushed_id, plan.machine_id);
     }
 
-    Ok(bodies)
+    Ok((bodies, scratch.stats))
 }
 
 /// Flat binding table mapping local/parameter `SymbolId`s and names to Stage 05 body slots
-/// (zero `HashMap`/`BTreeMap`).
-struct SlotScope {
+/// (zero `HashMap`/`BTreeMap`), reset-and-reused across machines.
+#[derive(Default)]
+pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
 
 impl SlotScope {
-    fn new(formal_types: &[ValueType]) -> Self {
-        Self {
-            slots: formal_types.to_vec(),
-            symbol_slots: Vec::with_capacity(formal_types.len() + 8),
-            name_slots: Vec::with_capacity(formal_types.len() + 8),
-        }
+    fn reset_for_formals(&mut self, formal_types: &[ValueType]) {
+        self.slots.clear();
+        self.slots.extend_from_slice(formal_types);
+        self.symbol_slots.clear();
+        self.name_slots.clear();
     }
 
     fn bind_formal(&mut self, slot: usize, symbol_id: Option<u32>, name: String) {
@@ -129,10 +194,10 @@ struct BodyLowerer<'a, 'ctx> {
     source: MachineSource,
     machine_id: MachineId,
     active_spec: Option<SpecId>,
-    spec_type_args: Vec<u32>,
-    scope: SlotScope,
+    spec_type_args: &'a [u32],
+    scope: &'a mut SlotScope,
     has_result: bool,
-    saved_subjects: Vec<(Handle<MatchSubjectCapture>, Expression)>,
+    saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     collected_calls: &'a mut Vec<SideTableCallSite>,
 }
 
@@ -140,6 +205,7 @@ fn lower_single_machine(
     context: &mut SideTableContext<'_>,
     plan: LoweredMachinePlan,
     signature: &Signature,
+    scratch: &mut BodyLoweringScratch,
     collected_calls: &mut Vec<SideTableCallSite>,
 ) -> Checked<(Body, Option<Ranking>)> {
     let machine_decl = context.machine_decl(plan.source).ok_or_else(|| {
@@ -150,50 +216,56 @@ fn lower_single_machine(
         )
     })?;
 
+    scratch.reset_for_machine(&signature.parameters);
+
     let states = context.syntax.items.state_handles(machine_decl.states);
     let Some(&state_handle) = states.get(plan.state_index) else {
+        scratch.record_machine_watermarks();
         return Ok((
             Body {
                 assembly_target_requirement: Default::default(),
-                slots: signature.parameters.clone(),
+                slots: scratch.scope.slots.clone(),
                 statements: Vec::new(),
             },
             None,
         ));
     };
     let state = context.syntax.items.state(state_handle);
-    let spec_type_args: Vec<u32> = plan
-        .spec_id
-        .map(|spec_id| context.prepared.specialization_type_args(spec_id).to_vec())
-        .unwrap_or_default();
+    if let Some(spec_id) = plan.spec_id {
+        scratch
+            .spec_type_args
+            .extend_from_slice(context.prepared.specialization_type_args(spec_id));
+    }
 
-    let mut scope = SlotScope::new(&signature.parameters);
     let param_handles = context.syntax.items.state_parameters(state.parameters);
     for (position, &param_handle) in param_handles.iter().enumerate() {
         let param = context.syntax.items.state_parameter(param_handle);
         let param_name = param.name.as_str(context.syntax).to_owned();
-        scope.bind_formal(position, None, param_name);
+        scratch.scope.bind_formal(position, None, param_name);
     }
 
-    let ranking_subject_handles: Vec<ExpressionHandle> = context
-        .syntax
-        .expressions
-        .expression_handles(machine_decl.ranking_subjects)
-        .to_vec();
+    scratch.ranking_subject_handles.extend_from_slice(
+        context
+            .syntax
+            .expressions
+            .expression_handles(machine_decl.ranking_subjects),
+    );
     let ranking_view_name: Option<String> = context
         .syntax
         .expressions
         .identifier_path_members(machine_decl.ranking_view)
         .last()
         .map(|ident| ident.as_str(context.syntax).to_owned());
-    let ranking_view_arg_handles: Vec<ExpressionHandle> = context
-        .syntax
-        .expressions
-        .expression_handles(machine_decl.ranking_view_arguments)
-        .to_vec();
+    scratch.ranking_view_arg_handles.extend_from_slice(
+        context
+            .syntax
+            .expressions
+            .expression_handles(machine_decl.ranking_view_arguments),
+    );
     let ranking_range_handle = machine_decl.ranking_range;
-    let statement_handles: Vec<StatementHandle> =
-        context.syntax.items.statements(state.statements).to_vec();
+    scratch
+        .statement_handles
+        .extend_from_slice(context.syntax.items.statements(state.statements));
     let assembly_target_requirement = state.assembly_target_requirement;
 
     let mut lowerer = BodyLowerer {
@@ -201,27 +273,29 @@ fn lower_single_machine(
         source: plan.source,
         machine_id: plan.machine_id,
         active_spec: plan.spec_id,
-        spec_type_args,
-        scope,
+        spec_type_args: &scratch.spec_type_args,
+        scope: &mut scratch.scope,
         has_result: signature.result.is_some(),
-        saved_subjects: Vec::new(),
+        saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
     };
 
-    let ranking = if !ranking_subject_handles.is_empty() {
+    let ranking = if !scratch.ranking_subject_handles.is_empty() {
         let mut fixed_bounds = Vec::new();
         let measures = match (
             ranking_view_name.as_deref(),
-            ranking_subject_handles.as_slice(),
+            scratch.ranking_subject_handles.as_slice(),
         ) {
             (Some("BoundedDistance"), &[lower_handle, upper_handle]) => {
                 let lower_expr = lowerer.lower_expression(lower_handle)?;
                 let upper_expr = lowerer.lower_expression(upper_handle)?;
                 vec![ranking_distance(lower_expr, upper_expr)]
             }
-            (Some("IncreasingTo"), &[cursor_handle]) if ranking_view_arg_handles.len() == 1 => {
+            (Some("IncreasingTo"), &[cursor_handle])
+                if scratch.ranking_view_arg_handles.len() == 1 =>
+            {
                 let cursor_expr = lowerer.lower_expression(cursor_handle)?;
-                let limit_expr = lowerer.lower_expression(ranking_view_arg_handles[0])?;
+                let limit_expr = lowerer.lower_expression(scratch.ranking_view_arg_handles[0])?;
                 fixed_bounds.push(limit_expr.clone());
                 vec![ranking_distance(cursor_expr, limit_expr)]
             }
@@ -242,8 +316,8 @@ fn lower_single_machine(
                 }]
             }
             _ => {
-                let mut lowered = Vec::with_capacity(ranking_subject_handles.len());
-                for measure_handle in ranking_subject_handles {
+                let mut lowered = Vec::with_capacity(scratch.ranking_subject_handles.len());
+                for &measure_handle in &scratch.ranking_subject_handles {
                     lowered.push(lowerer.lower_expression(measure_handle)?);
                 }
                 lowered
@@ -275,16 +349,20 @@ fn lower_single_machine(
         None
     };
 
-    let mut lowered_statements = Vec::with_capacity(statement_handles.len());
-    for (index, statement_handle) in statement_handles.iter().copied().enumerate() {
-        let is_tail = index + 1 == statement_handles.len();
+    let statement_count = scratch.statement_handles.len();
+    let mut lowered_statements = Vec::with_capacity(statement_count);
+    for (index, &statement_handle) in scratch.statement_handles.iter().enumerate() {
+        let is_tail = index + 1 == statement_count;
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
     }
+
+    let body_slots = lowerer.scope.slots.clone();
+    scratch.record_machine_watermarks();
 
     Ok((
         Body {
             assembly_target_requirement,
-            slots: lowerer.scope.slots,
+            slots: body_slots,
             statements: lowered_statements,
         },
         ranking,
@@ -309,9 +387,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(None);
         };
         let concrete_type_id =
-            substitute_generic_param_type(self.context, raw_type_id, &self.spec_type_args);
+            substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
         self.context
-            .lower_type(self.machine_id, concrete_type_id, &self.spec_type_args)
+            .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
     }
 
     fn lower_statement(
@@ -347,11 +425,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                     })?;
                 let concrete_type_id =
-                    substitute_generic_param_type(self.context, raw_type_id, &self.spec_type_args);
+                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
                 let is_ref = self.context.is_reference_type(concrete_type_id);
                 let value_type = self
                     .context
-                    .lower_type(self.machine_id, concrete_type_id, &self.spec_type_args)?
+                    .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)?
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -1068,7 +1146,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     None => self.context.lower_type(
                         self.machine_id,
                         TypeId::STR,
-                        &self.spec_type_args,
+                        self.spec_type_args,
                     )?,
                 };
                 Ok(Expression {
@@ -1086,12 +1164,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let concrete = substitute_generic_param_type(
                                 self.context,
                                 ty,
-                                &self.spec_type_args,
+                                self.spec_type_args,
                             );
                             self.context.lower_type(
                                 self.machine_id,
                                 concrete,
-                                &self.spec_type_args,
+                                self.spec_type_args,
                             )?
                         } else {
                             None
@@ -1558,12 +1636,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let concrete = substitute_generic_param_type(
                                 self.context,
                                 ty,
-                                &self.spec_type_args,
+                                self.spec_type_args,
                             );
                             self.context.lower_type(
                                 self.machine_id,
                                 concrete,
-                                &self.spec_type_args,
+                                self.spec_type_args,
                             )?
                         } else {
                             None

@@ -122,8 +122,8 @@ pub use compilation::{
     RosterConcreteWitnessLowering, RosterLowering, lower,
 };
 pub use side_table_lowering::{
-    SideTableCallSite, SideTableLoweringInput, lower_from_side_tables,
-    lower_from_side_tables_with_calls,
+    SideTableCallSite, SideTableLoweringInput, SideTableScratchStats, lower_from_side_tables,
+    lower_from_side_tables_with_calls, lower_from_side_tables_with_metrics,
 };
 
 // Crate-internal orchestration and representation imports.
