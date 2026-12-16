@@ -2001,6 +2001,11 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     bufs.input.interfaces.schemas[0].policy_callable.start = declaration.start;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.interfaces.schemas[0].policy_callable.start = declaration.start +| 31;
+    bufs.input.interfaces.schemas[0].policy_declaration.len = 9;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.schemas[0].policy_declaration.len = 8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.interfaces.schemas[0].policy_declaration = declaration;
     bufs.input.interfaces.calling.instances[0].machine_id = 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
@@ -7515,5 +7520,79 @@ public machine test_exact_cast_evidence(
         require_ok(size <= end && end <= w.bytes.length);
         require_ok(fingerprint(@w.bytes[..size], 0, 14695981039346656037u64) == expected);
         require_ok(|oevd|::check_publication_payload(@w.bytes[..end]));
+    }
+}
+
+public machine test_mixed_width_shift_seals(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    check_count(@mutable bufs.input, 0u64);
+
+    machine check_count(
+        input: @mutable |canon|::CanonicalPublishInput,
+        count: u64
+    )
+        requires count <= 32u64
+        terminates by 32u64 - count
+        crashes? Trap
+    {
+        |canon|::reset_publish_input(input);
+        let amount: |evidence|::OperandFact = |evidence|::OperandFact {
+            is_const: true,
+            has_bounds: true,
+            lo_mag: count,
+            hi_mag: count,
+            ..
+        };
+        transition count < 32u64 {
+            true -> {
+                // The largest input that fits follows from the result width alone.
+                let limit: u64 = 4294967295u64 >> count;
+                require_ok(append_shift(input, 1, limit, amount));
+                require_ok(append_shift(input, 2, 1, amount));
+                let written: u64 = input.evidence_payload_len;
+                require_ok(input.evidence_seal_count == 2 && written > 0);
+                mutable inconsistent: |evidence|::OperandFact = amount;
+                inconsistent.hi_mag = count + 1u64;
+                require_ok(!append_shift(input, 3, 1, inconsistent));
+                match count > 0u64 {
+                    true -> {
+                        require_ok(!append_shift(input, 3, limit +% 1u64, amount));
+                    },
+                    false -> {}
+                };
+                require_ok(input.evidence_seal_count == 2 && input.evidence_payload_len == written);
+                check_count(input, count + 1u64)
+            },
+            false -> {
+                // A zero input still needs a legal shift count.
+                require_ok(!append_shift(input, 1, 0, amount));
+                require_ok(input.evidence_seal_count == 0 && input.evidence_payload_len == 0);
+            }
+        }
+    }
+
+    machine append_shift(
+        input: @mutable |canon|::CanonicalPublishInput,
+        obligation: u64,
+        value: u64,
+        amount: |evidence|::OperandFact
+    ) -> bool {
+        let operand: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: value, .. };
+        |canon|::canonical_push_safety_int_seal_with_facts(
+            input,
+            1,
+            obligation,
+            |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT,
+            obligation +% 1u64,
+            1,
+            |scalar|::unsigned_type(32),
+            |scalar|::unsigned_type(8),
+            operand,
+            amount
+        )
     }
 }
