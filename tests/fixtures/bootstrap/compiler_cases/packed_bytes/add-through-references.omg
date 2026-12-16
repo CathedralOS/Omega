@@ -1,7 +1,13 @@
-machine sum(dest: @mutable [u8; 16], left: @[u8; 16], right: @[u8; 16]) {
-    asm { vpaddb $dest, $left, $right }
+asm machine sum(
+    dest: @mutable [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpaddb $dest, $left, $right;
+    ret;
 }
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable a: [u8; 16];
     mutable b: [u8; 16];
     mutable c: [u8; 16];
@@ -10,5 +16,8 @@ machine main() -> u8 {
     a[15] = 12;
     b[15] = 30;
     sum(@mutable c, @a, @b);
-    match c[0] == 42 && c[15] == 42 { true -> 42, _ -> 8 }
+    match c[0] == 42 && c[15] == 42 {
+        true -> 42,
+        _ -> 8
+    }
 }

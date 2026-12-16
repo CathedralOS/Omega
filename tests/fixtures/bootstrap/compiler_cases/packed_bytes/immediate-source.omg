@@ -1,5 +1,13 @@
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable data_out: [u8; 16];
-    asm { vpaddb data_out, data_out, 7 }
+    packed(@mutable data_out);
     42
+}
+
+asm machine packed(
+    data_out: @mutable [u8; 16]
+) {
+    vpaddb $data_out, $data_out, 7;
+    ret;
 }

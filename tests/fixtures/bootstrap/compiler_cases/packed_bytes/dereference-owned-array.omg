@@ -1,6 +1,15 @@
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable dest: [u8; 16];
     mutable src: [u8; 16];
-    asm { vpaddb $dest, src, src }
+    packed(dest, src);
     42
+}
+
+asm machine packed(
+    dest: [u8; 16],
+    src: [u8; 16]
+) {
+    vpaddb $dest, src, src;
+    ret;
 }

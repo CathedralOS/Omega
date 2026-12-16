@@ -3,6 +3,11 @@ machine main()->u8 {
         let right:[u8;16] = [3,13,21,31,40,49,58,67,75,85,94,102,112,120,130,138];
         mutable eq:[u8;16];
         mutable mask:[u32;1];
-        asm { vpmovmskb mask, }
+        packed(@mutable mask);
         match true { true -> 42, _ -> 7 }
     }
+
+asm machine packed(mask: @mutable [u32; 1]) {
+    vpmovmskb $mask,;
+    ret;
+}

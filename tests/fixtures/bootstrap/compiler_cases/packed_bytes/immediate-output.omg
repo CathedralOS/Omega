@@ -1,5 +1,13 @@
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable source: [u8; 16];
-    asm { vpaddb 11u32, source, source }
+    packed(source);
     42
+}
+
+asm machine packed(
+    source: [u8; 16]
+) {
+    vpaddb 11u32, source, source;
+    ret;
 }

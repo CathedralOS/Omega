@@ -1,10 +1,21 @@
-machine twice(left: @[u8; 16]) -> u8 {
+machine twice(
+    left: @[u8; 16]
+) -> u8 {
     mutable dest: [u8; 16];
-    asm { vpaddb dest, $left, $left }
+    packed(@mutable dest, left);
     dest[15]
 }
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable a: [u8; 16];
     a[15] = 21;
     twice(@a)
+}
+
+asm machine packed(
+    dest: @mutable [u8; 16],
+    left: @[u8; 16]
+) {
+    vpaddb $dest, $left, $left;
+    ret;
 }

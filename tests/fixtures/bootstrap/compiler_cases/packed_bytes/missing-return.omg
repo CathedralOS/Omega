@@ -1,0 +1,8 @@
+asm machine double(bytes: @mutable [u8; 16]) {
+    vpaddb $bytes, $bytes, $bytes;
+}
+machine main() -> u8 {
+    mutable bytes: [u8; 16];
+    double(@mutable bytes);
+    42
+}

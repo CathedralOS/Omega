@@ -276,7 +276,7 @@ machine Main::check_subject_after_guard(@mutable self) {
 }
 
 machine Main::check_immediate_operands(@mutable self) {
-    let text: @[u8] = "machine f() { asm { vpsrld tmp, wb.w1, 7; sample left, 0u64, right } }";
+    let text: @[u8] = "asm machine f() { vpsrld tmp, wb.w1, 7; sample left, 0u64, right; ret; }";
     self.parser.parse_view(text);
     transition self.parser.status {
         OmegaParserStatus::Complete -> operands(text)
@@ -304,7 +304,7 @@ machine Main::check_integer(@mutable self, source: @[u8], row: OmegaExpressionSy
 }
 
 machine Main::check_reference_operands(@mutable self) {
-    let text: @[u8] = "machine f() { asm { vpaddb $out, plain, $src; sample $next, 8 } }";
+    let text: @[u8] = "asm machine f() { vpaddb $out, plain, $src; sample $next, 8; ret; }";
     self.parser.parse_view(text);
     transition self.parser.status {
         OmegaParserStatus::Complete -> operands(text)
