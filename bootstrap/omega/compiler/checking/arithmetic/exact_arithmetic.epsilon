@@ -1870,6 +1870,12 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let shift: i32 = self.expr_const_shift(row.right);
         transition shift >= 0 {
             true -> return omega_word_upper_min(carrier, omega_u64_shr_upper(left, shift))
+            _ -> shift_right_pos(carrier, left, row.right)
+        }
+    }
+    machine shift_right_pos(carrier: OmegaWordUpper, left: OmegaWordUpper, rhs: i32) {
+        transition self.expr_has_positive_floor(state_index, before, rhs, guard, truth) {
+            1 -> return omega_word_upper_min(carrier, omega_u64_shr_upper(left, 1))
             _ -> return omega_word_upper_min(carrier, left)
         }
     }
@@ -2120,3 +2126,78 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
         transition retry { 1 -> check(right, left, 0) _ -> return -1 }
     }
 }
+
+// Acyclic positive-floor proof (`expr >= 1`) for unsigned expressions, safe to
+// call from `expr_u64_upper` without touching `prove_bound` or `prove_word_ceiling`.
+machine OmegaScalarCompiler::expr_has_positive_floor(
+    @mutable self, state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition (origin >= 0) && (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) {
+        true -> kind(origin, (origin == expression))
+        _ -> return 0
+    }
+    machine kind(origin: i32, same_point: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[origin] >= 1
+            OmegaCheckedValueKind::WideLiteral -> return (self.value_payloads[origin] != 0) || (self.wide_literal_highs[origin] != 0)
+            OmegaCheckedValueKind::RepresentationCast -> cast(origin, self.value_payloads[origin], same_point)
+            OmegaCheckedValueKind::Place -> place(origin, same_point)
+            _ -> return 0
+        }
+    }
+    machine cast(origin: i32, inner: i32, same_point: i32) {
+        let outer_w: i32 = omega_unsigned_width(self.cell_types[98304 + origin]);
+        let inner_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (inner_w > 0) && (inner_w <= outer_w) {
+            true -> cast_check(origin, inner, same_point)
+            _ -> return 0
+        }
+    }
+    machine cast_check(origin: i32, inner: i32, same_point: i32) {
+        transition same_point {
+            1 -> return self.expr_has_positive_floor(state_index, before, inner, guard, truth)
+            _ -> return self.expr_has_positive_floor(state_index, self.value_befores[origin], inner, -1, 0)
+        }
+    }
+    machine place(origin: i32, same_point: i32) {
+        let root: i32 = self.place_roots[origin];
+        let off: i32 = self.place_offsets[origin];
+        let field: i32 = self.place_fields[origin];
+        let ptype: i32 = self.place_types[origin];
+        transition (same_point == 1) &&
+            (((guard >= 0) && (self.guard_bound(root, off, 1, -1, guard, truth) == 1)) ||
+             (self.statement_arm_goal(state_index, before, root, off, field, ptype,
+                 OmegaGuardGoal::Interval(root, off, 1, -1)) == 1)) {
+            true -> return 1
+            _ -> entry_check(origin, root, off, field, same_point)
+        }
+    }
+    machine entry_check(origin: i32, root: i32, off: i32, field: i32, same_point: i32) {
+        transition ((same_point == 1) && (self.preserve_entry_place(state_index, before, root, off) == 1)) ||
+            ((same_point == 0) && (self.preserve_entry_place(state_index, self.value_befores[origin], root, off) == 1)) {
+            true -> entry_scan(root, off, field, 0)
+            _ -> return 0
+        }
+    }
+    machine entry_scan(root: i32, off: i32, field: i32, index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> entry_row(root, off, field, index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> return 0
+        }
+    }
+    machine entry_row(root: i32, off: i32, field: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::Interval -> entry_match(root, off, field, index, row)
+            _ -> entry_scan(root, off, field, index + 1)
+        }
+    }
+    machine entry_match(root: i32, off: i32, field: i32, index: i32, row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == off) && ((field < 0) || (row.field == field)) &&
+            (row.minimum >= 1) {
+            true -> return 1
+            _ -> entry_scan(root, off, field, index + 1)
+        }
+    }
+}
+

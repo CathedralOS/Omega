@@ -19306,6 +19306,235 @@ machine bad(buf: @[u64], sp: u64, rem_u: u64, rem_e: u64) -> u64
     )
 
 
+def record_field_exit_i64_half_window_and_pos_shr_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = rb"""
+data Stack8 [copy] {
+    len: u64;
+    top: u64;
+}
+
+machine stack_push(st: Stack8, val: u64) -> Stack8
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition (st.len) {
+        0u64 -> Stack8 { len: 1u64, top: val },
+        1u64 -> Stack8 { len: 2u64, top: val },
+        _ -> st
+    }
+}
+
+machine push_if(st: Stack8, val: u64, cond: bool) -> Stack8
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    transition cond {
+        false -> st,
+        true -> stack_push(st, val)
+    }
+}
+
+machine pow2_loop(acc: i64, rem: u64) -> i64
+    terminates by rem
+{
+    transition (rem == 0u64 || acc >= 4611686018427387904i64 || acc < 0i64) {
+        true -> acc,
+        false -> pow2_loop(acc + acc, rem - 1u64)
+    }
+}
+
+machine half_i64_add_sub(a: i64, b: i64) -> i64 {
+    transition (a >= -4611686018427387903i64 && a <= 4611686018427387903i64 && b >= -4611686018427387903i64 && b <= 4611686018427387903i64) {
+        true -> {
+            let s: i64 = a + b;
+            let d: i64 = a - b;
+            match s > d {
+                true -> s,
+                false -> d
+            }
+        },
+        false -> 0i64
+    }
+}
+
+machine shr_to_i64_guard(x: u64, imm: u64) -> i64 {
+    transition imm >= 1u64 && imm <= 63u64 {
+        true -> (x >> imm) as i64,
+        false -> 0i64
+    }
+}
+
+machine shr_to_i64_entry(x: u64, k: u64) -> i64
+    requires k >= 1u64 && k <= 63u64
+{
+    (x >> k) as i64
+}
+
+machine shr_to_i64_widened(x: u64, k: u8) -> i64
+    requires k >= 1u8 && k <= 63u8
+{
+    let ku: u64 = k as u64;
+    (x >> ku) as i64
+}
+
+machine main() -> u8 {
+    let s0: Stack8 = Stack8 { len: 0u64, top: 0u64 };
+    let s1: Stack8 = push_if(s0, 9u64, true);
+    let s2: Stack8 = push_if(s1, 11u64, false);
+    let p: i64 = pow2_loop(1i64, 6u64);
+    let hs: i64 = half_i64_add_sub(1000000000000i64, -500000000000i64);
+    let sh1: i64 = shr_to_i64_guard(18446744073709551615u64, 60u64);
+    let sh2: i64 = shr_to_i64_entry(18446744073709551615u64, 61u64);
+    let sh3: i64 = shr_to_i64_widened(18446744073709551615u64, 62u8);
+    match s2.len == 1u64 && p == 64i64 && hs == 1500000000000i64 && sh1 == 15i64 && sh2 == 7i64 && sh3 == 3i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "record-field-exit-param-unbounded-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8) -> Stack8
+    ensures result.len <= 8u64
+{
+    st
+}
+""",
+            2,
+            b"ensures result.len <= 8u64",
+        ),
+        neg_case(
+            "record-field-exit-param-too-wide-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8) -> Stack8
+    requires st.len <= 9u64
+    ensures result.len <= 8u64
+{
+    st
+}
+""",
+            2,
+            b"ensures result.len <= 8u64",
+        ),
+        neg_case(
+            "record-field-exit-mutated-local-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stack8 [copy] { len: u64; }
+machine bad(st: Stack8) -> Stack8
+    requires st.len <= 8u64
+    ensures result.len <= 8u64
+{
+    mutable tmp: Stack8 = st;
+    tmp.len = 9u64;
+    tmp
+}
+""",
+            2,
+            b"ensures result.len <= 8u64",
+        ),
+        neg_case(
+            "i64-half-window-add-exceeds-hi-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(acc: i64) -> i64 {
+    transition acc >= 0i64 && acc <= 4611686018427387904i64 {
+        true -> acc + acc,
+        false -> 0i64
+    }
+}
+""",
+            2,
+            b"+ acc",
+        ),
+        neg_case(
+            "i64-half-window-sub-exceeds-lo-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: i64, b: i64) -> i64 {
+    transition a >= -4611686018427387904i64 && a <= 4611686018427387903i64 && b >= -4611686018427387903i64 && b <= 4611686018427387905i64 {
+        true -> a - b,
+        false -> 0i64
+    }
+}
+""",
+            2,
+            b"- b",
+        ),
+        neg_case(
+            "i64-half-window-missing-lower-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(acc: i64) -> i64 {
+    transition acc < 4611686018427387904i64 {
+        true -> acc + acc,
+        false -> 0i64
+    }
+}
+""",
+            2,
+            b"+ acc",
+        ),
+        neg_case(
+            "pos-shr-zero-allowed-cast-i64-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u64, imm: u64) -> i64 {
+    transition imm <= 63u64 {
+        true -> (x >> imm) as i64,
+        false -> 0i64
+    }
+}
+""",
+            2,
+            b"(x >> imm) as i64",
+        ),
+        neg_case(
+            "pos-shr-mutable-shift-clobbered-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u64, imm: u64) -> i64 {
+    mutable s: u64 = imm;
+    transition s >= 1u64 && s <= 63u64 {
+        true -> {
+            s = 0u64;
+            (x >> s) as i64
+        },
+        false -> 0i64
+    }
+}
+""",
+            2,
+            b"(x >> s) as i64",
+        ),
+        neg_case(
+            "pos-shr-entry-zero-allowed-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(x: u64, k: u64) -> i64
+    requires k <= 63u64
+{
+    (x >> k) as i64
+}
+""",
+            2,
+            b"(x >> k) as i64",
+        ),
+    ]
+
+    return (
+        [
+            ("record-field-exit-i64-half-window-and-pos-shr",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -19627,6 +19856,9 @@ if __name__ == "__main__":
     wp_pr106_pos, wp_pr106_neg = weighted_pair_field_and_triple_delta_cases()
     programs.extend(wp_pr106_pos)
     refusals.extend(wp_pr106_neg)
+    rf_pr107_pos, rf_pr107_neg = record_field_exit_i64_half_window_and_pos_shr_cases()
+    programs.extend(rf_pr107_pos)
+    refusals.extend(rf_pr107_neg)
     run_cases(__doc__, programs, refusals)
 
 
