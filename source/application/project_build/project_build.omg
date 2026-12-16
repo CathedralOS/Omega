@@ -724,6 +724,9 @@ public machine report_build_input_error(
         BuildLocation::Unknown ->
             match outcome {
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                // project_build.rs::run and refusal attach the activation
+                // context to unlocated failures. The input path is not a span.
+                BuildInputResult::Activation { .. } -> source_error(command, "Build activation failed: ", "", "", "", reason),
                 _ -> source_error(command, "", path, "", ": ", reason)
             },
         BuildLocation::File { source_id, start } -> {

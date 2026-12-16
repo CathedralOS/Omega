@@ -36,6 +36,38 @@ fn main() {
         )
     }
 
+    fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) {
+        for (body, reason) in [
+            ("", "Build returned no project role"),
+            (
+                r#"builder.proof.index_expansion_terms = 0; builder.product = BuildProduct::Package { name: "fixture" };"#,
+                "Build.proof.index_expansion_terms must be a positive integer",
+            ),
+            (
+                r#"builder.product = BuildProduct::InterpretedBuild { entry: "" };"#,
+                "Build successor entry must be a normalized package-relative",
+            ),
+        ] {
+            fs::write(
+                dir.join("build.omg"),
+                format!("machine build(builder: @mutable BuildPlan) {{ {body} }}\n"),
+            )
+            .unwrap();
+            for (op, status) in [("--check", 1), ("build", 1), ("run", 200)] {
+                let args = [op, "build.omg"];
+                let reference = run(dir, &compilers[0], &args);
+                assert_eq!(reference.status.code(), Some(status), "{op}: {reference:?}");
+                assert!(
+                    message(&reference).contains(&format!("Build activation failed: {reason}")),
+                    "{op}: {reference:?}"
+                );
+                let hosted = run(dir, &compilers[1], &args);
+                assert_eq!(hosted, reference, "{op} rejected {body:?}");
+            }
+        }
+        println!("9 Build activation diagnostics matched status, stdout and stderr");
+    }
+
     fn write_chain(dir: &Path, depth: usize, wrong: bool) {
         let mut source = String::new();
         let mut arg = "x".to_owned();
@@ -249,6 +281,11 @@ fn main() {
     assert_ne!(args[0], args[1]);
     let root = Scratch(env::temp_dir().join(format!("omega-parity-{}", std::process::id())));
     fs::create_dir(&root.0).unwrap();
+    if !saved {
+        let dir = root.0.join("activation");
+        fs::create_dir(&dir).unwrap();
+        activation_diagnostics(&dir, &args);
+    }
     let mut failures = 0;
     for (index, cli) in args.iter().enumerate() {
         let dir = root.0.join(index.to_string());

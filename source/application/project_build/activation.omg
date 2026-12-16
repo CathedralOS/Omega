@@ -65,7 +65,7 @@ public machine diagnostic(
         |receiver|::Invocation::MissingArguments -> "Build receiver has no arguments field",
         |receiver|::Invocation::InvalidArgument { .. } -> "Build arguments must be NUL-free UTF-8",
         |receiver|::Invocation::Capacity -> "Build arguments exceed hosted storage",
-        |receiver|::Invocation::ZeroProofLimit -> "Build.proof.index_expansion_terms must be a positive integer (got 0)",
+        |receiver|::Invocation::ZeroProofLimit -> "Build.proof.index_expansion_terms must be a positive integer (got 0); 0 is rejected rather than unlimited",
         |receiver|::Invocation::Stopped { event } ->
             match event {
                 |engine|::RunEvent::InvalidArtifact -> "invalid checked Build artifact",
@@ -82,7 +82,7 @@ public machine diagnostic(
             match destination {
                 |product|::Destination::MissingProjectRole -> "Build returned no project role",
                 |product|::Destination::InvalidProjectName -> "Build returned an invalid project name",
-                |product|::Destination::InvalidEntryPath -> "Build returned an invalid interpreted Build entry",
+                |product|::Destination::InvalidEntryPath -> "Build successor entry must be a normalized package-relative `.omg` filename",
                 |product|::Destination::InvalidText -> "Build returned invalid UTF-8 in its product",
                 |product|::Destination::InvalidPackageRoot -> "Build returned an invalid package root",
                 |product|::Destination::InvalidDirectories -> "Build returned invalid directories",
