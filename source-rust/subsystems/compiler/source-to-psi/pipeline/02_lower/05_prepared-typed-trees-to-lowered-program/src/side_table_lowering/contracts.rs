@@ -1798,6 +1798,16 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
             }) else {
                 continue;
             };
+            let caller_const_bindings = const_bindings_from_type_params(
+                context,
+                caller_decl.type_parameters,
+                spec_type_args,
+            );
+            let caller_composite_bindings = composite_const_bindings_from_type_params(
+                context,
+                caller_decl.type_parameters,
+                spec_type_args,
+            );
             let trait_params = context
                 .syntax
                 .items
@@ -1831,13 +1841,22 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     .map(|plan| plan.machine_id)
                     .collect();
                 for target_machine_id in target_machine_ids {
+                    let plan_info = context
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == target_machine_id)
+                        .copied();
+                    let plan_spec_args: Vec<u32> = plan_info
+                        .and_then(|plan| plan.spec_id)
+                        .map(|sid| context.prepared.specialization_type_args(sid).to_vec())
+                        .unwrap_or_default();
                     let Some(signature) = signatures.get_mut(target_machine_id) else {
                         continue;
                     };
                     let mut sat_req_scope = ClauseScope::from_signature(
                         context,
                         target_machine_id,
-                        &[],
+                        &plan_spec_args,
                         None,
                         signature,
                         false,
@@ -1845,11 +1864,77 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     let mut sat_ens_scope = ClauseScope::from_signature(
                         context,
                         target_machine_id,
-                        &[],
+                        &plan_spec_args,
                         None,
                         signature,
                         true,
                     );
+                    if let Some(plan) = plan_info
+                        && let Some(member_decl) = context.machine_decl(plan.source)
+                    {
+                        let conf_params = match plan.source {
+                            super::context::MachineSource::ConformanceMember {
+                                conformance_item,
+                                ..
+                            } => match context.syntax.items.item(conformance_item) {
+                                syntax_trees::item::Item::Conformance(c) => Some(c.type_parameters),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(conf_params) = conf_params {
+                            let conf_count =
+                                context.syntax.items.type_parameters(conf_params).len();
+                            let conf_args = &plan_spec_args[..plan_spec_args.len().min(conf_count)];
+                            let mach_args = plan_spec_args.get(conf_count..).unwrap_or(&[]);
+                            let conf_const =
+                                const_bindings_from_type_params(context, conf_params, conf_args);
+                            let conf_comp = composite_const_bindings_from_type_params(
+                                context,
+                                conf_params,
+                                conf_args,
+                            );
+                            sat_req_scope.const_bindings.extend(conf_const.clone());
+                            sat_ens_scope.const_bindings.extend(conf_const);
+                            sat_req_scope
+                                .composite_const_bindings
+                                .extend(conf_comp.clone());
+                            sat_ens_scope.composite_const_bindings.extend(conf_comp);
+                            let mach_const = const_bindings_from_type_params(
+                                context,
+                                member_decl.type_parameters,
+                                mach_args,
+                            );
+                            let mach_comp = composite_const_bindings_from_type_params(
+                                context,
+                                member_decl.type_parameters,
+                                mach_args,
+                            );
+                            sat_req_scope.const_bindings.extend(mach_const.clone());
+                            sat_ens_scope.const_bindings.extend(mach_const);
+                            sat_req_scope
+                                .composite_const_bindings
+                                .extend(mach_comp.clone());
+                            sat_ens_scope.composite_const_bindings.extend(mach_comp);
+                        } else {
+                            let mach_const = const_bindings_from_type_params(
+                                context,
+                                member_decl.type_parameters,
+                                &plan_spec_args,
+                            );
+                            let mach_comp = composite_const_bindings_from_type_params(
+                                context,
+                                member_decl.type_parameters,
+                                &plan_spec_args,
+                            );
+                            sat_req_scope.const_bindings.extend(mach_const.clone());
+                            sat_ens_scope.const_bindings.extend(mach_const);
+                            sat_req_scope
+                                .composite_const_bindings
+                                .extend(mach_comp.clone());
+                            sat_ens_scope.composite_const_bindings.extend(mach_comp);
+                        }
+                    }
                     let sig_param_names: Vec<String> = context
                         .syntax
                         .items
@@ -1876,15 +1961,38 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                         match context.syntax.type_references.type_reference(arg_handle) {
                             syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
                                 let arg_name = arg_ident.as_str(context.syntax);
-                                if let Some((term, ty)) =
-                                    lookup_const_item_scalar(context, &sat_req_scope, arg_name)
+                                if let Some((_, term, ty)) = caller_const_bindings
+                                    .iter()
+                                    .chain(sat_req_scope.const_bindings.iter())
+                                    .find(|(n, _, _)| n == arg_name)
+                                    .cloned()
+                                    .or_else(|| {
+                                        lookup_const_item_scalar(context, &sat_req_scope, arg_name)
+                                            .map(|(t, ty)| (String::new(), t, ty))
+                                    })
                                 {
                                     sat_req_scope.const_bindings.push((
                                         param_name.clone(),
                                         term.clone(),
                                         ty,
                                     ));
-                                    sat_ens_scope.const_bindings.push((param_name, term, ty));
+                                    sat_ens_scope.const_bindings.push((
+                                        param_name.clone(),
+                                        term,
+                                        ty,
+                                    ));
+                                }
+                                if let Some(&(_, const_id)) = caller_composite_bindings
+                                    .iter()
+                                    .chain(sat_req_scope.composite_const_bindings.iter())
+                                    .find(|(n, _)| n == arg_name)
+                                {
+                                    sat_req_scope
+                                        .composite_const_bindings
+                                        .push((param_name.clone(), const_id));
+                                    sat_ens_scope
+                                        .composite_const_bindings
+                                        .push((param_name, const_id));
                                 }
                             }
                             syntax_trees::types::TypeReferenceNode::ConstExpression(
@@ -1917,7 +2025,48 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                         term.clone(),
                                         ty,
                                     ));
-                                    sat_ens_scope.const_bindings.push((param_name, term, ty));
+                                    sat_ens_scope.const_bindings.push((
+                                        param_name.clone(),
+                                        term,
+                                        ty,
+                                    ));
+                                } else if let ExpressionNode::Name { members, .. } =
+                                    context.syntax.expressions.expression(*expr_handle)
+                                    && let Some(last_ident) = context
+                                        .syntax
+                                        .expressions
+                                        .identifier_path_members(*members)
+                                        .last()
+                                {
+                                    let arg_name = last_ident.as_str(context.syntax);
+                                    if let Some((_, term, ty)) = caller_const_bindings
+                                        .iter()
+                                        .find(|(n, _, _)| n == arg_name)
+                                        .cloned()
+                                    {
+                                        sat_req_scope.const_bindings.push((
+                                            param_name.clone(),
+                                            term.clone(),
+                                            ty,
+                                        ));
+                                        sat_ens_scope.const_bindings.push((
+                                            param_name.clone(),
+                                            term,
+                                            ty,
+                                        ));
+                                    }
+                                    if let Some(&(_, const_id)) = caller_composite_bindings
+                                        .iter()
+                                        .chain(sat_req_scope.composite_const_bindings.iter())
+                                        .find(|(n, _)| n == arg_name)
+                                    {
+                                        sat_req_scope
+                                            .composite_const_bindings
+                                            .push((param_name.clone(), const_id));
+                                        sat_ens_scope
+                                            .composite_const_bindings
+                                            .push((param_name, const_id));
+                                    }
                                 }
                             }
                             _ => {}
@@ -2247,17 +2396,78 @@ fn inherit_enclosing_conformance_trait_contracts(
             }
             _ => None,
         };
-        if let Some(arg_name) = arg_name_opt
-            && let Some((_, term, ty)) = requires_scope
+        if let Some(arg_name) = arg_name_opt {
+            if let Some((_, term, ty)) = requires_scope
                 .const_bindings
                 .iter()
                 .find(|(name, _, _)| name == &arg_name)
                 .cloned()
-        {
-            sat_req_scope
-                .const_bindings
-                .push((param_name.clone(), term.clone(), ty));
-            sat_ens_scope.const_bindings.push((param_name, term, ty));
+            {
+                sat_req_scope
+                    .const_bindings
+                    .push((param_name.clone(), term.clone(), ty));
+                sat_ens_scope
+                    .const_bindings
+                    .push((param_name.clone(), term, ty));
+            }
+            if let Some(&(_, const_id)) = requires_scope
+                .composite_const_bindings
+                .iter()
+                .find(|(name, _)| name == &arg_name)
+            {
+                sat_req_scope
+                    .composite_const_bindings
+                    .push((param_name.clone(), const_id));
+                sat_ens_scope
+                    .composite_const_bindings
+                    .push((param_name, const_id));
+            }
+        }
+    }
+    let mut trait_has_explicit_requires = false;
+    let mut trait_requires_all_trivial = true;
+    for contract in &sig_contracts {
+        if contract.kind == CapabilityContractKind::Requires {
+            trait_has_explicit_requires = true;
+            for fact in context.syntax.items.proof_facts(contract.facts) {
+                let is_true = matches!(
+                    fact,
+                    ProofFact::Expression(expr)
+                        if matches!(
+                            context.syntax.expressions.expression(*expr),
+                            ExpressionNode::Boolean(true)
+                        )
+                );
+                if !is_true {
+                    trait_requires_all_trivial = false;
+                }
+            }
+        }
+    }
+    if trait_has_explicit_requires && trait_requires_all_trivial {
+        let member_has_nontrivial_requires = context
+            .syntax
+            .items
+            .capability_contracts(machine_decl.contracts)
+            .iter()
+            .filter(|c| c.kind == CapabilityContractKind::Requires)
+            .flat_map(|c| context.syntax.items.proof_facts(c.facts))
+            .any(|fact| {
+                !matches!(
+                    fact,
+                    ProofFact::Expression(expr)
+                        if matches!(
+                            context.syntax.expressions.expression(*expr),
+                            ExpressionNode::Boolean(true)
+                        )
+                )
+            });
+        if member_has_nontrivial_requires {
+            return Err(crate::reject(
+                machine_id,
+                crate::SourceOrigin::of(machine_decl.name.source_span()),
+                "conformance member requires clause is stronger than its trait requirement",
+            ));
         }
     }
     for contract in sig_contracts {
@@ -3930,6 +4140,12 @@ fn type_param_bindings_from_type_params(
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+        if matches!(
+            param.kind,
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+        ) {
+            continue;
+        }
         if let Some(type_id) = TypeId::new(raw_arg) {
             bindings.push((param.name.as_str(context.syntax).to_owned(), type_id));
         }

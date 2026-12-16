@@ -4086,6 +4086,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Ok(folded_query);
                 }
+                if let ExpressionNode::Name { members, .. } =
+                    self.context.syntax.expressions.expression(member.receiver)
+                    && let [recv_ident] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(*members)
+                {
+                    let recv_name = recv_ident.as_str(self.context.syntax);
+                    let member_name = member.member.as_str(self.context.syntax);
+                    let param_names = self.effective_type_parameter_names();
+                    if let Some(ordinal) = param_names.iter().position(|&n| n == recv_name)
+                        && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
+                        && let Some(const_id) =
+                            prepared_source::side_table::decode_spec_const_value(raw_arg)
+                        && let Some(field_val) = self
+                            .context
+                            .prepared
+                            .const_record_field(const_id, member_name)
+                        && let Some(expr) =
+                            self.lower_prepared_const(field_val, result_type, source)?
+                    {
+                        return Ok(expr);
+                    }
+                }
                 let raw_base = self.lower_expression(member.receiver)?;
                 let base = match raw_base.kind {
                     ExpressionKind::Borrow { place, .. } => *place,

@@ -3098,3 +3098,40 @@ fn reflection_capacity_and_wire_protocol_twins() {
         );
     }
 }
+
+#[test]
+fn side_table_conformance_const_and_static_callback_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    let positive_samples = [
+        "samples/spec/language/open_const_implementation/local/main.omg",
+        "samples/spec/language/open_const_implementation/main.omg",
+        "samples/spec/language/open_record_const_implementation/local/main.omg",
+        "samples/spec/language/open_record_const_implementation/main.omg",
+        "samples/spec/language/lexical_generic_bound/local/main.omg",
+        "samples/spec/language/static_callback_reach/local/main.omg",
+    ];
+    for rel in positive_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_ok(),
+            "positive sample `{rel}` must publish cleanly: {:?}",
+            res.err()
+        );
+    }
+
+    let negative_samples = [
+        "samples/spec/language/open_const_implementation/invalid_local/main.omg",
+        "samples/spec/language/open_record_const_implementation/invalid_local/main.omg",
+        "samples/spec/language/lexical_generic_bound/invalid_local/main.omg",
+        "samples/spec/language/static_callback_reach/invalid_local/main.omg",
+    ];
+    for rel in negative_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_err(),
+            "intended-invalid sample `{rel}` must be refused fail-closed"
+        );
+    }
+}
