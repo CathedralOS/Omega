@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_statements_and_transitions}/sequence.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use source-syntax/source_syntax.omg as syntax;
@@ -210,4 +213,43 @@ public machine test_bare_constructors_do_not_consume_path_members()
     };
     check(|syntax|::parse_text("machine f() { a + data::field }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 3);
+}
+
+// The last local uses two paths, four expression nodes, one array
+// element and one statement. A failed attempt must leave all four
+// cursors available for another parse on the same page.
+public machine test_last_expression_and_statement_slots()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let nodes: u64 = file.roots.tables.expressions.nodes.length;
+    let paths: u32 = file.roots.tables.expressions.path_members.length as u32;
+    let handles: u32 = file.roots.tables.expressions.expression_handles.length as u32;
+    let statements: u32 = file.roots.tables.statements.statements.length as u32;
+    let text: @[u8] = "let i: T = [x + y]; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+
+    file.roots.tables.expressions.count = nodes - 4;
+    file.roots.tables.expressions.path_count = paths - 2u32;
+    file.roots.tables.expressions.handle_count = handles;
+    file.roots.tables.statements.count = statements - 1u32;
+    check(|sequence|::parse_statements(text, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.handle_count == handles && file.roots.tables.expressions.count == nodes - 4);
+    check(file.roots.tables.expressions.path_count == paths - 2u32 && file.roots.tables.statements.count == statements - 1u32);
+
+    file.roots.tables.expressions.handle_count = handles - 1u32;
+    file.roots.tables.expressions.count = nodes - 3;
+    check(|sequence|::parse_statements(text, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.count == nodes - 3 && file.roots.tables.expressions.handle_count == handles - 1u32);
+    check(file.roots.tables.expressions.path_count == paths - 2u32 && file.roots.tables.statements.count == statements - 1u32);
+
+    file.roots.tables.expressions.count = nodes - 4;
+    check(|sequence|::parse_statements(text, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.expressions.count == nodes && file.roots.tables.expressions.path_count == paths);
+    check(file.roots.tables.expressions.handle_count == handles && file.roots.tables.statements.count == statements);
+    check(file.roots.tables.expressions.expression_handles[(handles - 1u32) as u64].arena_index == (nodes - 1) as u32);
+    check(file.roots.tables.expressions.spans[nodes - 1].span.start == 11 && file.roots.tables.expressions.spans[nodes - 1].span.end == 18);
 }

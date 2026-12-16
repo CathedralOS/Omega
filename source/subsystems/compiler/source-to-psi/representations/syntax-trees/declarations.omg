@@ -63,7 +63,8 @@ public data GenericParameters [copy] {
 }
 
 public data GenericParameterPage {
-    lifetimes: [|ids|::Identifier; 128];
+    // The packed-integer contracts share 530 lifetime parameters.
+    lifetimes: [|ids|::Identifier; 576];
     lifetime_count: u32;
     // All generic declarations share this page, including operator overloads.
     types: [TypeParameter; 320];

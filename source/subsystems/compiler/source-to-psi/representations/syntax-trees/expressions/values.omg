@@ -133,26 +133,26 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// Packed instruction selection uses over 4,900 operands in one file.
-// Pool the 512 mathematical arguments with the 5,120 expression handles.
-public const EXPRESSION_HANDLE_CAPACITY: u64 = 5632u64;
+// The Ed25519 table has 22,016 operands, including nested arrays.
+// Handles count children in lists, independently of nodes and fields.
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 22528u64;
 // Names, literals and operators also occupy nodes outside argument lists.
-// The saved Psi driver needs over 12,300 nodes and matching source spans.
-public const EXPRESSION_CAPACITY: u64 = 12544u64;
+// The canonical publisher uses 38,789 nodes and matching source spans.
+public const EXPRESSION_CAPACITY: u64 = 39936u64;
 // A qualified call can use several path members per expression.
-// The integer order proofs use more than 6,300 members on one page.
-const PATH_MEMBER_CAPACITY: u64 = 6656u64;
+// The binary and division proofs use 17,971 members on one page.
+const PATH_MEMBER_CAPACITY: u64 = 18432u64;
 // The system provider manifest has over 500 static applications in one file.
 public const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
-public const SUBJECT_CAPTURE_CAPACITY: u64 = 576u64;
+public const SUBJECT_CAPTURE_CAPACITY: u64 = 960u64;
 // A constructor reserves unfinished fields from the back of the same
 // page. Its value publishes only the rows between its base and the top.
-public const STRUCT_FIELD_CAPACITY: u64 = 2048u64;
-// The access and calling catalog uses over 1,100 arms across more
-// than 500 captures. A tuple can also use several patterns per arm.
+public const STRUCT_FIELD_CAPACITY: u64 = 4352u64;
+// The module Psi report has 1,749 arms and 1,566 patterns.
+// A tuple can also use several patterns per arm.
 // Published arms grow from the front and pending arms from the back.
-public const MATCH_ARM_CAPACITY: u64 = 1280u64;
+public const MATCH_ARM_CAPACITY: u64 = 1856u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];

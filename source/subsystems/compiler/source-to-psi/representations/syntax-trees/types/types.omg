@@ -41,9 +41,9 @@ public data TypeReferenceNode [copy] {
 
 // Node handles index syntax, resolution and typing. Path components have
 // their own offsets. A qualified name can consume more than one component.
-// The parallel lexer and the effect checker each use more than 2,300
-// type references across their machine signatures and bodies.
-public const TYPE_NODE_CAPACITY: u64 = 2880u64;
+// The binary and division proofs use 5,234 nodes and 4,597 members
+// across their machine signatures and bodies.
+public const TYPE_NODE_CAPACITY: u64 = 5376u64;
 public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
 public data TypeReferenceTable {
