@@ -4,7 +4,7 @@
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/entry_contract_seed.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/files/product_operand.rs`
 
-use {backend_target}/entry_contract.omg as installed;
+use {backend_target}/image/entry_contract.omg as installed;
 use {backend_target}/target_profile.omg as targets;
 
 public const SCOPE_PRODUCT: u8 = 0u8;
