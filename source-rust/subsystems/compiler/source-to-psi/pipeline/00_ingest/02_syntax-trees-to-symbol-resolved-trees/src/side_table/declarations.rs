@@ -358,9 +358,12 @@ fn sources_share_instance(
     ) else {
         return importer_source == target_source;
     };
+    let same_scope = importer.dependency_scope == target.dependency_scope
+        || (importer.dependency_scope == source_provenance::DependencyScope::Build
+            && target.dependency_scope == source_provenance::DependencyScope::Product);
     importer.package_root == target.package_root
         && importer.package_identity == target.package_identity
-        && importer.dependency_scope == target.dependency_scope
+        && same_scope
 }
 
 fn resolve_use_target_source(
@@ -489,6 +492,36 @@ pub(crate) fn index_all_declarations(
     for (module_scope, item_handle) in deferred_attached_machines {
         if let Item::Machine(machine) = program.ast.root_item(item_handle).clone() {
             index_attached_machine_item(program, symbols, module_scope, item_handle, machine);
+        }
+    }
+
+    // Seed compiler-owned designated `Build::*` operations onto `<build-prelude>`'s `Build`
+    // declaration when `<build-prelude>` declares `Build` directly without a separate
+    // `<build-prelude>/Build/mod.omg` module (e.g. minimal build-stage test fixtures).
+    if let Some(prelude_module) = symbols.build_prelude_module()
+        && let Some(build_name_id) = symbols.names.lookup("Build")
+        && let Some(build_symbol) = symbols.find_direct_child_in_namespace(
+            prelude_module,
+            build_name_id,
+            NS_TYPE | NS_VALUE,
+        )
+        && let Some(build_source_id) = symbols.record(build_symbol).map(|record| record.source_id)
+    {
+        for &operation_name in BUILD_DESIGNATED_OPERATIONS {
+            let name_id = symbols.names.intern(operation_name);
+            if symbols
+                .find_direct_child_in_namespace(build_symbol, name_id, NS_VALUE)
+                .is_none()
+            {
+                symbols.insert_symbol(
+                    SideTableSymbolKind::FixedCore,
+                    Some(build_symbol),
+                    name_id,
+                    build_source_id,
+                    true,
+                    None,
+                );
+            }
         }
     }
 

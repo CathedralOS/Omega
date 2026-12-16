@@ -381,6 +381,10 @@ impl SideTableSymbolIndex {
         self.build_prelude_module = Some(module_scope);
     }
 
+    pub(crate) fn build_prelude_module(&self) -> Option<SymbolId> {
+        self.build_prelude_module
+    }
+
     pub(crate) fn mark_build_scope_source(&mut self, source_id: SourceId) {
         if let Err(position) = self
             .build_scope_sources
