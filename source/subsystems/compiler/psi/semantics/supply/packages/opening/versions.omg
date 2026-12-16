@@ -97,11 +97,16 @@ public machine primitive_output_storage_ok(
     transition outer_shape == SHAPE_BYTE_SEQ {
         true -> true,
         false -> {
-            transition leaf_kind {
-                0u8 -> true,
-                1u8 -> true,
-                2u8 -> true,
-                _ -> false
+            transition outer_shape == SHAPE_ELEM_VIEW || outer_shape == SHAPE_PRIMITIVE_SCALAR || outer_shape == SHAPE_FIXED_ARRAY {
+                false -> false,
+                true -> {
+                    transition leaf_kind {
+                        0u8 -> true,
+                        1u8 -> true,
+                        2u8 -> true,
+                        _ -> false
+                    }
+                }
             }
         }
     }

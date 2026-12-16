@@ -3,6 +3,7 @@
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
 
 public const PROJ_OP_SCALAR_READ: u8 = 0u8;
 public const PROJ_OP_LEAF_COPY: u8 = 1u8;
@@ -63,7 +64,17 @@ public machine structural_access_covers(
     available: u8,
     requested: u8
 ) -> bool {
-    available == requested || (available == ACCESS_OWNED) || (available == ACCESS_MUTABLE_BORROW && requested == ACCESS_SHARED_BORROW)
+    transition available <= ACCESS_WRITE_ONLY_BORROW && requested <= ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
+        true -> {
+            transition available {
+                0u8 -> true,
+                1u8 -> requested == ACCESS_SHARED_BORROW,
+                2u8 -> requested != ACCESS_OWNED,
+                _ -> requested == ACCESS_WRITE_ONLY_BORROW
+            }
+        }
+    }
 }
 
 // 1:1 with `opening::projection`.
@@ -105,7 +116,8 @@ public machine subject_reference_prefix_matches(
     same_storage: bool,
     copies_value: bool
 ) -> bool {
-    same_storage || (required_match == FIELD_MATCH_WITNESS && arg_access == ACCESS_SHARED_BORROW && copies_value)
+    (required_match == FIELD_MATCH_STORED_REF || required_match == FIELD_MATCH_WITNESS) && (same_storage || (required_match == FIELD_MATCH_WITNESS
+        && arg_access == ACCESS_SHARED_BORROW && copies_value))
 }
 
 // 1:1 with `opening::invocation` per-argument witness & owner validation.
@@ -122,7 +134,8 @@ public machine validate_opened_invocation_arg(
                     }
                 },
                 false -> {
-                    transition row.arg_access == row.formal_access {
+                    transition (row.formal_access == ACCESS_SHARED_BORROW || row.formal_access == ACCESS_MUTABLE_BORROW || row.formal_access == ACCESS_WRITE_ONLY_BORROW)
+                            && row.arg_access == row.formal_access {
                         false -> InvocationArgResult { ok: false, role: ARG_ROLE_NONE },
                         true -> {
                             transition row.arg_path_empty && row.arg_place_type_matches {

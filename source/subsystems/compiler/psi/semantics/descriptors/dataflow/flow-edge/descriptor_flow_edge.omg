@@ -6,6 +6,7 @@
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED: u8 = 1u8;
 public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
 
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_REFERENT: u8 = 1u8;
@@ -153,11 +154,23 @@ public data FlowBindingSpec [copy] {
     exact_source_loc: LocKey;
 }
 
+machine is_valid_access(
+    access: u8
+) -> bool {
+    access <= ACCESS_WRITE_ONLY
+}
+
+machine is_borrowed_access(
+    access: u8
+) -> bool {
+    access >= ACCESS_SHARED && access <= ACCESS_WRITE_ONLY
+}
+
 // Mirrors `DescriptorFlowEdge::authority_derivations` filter.
 public machine binding_is_authority_derivation(
     b: FlowBindingSpec
 ) -> bool {
-    b.has_exact_source && (b.access == ACCESS_OWNED || b.source_access == b.access)
+    b.has_exact_source && is_valid_access(b.access) && is_valid_access(b.source_access) && (b.access == ACCESS_OWNED || b.source_access == b.access)
 }
 
 // Mirrors `DescriptorFlowEdge::borrowed_authority` matching predicate.
@@ -165,7 +178,7 @@ public machine binding_confers_borrowed_authority(
     b: FlowBindingSpec,
     name: LocKey
 ) -> bool {
-    b.has_exact_source && b.access != ACCESS_OWNED && b.source_access == b.access && name.root == b.source_root && name.path_len == b.source_prefix_len
+    b.has_exact_source && is_borrowed_access(b.access) && b.source_access == b.access && name.root == b.source_root && name.path_len == b.source_prefix_len
         && name.prefix_hash == b.source_prefix_hash
 }
 
