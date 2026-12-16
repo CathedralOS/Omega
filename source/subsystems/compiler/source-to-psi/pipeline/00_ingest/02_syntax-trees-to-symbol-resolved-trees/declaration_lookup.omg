@@ -822,13 +822,30 @@ machine fixed_member(
     }
 }
 
-machine visible_symbol(
+// An alias for the entry reaches its authored declarations. Builtins
+// share that lexical scope but have no declaration in the source file.
+public machine imported_declaration(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     file: |rside|::FileAlias,
     id: u32,
     namespace_mask: u32
 ) -> u32 {
     let found: u32 = |rside|::find_direct_child_in_namespace(resolved, file.scope, id, namespace_mask);
+    match {
+        file.scope != |rside|::ROOT_SYMBOL -> found,
+        found == 0 || (found as u64) > resolved.symbol_decl_index.length -> |rside|::SYMBOL_NONE,
+        resolved.symbol_decl_index[(found - 1) as u64] == |rside|::NO_ROOT_DECLARATION -> |rside|::SYMBOL_NONE,
+        _ -> found
+    }
+}
+
+machine visible_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    file: |rside|::FileAlias,
+    id: u32,
+    namespace_mask: u32
+) -> u32 {
+    let found: u32 = imported_declaration(resolved, file, id, namespace_mask);
     transition found > 0 && (found as u64) <= |rside|::MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]) {
         true -> found,
         false -> |rside|::SYMBOL_NONE
