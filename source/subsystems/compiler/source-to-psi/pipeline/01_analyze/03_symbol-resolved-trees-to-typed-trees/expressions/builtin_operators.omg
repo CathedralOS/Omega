@@ -31,7 +31,16 @@ machine plain_integer_operand(
         true ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
-                |exprs|::ExpressionNode::Name { .. } -> plain_binding(tables, resolved, parameters, resolved.expr_syms[index - 1], typed, address_operation),
+                |exprs|::ExpressionNode::Name { .. } ->
+                    (index <= resolved.result_owner.length && resolved.result_owner[index - 1] != 0) || plain_binding(
+                        tables,
+                        resolved,
+                        parameters,
+                        resolved.expr_syms[index - 1],
+                        typed,
+                        address_operation
+                    ),
+                |exprs|::ExpressionNode::Binary { expression } -> expression.policy == |numeric|::ARITH_EXACT,
                 |exprs|::ExpressionNode::Member { .. } ->
                     (index <= typed.member_fields.length && index <= typed.expr_types.length && typed.member_fields[index - 1] == 0 && typed.expr_types[index - 1] == |tside|::TYPE_U64)
                         || plain_field(tables, resolved, operand, typed),
@@ -57,6 +66,7 @@ machine plain_integer_operand(
                         let slot: u64 = resolved.symbol_decl_index[row] as u64;
                         let kind: u8 = resolved.symbol_kind[row];
                         transition {
+                            kind == |rside|::KIND_CONSTANT -> true,
                             kind == |rside|::KIND_PARAMETER && slot < parameters.length -> plain_type(tables, resolved, parameters[slot].type_reference),
                             kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
                                 match tables.statements.statements[slot] {
