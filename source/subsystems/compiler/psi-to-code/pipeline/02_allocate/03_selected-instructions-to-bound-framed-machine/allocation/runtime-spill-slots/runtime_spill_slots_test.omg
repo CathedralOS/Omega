@@ -241,25 +241,25 @@ public machine test_csr_window_position_bucketing()
             block_index: 0u32,
             inst_index: 2u32,
             window_index: 1u32,
-            is_emitted: true
+            reload_index: 2u32
         },
         |sl|::WindowPositionEntry {
             block_index: 1u32,
             inst_index: 4u32,
             window_index: 0u32,
-            is_emitted: false
+            reload_index: 1u32
         },
         |sl|::WindowPositionEntry {
             block_index: 2u32,
             inst_index: 7u32,
             window_index: 1u32,
-            is_emitted: true
+            reload_index: 7u32
         },
         |sl|::WindowPositionEntry {
             block_index: 3u32,
             inst_index: 1u32,
             window_index: 2u32,
-            is_emitted: true
+            reload_index: 1u32
         }
     ];
     mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -272,14 +272,14 @@ public machine test_csr_window_position_bucketing()
     ];
     let total: u64 = |sl|::bucket_window_positions(3u64, @positions[..], @mutable offsets[..], @mutable cursors[..], @mutable bucketed[..]);
     require_ok(total == 4u64);
-    // Window 0: [0..1) -> (1, 4, false)
-    // Window 1: [1..3) -> (0, 2, true), (2, 7, true)
-    // Window 2: [3..4) -> (3, 1, true)
+    // Window 0: [0..1) -> (1, 4, reload=1 -> shared, not emitted)
+    // Window 1: [1..3) -> (0, 2, reload=2 -> emitted), (2, 7, reload=7 -> emitted)
+    // Window 2: [3..4) -> (3, 1, reload=1 -> emitted)
     require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 3u64 && offsets[3u64] == 4u64);
-    require_ok(bucketed[0u64].block_index == 1u32 && bucketed[0u64].inst_index == 4u32 && !bucketed[0u64].is_emitted);
-    require_ok(bucketed[1u64].block_index == 0u32 && bucketed[1u64].inst_index == 2u32 && bucketed[1u64].is_emitted);
-    require_ok(bucketed[2u64].block_index == 2u32 && bucketed[2u64].inst_index == 7u32 && bucketed[2u64].is_emitted);
-    require_ok(bucketed[3u64].block_index == 3u32 && bucketed[3u64].inst_index == 1u32 && bucketed[3u64].is_emitted);
+    require_ok(bucketed[0u64].block_index == 1u32 && bucketed[0u64].inst_index == 4u32 && bucketed[0u64].reload_index == 1u32 && !|sl|::window_position_is_emitted_load(bucketed[0u64]));
+    require_ok(bucketed[1u64].block_index == 0u32 && bucketed[1u64].inst_index == 2u32 && |sl|::window_position_is_emitted_load(bucketed[1u64]));
+    require_ok(bucketed[2u64].block_index == 2u32 && bucketed[2u64].inst_index == 7u32 && |sl|::window_position_is_emitted_load(bucketed[2u64]));
+    require_ok(bucketed[3u64].block_index == 3u32 && bucketed[3u64].inst_index == 1u32 && |sl|::window_position_is_emitted_load(bucketed[3u64]));
 }
 
 public machine test_sparse_block_range_and_valid_slot_access_csr()
@@ -379,4 +379,109 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
     let inverted_range: [|sl|::SparseBlockRange; 1] = [|sl|::SparseBlockRange { block_index: 1u32, start_offset: 5u32, end_offset: 2u32 }];
     let bad_inv: |sl|::SparseBlockRange = |sl|::lookup_sparse_block_range(@inverted_range[..], 1u32);
     require_ok(bad_inv.start_offset == 0u32 && bad_inv.end_offset == 0u32);
+}
+
+public machine test_shared_reload_index_and_same_slot_elision_guards()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let unpinned: [u32; 3] = [2u32, 5u32, 9u32];
+    let pinned: [u32; 1] = [4u32];
+    let dedicated: [u32; 1] = [7u32];
+    let closes: [u32; 1] = [5u32];
+
+    // Non-shared reload always stands alone.
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 5u32, false, @closes[..]) == 5u32);
+    // Shared reload: first use in span emits (2 -> 2); inst 5 shares reload 2 because close at 5
+    // happens AFTER inst 5's uses; inst 9 opens a new span after close 5 (9 -> 9).
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 2u32, true, @closes[..]) == 2u32);
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 5u32, true, @closes[..]) == 2u32);
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 9u32, true, @closes[..]) == 9u32);
+    // Pinned and dedicated loads stand alone even when shared_reload is true.
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 4u32, true, @closes[..]) == 4u32);
+    require_ok(|sl|::resolve_block_reload_index(@unpinned[..], @pinned[..], @dedicated[..], 7u32, true, @closes[..]) == 7u32);
+    // Unsorted unpinned fails closed to use_index.
+    let bad_unpinned: [u32; 2] = [5u32, 2u32];
+    require_ok(|sl|::resolve_block_reload_index(@bad_unpinned[..], @pinned[..], @dedicated[..], 5u32, true, @closes[..]) == 5u32);
+
+    // #18176 regression: victim reloaded into shared reg at inst 2, used at inst 6, stored back to
+    // slot 10 at inst 7. A write to slot 10 at inst 4 (between reload=2 and use=6) MUST block elision!
+    let load_insts: [|sl|::InstSlotEntry; 2] = [
+        |sl|::InstSlotEntry { inst_idx: 2u64, slot_id: 10u32 },
+        |sl|::InstSlotEntry { inst_idx: 6u64, slot_id: 10u32 }
+    ];
+    let existing_clobber: [|sl|::SlotTimelineEvent; 1] = [|sl|::SlotTimelineEvent { inst_idx: 4u64, kind: |sl|::EVENT_EXISTING_STORE }];
+    let existing_read_only: [|sl|::SlotTimelineEvent; 1] = [|sl|::SlotTimelineEvent { inst_idx: 4u64, kind: |sl|::EVENT_EXISTING_LOAD }];
+    let new_same_slot: [|sl|::InstSlotEntry; 1] = [|sl|::InstSlotEntry { inst_idx: 4u64, slot_id: 10u32 }];
+    let new_other_slot: [|sl|::InstSlotEntry; 1] = [|sl|::InstSlotEntry { inst_idx: 4u64, slot_id: 11u32 }];
+    let no_closes: [u32; 0] = [];
+    let no_events: [|sl|::SlotTimelineEvent; 0] = [];
+    let no_stores: [|sl|::InstSlotEntry; 0] = [];
+
+    // Blocked by existing store at 4 in [reload=2, store=7).
+    require_ok(!|sl|::can_elide_same_slot_store(
+        false,
+        6u64,
+        2u64,
+        7u64,
+        10u32,
+        true,
+        @no_closes[..],
+        @load_insts[..],
+        false,
+        @existing_clobber[..],
+        @no_stores[..]
+    ));
+    // Blocked by newly anchored store to same slot 10 at 4 in [reload=2, store=7).
+    require_ok(!|sl|::can_elide_same_slot_store(
+        false,
+        6u64,
+        2u64,
+        7u64,
+        10u32,
+        true,
+        @no_closes[..],
+        @load_insts[..],
+        false,
+        @no_events[..],
+        @new_same_slot[..]
+    ));
+    // Allowed when slot 10 is untouched in [reload=2, store=7) (only read + write to slot 11).
+    require_ok(|sl|::can_elide_same_slot_store(
+        false,
+        6u64,
+        2u64,
+        7u64,
+        10u32,
+        true,
+        @no_closes[..],
+        @load_insts[..],
+        false,
+        @existing_read_only[..],
+        @new_other_slot[..]
+    ));
+    // Blocked when block has settlements.
+    require_ok(!|sl|::can_elide_same_slot_store(
+        true,
+        6u64,
+        2u64,
+        7u64,
+        10u32,
+        true,
+        @no_closes[..],
+        @load_insts[..],
+        false,
+        @existing_read_only[..],
+        @new_other_slot[..]
+    ));
+
+    // Shared reload starvation guard when reload_pos == use_pos == 2:
+    // Later shared use at 6 with no close starves -> blocked.
+    require_ok(!|sl|::can_elide_same_slot_store(false, 2u64, 2u64, 3u64, 10u32, true, @no_closes[..], @load_insts[..], false, @no_events[..], @no_stores[..]));
+    // Close at 5 (< later use 6) prevents starvation -> allowed.
+    require_ok(|sl|::can_elide_same_slot_store(false, 2u64, 2u64, 3u64, 10u32, true, @closes[..], @load_insts[..], false, @no_events[..], @no_stores[..]));
+    // End-of-block live without a close starves -> blocked; with close -> allowed.
+    require_ok(!|sl|::can_elide_same_slot_store(false, 6u64, 6u64, 7u64, 10u32, true, @no_closes[..], @load_insts[..], true, @no_events[..], @no_stores[..]));
+    let close_at_8: [u32; 1] = [8u32];
+    require_ok(|sl|::can_elide_same_slot_store(false, 6u64, 6u64, 7u64, 10u32, true, @close_at_8[..], @load_insts[..], true, @no_events[..], @no_stores[..]));
 }
