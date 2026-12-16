@@ -3525,6 +3525,64 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     require_ok(|checker|::is_admitted(@verdict));
 }
 
+public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditions()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    typed.pool.args[0] = |tside|::TYPE_U64;
+    typed.pool.args_count = 1u32;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
+    typed.sym_types[1] = signature;
+    typed.boundary_owner[1] = 1u32;
+    _ = |tside|::retain_boundary_application(@mutable typed, 2u32, 0u32, 0u32, signature, 0u64, 0u64);
+
+    // Positive 1: scalar `requires x > 0` satisfied by `5u64`.
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let five: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 5u64);
+    program.args[0] = five;
+    program.arg_count = 1u32;
+    let call_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_U64, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, call_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.boundary_requires[0] = |lpir|::BoundaryRequirementPrecondition {
+        member: 2u32,
+        kind: |lpir|::BOUNDARY_REQ_SCALAR_BOUND,
+        param_index: 0u32,
+        lower: true,
+        strict: true,
+        endpoint: 0i128,
+        ..
+    };
+    program.boundary_requires_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: scalar `requires x > 0` violated by `0u64` refuses fail-closed.
+    program.insts[0].imm_u64 = 0u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: `BOUNDARY_REQ_UNPROVED` refuses fail-closed even with `5u64`.
+    program.insts[0].imm_u64 = 5u64;
+    program.boundary_requires[0].kind = |lpir|::BOUNDARY_REQ_UNPROVED;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
 public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     satisfies CheckLoweredTests::run
     crashes? Trap

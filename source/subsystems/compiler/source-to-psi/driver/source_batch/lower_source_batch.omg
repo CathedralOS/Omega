@@ -2,6 +2,7 @@
 // are shared. Only the syntax-indexed facts change at a page boundary.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
 use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
@@ -220,6 +221,16 @@ machine emit(
                     true -> {
                         let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
                         lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, roots.signatures.items[slot].clauses, 0u32, program);
+                        |parameter_bounds|::lower_boundary_requirement_clauses(
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            @roots.clauses,
+                            roots.signatures.items[slot],
+                            member,
+                            program
+                        );
                     },
                     false -> {}
                 };

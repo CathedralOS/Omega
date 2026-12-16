@@ -2140,3 +2140,403 @@ machine intersect(
         }
     }
 }
+
+data BoundaryFieldPath [copy] {
+    valid: bool;
+    param_index: u32;
+    offsets: [u32; 16];
+    depth: u64;
+}
+
+// Lower every `requires` clause on a boundary trait requirement `member` into
+// `program.boundary_requires`. Any unsupported fact records
+// `BOUNDARY_REQ_UNPROVED` so Stage 06 fails closed at every `OP_BOUNDARY_CALL`.
+public machine lower_boundary_requirement_clauses(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    signature: |machines|::Machine,
+    member: u32,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let span: |rel|::PageHandleSpan = signature.clauses;
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        count == 0 || !|ir|::is_ok(program) -> {},
+        first == 0 || span.start.generation != generation || (clauses.used as u64) > clauses.items.length || first - 1 >(clauses.used as u64) || count >(clauses.used as u64) - (first - 1) ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+        _ -> {
+            let start: u64 = first - 1;
+            let end_slot: u64 = start + count;
+            transition start <= end_slot && end_slot <= clauses.items.length {
+                true -> scan_clauses(tables, resolved, typed, prepared, clauses, signature, member, start, end_slot, generation, program),
+                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
+            }
+        }
+    }
+
+    machine append_boundary_req(
+        program: @mutable |ir|::LoweredProgram,
+        row: |ir|::BoundaryRequirementPrecondition
+    ) {
+        let count: u64 = program.boundary_requires_count;
+        transition count < program.boundary_requires.length {
+            true -> {
+                program.boundary_requires[count] = row;
+                program.boundary_requires_count = count + 1;
+            },
+            false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, row.member)
+        }
+    }
+
+    machine append_unproved(
+        program: @mutable |ir|::LoweredProgram,
+        member: u32
+    ) {
+        append_boundary_req(program, |ir|::BoundaryRequirementPrecondition { member: member, kind: |ir|::BOUNDARY_REQ_UNPROVED,.. })
+    }
+
+    machine scan_clauses(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        signature: |machines|::Machine,
+        member: u32,
+        slot: u64,
+        end_slot: u64,
+        generation: u32,
+        program: @mutable |ir|::LoweredProgram
+    )
+        requires slot <= end_slot && end_slot <= clauses.items.length
+        terminates by end_slot - slot
+    {
+        transition slot == end_slot || !|ir|::is_ok(program) {
+            true -> {},
+            false -> {
+                let clause: |machines|::OperationalClause = clauses.items[slot];
+                match clause.kind in |machines|::ClauseKind::Requires {
+                    true -> {
+                        let f_first: u64 = clause.facts.start.arena_index as u64;
+                        let f_count: u64 = clause.facts.count as u64;
+                        match f_first > 0 && f_count > 0 && clause.facts.start.generation == generation && (clauses.fact_count as u64) <= clauses.facts.length
+                                && f_first - 1 <= (clauses.fact_count as u64) && f_count <= (clauses.fact_count as u64) - (f_first - 1) {
+                            true -> {
+                                let f_start: u64 = f_first - 1;
+                                let f_end: u64 = f_start + f_count;
+                                transition f_start <= f_end && f_end <= clauses.facts.length {
+                                    true -> scan_facts(tables, resolved, typed, prepared, clauses, signature, member, f_start, f_end, program),
+                                    false -> append_unproved(program, member)
+                                }
+                            },
+                            false -> append_unproved(program, member)
+                        };
+                    },
+                    false -> {}
+                };
+                scan_clauses(tables, resolved, typed, prepared, clauses, signature, member, slot + 1, end_slot, generation, program)
+            }
+        }
+    }
+
+    machine scan_facts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        signature: |machines|::Machine,
+        member: u32,
+        slot: u64,
+        end_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    )
+        requires slot <= end_slot && end_slot <= clauses.facts.length
+        terminates by end_slot - slot
+    {
+        transition slot == end_slot || !|ir|::is_ok(program) {
+            true -> {},
+            false -> {
+                let fact: |machines|::ProofFact = clauses.facts[slot];
+                match fact {
+                    |machines|::ProofFact::Expression { value } -> lower_expr(tables, resolved, typed, prepared, signature, member, value, 32u64, program),
+                    _ -> append_unproved(program, member)
+                };
+                scan_facts(tables, resolved, typed, prepared, clauses, signature, member, slot + 1, end_slot, program)
+            }
+        }
+    }
+
+    machine param_index_of(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        member: u32,
+        param_count: u32,
+        sym: u32,
+        index: u32
+    ) -> u32
+        requires index <= param_count
+        terminates by param_count - index
+    {
+        transition index == param_count {
+            true -> 4294967295u32,
+            false -> {
+                let candidate: u32 = |rside|::find_child_by_decl_and_kind(resolved, member, index, |rside|::KIND_PARAMETER);
+                transition candidate == sym && sym != 0u32 {
+                    true -> index,
+                    false -> param_index_of(resolved, member, param_count, sym, index + 1)
+                }
+            }
+        }
+    }
+
+    machine read_const_i128(
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        handle: |rel|::PageHandle
+    ) -> |ir|::EntryRange {
+        let idx: u64 = handle.arena_index as u64;
+        transition idx > 0 && idx - 1 < prepared.expr_const.length {
+            false -> |ir|::EntryRange::Unrestricted,
+            true -> {
+                let cv: |pside|::ConstValue = prepared.expr_const[idx - 1];
+                match {
+                    cv.kind == |pside|::CONST_UINT -> |ir|::EntryRange::Bounded { minimum: cv.u64_val as i128, maximum: cv.u64_val as i128 },
+                    cv.kind == |pside|::CONST_INT -> |ir|::EntryRange::Bounded { minimum: cv.i64_val as i128, maximum: cv.i64_val as i128 },
+                    _ -> |ir|::EntryRange::Unrestricted
+                }
+            }
+        }
+    }
+
+    machine extract_param_or_field(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        handle: |rel|::PageHandle,
+        acc: BoundaryFieldPath,
+        fuel: u64
+    ) -> BoundaryFieldPath
+        terminates by fuel
+    {
+        let idx: u64 = handle.arena_index as u64;
+        transition fuel == 0 || idx == 0 || idx - 1 >= tables.expressions.nodes.length || idx - 1 >= resolved.expr_syms.length {
+            true -> BoundaryFieldPath { .. },
+            false -> {
+                let node: |exprs|::ExpressionNode = tables.expressions.nodes[idx - 1];
+                match node {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let p_idx: u32 = param_index_of(resolved, member, signature.parameters.count, resolved.expr_syms[idx - 1], 0);
+                        match p_idx != 4294967295u32 {
+                            true -> BoundaryFieldPath {
+                                    valid: true,
+                                    param_index: p_idx,
+                                    offsets: acc.offsets,
+                                    depth: acc.depth
+                                },
+                            false -> BoundaryFieldPath { .. }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { value } -> {
+                        transition acc.depth < 16 && idx - 1 < typed.member_fields.length && typed.member_fields[idx - 1] > 0 {
+                            false -> BoundaryFieldPath { .. },
+                            true -> {
+                                mutable next_acc: BoundaryFieldPath = acc;
+                                next_acc.offsets[acc.depth] = typed.member_fields[idx - 1] - 1;
+                                next_acc.depth = acc.depth + 1;
+                                extract_param_or_field(tables, resolved, typed, signature, member, value.receiver, next_acc, fuel - 1)
+                            }
+                        }
+                    },
+                    _ -> BoundaryFieldPath { .. }
+                }
+            }
+        }
+    }
+
+    machine record_cmp(
+        path: BoundaryFieldPath,
+        op: |exprs|::BinaryOperator,
+        flipped: bool,
+        endpoint: i128,
+        member: u32,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        let eff_op: |exprs|::BinaryOperator = match flipped {
+            false -> op,
+            true ->
+                match op {
+                    |exprs|::BinaryOperator::Less -> |exprs|::BinaryOperator::Greater,
+                    |exprs|::BinaryOperator::LessOrEqual -> |exprs|::BinaryOperator::GreaterOrEqual,
+                    |exprs|::BinaryOperator::Greater -> |exprs|::BinaryOperator::Less,
+                    |exprs|::BinaryOperator::GreaterOrEqual -> |exprs|::BinaryOperator::LessOrEqual,
+                    _ -> op
+                }
+        };
+        let is_eq: bool = eff_op in |exprs|::BinaryOperator::Equal;
+        let lower: bool = is_eq || eff_op in |exprs|::BinaryOperator::Greater || eff_op in |exprs|::BinaryOperator::GreaterOrEqual;
+        let upper: bool = is_eq || eff_op in |exprs|::BinaryOperator::Less || eff_op in |exprs|::BinaryOperator::LessOrEqual;
+        let strict: bool = eff_op in |exprs|::BinaryOperator::Greater || eff_op in |exprs|::BinaryOperator::Less;
+        transition !lower && !upper {
+            true -> append_unproved(program, member),
+            false -> {
+                let kind: u8 = match path.depth == 0 {
+                    true -> |ir|::BOUNDARY_REQ_SCALAR_BOUND,
+                    false ->
+                        match endpoint >= 0i128 {
+                            true -> |ir|::BOUNDARY_REQ_FIELD_BOUND,
+                            false -> |ir|::BOUNDARY_REQ_UNPROVED
+                        }
+                };
+                append_boundary_req(
+                    program,
+                    |ir|::BoundaryRequirementPrecondition {
+                        member: member,
+                        kind: kind,
+                        param_index: path.param_index,
+                        offsets: path.offsets,
+                        depth: path.depth,
+                        lower: lower,
+                        upper: upper,
+                        strict: strict,
+                        endpoint: endpoint
+                    }
+                )
+            }
+        }
+    }
+
+    machine lower_expr(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        handle: |rel|::PageHandle,
+        fuel: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        mutable stack: [|rel|::PageHandle; 32];
+        stack[0] = handle;
+        drain(tables, resolved, typed, prepared, signature, member, @mutable stack, 1u64, fuel, program)
+
+        machine drain(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|rside|::ResolvedSyntaxSideTable,
+            typed: @|tside|::TypedSyntaxSideTable,
+            prepared: @|pside|::PreparedSyntaxSideTable,
+            signature: |machines|::Machine,
+            member: u32,
+            stack: @mutable [|rel|::PageHandle; 32],
+            count: u64,
+            fuel: u64,
+            program: @mutable |ir|::LoweredProgram
+        )
+            requires count <= 32u64
+            terminates by fuel
+        {
+            transition {
+                count == 0u64 || !|ir|::is_ok(program) -> {},
+                fuel == 0u64 -> append_unproved(program, member),
+                _ -> {
+                    let top: |rel|::PageHandle = stack[count - 1u64];
+                    let remaining_count: u64 = count - 1u64;
+                    let idx: u64 = top.arena_index as u64;
+                    transition idx == 0u64 || idx - 1u64 >= tables.expressions.nodes.length {
+                        true -> {
+                            append_unproved(program, member);
+                            drain(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
+                        },
+                        false -> {
+                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[idx - 1u64];
+                            match node {
+                                |exprs|::ExpressionNode::Binary { expression } ->
+                                    match {
+                                        expression.negation -> {
+                                            append_unproved(program, member);
+                                            drain(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
+                                        },
+                                        expression.operator in |exprs|::BinaryOperator::And -> {
+                                            transition remaining_count + 2u64 <= 32u64 {
+                                                true -> {
+                                                    stack[remaining_count] = expression.right;
+                                                    stack[remaining_count + 1u64] = expression.left;
+                                                    drain(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        signature,
+                                                        member,
+                                                        stack,
+                                                        remaining_count + 2u64,
+                                                        fuel - 1u64,
+                                                        program
+                                                    )
+                                                },
+                                                false -> append_unproved(program, member)
+                                            }
+                                        },
+                                        _ -> {
+                                            let lp: BoundaryFieldPath = extract_param_or_field(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                signature,
+                                                member,
+                                                expression.left,
+                                                BoundaryFieldPath { .. },
+                                                16u64
+                                            );
+                                            let rc: |ir|::EntryRange = read_const_i128(prepared, expression.right);
+                                            match lp.valid {
+                                                true ->
+                                                    match rc {
+                                                        |ir|::EntryRange::Bounded { minimum,.. } ->
+                                                            record_cmp(lp, expression.operator, false, minimum, member, program),
+                                                        _ -> append_unproved(program, member)
+                                                    },
+                                                false -> {
+                                                    let rp: BoundaryFieldPath = extract_param_or_field(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        signature,
+                                                        member,
+                                                        expression.right,
+                                                        BoundaryFieldPath { .. },
+                                                        16u64
+                                                    );
+                                                    let lc: |ir|::EntryRange = read_const_i128(prepared, expression.left);
+                                                    match rp.valid {
+                                                        true ->
+                                                            match lc {
+                                                                |ir|::EntryRange::Bounded { minimum,.. } ->
+                                                                    record_cmp(rp, expression.operator, true, minimum, member, program),
+                                                                _ -> append_unproved(program, member)
+                                                            },
+                                                        false -> append_unproved(program, member)
+                                                    }
+                                                }
+                                            };
+                                            drain(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
+                                        }
+                                    },
+                                _ -> {
+                                    append_unproved(program, member);
+                                    drain(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

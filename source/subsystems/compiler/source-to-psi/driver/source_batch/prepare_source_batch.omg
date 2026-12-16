@@ -222,6 +222,17 @@ machine prepare_roots(
                         },
                         false -> {}
                     },
+                |parser|::Root::Trait { declaration } ->
+                    match !declarations && declaration.is_boundary {
+                        true -> {
+                            let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
+                            match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                                true -> prepare_boundary_requirement_clauses(roots, resolved, typed, declaration.machines, owner, 0, prepared),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    },
                 |parser|::Root::Domain { declaration } ->
                     match declarations {
                         true -> {},
@@ -316,7 +327,8 @@ machine prepare_roots(
                 clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
                 _ -> {
                     let cslot: u64 = pos - 1u64;
-                    match cslot < roots.clauses.items.length && roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 {
+                    match cslot < roots.clauses.items.length && (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures || roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Requires)
+                            && roots.clauses.items[cslot].facts.count > 0u32 {
                         true -> |stage04_prepare|::prepare_predicates(symbol, @roots.tables, resolved, typed, roots.clauses.items[cslot].facts, false, prepared),
                         false -> {}
                     };

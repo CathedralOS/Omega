@@ -340,7 +340,7 @@ machine type_signatures(
             facts: u32
         ) -> u8 {
             transition {
-                kind in |machine_decl|::ClauseKind::Ensures -> 0u8,
+                kind in |machine_decl|::ClauseKind::Ensures || kind in |machine_decl|::ClauseKind::Requires -> 0u8,
                 kind in |machine_decl|::ClauseKind::Crashes ->
                     match kind {
                         |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
