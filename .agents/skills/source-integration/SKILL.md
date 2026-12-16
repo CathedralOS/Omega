@@ -6,6 +6,30 @@ description: Use only when the user explicitly requests source-integration. Conn
 
 # Source integration
 
+### Check the installed policy before publishing its ID
+
+Copy both [installed policy probe](assets/installed-policy/) files into
+`source/application/project_build/source_to_native/` in a disposable copy,
+replacing only that copy's build manifest. From the copy run
+
+```sh
+root=source/application/project_build/source_to_native
+timeout 1800 omega build --no-opt --target linux_x86_64 "$root/build.omg" </dev/null &&
+timeout 120 "$root/build/omega-program" </dev/null
+```
+
+Read selection, binding, machine count and checker verdict separately.
+The probe prints diagnostics and can exit successfully on a refusal.
+Require a bound entry, a nonempty program, admission and all machines
+checked before continuing to publication. This measures Linux x86-64 only.
+
+For a missing call target, compare the forwarded specialization with the
+lowered helper body. For a rejected case constructor, check that the
+calling declarations supplied the case and payload rows before lowering
+either machine page. If a local still lacks a default, inspect the declaring
+page's resolved types and field bounds. Equal syntax indices in the provider
+and calling files can refer to different types. Keep the checker unchanged.
+
 ## Work backwards from native output
 
 For reverse integration start at the last requested stage. Trace the actual
