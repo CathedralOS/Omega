@@ -1628,6 +1628,74 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
 }
 
 #[test]
+fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .to_path_buf();
+    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+    let path = root.join("samples/spec/language/saturating_integer_arithmetic/build.omg");
+    for target in [
+        TargetProfile::LinuxX64,
+        TargetProfile::LinuxArm64,
+        TargetProfile::MacosArm64,
+        TargetProfile::MacosX64,
+        TargetProfile::WindowsX64,
+        TargetProfile::WindowsArm64,
+    ] {
+        let acquired =
+            package_manager::operations::begin_local_project_preparation(&path, &[target], true)
+                .unwrap()
+                .acquire_root()
+                .unwrap();
+        let prepared = prepare(
+            PlanningRequest {
+                root: &path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: Default::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut stage = interpret(prepared, &mut ()).unwrap();
+        let declaration = acquired.declare_build(stage.returned()).unwrap();
+        let subject = declaration.identity();
+        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
+            panic!("expected single-package sample graph for {target:?}");
+        };
+        let mut sr = stage.source_result().unwrap();
+        let inputs = graph.join_source_result(subject, &mut sr).unwrap();
+        let product = stage.open_product(Some(&inputs)).unwrap();
+        let pstage = product.product_stage(&[target]).unwrap();
+        let mut check_timings = source_compiler::CompileTimings::default();
+        let checked = pstage
+            .check_targets(&[target], None, &mut check_timings)
+            .unwrap_or_else(|diags| {
+                panic!("target {target:?} should pass ProductStage::check_targets: {diags:?}")
+            });
+        checked
+            .for_target(target)
+            .unwrap_or_else(|diags| panic!("target {target:?} row should pass: {diags:?}"));
+        let mut pub_adv = Vec::new();
+        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut pub_timings = source_compiler::CompileTimings::default();
+        let published = pstage
+            .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+            .unwrap_or_else(|diags| panic!("target {target:?} should publish: {diags:?}"));
+        assert!(
+            matches!(
+                published.program(target, Vec::new()),
+                Ok(compiler::Program::SideTableCheckedSource { .. })
+            ),
+            "target {target:?} should publish live Program::SideTableCheckedSource"
+        );
+    }
+}
+
+#[test]
 #[ignore = "25-sample live Build+Product side-table hit-rate probe"]
 fn probe_25_samples_side_table_hit_rate() {
     let target = TargetProfile::host();
