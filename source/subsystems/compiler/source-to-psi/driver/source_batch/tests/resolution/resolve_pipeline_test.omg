@@ -1645,6 +1645,47 @@ public machine test_fixed_byte_operands_share_only_visible_constants()
     require_ok(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[2]);
 }
 
+public machine test_array_elements_consume_affine_values_once()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "data Row { key: u64; } machine main() { let a: Row = Row { key: 17 }; let b: Row = Row { key: 23 }; let rows: [Row; 2] = [a, b]; }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    operands(@workspace, true);
+    let twice: @[u8] = "data Row { key: u64; } machine main() { let a: Row = Row { key: 17 }; let rows: [Row; 2] = [a, a]; }";
+    require_ok(|envelope|::parse_through_check_text(twice, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+    let later: @[u8] = "data Row { key: u64; } machine main() { let a: Row = Row { key: 17 }; let rows: [Row; 1] = [a]; let key: u64 = a.key; }";
+    require_ok(|envelope|::parse_through_check_text(later, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+    let copied: @[u8] = "data Row [copy] { key: u64; } machine main() { let a: Row = Row { key: 17 }; let rows: [Row; 2] = [a, a]; let key: u64 = a.key; }";
+    require_ok(|envelope|::parse_through_check_text(copied, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    operands(@workspace, false);
+
+    machine operands(
+        workspace: @|envelope|::Stage06Workspace,
+        moved: bool
+    )
+        crashes? Trap
+    {
+        let count: u64 = workspace.lowered.arg_count as u64;
+        require_ok(count >= 2 && count <= workspace.lowered.args.length);
+        let first: u64 = workspace.lowered.args[count - 2] as u64;
+        let second: u64 = workspace.lowered.args[count - 1] as u64;
+        require_ok(first > 0 && first <= workspace.verdict.moved_into_argument.length);
+        require_ok(second > 0 && second <= workspace.verdict.moved_into_argument.length);
+        let a: u64 = workspace.verdict.moved_into_argument[first - 1] as u64;
+        let b: u64 = workspace.verdict.moved_into_argument[second - 1] as u64;
+        require_ok(
+            match moved {
+                true -> a == count - 1 && b == count,
+                false -> a == 0 && b == 0
+            }
+        );
+    }
+}
+
 public machine test_direct_application_reads_record_array()
     satisfies ResolvePipelineTests::run
     crashes? Trap

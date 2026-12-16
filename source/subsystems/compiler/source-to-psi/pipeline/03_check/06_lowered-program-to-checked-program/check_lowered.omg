@@ -1001,8 +1001,11 @@ machine check_arg_list(
         true -> inst.imm_u64,
         false -> inst.arg_b as u64
     };
+    // An array takes each element by value. Use the exact position in
+    // the argument table, just as for an owned call operand.
+    let consumes: bool = call || inst.op == |lpir|::OP_ARRAY_INIT;
     transition first <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
-        true -> check(program, typed, first, count, call, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
+        true -> check(program, typed, first, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
     }
 
@@ -1011,7 +1014,7 @@ machine check_arg_list(
         typed: @|tside|::TypedSyntaxSideTable,
         at: u64,
         remaining: u64,
-        call: bool,
+        consumes: bool,
         inst_id: u32,
         block: u64,
         machine_idx: u32,
@@ -1029,18 +1032,18 @@ machine check_arg_list(
                 let value: u32 = program.args[at];
                 check_ssa_use(value, inst_id, block, machine_idx, block_idx, inst_id, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
-                match call && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
+                match consumes && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
                     true -> transfer_value(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
                     false -> {}
                 };
-                check(program, typed, at + 1, remaining - 1, call, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
+                check(program, typed, at + 1, remaining - 1, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
             },
             false -> {}
         }
     }
 }
 
-// A nonzero position identifies a call argument. Zero denotes a direct
+// A nonzero position identifies a call or array argument. Zero denotes a direct
 // load followed by a store, with no intervening write or loan.
 // An affine transfer consumes fresh storage or the current resident.
 // A field transfer also invalidates the whole resident. A disjoint loan
