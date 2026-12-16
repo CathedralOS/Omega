@@ -249,3 +249,108 @@ machine declare(
         }
     }
 }
+
+// Map each specialization's sorted symbols to this artifact's service
+// identities. A declaration may mention a service that has no call site.
+public machine publish_reach(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    entry: u64,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput,
+    slot: u64
+) -> bool
+    requires slot <= |ir|::MAX_LOWERED_MACHINES
+    terminates by |ir|::MAX_LOWERED_MACHINES - slot
+{
+    transition {
+        slot == input.machine_count -> true,
+        slot >= program.service_counts.length || slot >= input.machines.length -> false,
+        _ -> {
+            let count: u64 = program.service_counts[slot];
+            let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
+            let first: u64 = input.machine_service_id_count;
+            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+            transition {
+                count > |ir|::MAX_SERVICE_REACH -> false,
+                count != 0 && !mark_services(@program.service_rows[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) ->
+                    false,
+                count != 0 && !append_services(@selected[..], slot + 1 == entry, input, 0) -> false,
+                input.machine_service_id_count -| first != count -> false,
+                _ -> {
+                    input.machines[slot].promises.authored_reaches = program.authored_reach[slot];
+                    input.machines[slot].first_service_reach = first;
+                    input.machines[slot].service_reach_count = count;
+                    publish_reach(program, resolved, entry, catalog, input, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+machine mark_services(
+    row: @[u64],
+    count: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput,
+    selected: @mutable [bool],
+    at: u64
+) -> bool
+    requires at <= count
+    terminates by count - at
+{
+    transition {
+        at == count -> true,
+        at >= row.length -> false,
+        _ -> {
+            let owner: u64 = row[at];
+            transition {
+                owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
+                !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
+                resolved.type_parameters[owner - 1].count != 0 || resolved.generic_binders[owner - 1].lifetimes != 0 -> false,
+                _ -> {
+                    let id: u64 = service(resolved, owner as u32, catalog, input);
+                    transition {
+                        id == 0 || id > selected.length -> false,
+                        selected[id - 1] -> false,
+                        _ -> {
+                            selected[id - 1] = true;
+                            mark_services(row, count, resolved, catalog, input, selected, at + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_services(
+    selected: @[bool],
+    root: bool,
+    input: @mutable |codec|::CanonicalPublishInput,
+    at: u64
+) -> bool
+    requires at <= selected.length
+    terminates by selected.length - at
+{
+    let i: u64 = input.machine_service_id_count;
+    let j: u64 = input.root_service_reach_concrete_count;
+    transition {
+        at == selected.length -> true,
+        !selected[at] -> append_services(selected, root, input, at + 1),
+        i >= input.machine_service_ids.length || (root && j >= input.root_service_reach_concrete.length) -> false,
+        _ -> {
+            input.machine_service_ids[i] = at + 1;
+            input.machine_service_id_count = i + 1;
+            match root && j < input.root_service_reach_concrete.length {
+                true -> {
+                    input.root_service_reach_concrete[j] = at + 1;
+                    input.root_service_reach_concrete_count = j + 1;
+                },
+                false -> {}
+            };
+            append_services(selected, root, input, at + 1)
+        }
+    }
+}

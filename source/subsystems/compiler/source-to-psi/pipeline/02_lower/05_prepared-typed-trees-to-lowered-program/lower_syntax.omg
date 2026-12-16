@@ -1,3 +1,4 @@
+use service_ceilings.omg;
 use instance_types.omg;
 use saturating_shifts.omg;
 use match_rows.omg as rows;
@@ -105,6 +106,14 @@ public machine init_lowered_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     |lpir|::init_lowered_program(program);
+}
+
+// Direct call targets are complete only after all declaration pages
+// and nested machines have been lowered.
+public machine finish_lowered_program(
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |service_ceilings|::finish(program)
 }
 
 machine get_expr_val(
@@ -3148,6 +3157,7 @@ machine lower_instance(
                         true -> program.block_count - block_start,
                         false -> 0u32
                     };
+                    |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
                     program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
                     program.machines[mslot] = |lpir|::LoweredMachine {
                         sym_id: machine_sym,
@@ -3202,6 +3212,14 @@ machine lower_instance(
             _ -> {
                 let clause: |machines|::OperationalClause = page.items[slot];
                 match clause.kind {
+                    |machines|::ClauseKind::ReachesNone -> {
+                        match machine_id > 0 && machine_id as u64 <= program.authored_reach.length {
+                            true -> {
+                                program.authored_reach[(machine_id - 1) as u64] = true;
+                            },
+                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                        };
+                    },
                     |machines|::ClauseKind::Requires -> {
                         match machine_id > 0 {
                             true ->

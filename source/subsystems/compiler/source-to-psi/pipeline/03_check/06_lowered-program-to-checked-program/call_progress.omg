@@ -1,6 +1,7 @@
 // Termination over the lowered machine call graph. Every cyclic edge
 // must be a tail transfer with a known comparison or an explicit opt-out.
 // Removing the strictly decreasing edges must leave no preserving cycle.
+use {stage06_effects}/ceilings.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
@@ -205,7 +206,7 @@ public machine record(
         !|checked|::is_ok(verdict) -> {},
         caller == 0 || callee == 0 || caller_slot >= |ir|::MAX_LOWERED_MACHINES || callee_slot >= |ir|::MAX_LOWERED_MACHINES || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_INVALID_CALL_TARGET, caller, block_id, instruction, callee),
-        !program.progress[caller_slot].may_diverge && program.progress[callee_slot].may_diverge ->
+        !permits_reach(program, caller_slot, callee_slot) || (!program.progress[caller_slot].may_diverge && program.progress[callee_slot].may_diverge) ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_PRECONDITION, caller, block_id, instruction, callee),
         _ -> {
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
@@ -303,6 +304,36 @@ public machine check(
             overlaps(@graph.calls[index], @graph.unproved_callers[index], 0) || contains (@graph.preserving[index], index) ->
                 |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1) as u32, 0, 0, 0),
             _ -> inspect(graph, index + 1, count, verdict)
+        }
+    }
+}
+
+// An authored ceiling is a promise. For an inferred caller this
+// checks that Stage 05 propagated every contribution on this edge.
+machine permits_reach(
+    program: @|ir|::LoweredProgram,
+    caller: u64,
+    callee: u64
+) -> bool {
+    transition {
+        caller >= program.service_counts.length || callee >= program.service_counts.length -> false,
+        program.service_counts[callee] == 0 -> true,
+        program.service_counts[caller] > |ir|::MAX_SERVICE_REACH || program.service_counts[callee] > |ir|::MAX_SERVICE_REACH -> false,
+        _ -> {
+            let start: u64 = caller * |ir|::MAX_SERVICE_REACH;
+            let other: u64 = callee * |ir|::MAX_SERVICE_REACH;
+            mutable outside: [u64; |ir|::MAX_SERVICE_REACH];
+            let checked_row: |ceilings|::CeilingCheckOut = |ceilings|::check_ceiling_excess(
+                |ceilings|::AXIS_REACH,
+                false,
+                false,
+                @program.service_rows[start..start + |ir|::MAX_SERVICE_REACH],
+                program.service_counts[caller],
+                @program.service_rows[other..other + |ir|::MAX_SERVICE_REACH],
+                program.service_counts[callee],
+                @mutable outside[..]
+            );
+            checked_row.ok
         }
     }
 }

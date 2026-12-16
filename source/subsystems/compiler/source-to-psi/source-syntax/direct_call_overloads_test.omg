@@ -489,6 +489,47 @@ public machine test_boundary_input_lifetimes_keep_arguments_and_owned_results()
     check(!unsupported.ok && unsupported.written == 0);
 }
 
+public machine test_service_reach_follows_direct_calls_and_checks_the_caller()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 { fetch(index) } machine main() reaches none {}";
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.machine_count == 3 && publication.input.service_count == 1);
+    check(publication.input.machines[0].promises.authored_reaches && publication.input.machines[0].service_reach_count == 1);
+    check(!publication.input.machines[1].promises.authored_reaches && publication.input.machines[1].service_reach_count == 1);
+    check(publication.input.machines[2].promises.authored_reaches && publication.input.machines[2].service_reach_count == 0);
+    check(publication.input.machine_service_id_count == 2 && publication.input.machine_service_ids[0] == 1 && publication.input.machine_service_ids[1] == 1);
+    // The selected main has no reach, even when other machines do.
+    check(result.entry_machine_id == 3 && publication.input.root_service_reach_concrete_count == 0);
+
+    let narrow: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 reaches none { fetch(index) }";
+    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    // Opposite source orders and repeated names yield the same canonical set.
+    let sorted: @[u8] = "boundary trait Log { machine open() reaches none; } boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device + Log invokes Device { Device::read(index) } machine main() reaches Log + Device + Log { }";
+    let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        sorted,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(again.ok && publication.input.machine_count == 2 && publication.input.service_count == 2);
+    check(publication.input.machine_service_id_count == 4 && publication.input.machine_service_ids[0] == 1 && publication.input.machine_service_ids[1] == 2);
+    check(publication.input.machine_service_ids[2] == 1 && publication.input.machine_service_ids[3] == 2);
+    check(again.entry_machine_id == 2 && publication.input.root_service_reach_concrete_count == 2);
+    check(publication.input.root_service_reach_concrete[0] == 1 && publication.input.root_service_reach_concrete[1] == 2);
+}
+
 public machine test_boundary_argument_lends_shared_access_only()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

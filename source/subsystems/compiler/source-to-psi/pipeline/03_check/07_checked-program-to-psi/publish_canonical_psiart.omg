@@ -1324,6 +1324,8 @@ machine publish_selected(
                                             };
                                             transition {
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
+                                                !|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
+                                                    failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
                                                 workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !default_entry) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
