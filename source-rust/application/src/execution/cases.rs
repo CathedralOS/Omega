@@ -111,6 +111,7 @@ pub fn run_project_cases(
             target_name: request.target_name,
             test_selection: None,
         },
+        None,
         present_test,
     )?
     .expect("case execution requests a program without selecting tests");

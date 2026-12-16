@@ -25,6 +25,7 @@ pub(crate) struct CompileArguments {
     pub(crate) check_only: bool,
     pub(crate) floor_only: bool,
     pub(crate) compare_tests: bool,
+    pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
     pub(crate) test_selection: Option<compiler::TestSelection>,
     pub(crate) emit_psi: Option<PathBuf>,
     pub(crate) trusted_artifact: Option<String>,
@@ -49,7 +50,7 @@ pub(crate) struct CompileArguments {
 
 pub(super) const USAGE: &str = concat!(
     "usage: omega --check [--floor-only] [--verify] [<root.omg>]\n       omega build [--offline] [--timings] [--timings-tsv] [--stats] [--no-opt] [--dump-psi] [--dump-checked] [--dump-psi-opt] [--dump-published] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
-    "omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--tests | --compare-tests] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
+    "omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--tests | --compare-tests] [--psi-work-budget <positive-u64>] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
     "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--tests runs registered test groups. --compare-tests also compares interpreted tests with their compiled executables.\n--group, --tag, and --exclude-tag select exact names and may be repeated in test mode.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nNative source compilation requires omega build <root.omg>.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
     super::run::run_help!(work_budget),
@@ -78,6 +79,7 @@ pub(super) fn parse_source(
     let mut floor_only = false;
     let mut compare_tests = false;
     let mut run_tests = false;
+    let mut psi_work_budget = None;
     let mut test_selection = compiler::TestSelection::default();
     let mut emit_psi = None;
     let mut trusted_artifact = None;
@@ -119,6 +121,9 @@ pub(super) fn parse_source(
             }
             Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
             Some("--offline") => super::set_flag(&mut offline, "--offline")?,
+            Some("--psi-work-budget") => {
+                super::parse_psi_work_budget(arguments, &mut psi_work_budget)?
+            }
             Some("--compare-tests") => super::set_flag(&mut compare_tests, "--compare-tests")?,
             Some("--tests") => super::set_flag(&mut run_tests, "--tests")?,
             Some(flag @ ("--group" | "--tag" | "--exclude-tag")) => {
@@ -308,6 +313,9 @@ pub(super) fn parse_source(
         run_tests || compare_tests,
         "--tests or --compare-tests",
     )?;
+    if psi_work_budget.is_some() && test_selection.is_none() {
+        return Err("--psi-work-budget requires --tests or --compare-tests on a build".into());
+    }
     if max_psi_output_bytes.is_some() && emit_psi.is_none() {
         return Err("--max-psi-output-bytes requires --emit-psi".into());
     }
@@ -375,6 +383,7 @@ pub(super) fn parse_source(
         check_only,
         floor_only,
         compare_tests,
+        psi_work_budget,
         test_selection,
         offline,
         timings,

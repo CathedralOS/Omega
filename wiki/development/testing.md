@@ -445,6 +445,17 @@ A clean result covers the selected invocation. Run each configuration you
 ship, keep the repository scan for inactive files and import checks, and use
 `omega build --compare-tests` to verify test execution.
 
+The Rust CLI gives each registered Psi test 100 million work units by
+default. Set `--psi-work-budget` to a positive integer with `run --tests`,
+`build --tests` or `build --compare-tests` to choose a different limit.
+Each test gets the full allowance even when several share a loaded program.
+A test that runs out of work leaves the comparison incomplete. Native
+execution keeps its own limits.
+
+```sh
+omega build --compare-tests --target linux_x86_64 --psi-work-budget 400000000 source/application/project_build/source_to_native/build.omg
+```
+
 `mbx nextest run --workspace --lib --no-fail-fast` runs all portable library
 tests without retries (`--no-fail-fast` is mandatory); platform integration tests
 run separately and explicitly skip when unsupported. Report scoped runs as

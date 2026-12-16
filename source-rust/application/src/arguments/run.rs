@@ -28,7 +28,7 @@ macro_rules! run_help {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
     };
     (work_budget) => {
-        "--psi-work-budget sets the work limit for interpreted execution."
+        "--psi-work-budget sets the work limit for interpreted execution. In test mode the limit applies to each Psi test."
     };
 }
 pub(super) use run_help;
@@ -99,15 +99,7 @@ pub(super) fn parse_arguments(
                 super::test_selection::push(&mut test_selection, flag, arguments)?;
             }
             Some("--psi-work-budget") => {
-                super::set_once(&mut psi_work_budget, "--psi-work-budget", || {
-                    let value = super::option_value(arguments)
-                        .ok_or("--psi-work-budget requires a positive u64")?
-                        .into_string()
-                        .map_err(|_| "--psi-work-budget requires a positive u64")?;
-                    value
-                        .parse::<std::num::NonZeroU64>()
-                        .map_err(|_| "--psi-work-budget requires a positive u64".into())
-                })?
+                super::parse_psi_work_budget(arguments, &mut psi_work_budget)?
             }
             Some("--max-psi-input-bytes") => super::parse_byte_limit(
                 arguments,

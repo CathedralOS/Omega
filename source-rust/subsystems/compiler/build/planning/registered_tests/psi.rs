@@ -2,7 +2,7 @@
 use super::observation::{
     EngineError, EngineRun, FileObservation, PsiTermination, TestObservation, TestTermination,
 };
-use super::{TEST_FILE_CAPTURE_BYTES, TEST_PSI_WORK_ALLOWANCE, standard_input};
+use super::{TEST_FILE_CAPTURE_BYTES, standard_input};
 use product_publication::{
     CompletedProduct, LoadedPsiProgram, RetainedPsiProgram, SpilledPsiProgram,
 };
@@ -199,14 +199,26 @@ fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TestInterpreter<'run, 'host, 'program> {
+    pub shared_loaded: Option<&'run Result<LoadedPsiProgram, String>>,
+    pub cohort_session:
+        Option<&'run terminal_runtime::retained_image::PreparedCohortSession<'host, 'program>>,
+    pub work_budget: u64,
+}
+
 pub(super) fn execute(
     prepared: Option<PreparedPsiTest>,
-    shared_loaded: Option<&Result<LoadedPsiProgram, String>>,
-    cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
+    interpreter: TestInterpreter<'_, '_, '_>,
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
 ) -> EngineRun {
+    let TestInterpreter {
+        shared_loaded,
+        cohort_session,
+        work_budget,
+    } = interpreter;
     let Some(prepared) = prepared else {
         return Err(EngineError::Failed(
             "the test report lost its Psi artifact".to_owned(),
@@ -283,7 +295,7 @@ pub(super) fn execute(
         target: Some(target),
         provisions: program.runtime_provisions(),
         provider_proposal: None,
-        work_budget: TEST_PSI_WORK_ALLOWANCE,
+        work_budget,
         domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
         output_limits: Some(terminal_runtime::TerminalOutputLimits {
             stdout_bytes: limits.capture.stdout_bytes,

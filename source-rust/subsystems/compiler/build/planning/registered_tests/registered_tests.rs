@@ -18,8 +18,7 @@ use target::TargetProfile;
 /// Bound the total retained file bytes independently for each engine.
 const TEST_FILE_CAPTURE_BYTES: usize = 64 << 20;
 
-// `verify_quotient_scheme` requires ~12M Psi work units; registered compiler
-// self-tests inherit this finite sponsor allowance.
+// Every interpreted test inherits this finite allowance unless its sponsor specifies a limit.
 const TEST_PSI_WORK_ALLOWANCE: u64 = 100_000_000;
 
 #[derive(Default)]
@@ -77,6 +76,7 @@ pub enum TestExecution {
 /// The invocation plan owns the exact compiled products it announced.
 #[derive(Default)]
 pub struct RegisteredTestPlan {
+    psi_work_budget: Option<std::num::NonZeroU64>,
     target_name: String,
     tests: Vec<plan::PlannedTest>,
     notes: Vec<String>,
@@ -198,6 +198,12 @@ impl RegisteredTestPlan {
             .chain(self.notes.iter().map(|note| format!("test plan: {note}")))
     }
 
+    /// Each test starts with a fresh meter, even when it shares a loaded program.
+    pub fn with_psi_work_budget(mut self, budget: Option<std::num::NonZeroU64>) -> Self {
+        self.psi_work_budget = budget;
+        self
+    }
+
     pub fn execute(mut self) -> Result<Vec<String>, Vec<Diagnostic>> {
         self.typing_checkpoint = None;
         let total = self.tests.len();
@@ -265,9 +271,15 @@ impl RegisteredTestPlan {
                 session.warm();
                 session
             });
+            let interpreter = psi::TestInterpreter {
+                shared_loaded: shared_ref,
+                cohort_session: cohort_session.as_ref(),
+                work_budget: self
+                    .psi_work_budget
+                    .map_or(TEST_PSI_WORK_ALLOWANCE, std::num::NonZeroU64::get),
+            };
             let workers = cohort_worker_count(bucket.len());
             if workers > 1 {
-                let cohort_session_ref = cohort_session.as_ref();
                 let queue = std::sync::Mutex::new(bucket.into_iter());
                 let cohort_results = std::thread::scope(|scope| {
                     let handles: Vec<_> = (0..workers)
@@ -282,7 +294,7 @@ impl RegisteredTestPlan {
                                     let Some(test) = next else { break };
                                     let roster_index = test.roster_index;
                                     let (rows, psi_duration, native_duration) =
-                                        test.execute(shared_ref, cohort_session_ref);
+                                        test.execute(interpreter);
                                     worker_results.push((
                                         roster_index,
                                         rows,
@@ -305,11 +317,9 @@ impl RegisteredTestPlan {
                     self.stats.native_exec += native_duration;
                 }
             } else {
-                let cohort_session_ref = cohort_session.as_ref();
                 for test in bucket {
                     let roster_index = test.roster_index;
-                    let (rows, psi_duration, native_duration) =
-                        test.execute(shared_ref, cohort_session_ref);
+                    let (rows, psi_duration, native_duration) = test.execute(interpreter);
                     diagnostics_by_roster_index[roster_index] = rows;
                     self.stats.psi_exec += psi_duration;
                     self.stats.native_exec += native_duration;
@@ -349,8 +359,7 @@ fn cohort_worker_count(bucket_len: usize) -> usize {
 
 fn run_test(
     product: plan::PreparedProduct,
-    shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
-    cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
+    interpreter: psi::TestInterpreter<'_, '_, '_>,
     engines: &plan::Engines,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
@@ -358,16 +367,9 @@ fn run_test(
     execution: TestExecution,
 ) -> (Result<String, String>, Duration, Duration) {
     let t_psi = Instant::now();
-    let interpreted = engines.psi.run(|| {
-        psi::execute(
-            product.psi,
-            shared_loaded,
-            cohort_session,
-            profile,
-            inputs,
-            expected,
-        )
-    });
+    let interpreted = engines
+        .psi
+        .run(|| psi::execute(product.psi, interpreter, profile, inputs, expected));
     let psi_duration = t_psi.elapsed();
     let t_native = Instant::now();
     let native = engines.native.map(|destination| {

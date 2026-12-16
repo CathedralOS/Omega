@@ -10,14 +10,28 @@ trait Suite {
 machine main() {
 }
 
+// Give each selected test enough work to exercise a small sponsor limit.
+machine count_down(
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> count_down(remaining - 1u64),
+        false -> remaining
+    }
+}
+
 machine checks_arithmetic()
     satisfies Suite::arithmetic
 {
+    _ = count_down(32u64);
 }
 
 machine checks_storage()
     satisfies Suite::storage
 {
+    _ = count_down(32u64);
 }
 
 machine checks_recursive()

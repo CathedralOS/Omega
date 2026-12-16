@@ -240,6 +240,17 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     .map_err(UsageError::from)
 }
 
+fn parse_psi_work_budget(
+    arguments: &mut Arguments,
+    slot: &mut Option<std::num::NonZeroU64>,
+) -> Result<(), String> {
+    set_once(slot, "--psi-work-budget", || {
+        option_value(arguments)
+            .and_then(|value| value.to_str()?.parse().ok())
+            .ok_or_else(|| "--psi-work-budget requires a positive u64".into())
+    })
+}
+
 fn parse_byte_limit(
     arguments: &mut Arguments,
     flag: &str,

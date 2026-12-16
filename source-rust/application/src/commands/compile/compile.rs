@@ -126,6 +126,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         mode,
         offline: arguments.offline,
         compare_tests: arguments.compare_tests,
+        test_psi_work_budget: arguments.psi_work_budget,
         test_selection: arguments.test_selection.clone(),
         programs: arguments.programs.clone(),
         network: arguments.network,

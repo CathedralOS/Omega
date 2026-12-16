@@ -643,8 +643,7 @@ impl PlannedTest {
 
     pub(super) fn execute(
         self,
-        shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
-        cohort_session: Option<&terminal_runtime::retained_image::PreparedCohortSession<'_, '_>>,
+        interpreter: super::psi::TestInterpreter<'_, '_, '_>,
     ) -> (Vec<Diagnostic>, Duration, Duration) {
         let report_timings = std::env::var_os("OMEGA_TEST_TIMINGS").is_some();
         let name = format!("test `{}` in group `{}`", self.root.name, self.root.group);
@@ -677,8 +676,7 @@ impl PlannedTest {
         };
         let (outcome, psi_dur, native_dur) = run_test(
             product,
-            shared_loaded,
-            cohort_session,
+            interpreter,
             &self.engines,
             &self.root.inputs,
             &self.root.expected,

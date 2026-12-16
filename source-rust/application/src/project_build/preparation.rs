@@ -317,12 +317,14 @@ pub(super) fn prepare_targets<'a>(
                     } else {
                         TestExecution::Available
                     };
-                    product.plan_registered_tests(
-                        profile,
-                        &request.installation_assumptions,
-                        execution,
-                        selection,
-                    )?
+                    product
+                        .plan_registered_tests(
+                            profile,
+                            &request.installation_assumptions,
+                            execution,
+                            selection,
+                        )?
+                        .with_psi_work_budget(request.test_psi_work_budget)
                 } else {
                     RegisteredTestPlan::default()
                 };
