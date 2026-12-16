@@ -28,6 +28,9 @@ use {compiler_project_build}/project_build.omg;
 use {product_publication}/output.omg as pub_output;
 use {product_publication}/output_directory.omg as pub_output_dir;
 use {product_publication}/publication.omg as pub_files;
+use {build_registered_tests_observations}/file_observations.omg as test_files;
+use test_results.omg as results;
+use {build_registered_tests_observations}/result_assessment.omg as assessment;
 use {build_registered_tests_observations}/plan_and_wasm.omg as test_plan;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orchestration;
 use {build_planning_source}/build_recheck.omg;
@@ -522,7 +525,7 @@ machine make_valid_project_build_request(
         test_execution_mode: |test_plan|::EXECUTION_MODE_COMPARE,
         has_retained_wasm_test: false,
         has_retained_native_test: true,
-        test_can_exit: true,
+        test_can_exit: false,
         test_temp_dir_ok: true,
         test_publish_ok: true,
         test_has_checked_executable: true
@@ -612,6 +615,9 @@ public machine test_positive_end_to_end_project_build_and_publication()
     let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
 
     mutable report: |drv|::ProjectBuildPipelineReport;
+    let ends: [u64; 2] = [1, 2];
+    let ran: [|results|::TestResult; 1] = [returned_test(0, 0)];
+    let files: [|test_files|::ObservedFileEntry; 0] = [];
     |drv|::execute_project_build_pipeline(
         "linux_x86_64",
         "proof",
@@ -633,6 +639,10 @@ public machine test_positive_end_to_end_project_build_and_publication()
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @project_req,
+        @ends[..],
+        @ran[..],
+        "",
+        @files[..],
         "/workspace",
         "build/out",
         "/workspace/build/out",
@@ -646,6 +656,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
 
     require_true(report.status == |drv|::DRIVER_OK);
     require_true(report.failed_phase == |drv|::PHASE_NONE);
+    require_true(report.tests.count == 1);
     require_true(report.settings.target_profile == |target_profile|::PROFILE_LINUX_X64);
     require_true(report.settings.rollback_applied);
     require_true(report.settings.has_effective_elf_interpreter);
@@ -927,6 +938,9 @@ public machine test_negative_project_build_and_publication_twins()
     let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     mutable failed_report: |drv|::ProjectBuildPipelineReport;
+    let ends: [u64; 2] = [1, 2];
+    let ran: [|results|::TestResult; 1] = [returned_test(0, 0)];
+    let files: [|test_files|::ObservedFileEntry; 0] = [];
     |drv|::execute_project_build_pipeline(
         "linux_x86_64",
         "proof",
@@ -948,6 +962,10 @@ public machine test_negative_project_build_and_publication_twins()
         @roster_rows.selectors[..],
         "fixtures/data.bin",
         @valid_proj_req,
+        @ends[..],
+        @ran[..],
+        "",
+        @files[..],
         "/workspace",
         "build/out",
         "/outside/build/out",
@@ -1318,4 +1336,127 @@ public machine test_project_build_preserves_engine_pairs_and_validates_all_group
         "",
         @request
     ).status == |drv|::DRIVER_ERR_TEST_ENGINE_CONFIG);
+}
+
+machine returned_test(
+    group: u64,
+    index: u64
+) -> |results|::TestResult {
+    |results|::TestResult {
+        group_index: group,
+        test_index: index,
+        target_profile: |test_plan|::TARGET_PROFILE_LINUX_X64,
+        psi: |results|::Capture { observed: true, status: |assessment|::ENGINE_OK, .. },
+        native: |results|::Capture { observed: true, status: |assessment|::ENGINE_OK, .. },
+        psi_term: |assessment|::PsiTermination { kind: |assessment|::PSI_TERM_RETURNED, .. },
+        native_exit: |assessment|::ProcessExitObservation { kind: |assessment|::EXIT_OBS_EXITED, code_or_signal: 0 }
+    }
+}
+
+machine pipeline_results(
+    project_req: @|drv|::ProjectBuildPhaseRequest,
+    ends: @[u64],
+    ran: @[|results|::TestResult]
+) -> |drv|::ProjectBuildPipelineReport {
+    let roster_rows: TestRoster = test_roster();
+    let settings: [|drv|::EngineSetting; 0] = [];
+    let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
+    let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    let pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
+
+    mutable report: |drv|::ProjectBuildPipelineReport;
+    let files: [|test_files|::ObservedFileEntry; 0] = [];
+    |drv|::execute_project_build_pipeline(
+        "linux_x86_64",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @settings_req,
+        "core/console/ConsoleIo",
+        "write_stdout",
+        @provider_req,
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        selected_entry(),
+        @candidates[..],
+        @evaluation_req,
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..0],
+        "fixtures/data.bin",
+        project_req,
+        ends,
+        ran,
+        "ab",
+        @files[..],
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @pub_req,
+        @mutable report
+    );
+
+    report
+}
+
+public machine test_publication_requires_each_scheduled_observation()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    let ends: [u64; 2] = [1, 2];
+    mutable ran: [|results|::TestResult; 2] = [returned_test(0, 0), returned_test(1, 1)];
+    let empty: [u64; 2] = [0, 0];
+    let none: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @empty[..], @ran[..0]);
+    require_true(none.status == |drv|::DRIVER_OK && none.tests.count == 0);
+    require_true(pipeline_results(@request, @empty[..], @ran[..]).detail_code == |results|::INVALID_ROSTER);
+    require_true(pipeline_results(@request, @ends[..1], @ran[..]).detail_code == |results|::INVALID_ROSTER);
+    ran[1].target_profile = |test_plan|::TARGET_PROFILE_MACOS_ARM64;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::INVALID_ROSTER);
+    ran[1] = returned_test(1, 1);
+    let success: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..], @ran[..]);
+    require_true(success.status == |drv|::DRIVER_OK && success.tests.count == 2 && success.publication.owner_record_len > 0);
+    let missing: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..], @ran[..1]);
+    require_true(missing.status == |drv|::DRIVER_ERR_TEST_RESULTS && missing.failed_phase == |drv|::PHASE_TEST_RESULTS);
+    require_true(missing.tests.count == 1 && missing.publication.owner_record_len == 0);
+    ran[1].native.observed = false;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::MISSING_RUN);
+    ran[1].native.observed = true;
+    ran[1].native.status = |assessment|::ENGINE_INCOMPLETE;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::ENGINE_FAILURE);
+    ran[1].native.status = |assessment|::ENGINE_OK;
+    ran[1].psi_term.kind = |assessment|::PSI_TERM_CRASHED;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::ENGINE_FAILURE);
+    ran[1] = returned_test(0, 0);
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::INVALID_ROSTER);
+    ran[1] = returned_test(1, 1);
+    ran[1].psi.stdout_end = 1;
+    ran[1].native.stdout_start = 1;
+    ran[1].native.stdout_end = 2;
+    let mismatch: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..], @ran[..]);
+    require_true(mismatch.tests.comparison.verdict == |assessment|::OBS_CMP_STDOUT_DIFFERS);
+    require_true(mismatch.status == |drv|::DRIVER_ERR_TEST_RESULTS && mismatch.publication.owner_record_len == 0);
+    ran[1].native.stdout_end = 3;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).detail_code == |results|::INVALID_CAPTURE);
+
+    request.test_execution_mode = |test_plan|::EXECUTION_MODE_INTERPRET;
+    ran[0].native.observed = false;
+    ran[1] = returned_test(1, 1);
+    ran[1].native.observed = false;
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).status == |drv|::DRIVER_OK);
+    request.test_execution_mode = |drv|::BUILD_ONLY;
+    request.has_retained_native_test = false;
+    let ordinary: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..0], @ran[..0]);
+    require_true(ordinary.status == |drv|::DRIVER_OK && ordinary.tests.count == 0);
+    require_true(!ordinary.project_build.psi_tests_scheduled && !ordinary.project_build.native_tests_scheduled);
+    require_true(ordinary.publication.owner_record_len > 0);
 }
