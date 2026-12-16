@@ -6294,3 +6294,110 @@ public machine test_write_only_borrowed_return_and_scalar_domain_cast(
         @mutable bufs.out_bytes[..]
     ).ok);
 }
+
+public machine test_mutable_and_write_scalar_slices(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // Positive 1: @mutable [u64], @mutable [u8], and @write [u8] slice parameters publish cleanly.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let slice_u64: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0, 0);
+    let mut_u64_slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_u64, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    let slice_u8: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0, 0);
+    let mut_u8_slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_u8, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    let write_u8_slice: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_u8,
+        |projection|::REF_ACCESS_WRITE_ONLY,
+        0
+    );
+    _ = |lowered_ir|::append_local(@mutable program, 100, mut_u64_slice, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 101, mut_u8_slice, true, false);
+    let write_param: u32 = |lowered_ir|::append_local(@mutable program, 102, write_u8_slice, true, false);
+    program.machines[0].local_count = 3;
+    program.machines[0].param_count = 3;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let params_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(params_ok.ok && params_ok.written > 0);
+
+    // Negative twin 1: reading an element from a @write [u8] slice parameter must be refused.
+    let b0: u32 = program.machines[0].entry_block;
+    let load_write: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, write_u8_slice, write_param, 0, 0);
+    let zero_idx: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, |typed_table|::TYPE_U8, load_write, zero_idx, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_fixed_array_structural_join(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    // Positive 2: multi-block structural join (OP_BLOCK_PARAM) returning a fixed array [u64; 2].
+    mutable resolved_j: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_j: |typed_table|::TypedSyntaxSideTable;
+    mutable program_j: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_j, @mutable typed_j, @mutable program_j);
+    let pair_ty: u32 = |typed_table|::intern_array(@mutable typed_j.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    program_j.machines[0].return_type = pair_ty;
+    let flag: u32 = |lowered_ir|::append_local(@mutable program_j, 100, |typed_table|::TYPE_BOOL, true, false);
+    program_j.machines[0].local_count = 1;
+    program_j.machines[0].param_count = 1;
+    let j0: u32 = program_j.machines[0].entry_block;
+    let cond: u32 = |lowered_ir|::append_inst(@mutable program_j, j0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_BOOL, flag, 0, 0);
+    let j1: u32 = |lowered_ir|::append_block(@mutable program_j);
+    let a0: u32 = |lowered_ir|::append_inst(@mutable program_j, j1, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 19u64);
+    let a1: u32 = |lowered_ir|::append_inst(@mutable program_j, j1, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 23u64);
+    let a_first: u32 = program_j.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program_j, a0));
+    require_ok(|lowered_ir|::append_arg(@mutable program_j, a1));
+    let arr_a: u32 = |lowered_ir|::append_inst(@mutable program_j, j1, |lowered_ir|::OP_ARRAY_INIT, pair_ty, a_first, 2, 2);
+    let j2: u32 = |lowered_ir|::append_block(@mutable program_j);
+    let b0: u32 = |lowered_ir|::append_inst(@mutable program_j, j2, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 23u64);
+    let b1: u32 = |lowered_ir|::append_inst(@mutable program_j, j2, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 19u64);
+    let b_first: u32 = program_j.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program_j, b0));
+    require_ok(|lowered_ir|::append_arg(@mutable program_j, b1));
+    let arr_b: u32 = |lowered_ir|::append_inst(@mutable program_j, j2, |lowered_ir|::OP_ARRAY_INIT, pair_ty, b_first, 2, 2);
+    let j_join: u32 = |lowered_ir|::append_block(@mutable program_j);
+    let joined: u32 = |lowered_ir|::append_inst(@mutable program_j, j_join, |lowered_ir|::OP_BLOCK_PARAM, pair_ty, 0, 0, 0);
+    program_j.machines[0].block_count = 4;
+    |lowered_ir|::set_block_terminator(@mutable program_j, j0, |lowered_ir|::TERM_BRANCH, cond, 0, j1, j2);
+    |lowered_ir|::set_block_terminator(@mutable program_j, j1, |lowered_ir|::TERM_JUMP, arr_a, 0, j_join, 0);
+    |lowered_ir|::set_block_terminator(@mutable program_j, j2, |lowered_ir|::TERM_JUMP, arr_b, 0, j_join, 0);
+    |lowered_ir|::set_block_terminator(@mutable program_j, j_join, |lowered_ir|::TERM_RETURN, joined, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let join_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_j,
+        @typed_j,
+        @program_j,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(join_ok.ok && join_ok.written > 0);
+
+    // Negative twin 2: dropping one incoming join argument must be refused.
+    |lowered_ir|::set_block_terminator(@mutable program_j, j2, |lowered_ir|::TERM_JUMP, 0, 0, j_join, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_j, @typed_j, @program_j, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}

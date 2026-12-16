@@ -3365,7 +3365,7 @@ machine translate_program(
                             }
                         }
                     },
-                    opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA -> {
+                    opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && |projection|::owned_call_type(@typed.pool, instruction.type_id) -> {
                         let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1;
                         let place: |projection|::Place = |joins|::parameter(
                             resolved,
