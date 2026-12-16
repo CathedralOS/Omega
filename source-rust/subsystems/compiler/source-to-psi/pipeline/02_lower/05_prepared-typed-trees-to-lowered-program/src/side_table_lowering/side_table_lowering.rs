@@ -285,13 +285,21 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
                 });
             }
         }
-        let service_reach = elaboration
+        let mut service_reach = elaboration
             .module
             .machines
-            .iter()
+            .iter_mut()
             .find(|machine| machine.id == machine_id)
-            .map(|machine| machine.published_service_ceiling.clone())
+            .map(|machine| {
+                machine.published_service_ceiling.sort_unstable();
+                machine.published_service_ceiling.dedup();
+                machine.published_service_ceiling.clone()
+            })
             .unwrap_or_default();
+        service_reach.sort_unstable();
+        service_reach.dedup();
+        invocations.sort_unstable();
+        invocations.dedup();
         machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
             machine: machine_id,
             envelope: terminal_psi::TerminalCallableEnvelope {
@@ -303,6 +311,54 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
             },
         }));
     }
+    // Register a canonical `ServiceDeclaration` for every `ServiceId` referenced
+    // in machine ceilings or callable envelopes so Stage 06 (`callable_envelopes.rs`)
+    // validates every service authority without returning "unknown authority".
+    let mut required_services: Vec<semantic_vocabulary::ServiceId> = elaboration
+        .module
+        .machines
+        .iter()
+        .flat_map(|machine| machine.published_service_ceiling.iter().copied())
+        .chain(
+            machine_envelopes
+                .iter()
+                .flatten()
+                .flat_map(|entry| entry.envelope.invocations.iter())
+                .filter_map(|invocation| match invocation {
+                    terminal_psi::TerminalCallableInvocation::Service(service_id) => {
+                        Some(*service_id)
+                    }
+                    _ => None,
+                }),
+        )
+        .collect();
+    required_services.sort_unstable();
+    required_services.dedup();
+    for service_id in required_services {
+        if !elaboration
+            .module
+            .interfaces
+            .services
+            .iter()
+            .any(|decl| decl.id == service_id)
+        {
+            let identity = identities.intern(&format!("side_table::service#{}", service_id.get()));
+            elaboration
+                .module
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id: service_id,
+                    identity,
+                    parents: Vec::new(),
+                });
+        }
+    }
+    elaboration
+        .module
+        .interfaces
+        .services
+        .sort_unstable_by_key(|decl| decl.id);
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
     if elaboration
