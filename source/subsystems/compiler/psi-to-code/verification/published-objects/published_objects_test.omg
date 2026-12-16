@@ -632,6 +632,40 @@ public machine test_fact_transport_classification_and_exact_tokens()
     require_true(clean_report.exact_tokens_in == 2u64 && clean_report.exact_tokens_retained == 2u64 && clean_report.exact_tokens_commuted == 1u64);
     require_true(|ft|::report_preserved_count(@clean_report) == 1u64);
 
+    // A repeated consumer cannot account for a different source occurrence.
+    let repeated: [|ft|::ExactOperationTokenRecord; 2] = [downstream_ok[0u64], downstream_ok[0u64]];
+    let repeated_report: |ft|::FactTransportAuditReport = |ft|::audit_exact_token_records(
+        @mutable upstream_ok[..],
+        2u64,
+        @repeated[..],
+        2u64,
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        true
+    );
+    require_true(!|ft|::report_is_clean(@repeated_report, true));
+    require_true(|ft|::report_denominators_conserved(@repeated_report));
+    require_true(repeated_report.exact_tokens_retained == 1u64 && repeated_report.exact_tokens_absent == 1u64);
+
+    // Matching bytes cannot establish a proof for an unknown operation.
+    mutable malformed: [|ft|::ExactOperationTokenRecord; 2] = [downstream_ok[0u64], downstream_ok[1u64]];
+    malformed[0u64].operator_kind = 7u8;
+    malformed[1u64].operator_kind = 255u8;
+    let copied: [|ft|::ExactOperationTokenRecord; 2] = [malformed[0u64], malformed[1u64]];
+    let malformed_report: |ft|::FactTransportAuditReport = |ft|::audit_exact_token_records(
+        @mutable malformed[..],
+        2u64,
+        @copied[..],
+        2u64,
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        false
+    );
+    require_true(!|ft|::report_is_clean(@malformed_report, false));
+    require_true(|ft|::report_denominators_conserved(@malformed_report));
+    require_true(malformed_report.exact_tokens_retained == 0u64 && malformed_report.exact_tokens_substituted == 4u64);
+    require_true(|ft|::check_exact_operands(255u8, true, 1u64, true, 2u64, true, 1u64, true, 2u64) == |ft|::OPERAND_MISMATCH);
+
     // Forged + zero-digest + missing strict token all conserve denominators and fail strict cleanliness.
     mutable upstream_mixed: [|ft|::ExactOperationTokenRecord; 2] = [upstream_ok[0u64], upstream_ok[1u64]];
     let downstream_bad: [|ft|::ExactOperationTokenRecord; 2] = [
