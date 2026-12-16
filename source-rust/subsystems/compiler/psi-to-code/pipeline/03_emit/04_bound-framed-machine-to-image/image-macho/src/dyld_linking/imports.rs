@@ -44,6 +44,13 @@ fn ensure_dylib(dylibs: &mut Vec<MachoDylib>, path: &[u8]) {
 fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagnostic> {
     let mut dylibs = vec![MachoDylib::LIBSYSTEM];
     for import in imports {
+        if import.library.is_empty() || import.library.contains(&0) {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import `{}` has an empty or NUL-containing dylib install name",
+                import.symbol,
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        }
         ensure_dylib(&mut dylibs, &import.library);
     }
     if dylibs.len() > 15 {
@@ -321,11 +328,20 @@ pub(crate) fn macho_bind_info_for_segment(
     let mut bytes = Vec::with_capacity(capacity);
 
     for thunk in thunks {
-        debug_assert!(
-            thunk.dylib_ordinal <= 0xf,
-            "Mach-O dylib ordinal {} exceeds IMM",
-            thunk.dylib_ordinal,
-        );
+        if thunk.dylib_ordinal == 0 || thunk.dylib_ordinal > 0xf {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import `{}` has invalid dylib ordinal {}; expected 1..=15",
+                thunk.symbol, thunk.dylib_ordinal,
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        }
+        if thunk.bind_symbol.is_empty() || thunk.bind_symbol.contains(&0) {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import `{}` has an empty or NUL-containing bind symbol",
+                thunk.symbol,
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        }
         bytes.push(0x10 | thunk.dylib_ordinal);
         bytes.push(0x40); // SET_SYMBOL_TRAILING_FLAGS_IMM | 0
         bytes.extend(&thunk.bind_symbol);
@@ -371,7 +387,8 @@ pub fn validate_macho_import_binding_pairing(
         let matching = slots
             .iter()
             .filter(|slot| {
-                slot.symbol == thunk.symbol
+                !thunk.symbol.is_empty()
+                    && slot.symbol == thunk.symbol
                     && slot.address == *bound_address
                     && slot.byte_count == 8
                     && slot.address.checked_sub(data_regions.data_address)
@@ -389,7 +406,9 @@ pub fn validate_macho_import_binding_pairing(
         let matching = bound
             .iter()
             .filter(|(thunk, bound_address)| {
-                thunk.symbol == slot.symbol && *bound_address == slot.address
+                !slot.symbol.is_empty()
+                    && thunk.symbol == slot.symbol
+                    && *bound_address == slot.address
             })
             .count();
         if matching != 1 {
@@ -451,8 +470,10 @@ fn thunk_bound_pointer_address(
                         "does not match JMP qword ptr [rip + disp32]",
                     )
                 })?;
-            (region.address + 6)
-                .checked_add_signed(i64::from(displacement))
+            region
+                .address
+                .checked_add(6)
+                .and_then(|rip_next| rip_next.checked_add_signed(i64::from(displacement)))
                 .ok_or_else(|| thunk_diagnostic(&region.symbol, "bound pointer address overflows"))
         }
     }
