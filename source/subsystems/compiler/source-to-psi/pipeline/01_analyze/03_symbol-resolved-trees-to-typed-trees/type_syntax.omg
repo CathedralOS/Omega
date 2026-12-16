@@ -1720,6 +1720,45 @@ machine check_call_arguments(
         }
     }
 
+    machine accepts_generic_call_argument(
+        pool: @|tside|::TypePool,
+        formal: u32,
+        actual: u32,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition {
+            actual == |tside|::TYPE_NONE || formal == |tside|::TYPE_NONE -> false,
+            |tside|::accepts_call_argument(pool, formal, actual) -> true,
+            depth == 0 -> false,
+            _ -> {
+                let fk: u8 = |tside|::type_kind(pool, formal);
+                let ak: u8 = |tside|::type_kind(pool, actual);
+                transition {
+                    fk == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                    fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+                        let facc: u32 = |tside|::type_data_b(pool, formal);
+                        let aacc: u32 = |tside|::type_data_b(pool, actual);
+                        let acc_ok: bool = facc == |tside|::REF_ACCESS_SHARED || aacc == |tside|::REF_ACCESS_MUTABLE;
+                        transition acc_ok {
+                            false -> false,
+                            true -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
+                        }
+                    },
+                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY ->
+                        accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                    fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
+                        accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                    fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+                        |tside|::type_data_a(pool, formal) == |tside|::type_data_a(pool, actual),
+                    fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE -> |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
+                    _ -> false
+                }
+            }
+        }
+    }
+
     machine check_arguments(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1742,7 +1781,12 @@ machine check_call_arguments(
                 let expected_type: u32 = typed.pool.args[parameter_base + offset];
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
-                match |tside|::accepts_call_argument(@typed.pool, expected_type, argument_type) {
+                match |tside|::accepts_call_argument(@typed.pool, expected_type, argument_type) || accepts_generic_call_argument(
+                        @typed.pool,
+                        expected_type,
+                        argument_type,
+                        8u64
+                    ) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(
@@ -3703,8 +3747,9 @@ machine finish_expression_type(
                                     let owner: u32 = |saved_subjects|::field_owner(@tables.expressions, resolved, value.receiver, data_sym);
                                     let mname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, value.member);
                                     let direct: u32 = |saved_subjects|::select_field(resolved, owner, value.selector, mname_id);
-                                    let field_sym: u32 = match direct == |rside|::SYMBOL_NONE && owner == data_sym && local_ctx.predicate.arena_index != 0 {
-                                        true ->
+                                    let field_sym: u32 = match {
+                                        direct != |rside|::SYMBOL_NONE -> direct,
+                                        owner == data_sym && local_ctx.predicate.arena_index != 0 ->
                                             |saved_subjects|::predicate_field(
                                                 @tables.expressions,
                                                 resolved,
@@ -3715,7 +3760,8 @@ machine finish_expression_type(
                                                 owner,
                                                 mname_id
                                             ),
-                                        false -> direct
+                                        owner == data_sym -> |saved_subjects|::unique_payload_field(resolved, owner, mname_id),
+                                        _ -> |rside|::SYMBOL_NONE
                                     };
                                     match field_sym == |rside|::SYMBOL_NONE {
                                         true -> {

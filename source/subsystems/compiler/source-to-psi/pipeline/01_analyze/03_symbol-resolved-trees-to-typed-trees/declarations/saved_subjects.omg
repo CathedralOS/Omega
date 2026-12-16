@@ -227,6 +227,18 @@ machine guarded_variant_field(
     }
 }
 
+public machine unique_payload_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    name: u32
+) -> u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition owner == 0 || owner > resolved.symbol_count || limit > |symbols|::MAX_SYMBOLS || name == 0 {
+        true -> 0,
+        false -> sole_payload_field(resolved, owner, name, 0, limit, 0)
+    }
+}
+
 machine sole_payload_field(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,

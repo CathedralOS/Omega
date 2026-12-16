@@ -235,6 +235,15 @@ public machine extend_typed_side_table(
                             }
                         };
                     },
+                    kind == |rside|::KIND_BUILTIN_FUNCTION -> {
+                        let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+                        match fn_ty == |tside|::TYPE_NONE {
+                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                            false -> {
+                                typed.sym_types[slot] = fn_ty;
+                            }
+                        };
+                    },
                     _ -> {}
                 };
                 seed_symbols(resolved, typed, slot + 1u64, limit)
