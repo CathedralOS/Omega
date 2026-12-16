@@ -1,0 +1,194 @@
+// A Path registration names a member below a caller-supplied workspace.
+// Resolve that exact issued row before querying the filesystem. The child
+// has its own implicit inventory and never inherits the parent's arguments.
+use {build_entry}/host/path_requests.omg as paths;
+use {build_entry}/host/dependency_requests.omg as requests;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+use {omega_source}/source.omg as src;
+use {wire}/codec_bytes.omg as wire;
+use {wire}/record_views.omg as views;
+use arguments/build_inputs.omg as capture;
+use project_build/build_inputs.omg as inventory;
+use project_build/build_sources.omg as sources;
+use read_file.omg as input;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as host_paths;
+use {system}/virtual_memory.omg as vm;
+
+public data Result [copy] {
+    case Refused(reason: |paths|::Resolution);
+    case InvalidRoot;
+    case InvalidInventory;
+    case Unavailable;
+    case Capacity;
+    case InvalidSource(reason: |batch|::BatchResult);
+    case Captured(slot: u64, alias: |views|::FieldSpan, member_start: u64, member_end: u64);
+}
+
+// On Captured, path[member_start..member_end] is the canonical parent
+// for nested requests. The alias is still a span in the issuing host.
+// Source retention cannot mark a registration prepared or admit a library.
+public machine retain(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    root: @[u8],
+    base_dir: @[u8],
+    child: @|capture|::Inventory,
+    path: @mutable [u8],
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    // A refused request must leave neither a prepared page nor a successor
+    // from the previous child eligible for evaluation.
+    inputs.prepared.file_count = 0;
+    inputs.successors.reservations.requests.local_count = 0;
+    inputs.successors.captured.used = 0;
+    inputs.retained = 0;
+    inputs.source_length = 0;
+    transition {
+        child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
+            Result::InvalidInventory,
+        root.length == 0 || |entries|::check_root_length(root) == 0 || !|bytes|::no_nul(root) -> Result::InvalidRoot,
+        root.length >= path.length -> Result::Capacity,
+        _ -> {
+            let last: u8 = root[root.length - 1];
+            let start: u64 = match last == 47 || (last == 92 && root[0] != 47) {
+                true -> root.length,
+                false -> root.length + 1
+            };
+            let resolved: |paths|::Resolution = |paths|::resolve(host, identity, structural_type, base_dir, @mutable path[start..]);
+            transition resolved {
+                |paths|::Resolution::Selected { slot, alias, length } -> {
+                    transition {
+                        length == 0 || length > path.length - start -> Result::Capacity,
+                        !blocks? canonical(root) -> Result::InvalidRoot,
+                        _ -> {
+                            let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, root);
+                            match start > root.length {
+                                true -> {
+                                    path[root.length] = 47;
+                                },
+                                false -> {}
+                            };
+                            transition parent.ok {
+                                false -> Result::Capacity,
+                                true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs)
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Refused { reason: resolved }
+            }
+        }
+    }
+}
+
+// Check each directory and the final regular file beneath this root.
+// Only imports requested by the child can extend the capture.
+machine capture_entry(
+    slot: u64,
+    alias: |views|::FieldSpan,
+    path: @mutable [u8],
+    start: u64,
+    end: u64,
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace
+) -> Result
+    requires start <= end && end <= path.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, "/build.omg");
+    transition {
+        !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
+        !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
+        _ -> {
+            let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs);
+            transition result {
+                |batch|::BatchResult::Complete { .. } -> Result::Captured {
+                        slot: slot,
+                        alias: alias,
+                        member_start: start,
+                        member_end: end
+                    },
+                _ -> Result::InvalidSource { reason: result }
+            }
+        }
+    }
+}
+
+machine canonical(
+    root: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    requires |bytes|::no_nul(root)
+{
+    mutable actual: [u8; 4096];
+    transition root.length < actual.length {
+        false -> false,
+        true ->
+            match blocks? |fs|::Filesystem::canonicalize(root as + |host_paths|::Path, @mutable actual[..]) {
+                |fs|::UnitResult::Ok ->
+                    actual[root.length] == 0 && |views|::view_bytes_equal(@actual[..], |views|::FieldSpan { offset: 0, length: root.length }, root),
+                _ -> false
+            }
+    }
+}
+
+machine load(
+    entry: @[u8],
+    prefix: @[u8],
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |input|::read(entry) {
+        |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
+        |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let result: |batch|::BatchResult = match {
+                length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
+                length > inputs.pool.length -> |batch|::BatchResult::PageCapacity,
+                _ -> {
+                    let source: @[u8] = @storage[..length];
+                    match |src|::validate_source_encoding(source) {
+                        |src|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
+                        |src|::SourceEncoding::Valid -> {
+                            let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
+                            match status {
+                                |syntax|::ParseResult::Complete -> blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs),
+                                _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
+                            }
+                        }
+                    }
+                }
+            };
+            |input|::release(move buffer);
+            result
+        }
+    }
+}
