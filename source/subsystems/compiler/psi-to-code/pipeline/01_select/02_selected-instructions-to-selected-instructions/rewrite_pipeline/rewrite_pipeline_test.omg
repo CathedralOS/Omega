@@ -719,6 +719,8 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
 
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    // Two independent comparisons in one block each publish the flag unit.
+    require_ok(bufs.selected_program.published_flag_units == 2);
     // Dead constants v2=255, v3=0, v4=1 are eliminated by DCE while v1=10 stays live for saturating ADD_RR!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 7u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
@@ -1208,6 +1210,7 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
         opcode: |selected_ir|::SEL_OP_CMP_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         source_left_vreg: 1u64,
+        writes_flags: true,
         immediate_value: 42u64,
         ..
     };
@@ -1228,8 +1231,10 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
         condition_vreg: 0u64,
         ..
     };
+    bufs.selected_program.published_flag_units = 17;
     let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(fused_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.published_flag_units == 0);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0u64].taken_target_block == 1u64);
 }

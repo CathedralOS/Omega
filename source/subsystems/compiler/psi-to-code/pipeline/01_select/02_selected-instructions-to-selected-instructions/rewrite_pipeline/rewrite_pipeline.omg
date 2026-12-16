@@ -1,12 +1,9 @@
-// Canonical Stage 02 (`02_selected-instructions-to-selected-instructions`) rewrite
-// pipeline composing `strength-reduce-and-cleanup`, `scalar-immediates`,
-// `address-mode-fold`, `address-fold-and-state`, `ccmp`, `cleanup-passes`, and
-// `dead-compare-admission` to transform `representations/selected-instructions` in place.
+// Stage 02 rewrites the selected program in place. The packed, surviving
+// instruction stream is the input to register allocation.
 
 use pack_selected_blocks.omg as packing;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {cleanup_passes}/cleanup_passes.omg as clean_pass;
-use {dead_compare_admission}/dead_compare_admission.omg as dead_cmp;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_selected_instructions}/shifted_alu.omg;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
@@ -1261,16 +1258,6 @@ machine to_addr_arch(
     }
 }
 
-machine saturating_add_u64(
-    left: u64,
-    right: u64
-) -> u64 {
-    match right <= 18446744073709551615u64 - left {
-        true -> left + right,
-        false -> 18446744073709551615u64
-    }
-}
-
 machine saturating_inc_u64(
     value: u64
 ) -> u64 {
@@ -2406,24 +2393,13 @@ machine rewrite_block_instructions_loop(
     addr_arch: u8,
     cursor: u64,
     block_end: u64,
-    constants: @mutable ConstantTrackTable,
-    flag_defs: @mutable [u64],
-    flag_def_count: u64,
-    flag_clobbers: @mutable [u64],
-    flag_clobber_count: u64
+    constants: @mutable ConstantTrackTable
 ) -> u32
-    requires cursor <= block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && flag_def_count <= flag_defs.length
-        && flag_clobber_count <= flag_clobbers.length
+    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - cursor
 {
     transition cursor < block_end {
-        false -> {
-            let published: u64 = |dead_cmp|::count_published_flag_units(@flag_defs[0u64..flag_def_count], @flag_clobbers[0u64..flag_clobber_count]);
-            program.published_flag_units = saturating_add_u64(program.published_flag_units, published);
-            |selected_ir|::REWRITE_OK
-        },
+        false -> |selected_ir|::REWRITE_OK,
         true -> {
             // Propagate in-block copy aliases into operand vregs before rewriting.
             let raw_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
@@ -2492,21 +2468,6 @@ machine rewrite_block_instructions_loop(
             match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
                 false -> {
-                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < flag_defs.length {
-                        true -> {
-                            flag_defs[flag_def_count] = 1u64;
-                            flag_def_count + 1u64
-                        },
-                        false -> flag_def_count
-                    };
-                    let next_flag_clobber_count: u64 = match (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
-                            && flag_clobber_count < flag_clobbers.length {
-                        true -> {
-                            flag_clobbers[flag_clobber_count] = 2u64;
-                            flag_clobber_count + 1u64
-                        },
-                        false -> flag_clobber_count
-                    };
                     // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
                     let fold_outcome: ConstantFoldOutcome = try_fold_constant_or_self_cancel(inst, constants);
                     let folded_in_step0: bool = fold_outcome.kind != 0u8;
@@ -3846,17 +3807,7 @@ machine rewrite_block_instructions_loop(
                                 },
                                 _ -> {}
                             };
-                            rewrite_block_instructions_loop(
-                                program,
-                                addr_arch,
-                                cursor + 1u64,
-                                block_end,
-                                constants,
-                                flag_defs,
-                                next_flag_def_count,
-                                flag_clobbers,
-                                next_flag_clobber_count
-                            )
+                            rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                         }
                     }
                 }
@@ -4055,19 +4006,7 @@ machine rewrite_blocks_loop(
                 false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     clear_constant_track(constants);
-                    mutable flag_defs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-                    mutable flag_clobbers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-                    let block_status: u32 = rewrite_block_instructions_loop(
-                        program,
-                        addr_arch,
-                        start_pos,
-                        start_pos + inst_len,
-                        constants,
-                        @mutable flag_defs[..],
-                        0u64,
-                        @mutable flag_clobbers[..],
-                        0u64
-                    );
+                    let block_status: u32 = rewrite_block_instructions_loop(program, addr_arch, start_pos, start_pos + inst_len, constants);
                     match block_status != |selected_ir|::REWRITE_OK {
                         true -> block_status,
                         false -> {
@@ -5911,6 +5850,45 @@ machine pack_instructions(
     }
 }
 
+// Rust counts distinct flag units per instruction. This IR exposes one
+// condition-code unit through writes_flags, including call clobbers.
+// Count the published writers after fusion, pruning and if-conversion.
+machine finish_rewrite(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    let status: u32 = pack_instructions(program);
+    let count: u64 = program.instruction_count;
+    transition {
+        status != |selected_ir|::REWRITE_OK -> status,
+        count > program.instructions.length -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, count),
+        _ -> {
+            let flags: u64 = count_writers(@program.instructions[..count], 0, 0);
+            program.published_flag_units = flags;
+            |selected_ir|::REWRITE_OK
+        }
+    }
+
+    machine count_writers(
+        rows: @[|selected_ir|::SelectedInstructionEntry],
+        index: u64,
+        writers: u64
+    ) -> u64
+        requires writers <= index && index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> writers,
+            true -> {
+                let next: u64 = match rows[index].writes_flags {
+                    true -> writers + 1,
+                    false -> writers
+                };
+                count_writers(rows, index + 1, next)
+            }
+        }
+    }
+}
+
 public machine rewrite_selected_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
@@ -5949,7 +5927,7 @@ public machine rewrite_selected_instructions(
                                         false -> if_convert_return_branches_all(program, blocks)
                                     };
                                     prune_unreachable_blocks_all(program, blocks);
-                                    pack_instructions(program)
+                                    finish_rewrite(program)
                                 }
                             }
                         }
