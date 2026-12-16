@@ -885,6 +885,43 @@ public machine test_boundary_waiting_contracts()
     ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 }
 
+public machine test_standalone_waiting_transfers()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    // The callee and caller agree on the effect in each case. Whether an
+    // ordinary entry can supply the required transfers is a separate check.
+    expect(
+        "boundary trait Device { machine read() -> u64 reaches none suspends?; } machine relay() -> u64 reaches Device invokes Device suspends? { suspends? Device::read() } machine main() {}",
+        false,
+        @mutable workspace
+    );
+    expect("boundary trait Device { machine read() -> u64 reaches none suspends?; } machine unused() suspends? {} machine main() {}", true, @mutable workspace);
+    expect(
+        "boundary trait Device { machine read() -> u64 reaches none blocks?; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks? Device::read() } machine main() {}",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "boundary trait Device { machine read() -> u64 reaches none; } machine relay() -> u64 reaches Device invokes Device { Device::read() } machine unused() suspends? {} machine main() {}",
+        false,
+        @mutable workspace
+    );
+    expect("machine leaf() suspends? {} machine main() suspends? { suspends? leaf(); }", true, @mutable workspace);
+
+    machine expect(
+        source: @[u8],
+        admitted: bool,
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        check(|envelope|::has_checked_application_entry(workspace, "main") == admitted);
+    }
+}
+
 public machine test_unproved_waiting_guarantees()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

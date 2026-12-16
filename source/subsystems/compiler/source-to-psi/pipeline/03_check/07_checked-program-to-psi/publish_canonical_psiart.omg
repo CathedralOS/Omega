@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use production/stored_views.omg as views;
 use production/constructors.omg;
@@ -466,6 +467,66 @@ public machine select_entry(
                     _ -> select(resolved, program, name, slot + 1, count, slot + 1)
                 }
             }
+        }
+    }
+}
+
+// An ordinary application has no caller-owned task or provider wait rows.
+// Like synchronization/transfers.rs::direct, check the whole module when
+// any machine advertises suspension. A declaration alone is not a call.
+public machine select_application_entry(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    entry_name: @[u8]
+) -> u64 {
+    let entry: u64 = select_entry(resolved, program, entry_name);
+    let count: u64 = program.machine_count as u64;
+    transition {
+        entry == 0 || entry_name.length == 0 || count > program.machines.length -> 0,
+        direct(typed, program, count, false) -> entry,
+        _ -> 0
+    }
+
+    machine direct(
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        remaining: u64,
+        suspends_anywhere: bool
+    ) -> bool
+        requires remaining <= program.machines.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(program, program.inst_count as u64)),
+            _ -> {
+                let symbol: u64 = program.machines[remaining - 1].sym_id as u64;
+                let index: u64 = symbol -| 1;
+                transition {
+                    symbol == 0 || index >= typed.waiting.length -> false,
+                    _ -> {
+                        let contract: |typed_table|::WaitingContract = typed.waiting[index];
+                        transition {
+                            contract.block_modality == |semantics|::MODALITY_MUST || contract.suspend_modality == |semantics|::MODALITY_MUST -> false,
+                            _ -> direct(typed, program, remaining - 1, suspends_anywhere || contract.suspend_modality != |semantics|::MODALITY_NEVER)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine internal(
+        program: @|lowered_ir|::LoweredProgram,
+        remaining: u64
+    ) -> bool
+        requires remaining <= program.insts.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            program.insts[remaining - 1].op == |lowered_ir|::OP_BOUNDARY_CALL -> false,
+            _ -> internal(program, remaining - 1)
         }
     }
 }
@@ -1912,7 +1973,10 @@ public machine publish_for_entry(
 ) -> CanonicalPsiCustodyPublishResult {
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
-    let entry: u64 = select_entry(resolved, program, entry_name);
+    let entry: u64 = match entry_name.length == 0 {
+        true -> select_entry(resolved, program, entry_name),
+        false -> select_application_entry(resolved, typed, program, entry_name)
+    };
     let result: CanonicalPsiCustodyPublishResult = publish_selected(
         resolved,
         typed,
