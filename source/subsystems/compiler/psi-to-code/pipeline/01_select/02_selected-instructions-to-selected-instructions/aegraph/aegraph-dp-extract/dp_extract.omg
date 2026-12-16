@@ -150,17 +150,22 @@ machine eval_node_cost(
     let rclass: u8 = |cm|::node_reg_class(node.op_tag);
     let tr: u8 = |cm|::node_tie_rank(node.op_tag);
     let nid_idx: u64 = nid as u64;
-    let own_bytes: u64 = match prices.length > 0u64 && nid_idx < prices.length {
-        true -> prices[nid_idx] as u64,
-        _ -> 0u64
-    };
-    transition node.arity == 0u8 {
-        true -> {
-            let gpr: u16 = select_u16(rclass == |cm|::REG_CLASS_GPR, 1u16, 0u16);
-            let vec: u16 = select_u16(rclass == |cm|::REG_CLASS_VEC128, 1u16, 0u16);
-            finish_class_cost(own_bytes, 0u8, op_c.latency, op_c.recip_throughput_q4 as u32, gpr, vec, 1u16, nid, tr, model)
-        },
-        _ -> eval_node_with_children(node, nid, own_bytes, shared, costs, nodes, prices, has_const_val, model, op_c, rclass, tr, empty)
+    transition prices.length > 0u64 && nid_idx >= prices.length {
+        true -> empty,
+        _ -> {
+            let own_bytes: u64 = match prices.length > 0u64 && nid_idx < prices.length {
+                true -> prices[nid_idx] as u64,
+                _ -> 0u64
+            };
+            transition node.arity == 0u8 {
+                true -> {
+                    let gpr: u16 = select_u16(rclass == |cm|::REG_CLASS_GPR, 1u16, 0u16);
+                    let vec: u16 = select_u16(rclass == |cm|::REG_CLASS_VEC128, 1u16, 0u16);
+                    finish_class_cost(own_bytes, 0u8, op_c.latency, op_c.recip_throughput_q4 as u32, gpr, vec, 1u16, nid, tr, model)
+                },
+                _ -> eval_node_with_children(node, nid, own_bytes, shared, costs, nodes, prices, has_const_val, model, op_c, rclass, tr, empty)
+            }
+        }
     }
 }
 
@@ -269,7 +274,7 @@ machine eval_node_with_children(
     empty: ClassCost
 ) -> ClassCost {
     let i0: u64 = node.c0 as u64;
-    transition i0 >= costs.length || !costs[i0].ready {
+    transition node.arity > 3u8 || i0 >= costs.length || !costs[i0].ready {
         true -> empty,
         _ -> {
             let k0: ClassCost = child_cost(costs[i0], shared, i0);
@@ -509,6 +514,22 @@ machine pick_best(
     }
 }
 
+machine clear_class_costs_loop(
+    costs: @mutable [ClassCost],
+    idx: u64
+)
+    requires idx <= costs.length
+    terminates by costs.length - idx
+{
+    transition idx < costs.length {
+        true -> {
+            costs[idx] = empty_class_cost();
+            clear_class_costs_loop(costs, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
 machine solve_topo_loop_priced(
     topo_order: @[u32],
     classes: @[EClassSpan],
@@ -534,41 +555,46 @@ machine solve_topo_loop_priced(
             transition cid >= classes.length || cid >= costs.length {
                 true -> false,
                 _ -> {
-                    let forced: bool = cid < selected_has.length && cid < selected_node.length && selected_has[cid];
+                    let forced: bool = cid < selected_has.length && selected_has[cid];
                     match forced {
                         true -> {
-                            let forced_nid: u64 = selected_node[cid] as u64;
-                            match forced_nid <= 4294967294u64 && forced_nid + 1u64 <= nodes.length {
+                            match cid < selected_node.length {
                                 true -> {
-                                    let chosen: ClassCost = solve_class_nodes(
-                                        nodes,
-                                        forced_nid,
-                                        forced_nid + 1u64,
-                                        shared,
-                                        can_emit,
-                                        prices,
-                                        has_const_val,
-                                        preserves_exact,
-                                        costs,
-                                        model,
-                                        empty_class_cost()
-                                    );
-                                    costs[cid] = chosen;
-                                    solve_topo_loop_priced(
-                                        topo_order,
-                                        classes,
-                                        nodes,
-                                        model,
-                                        t_idx + 1u64,
-                                        shared,
-                                        can_emit,
-                                        prices,
-                                        has_const_val,
-                                        preserves_exact,
-                                        selected_has,
-                                        selected_node,
-                                        costs
-                                    )
+                                    let forced_nid: u64 = selected_node[cid] as u64;
+                                    match forced_nid <= 4294967294u64 && forced_nid + 1u64 <= nodes.length {
+                                        true -> {
+                                            let chosen: ClassCost = solve_class_nodes(
+                                                nodes,
+                                                forced_nid,
+                                                forced_nid + 1u64,
+                                                shared,
+                                                can_emit,
+                                                prices,
+                                                has_const_val,
+                                                preserves_exact,
+                                                costs,
+                                                model,
+                                                empty_class_cost()
+                                            );
+                                            costs[cid] = chosen;
+                                            solve_topo_loop_priced(
+                                                topo_order,
+                                                classes,
+                                                nodes,
+                                                model,
+                                                t_idx + 1u64,
+                                                shared,
+                                                can_emit,
+                                                prices,
+                                                has_const_val,
+                                                preserves_exact,
+                                                selected_has,
+                                                selected_node,
+                                                costs
+                                            )
+                                        },
+                                        _ -> false
+                                    }
                                 },
                                 _ -> false
                             }
@@ -619,6 +645,38 @@ machine solve_topo_loop_priced(
     }
 }
 
+machine solve_topo_priced(
+    topo_order: @[u32],
+    classes: @[EClassSpan],
+    nodes: @[ENodeRecord],
+    model: |cm|::TargetCostModel,
+    shared: @[u64],
+    can_emit: @[bool],
+    prices: @[u32],
+    has_const_val: @[bool],
+    preserves_exact: @[bool],
+    selected_has: @[bool],
+    selected_node: @[u32],
+    costs: @mutable [ClassCost]
+) -> bool {
+    clear_class_costs_loop(costs, 0u64);
+    solve_topo_loop_priced(
+        topo_order,
+        classes,
+        nodes,
+        model,
+        0u64,
+        shared,
+        can_emit,
+        prices,
+        has_const_val,
+        preserves_exact,
+        selected_has,
+        selected_node,
+        costs
+    )
+}
+
 public machine solve_dp_extraction_priced(
     topo_order: @[u32],
     classes: @[EClassSpan],
@@ -633,21 +691,7 @@ public machine solve_dp_extraction_priced(
     costs: @mutable [ClassCost]
 ) -> bool {
     let empty_bool: [bool; 1] = [false];
-    solve_topo_loop_priced(
-        topo_order,
-        classes,
-        nodes,
-        model,
-        0u64,
-        shared,
-        can_emit,
-        prices,
-        has_const_val,
-        @empty_bool[0u64..0u64],
-        selected_has,
-        selected_node,
-        costs
-    )
+    solve_topo_priced(topo_order, classes, nodes, model, shared, can_emit, prices, has_const_val, @empty_bool[0u64..0u64], selected_has, selected_node, costs)
 }
 
 public machine solve_dp_extraction(
@@ -660,12 +704,11 @@ public machine solve_dp_extraction(
     let empty_u64: [u64; 1] = [0u64];
     let empty_bool: [bool; 1] = [false];
     let empty_u32: [u32; 1] = [0u32];
-    solve_topo_loop_priced(
+    solve_topo_priced(
         topo_order,
         classes,
         nodes,
         model,
-        0u64,
         @empty_u64[0u64..0u64],
         @empty_bool[0u64..0u64],
         @empty_u32[0u64..0u64],
@@ -681,6 +724,11 @@ public machine solve_dp_extraction(
 public data StackFrame [copy] {
     class_id: u32;
     expanded: bool;
+}
+
+public data ScheduleResult [copy] {
+    ok: bool;
+    len: u64;
 }
 
 machine child_reg_need(
@@ -704,10 +752,17 @@ machine push_frame(
     stack: @mutable [StackFrame],
     sp: u64,
     cid: u32,
-    expanded: bool
-) -> u64 {
-    transition sp >= stack.length {
-        true -> sp,
+    expanded: bool,
+    overflow: @mutable bool
+) -> u64
+    requires sp <= stack.length
+    ensures result <= stack.length
+{
+    transition $overflow || sp >= stack.length {
+        true -> {
+            $overflow = true;
+            sp
+        },
         _ -> {
             stack[sp] = StackFrame { class_id: cid, expanded: expanded };
             sp + 1u64
@@ -721,22 +776,26 @@ machine push_two_ordered(
     prc: u8,
     costs: @[ClassCost],
     stack: @mutable [StackFrame],
-    sp: u64
-) -> u64 {
+    sp: u64,
+    overflow: @mutable bool
+) -> u64
+    requires sp <= stack.length
+    ensures result <= stack.length
+{
     transition c0 == c1 {
-        true -> push_frame(stack, sp, c0, false),
+        true -> push_frame(stack, sp, c0, false, overflow),
         _ -> {
             let r0: u16 = child_reg_need(costs, c0, prc);
             let r1: u16 = child_reg_need(costs, c1, prc);
             // LIFO: push lighter first, heavier second (so heavier pops first).
             transition r0 >= r1 {
                 true -> {
-                    let sp1: u64 = push_frame(stack, sp, c1, false);
-                    push_frame(stack, sp1, c0, false)
+                    let sp1: u64 = push_frame(stack, sp, c1, false, overflow);
+                    push_frame(stack, sp1, c0, false, overflow)
                 },
                 _ -> {
-                    let sp1: u64 = push_frame(stack, sp, c0, false);
-                    push_frame(stack, sp1, c1, false)
+                    let sp1: u64 = push_frame(stack, sp, c0, false, overflow);
+                    push_frame(stack, sp1, c1, false, overflow)
                 }
             }
         }
@@ -748,69 +807,81 @@ machine push_ordered_children(
     node: ENodeRecord,
     costs: @[ClassCost],
     stack: @mutable [StackFrame],
-    sp: u64
-) -> u64 {
+    sp: u64,
+    overflow: @mutable bool
+) -> u64
+    requires sp <= stack.length
+    ensures result <= stack.length
+{
     let prc: u8 = |cm|::node_reg_class(node.op_tag);
     transition node.arity == 0u8 {
         true -> sp,
         _ -> {
             transition node.arity == 1u8 {
-                true -> push_frame(stack, sp, node.c0, false),
+                true -> push_frame(stack, sp, node.c0, false, overflow),
                 _ -> {
                     transition node.arity == 2u8 {
-                        true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp),
+                        true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp, overflow),
                         _ -> {
-                            // 3-ary: deduplicate and sort by descending regs_needed (stable on ties).
-                            transition node.c0 == node.c1 {
-                                true -> push_two_ordered(node.c0, node.c2, prc, costs, stack, sp),
+                            transition node.arity > 3u8 {
+                                true -> {
+                                    $overflow = true;
+                                    sp
+                                },
                                 _ -> {
-                                    transition node.c2 == node.c0 || node.c2 == node.c1 {
-                                        true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp),
+                                    // 3-ary: deduplicate and sort by descending regs_needed (stable on ties).
+                                    transition node.c0 == node.c1 {
+                                        true -> push_two_ordered(node.c0, node.c2, prc, costs, stack, sp, overflow),
                                         _ -> {
-                                            let r0: u16 = child_reg_need(costs, node.c0, prc);
-                                            let r1: u16 = child_reg_need(costs, node.c1, prc);
-                                            let r2: u16 = child_reg_need(costs, node.c2, prc);
-                                            // Stable insertion sort for 3 elements (descending: hi >= mid >= lo).
-                                            let a_id: u32 = match r1 > r0 {
-                                                true -> node.c1,
-                                                _ -> node.c0
-                                            };
-                                            let a_r: u16 = match r1 > r0 {
-                                                true -> r1,
-                                                _ -> r0
-                                            };
-                                            let b_id: u32 = match r1 > r0 {
-                                                true -> node.c0,
-                                                _ -> node.c1
-                                            };
-                                            let b_r: u16 = match r1 > r0 {
-                                                true -> r0,
-                                                _ -> r1
-                                            };
-                                            let hi_id: u32 = match r2 > a_r {
-                                                true -> node.c2,
-                                                _ -> a_id
-                                            };
-                                            let mid_id: u32 = match r2 > a_r {
-                                                true -> a_id,
-                                                _ ->
-                                                    match r2 > b_r {
+                                            transition node.c2 == node.c0 || node.c2 == node.c1 {
+                                                true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp, overflow),
+                                                _ -> {
+                                                    let r0: u16 = child_reg_need(costs, node.c0, prc);
+                                                    let r1: u16 = child_reg_need(costs, node.c1, prc);
+                                                    let r2: u16 = child_reg_need(costs, node.c2, prc);
+                                                    // Stable insertion sort for 3 elements (descending: hi >= mid >= lo).
+                                                    let a_id: u32 = match r1 > r0 {
+                                                        true -> node.c1,
+                                                        _ -> node.c0
+                                                    };
+                                                    let a_r: u16 = match r1 > r0 {
+                                                        true -> r1,
+                                                        _ -> r0
+                                                    };
+                                                    let b_id: u32 = match r1 > r0 {
+                                                        true -> node.c0,
+                                                        _ -> node.c1
+                                                    };
+                                                    let b_r: u16 = match r1 > r0 {
+                                                        true -> r0,
+                                                        _ -> r1
+                                                    };
+                                                    let hi_id: u32 = match r2 > a_r {
                                                         true -> node.c2,
-                                                        _ -> b_id
-                                                    }
-                                            };
-                                            let lo_id: u32 = match r2 > a_r {
-                                                true -> b_id,
-                                                _ ->
-                                                    match r2 > b_r {
+                                                        _ -> a_id
+                                                    };
+                                                    let mid_id: u32 = match r2 > a_r {
+                                                        true -> a_id,
+                                                        _ ->
+                                                            match r2 > b_r {
+                                                                true -> node.c2,
+                                                                _ -> b_id
+                                                            }
+                                                    };
+                                                    let lo_id: u32 = match r2 > a_r {
                                                         true -> b_id,
-                                                        _ -> node.c2
-                                                    }
-                                            };
-                                            // Push lo, then mid, then hi so hi pops & executes first.
-                                            let sp1: u64 = push_frame(stack, sp, lo_id, false);
-                                            let sp2: u64 = push_frame(stack, sp1, mid_id, false);
-                                            push_frame(stack, sp2, hi_id, false)
+                                                        _ ->
+                                                            match r2 > b_r {
+                                                                true -> b_id,
+                                                                _ -> node.c2
+                                                            }
+                                                    };
+                                                    // Push lo, then mid, then hi so hi pops & executes first.
+                                                    let sp1: u64 = push_frame(stack, sp, lo_id, false, overflow);
+                                                    let sp2: u64 = push_frame(stack, sp1, mid_id, false, overflow);
+                                                    push_frame(stack, sp2, hi_id, false, overflow)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -846,45 +917,75 @@ machine schedule_dfs_loop(
     out_sched: @mutable [u32],
     out_len: u64,
     step: u64,
-    max_steps: u64
-) -> u64
+    max_steps: u64,
+    overflow: @mutable bool
+) -> ScheduleResult
     requires sp <= stack.length && step <= max_steps
     terminates by max_steps - step
 {
-    transition sp == 0u64 || step >= max_steps {
-        true -> out_len,
+    let fail: ScheduleResult = ScheduleResult { ok: false, len: 0u64 };
+    transition sp == 0u64 {
+        true -> ScheduleResult { ok: true, len: out_len },
         _ -> {
-            let next_sp: u64 = sp - 1u64;
-            let frame: StackFrame = stack[next_sp];
-            let cid: u64 = frame.class_id as u64;
-            transition cid >= emitted.length || cid >= costs.length {
-                true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
+            transition step >= max_steps {
+                true -> fail,
                 _ -> {
-                    transition emitted[cid] {
-                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
+                    let next_sp: u64 = sp - 1u64;
+                    let frame: StackFrame = stack[next_sp];
+                    let cid: u64 = frame.class_id as u64;
+                    transition cid >= emitted.length || cid >= costs.length {
+                        true -> fail,
                         _ -> {
-                            transition frame.expanded {
-                                true -> {
-                                    emitted[cid] = true;
-                                    transition out_len < out_sched.length {
-                                        true -> {
-                                            out_sched[out_len] = frame.class_id;
-                                            schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len + 1u64, step + 1u64, max_steps)
-                                        },
-                                        _ -> out_len
-                                    }
-                                },
+                            transition emitted[cid] {
+                                true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps, overflow),
                                 _ -> {
-                                    let cc: ClassCost = costs[cid];
-                                    let nid: u64 = cc.best_node as u64;
-                                    transition !cc.ready || nid >= nodes.length {
-                                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
+                                    transition frame.expanded {
+                                        true -> {
+                                            emitted[cid] = true;
+                                            transition out_len < out_sched.length {
+                                                true -> {
+                                                    out_sched[out_len] = frame.class_id;
+                                                    schedule_dfs_loop(
+                                                        nodes,
+                                                        costs,
+                                                        emitted,
+                                                        stack,
+                                                        next_sp,
+                                                        out_sched,
+                                                        out_len + 1u64,
+                                                        step + 1u64,
+                                                        max_steps,
+                                                        overflow
+                                                    )
+                                                },
+                                                _ -> fail
+                                            }
+                                        },
                                         _ -> {
-                                            let sp1: u64 = push_frame(stack, next_sp, frame.class_id, true);
-                                            let sp2: u64 = push_ordered_children(nodes[nid], costs, stack, sp1);
-                                            transition sp2 > stack.length {
-                                                true -> out_len,
-                                                _ -> schedule_dfs_loop(nodes, costs, emitted, stack, sp2, out_sched, out_len, step + 1u64, max_steps)
+                                            let cc: ClassCost = costs[cid];
+                                            let nid: u64 = cc.best_node as u64;
+                                            transition !cc.ready || nid >= nodes.length {
+                                                true -> fail,
+                                                _ -> {
+                                                    let sp1: u64 = push_frame(stack, next_sp, frame.class_id, true, overflow);
+                                                    let sp2: u64 = push_ordered_children(nodes[nid], costs, stack, sp1, overflow);
+                                                    transition $overflow {
+                                                        true -> fail,
+                                                        _ ->
+                                                            schedule_dfs_loop(
+                                                                nodes,
+                                                                costs,
+                                                                emitted,
+                                                                stack,
+                                                                sp2,
+                                                                out_sched,
+                                                                out_len,
+                                                                step + 1u64,
+                                                                max_steps,
+                                                                overflow
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -898,6 +999,26 @@ machine schedule_dfs_loop(
     }
 }
 
+public machine schedule_root_checked(
+    nodes: @[ENodeRecord],
+    costs: @[ClassCost],
+    root_class: u32,
+    emitted: @mutable [bool],
+    stack: @mutable [StackFrame],
+    out_sched: @mutable [u32]
+) -> ScheduleResult {
+    transition stack.length == 0u64 {
+        true -> ScheduleResult { ok: false, len: 0u64 },
+        _ -> {
+            let n2: u64 = sat_add_u64(emitted.length, emitted.length);
+            let max_steps: u64 = sat_add_u64(1u64, sat_add_u64(n2, n2));
+            stack[0u64] = StackFrame { class_id: root_class, expanded: false };
+            mutable overflow: bool = false;
+            schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64, 0u64, max_steps, @mutable overflow)
+        }
+    }
+}
+
 public machine schedule_root(
     nodes: @[ENodeRecord],
     costs: @[ClassCost],
@@ -906,14 +1027,10 @@ public machine schedule_root(
     stack: @mutable [StackFrame],
     out_sched: @mutable [u32]
 ) -> u64 {
-    transition stack.length == 0u64 {
-        true -> 0u64,
-        _ -> {
-            let n2: u64 = sat_add_u64(emitted.length, emitted.length);
-            let max_steps: u64 = sat_add_u64(1u64, sat_add_u64(n2, n2));
-            stack[0u64] = StackFrame { class_id: root_class, expanded: false };
-            schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64, 0u64, max_steps)
-        }
+    let res: ScheduleResult = schedule_root_checked(nodes, costs, root_class, emitted, stack, out_sched);
+    match res.ok {
+        true -> res.len,
+        _ -> 0u64
     }
 }
 
@@ -1113,7 +1230,8 @@ machine visit_forest(
                             let cost: ClassCost = costs[parent];
                             let nid: u64 = cost.best_node as u64;
                             transition {
-                                !cost.ready || nid >= nodes.length || cost.total_cost < cost.cycle_cost -> invalid,
+                                !cost.ready || nid >= nodes.length || cost.total_cost < cost.cycle_cost || (prices.length > 0u64 && nid >= prices.length) ->
+                                    invalid,
                                 _ -> {
                                     let node: ENodeRecord = nodes[nid];
                                     let own: |cm|::OpCost = |cm|::node_cost(model, node.op_tag, node.const_val);
@@ -1215,12 +1333,11 @@ public machine solve_dp_roots_with_exact_preference(
     let empty_u64: [u64; 1] = [0u64];
     let empty_u32: [u32; 1] = [0u32];
     let empty_bool: [bool; 1] = [false];
-    let ok: bool = solve_topo_loop_priced(
+    let ok: bool = solve_topo_priced(
         topo,
         classes,
         nodes,
         model,
-        0u64,
         @empty_u64[0u64..0u64],
         @empty_bool[0u64..0u64],
         @empty_u32[0u64..0u64],
@@ -1248,12 +1365,11 @@ public machine solve_dp_roots_with_exact_preference(
                     let graph: ForestScore = visit_forest(topo, classes, nodes, tree, @empty_u32[0u64..0u64], model, marks, shared, topo.length, true, zero);
                     let proposed: bool = match graph.ok {
                         true ->
-                            solve_topo_loop_priced(
+                            solve_topo_priced(
                                 topo,
                                 classes,
                                 nodes,
                                 model,
-                                0u64,
                                 shared,
                                 @empty_bool[0u64..0u64],
                                 @empty_u32[0u64..0u64],

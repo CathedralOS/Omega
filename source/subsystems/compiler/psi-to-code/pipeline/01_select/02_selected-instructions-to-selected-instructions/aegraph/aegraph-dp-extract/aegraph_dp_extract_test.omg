@@ -2813,3 +2813,258 @@ public machine test_trial_copy_chain_matcher_and_eight_site_pairs(
     bufs.dag_oracle_ws.selected_node_for_class[0u64] = 0u32;
     require_true(bufs.dag_oracle_ws.selected_node_for_class[0u64] == 0u32);
 }
+
+public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_bool: [bool; 1] = [false];
+    let empty_u32: [u32; 1] = [0u32];
+
+    // 1. Out-of-bounds price entry in priced mode must fail closed instead of pricing as 0 bytes.
+    let nodes: [|dp|::ENodeRecord; 3] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let classes: [|dp|::EClassSpan; 2] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 }
+    ];
+    let topo: [u32; 2] = [0u32, 1u32];
+    let roots: [u32; 1] = [1u32];
+
+    // Positive twin: full prices [4, 8, 2] pick node 2 (6 total bytes).
+    let full_prices: [u32; 3] = [4u32, 8u32, 2u32];
+    require_true(|dp|::solve_dp_extraction_priced(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        m4,
+        @empty_u64[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @full_prices[..],
+        @empty_bool[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @mutable bufs.costs[0u64..2u64]
+    ));
+    require_true(bufs.costs[1u64].ready && bufs.costs[1u64].best_node == 2u32 && bufs.costs[1u64].subtree_bytes == 6u64);
+    mutable marks: [|dp|::ForestClass; 2];
+    mutable shared: [u64; 2] = [0u64, 0u64];
+    let score_ok: |dp|::ForestScore = |dp|::score_forest_priced(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @bufs.costs[0u64..2u64],
+        @roots[..],
+        @full_prices[..],
+        m4,
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    require_true(score_ok.ok && score_ok.bytes == 6u64);
+
+    // Negative twin: truncated prices [4, 8] must reject unpriced node 2 (not price it at 0 bytes),
+    // so class 1 selects node 1 (12 total bytes); score_forest_priced with [4] must return ok == false.
+    let short_prices: [u32; 2] = [4u32, 8u32];
+    require_true(|dp|::solve_dp_extraction_priced(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        m4,
+        @empty_u64[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @short_prices[..],
+        @empty_bool[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @mutable bufs.costs[0u64..2u64]
+    ));
+    require_true(bufs.costs[1u64].ready && bufs.costs[1u64].best_node == 1u32 && bufs.costs[1u64].subtree_bytes == 12u64);
+    let score_oob: |dp|::ForestScore = |dp|::score_forest_priced(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @bufs.costs[0u64..2u64],
+        @roots[..],
+        @short_prices[0u64..1u64],
+        m4,
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    require_true(!score_oob.ok);
+
+    // 2. Truncated selected_node when selected_has[1] is true must fail closed.
+    let sel_has: [bool; 2] = [false, true];
+    let sel_node_short: [u32; 1] = [0u32];
+    require_true(!|dp|::solve_dp_extraction_priced(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        m4,
+        @empty_u64[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @empty_u32[0u64..0u64],
+        @empty_bool[0u64..0u64],
+        @sel_has[..],
+        @sel_node_short[..],
+        @mutable bufs.costs[0u64..2u64]
+    ));
+
+    // 3. Stale costs entries must be cleared before solving so forward references never read prior ready state.
+    let stale_nodes: [|dp|::ENodeRecord; 2] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 1u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let stale_classes: [|dp|::EClassSpan; 2] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 }
+    ];
+    let topo_only0: [u32; 1] = [0u32];
+    bufs.costs[1u64].ready = true;
+    require_true(|dp|::solve_dp_extraction(@topo_only0[..], @stale_classes[..], @stale_nodes[..], m4, @mutable bufs.costs[0u64..2u64]));
+    require_true(!bufs.costs[1u64].ready && !bufs.costs[0u64].ready);
+
+    // 4. schedule_root_checked / schedule_root fail closed on stack overflow, output overflow, and unready children.
+    let chain_nodes: [|dp|::ENodeRecord; 3] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 1u8,
+            c0: 1u32,
+            c1: 0u32,
+            c2: 0u32
+        }
+    ];
+    let chain_classes: [|dp|::EClassSpan; 3] = [
+        |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 1u32 }
+    ];
+    let chain_topo: [u32; 3] = [0u32, 1u32, 2u32];
+    require_true(|dp|::solve_dp_extraction(@chain_topo[..], @chain_classes[..], @chain_nodes[..], m4, @mutable bufs.costs[0u64..3u64]));
+
+    // Positive twin: sufficient stack and output emit [0, 1, 2].
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    let sched_ok: |dp|::ScheduleResult = |dp|::schedule_root_checked(
+        @chain_nodes[..],
+        @bufs.costs[0u64..3u64],
+        2u32,
+        @mutable bufs.emitted[0u64..3u64],
+        @mutable bufs.stack[0u64..4u64],
+        @mutable bufs.sched[0u64..3u64]
+    );
+    require_true(sched_ok.ok && sched_ok.len == 3u64 && bufs.sched[0u64] == 0u32 && bufs.sched[1u64] == 1u32 && bufs.sched[2u64] == 2u32);
+
+    // Negative twin: 1-slot stack overflows when expanding c2 -> must fail closed (not emit c2 without c1!).
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    let sched_stack_ovf: |dp|::ScheduleResult = |dp|::schedule_root_checked(
+        @chain_nodes[..],
+        @bufs.costs[0u64..3u64],
+        2u32,
+        @mutable bufs.emitted[0u64..3u64],
+        @mutable bufs.stack[0u64..1u64],
+        @mutable bufs.sched[0u64..3u64]
+    );
+    require_true(!sched_stack_ovf.ok && sched_stack_ovf.len == 0u64);
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    require_true(|dp|::schedule_root(
+        @chain_nodes[..],
+        @bufs.costs[0u64..3u64],
+        2u32,
+        @mutable bufs.emitted[0u64..3u64],
+        @mutable bufs.stack[0u64..1u64],
+        @mutable bufs.sched[0u64..3u64]
+    ) == 0u64);
+
+    // Negative twin: 2-slot output overflows on 3-node chain -> must fail closed.
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    let sched_out_ovf: |dp|::ScheduleResult = |dp|::schedule_root_checked(
+        @chain_nodes[..],
+        @bufs.costs[0u64..3u64],
+        2u32,
+        @mutable bufs.emitted[0u64..3u64],
+        @mutable bufs.stack[0u64..4u64],
+        @mutable bufs.sched[0u64..2u64]
+    );
+    require_true(!sched_out_ovf.ok && sched_out_ovf.len == 0u64);
+
+    // Negative twin: unready child c0 must fail closed instead of emitting c1/c2 without c0.
+    bufs.costs[0u64].ready = false;
+    bufs.emitted[0u64] = false;
+    bufs.emitted[1u64] = false;
+    bufs.emitted[2u64] = false;
+    let sched_unready: |dp|::ScheduleResult = |dp|::schedule_root_checked(
+        @chain_nodes[..],
+        @bufs.costs[0u64..3u64],
+        2u32,
+        @mutable bufs.emitted[0u64..3u64],
+        @mutable bufs.stack[0u64..4u64],
+        @mutable bufs.sched[0u64..3u64]
+    );
+    require_true(!sched_unready.ok && sched_unready.len == 0u64);
+}
