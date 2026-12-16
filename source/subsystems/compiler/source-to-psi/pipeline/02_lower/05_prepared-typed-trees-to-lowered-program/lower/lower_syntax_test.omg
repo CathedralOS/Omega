@@ -1458,3 +1458,65 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
+
+public machine test_const_generic_callback_instance_and_plain_type_refusal()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 0u32, 0u64, 5u64);
+    let witness_name: u32 = |rside|::intern_name(@mutable resolved.names, "witness");
+    let witness_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, witness_name, true, 1u32, 6u64, 13u64);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    require_ok(apply_sym > 0u32 && witness_sym > 0u32 && fn_ty != |tside|::TYPE_NONE);
+    set_sym_type(@mutable typed, apply_sym, fn_ty);
+    set_sym_type(@mutable typed, witness_sym, fn_ty);
+
+    match apply_sym > 0u32 && (apply_sym as u64) <= |rside|::MAX_SYMBOLS {
+        false -> require_ok(false),
+        true -> {
+            let apply_slot: u64 = (apply_sym - 1u32) as u64;
+            resolved.type_parameters[apply_slot] = make_span(0u64, 1u64);
+            resolved.generic_binders[apply_slot] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+
+            let arg_syms: [u32; 1] = [witness_sym];
+            let spec_id: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 0u32, false, 1u64, @arg_syms[..]);
+            require_ok(spec_id != |pside|::SPEC_NONE);
+
+            mutable tables: |trees|::SyntaxTreeTables;
+            |trees|::clear(@mutable tables);
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(42), .. };
+            tables.expressions.count = 1u64;
+            typed.expr_types[0] = |tside|::TYPE_U64;
+            tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+            tables.statements.handles[0] = make_handle(0u64);
+            tables.statements.count = 1u32;
+            tables.statements.handle_count = 1u32;
+            mutable decl: |machines|::Machine;
+            decl.generics.type_parameters = make_span(0u64, 1u64);
+            decl.statements = make_span(0u64, 1u64);
+
+            mutable params: |machines|::ParameterPage;
+            mutable clauses: |machines|::ClausePage;
+            mutable program: |lpir|::LoweredProgram;
+
+            // Positive twin: non-plain (`const` generic) machine accepts monomorphic `KIND_MACHINE` argument.
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("apply witness", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, apply_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1u32);
+
+            // Negative twin: plain-type generic machine (`plain_types: true`) refuses `KIND_MACHINE` argument fail-closed.
+            resolved.generic_binders[apply_slot] = |rside|::GenericBinders { plain_types: true, bounded: false, .. };
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("apply witness", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, apply_sym, @mutable program);
+            require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+        }
+    };
+}
