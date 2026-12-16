@@ -15,6 +15,20 @@ pub struct ConstantRead {
 }
 
 impl ConstantRead {
+    /// Construct a constant read directly from source-free side-table metadata
+    /// without retaining `PreparedTypedTrees` or `FrozenTypedTrees`.
+    pub fn from_evaluated(
+        name: impl Into<String>,
+        declaration: Option<source_admission::RetainedDeclaration>,
+        value: Option<numeric_literals::EvaluatedConstant>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            declaration,
+            value,
+        }
+    }
+
     pub fn from_preparation(prepared: &crate::PreparedTypedTrees) -> Vec<Self> {
         let source = prepared.trees();
         prepared
