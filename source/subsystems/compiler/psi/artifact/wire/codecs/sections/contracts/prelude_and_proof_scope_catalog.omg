@@ -23,6 +23,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use codecs/proofs/proposition_table.omg as propositions;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 
 const PSICORE_FORMAT_MARKER: u16 = 5u16;
@@ -1568,7 +1569,7 @@ public machine decode_theorem_applications(
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let status: u8 = |contracts|::decode_scalar_term(reader, bytes);
+                let status: u8 = |propositions|::decode_scalar_term(reader, bytes);
                 match status != |codec|::CODEC_OK {
                     true -> status,
                     false -> read_terms(reader, bytes, remaining_items - 1u64)

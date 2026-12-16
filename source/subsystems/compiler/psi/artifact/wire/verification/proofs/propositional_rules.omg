@@ -1,0 +1,70 @@
+// Rust bounded/proof/propositional_rules.rs checks these statements for
+// exact equality. Citation normalization and arithmetic judgments are separate.
+use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
+use codecs/proofs/proposition_table.omg as prop;
+use {wire}/record_views.omg as views;
+
+public machine conclusions_match(
+    bytes: @[u8],
+    tag: u8,
+    index: u64,
+    premises: @[|prop|::Statement],
+    conclusion: |prop|::Statement
+) -> bool {
+    transition {
+        tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_TRUTH as u64) -> conclusion.tag == |prop|::TRUTH,
+        tag == |rule|::RULE_CONJUNCTION_INTRODUCTION ->
+            conclusion.tag == |prop|::CONJUNCTION && conclusion.children == premises.length && |prop|::matches_children(bytes, conclusion, 0, premises),
+        tag == |rule|::RULE_CONJUNCTION_ELIMINATION && premises.length == 1 ->
+            premises[0].tag == |prop|::CONJUNCTION && selected(bytes, premises[0], index, conclusion),
+        tag == |rule|::RULE_DISJUNCTION_INTRODUCTION && premises.length == 1 ->
+            conclusion.tag == |prop|::DISJUNCTION && |prop|::matches_children(bytes, conclusion, index, premises),
+        tag == |rule|::RULE_DISJUNCTION_ELIMINATION && premises.length != 0 ->
+            premises[0].tag == |prop|::DISJUNCTION && premises[0].children == premises.length - 1 && branches_match(bytes, premises, conclusion, 1),
+        tag == |rule|::RULE_IMPLICATION_INTRODUCTION && premises.length == 1 ->
+            conclusion.tag == |prop|::IMPLICATION && |prop|::matches_children(bytes, conclusion, 1, premises),
+        tag == |rule|::RULE_IMPLICATION_ELIMINATION && premises.length == 2 -> {
+            let parts: [|prop|::Statement; 2] = [premises[1], conclusion];
+            premises[0].tag == |prop|::IMPLICATION && |prop|::matches_children(bytes, premises[0], 0, @parts[..])
+        },
+        _ -> true
+    }
+
+    machine selected(
+        bytes: @[u8],
+        parent: |prop|::Statement,
+        index: u64,
+        child: |prop|::Statement
+    ) -> bool {
+        let expected: [|prop|::Statement; 1] = [child];
+        |prop|::matches_children(bytes, parent, index, @expected[..])
+    }
+
+    machine branches_match(
+        bytes: @[u8],
+        premises: @[|prop|::Statement],
+        conclusion: |prop|::Statement,
+        index: u64
+    ) -> bool
+        requires index <= premises.length
+        terminates by premises.length - index
+    {
+        transition {
+            index == premises.length -> true,
+            conclusion.start > conclusion.end || conclusion.end > bytes.length -> false,
+            _ -> {
+                let branch: |prop|::Statement = premises[index];
+                transition branch.start <= branch.end {
+                    false -> false,
+                    true -> {
+                        let span: |views|::FieldSpan = |views|::FieldSpan { offset: branch.start, length: branch.end - branch.start };
+                        transition branch.rows == conclusion.rows && |views|::view_bytes_equal(bytes, span, @bytes[conclusion.start..conclusion.end]) {
+                            false -> false,
+                            true -> branches_match(bytes, premises, conclusion, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

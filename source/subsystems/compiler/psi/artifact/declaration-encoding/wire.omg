@@ -327,6 +327,38 @@ public machine reader_remaining(
     }
 }
 
+public machine skip_fixed_bytes(
+    reader: @mutable WireReader,
+    bytes: @[u8],
+    byte_count: u64
+) -> u8 {
+    let start_offset: u64 = reader.offset;
+    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            reader.offset = start_offset + byte_count;
+            |err|::CODEC_OK
+        }
+    }
+}
+
+// The length prefix counts u32 elements. Check the complete byte span
+// once before advancing the reader, including for an empty list.
+public machine read_u32_list_count(
+    reader: @mutable WireReader,
+    bytes: @[u8]
+) -> ReadU64Result {
+    let n: ReadU64Result = read_bounded_count(reader, bytes, 4);
+    transition {
+        n.status != |err|::CODEC_OK -> n,
+        n.value > U32_MAX_U64 -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0 },
+        _ -> {
+            let status: u8 = skip_fixed_bytes(reader, bytes, n.value * 4);
+            ReadU64Result { status: status, value: n.value }
+        }
+    }
+}
+
 public machine read_u8(
     r: @mutable WireReader,
     bytes: @[u8]

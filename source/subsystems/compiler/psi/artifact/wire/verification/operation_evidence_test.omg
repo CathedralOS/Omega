@@ -319,6 +319,94 @@ public machine test_proof_scope_is_local_to_each_branch()
     }
 }
 
+// All six propositional rules. The second conjunct is itself an implication:
+// its local handles (0,1) become (1,2) inside the conjunction.
+public machine test_nested_proposition_premises_survive_row_rebasing()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable seed: [u8; 232];
+    companion(@mutable seed[..]);
+    mutable data: [u8; 326];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
+    data [44] = 1;
+    data [97] = 11;
+    // Truth, Truth, Truth implies Truth. Introduce the conjunction and project its implication.
+    require_true(|bytes|::write_bytes(@mutable data [..], 101, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 108, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 115, "\x09\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable data [..],
+        135,
+        "\x05\x02\0\0\0\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x07\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x02\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 177, "\x06\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x03\0\0\0").ok);
+    // Apply the implication and inject the result into Falsehood or Truth.
+    require_true(|bytes|::write_bytes(@mutable data [..], 205, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 212, "\x0a\x01\0\0\0\x01\x04\0\0\0\x05\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 226, "\x07\x01\0\0\0\0\0\0\0\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0").ok);
+    // Both branches prove Truth.
+    require_true(|bytes|::write_bytes(@mutable data [..], 258, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 265, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 272, "\x08\x02\0\0\0\x01\0\0\0\x01\x07\0\0\0\x08\0\0\0\x09\0\0\0").ok);
+    reseal_first(@mutable data [..]);
+    require_true(intact(@data [..], 1));
+    // Change the premise inside the nested implication.
+    data [120] = 2;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [120] = 1;
+    // Change only the nested conclusion inside the conjunction.
+    data [146] = 2;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [146] = 1;
+    // Project the other conjunct.
+    data [178] = 0;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [178] = 1;
+    // Inject Truth into the Falsehood slot.
+    data [227] = 0;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [227] = 1;
+    // Select a disjunct outside the list.
+    data [227] = 2;
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+    data [227] = 1;
+    // Check the primitive even when both the root and its goal are changed.
+    mutable single: [u8; 140];
+    require_true(|bytes|::write_bytes(@mutable single[..], 0, @seed[..140]).ok);
+    single[44] = 1;
+    single[68] = 2;
+    single[107] = 2;
+    reseal_first(@mutable single[..]);
+    require_true(invalid(@single[..]));
+}
+
+// Truth is the first row of (Truth implies Truth), not that whole
+// statement. An implication introduction cannot stop at that prefix.
+public machine test_implication_body_requires_the_complete_child()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable seed: [u8; 232];
+    companion(@mutable seed[..]);
+    mutable data: [u8; 180];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
+    data [44] = 1;
+    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable data [..],
+        89,
+        "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    reseal_first(@mutable data [..]);
+    require_true(invalid(@data [..]));
+}
+
 public machine test_sealed_goal_must_equal_the_root_conclusion()
     satisfies OperationEvidenceTests::run
     crashes? Trap
