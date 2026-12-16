@@ -105,7 +105,11 @@ public machine diagnostic(
                 |product|::Destination::Capacity -> "Build product text exceeds hosted storage",
                 |product|::Destination::WorkspaceNeedsHost -> "Build workspace requires a host request",
                 |product|::Destination::DirectoryNeedsHost -> "Build package root requires a host directory",
-                |product|::Destination::Successor { .. } -> "Build returned an empty successor path",
+                |product|::Destination::Successor { length } ->
+                    match length == 0 {
+                        true -> "Build returned an empty successor path",
+                        false -> "successor Build requires prepared dependencies"
+                    },
                 |product|::Destination::Named { .. } -> "the hosted compiler cannot yet apply the returned project",
                 _ -> "Build returned an invalid product"
             }

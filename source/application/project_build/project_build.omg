@@ -498,6 +498,7 @@ public machine evaluate_build(
     terminates?
     crashes? Trap
 {
+    |installed|::clear(@mutable runtime.dependencies);
     mutable chain: |successor|::ClosedChain;
     transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs) {
         false -> BuildInputResult::InvalidSelection,
@@ -537,13 +538,15 @@ machine follow(
             },
         _ -> 0
     };
+    // Leave the completed receiver intact for child acquisition. The
+    // successor cannot execute until its incoming libraries have joined.
+    let pending: u64 = |installed|::pending(@runtime.dependencies);
     transition {
-        length == 0 -> outcome,
+        length == 0 || pending != 0 -> outcome,
         length > runtime.product_text.length -> BuildInputResult::Capacity,
         _ -> {
             let name: [u8; 4096] = runtime.product_text;
             let path: @[u8] = @name[..length];
-            let pending: u64 = |installed|::pending(@runtime.dependencies);
             let selected: |successor|::Selection = |build_sources|::select_successor(path, pending, chain, inputs);
             transition selected {
                 |successor|::Selection::Selected { source } -> {
@@ -681,7 +684,17 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true -> check_selected(entry.symbol_id, inputs.successor_name.len != 0, arguments, @inputs.entry_binding, frontend_workspace, publication, artifact, runtime),
+                        true ->
+                            check_selected(
+                                entry.symbol_id,
+                                inputs.successor_name.len != 0,
+                                arguments,
+                                @inputs.entry_binding,
+                                frontend_workspace,
+                                publication,
+                                artifact,
+                                runtime
+                            ),
                         false -> BuildInputResult::Lowering { result: lowered }
                     }
                 },

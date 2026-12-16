@@ -193,8 +193,7 @@ machine admit_pages(
 {
     transition {
         limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !|prelude|::install_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
-            |batch|::BatchResult::InvalidSource,
+        !|prelude|::install_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) -> |batch|::BatchResult::InvalidSource,
         _ -> {
             let used: u64 = workspace.captured.used;
             let parsed: |batch|::BatchResult = parse_range(workspace, first, end, used);
