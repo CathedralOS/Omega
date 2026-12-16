@@ -281,161 +281,14 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
-                .syntax
-                .items
-                .state_parameters(state_sig.parameters)
-                .to_vec();
-            let ret_ref = state_sig.return_type;
-            let reaches_span = state_sig.service_reaches;
-            let suspends = state_sig.suspends;
-            let blocks = state_sig.blocks;
-            let terminates_guarantee = state_sig.terminates_guarantee;
-            let mut parameters = Vec::with_capacity(param_handles.len());
-            let mut erased = Vec::new();
-            let mut borrowed = Vec::new();
-            let mut ok = true;
-            for param_handle in param_handles {
-                let param = context.syntax.items.state_parameter(param_handle);
-                let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
-                    ok = false;
-                    break;
-                };
-                let Ok(Some(mut value_type)) = context.lower_type_for_reference(
-                    bootstrap_machine,
-                    param.type_reference,
-                    raw_ty,
-                    &[],
-                ) else {
-                    ok = false;
-                    break;
-                };
-                if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
-                    && qualification.policy.is_none()
-                    && let Some(policy) = context.policy_for_type_reference(param.type_reference)
-                {
-                    qualification.policy = Some(policy);
-                }
-                let position = parameters.len();
-                if param.relevance == language_core::BindingRelevance::Erased {
-                    erased.push(position);
-                }
-                let (access, is_slice_ref) =
-                    if let syntax_trees::types::TypeReferenceNode::Reference {
-                        access,
-                        referee,
-                        ..
-                    } = context
-                        .syntax
-                        .type_references
-                        .type_reference(param.type_reference)
-                    {
-                        let is_slice = matches!(
-                            context.syntax.type_references.type_reference(*referee),
-                            syntax_trees::types::TypeReferenceNode::Slice { .. }
-                        );
-                        if !is_slice || *access != language_core::ReferenceAccess::Shared {
-                            (Some(*access), is_slice)
-                        } else {
-                            (None, false)
-                        }
-                    } else {
-                        (context.reference_access(raw_ty), false)
-                    };
-                if let Some(access) = access {
-                    let (referent, home) = if is_slice_ref {
-                        (BorrowedReferent::Slice, None)
-                    } else {
-                        let home = match value_type {
-                            crate::body::ValueType::Scalar(scalar, _) => {
-                                Some(format!("{scalar:?}"))
-                            }
-                            _ => None,
-                        };
-                        (BorrowedReferent::Value, home)
-                    };
-                    borrowed.push(Borrowed {
-                        position,
-                        proof_fields: Vec::new(),
-                        access,
-                        referent,
-                        regions: Regions::NONE,
-                        home,
-                    });
-                }
-                parameters.push(value_type);
-            }
-            if !ok {
-                continue;
-            }
-            let result = if ret_ref.is_valid() {
-                match context.type_reference_type(ret_ref).map(|raw_ty| {
-                    context.lower_type_for_reference(bootstrap_machine, ret_ref, raw_ty, &[])
-                }) {
-                    Some(Ok(mut val)) => {
-                        if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = val
-                            && qualification.policy.is_none()
-                            && let Some(policy) = context.policy_for_type_reference(ret_ref)
-                        {
-                            qualification.policy = Some(policy);
-                        }
-                        val
-                    }
-                    _ => continue,
-                }
-            } else {
-                None
-            };
-            let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
-            let mut signature = Signature {
-                operational: OperationalCeilings {
-                    suspension: Some(suspends),
-                    blocking: Some(blocks),
-                    must_suspend: false,
-                    must_block: false,
-                    must_crash: false,
-                },
-                parameters,
-                erased,
-                borrowed,
-                result,
-                membership_requires: Vec::new(),
-                membership_ensures: Vec::new(),
-                termination_premises: Vec::new(),
-                content_ensures: Vec::new(),
-                requires: Vec::new(),
-                ensures: Vec::new(),
-                crashes: CrashCeiling::DeclaredNone,
-                reaches,
-                invokes: Ceiling::Authored(Vec::new()),
-                termination: if terminates_guarantee {
-                    Termination::Promised
-                } else {
-                    Termination::Silent
-                },
-                ranking: None,
-            };
-            if super::contracts::lower_state_signature_contracts(
+            let _ = register_boundary_trait_method(
                 context,
                 bootstrap_machine,
-                &[],
+                &trait_name,
+                &method_name,
                 sig_handle,
-                &mut signature,
-            )
-            .is_err()
-            {
-                continue;
-            }
-            let qualified = format!("{trait_name}::{method_name}");
-            let boundary_id = context.register_boundary(0, None, qualified, signature);
-            if terminates_guarantee
-                && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
-            {
-                boundary.envelope.termination =
-                    terminal_psi::TerminalCallableTermination::Terminates {
-                        premises: Vec::new(),
-                    };
-            }
+                &[],
+            );
         }
     }
 
@@ -443,6 +296,10 @@ pub(crate) fn lower_declarations_and_signatures(
     // (`Build::service::<Service>(builder) -> BoundaryServiceReference`) whenever the
     // toolchain Build prelude (`BuildRequestOperations`) is present in the admitted AST.
     register_intrinsic_build_boundaries(context, bootstrap_machine, &root_items);
+
+    // Pass 3e: Specialize generic `boundary trait` methods (`Mark::record::<T>`,
+    // `CText::length::<4>`, inferred `CText::length(@value.bytes)`) at concrete call sites.
+    register_specialized_generic_boundary_methods(context, bootstrap_machine, &root_items);
 
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
     // (or fall back to monomorphic machines if no specializations were pre-registered).
@@ -2312,6 +2169,486 @@ fn register_intrinsic_build_boundaries(
         boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
             premises: Vec::new(),
         };
+    }
+}
+
+fn register_boundary_trait_method(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    trait_name: &str,
+    method_name: &str,
+    sig_handle: syntax_trees::item::StateSignatureHandle,
+    type_args: &[u32],
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    let state_sig = context.syntax.items.state_signature(sig_handle);
+    let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+        .syntax
+        .items
+        .state_parameters(state_sig.parameters)
+        .to_vec();
+    let ret_ref = state_sig.return_type;
+    let reaches_span = state_sig.service_reaches;
+    let suspends = state_sig.suspends;
+    let blocks = state_sig.blocks;
+    let terminates_guarantee = state_sig.terminates_guarantee;
+    let mut parameters = Vec::with_capacity(param_handles.len());
+    let mut erased = Vec::new();
+    let mut borrowed = Vec::new();
+    for param_handle in param_handles {
+        let param = context.syntax.items.state_parameter(param_handle);
+        let raw_ty = context.type_reference_type(param.type_reference)?;
+        let Ok(Some(mut value_type)) = context.lower_type_for_reference(
+            bootstrap_machine,
+            param.type_reference,
+            raw_ty,
+            type_args,
+        ) else {
+            return None;
+        };
+        if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+            && qualification.policy.is_none()
+            && let Some(policy) = context.policy_for_type_reference(param.type_reference)
+        {
+            qualification.policy = Some(policy);
+        }
+        let position = parameters.len();
+        if param.relevance == language_core::BindingRelevance::Erased {
+            erased.push(position);
+        }
+        let (access, is_slice_ref) =
+            if let syntax_trees::types::TypeReferenceNode::Reference {
+                access, referee, ..
+            } = context
+                .syntax
+                .type_references
+                .type_reference(param.type_reference)
+            {
+                let is_slice = matches!(
+                    context.syntax.type_references.type_reference(*referee),
+                    syntax_trees::types::TypeReferenceNode::Slice { .. }
+                );
+                if !is_slice || *access != language_core::ReferenceAccess::Shared {
+                    (Some(*access), is_slice)
+                } else {
+                    (None, false)
+                }
+            } else {
+                (context.reference_access(raw_ty), false)
+            };
+        if let Some(access) = access {
+            let (referent, home) = if is_slice_ref {
+                (BorrowedReferent::Slice, None)
+            } else {
+                let home = match value_type {
+                    crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                    _ => None,
+                };
+                (BorrowedReferent::Value, home)
+            };
+            borrowed.push(Borrowed {
+                position,
+                proof_fields: Vec::new(),
+                access,
+                referent,
+                regions: Regions::NONE,
+                home,
+            });
+        }
+        parameters.push(value_type);
+    }
+    let result = if ret_ref.is_valid() {
+        match context.type_reference_type(ret_ref).map(|raw_ty| {
+            context.lower_type_for_reference(bootstrap_machine, ret_ref, raw_ty, type_args)
+        }) {
+            Some(Ok(mut val)) => {
+                if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = val
+                    && qualification.policy.is_none()
+                    && let Some(policy) = context.policy_for_type_reference(ret_ref)
+                {
+                    qualification.policy = Some(policy);
+                }
+                val
+            }
+            _ => return None,
+        }
+    } else {
+        None
+    };
+    let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
+    let mut signature = Signature {
+        operational: OperationalCeilings {
+            suspension: Some(suspends),
+            blocking: Some(blocks),
+            must_suspend: false,
+            must_block: false,
+            must_crash: false,
+        },
+        parameters,
+        erased,
+        borrowed,
+        result,
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        crashes: CrashCeiling::DeclaredNone,
+        reaches,
+        invokes: Ceiling::Authored(Vec::new()),
+        termination: if terminates_guarantee {
+            Termination::Promised
+        } else {
+            Termination::Silent
+        },
+        ranking: None,
+    };
+    if super::contracts::lower_state_signature_contracts(
+        context,
+        bootstrap_machine,
+        type_args,
+        sig_handle,
+        &mut signature,
+    )
+    .is_err()
+    {
+        return None;
+    }
+    let qualified = format!("{trait_name}::{method_name}");
+    let boundary_id = context.register_boundary(0, None, qualified, signature);
+    if terminates_guarantee && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+        boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+            premises: Vec::new(),
+        };
+    }
+    Some(boundary_id)
+}
+
+fn find_interned_const_u64(
+    typed: &typed_trees::side_table::TypedSideTable,
+    value: u64,
+) -> Option<u32> {
+    let low = value as u32;
+    let high = (value >> 32) as u32;
+    typed
+        .type_pool
+        .rows
+        .iter()
+        .enumerate()
+        .find_map(|(idx, row)| {
+            (row.kind == typed_trees::side_table::TypeKind::ConstInteger
+                && row.data_first == TypeId::U64.raw()
+                && row.data_second == low
+                && row.data_third == high)
+                .then_some((idx + 1) as u32)
+        })
+}
+
+fn unwrap_reference_type_id(
+    typed: &typed_trees::side_table::TypedSideTable,
+    mut ty: TypeId,
+) -> TypeId {
+    while let Some(row) = typed.type_pool.row(ty) {
+        if row.kind == typed_trees::side_table::TypeKind::Reference
+            && let Some(inner) = TypeId::new(row.data_first)
+        {
+            ty = inner;
+        } else {
+            break;
+        }
+    }
+    ty
+}
+
+fn substitute_caller_generic_param(
+    typed: &typed_trees::side_table::TypedSideTable,
+    ty: TypeId,
+    caller_spec_args: &[u32],
+) -> TypeId {
+    if let Some(row) = typed.type_pool.row(ty)
+        && row.kind == typed_trees::side_table::TypeKind::GenericParam
+        && let Some(&raw_arg) = caller_spec_args.get(row.data_second as usize)
+        && let Some(concrete) = TypeId::new(raw_arg)
+    {
+        return concrete;
+    }
+    ty
+}
+
+fn register_specialized_generic_boundary_methods(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    root_items: &[ItemHandle],
+) {
+    let mut generic_methods: Vec<(
+        String,
+        String,
+        syntax_trees::item::StateSignatureHandle,
+        usize,
+    )> = Vec::new();
+    for &item_handle in root_items {
+        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary {
+            continue;
+        }
+        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let trait_param_count = context
+            .syntax
+            .items
+            .type_parameters(trait_def.type_parameters)
+            .len();
+        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let method_param_count = context
+                .syntax
+                .items
+                .type_parameters(state_sig.type_parameters)
+                .len();
+            let total_params = trait_param_count + method_param_count;
+            if total_params == 0 {
+                continue;
+            }
+            generic_methods.push((
+                trait_name.clone(),
+                state_sig.name.as_str(context.syntax).to_owned(),
+                sig_handle,
+                total_params,
+            ));
+        }
+    }
+    if generic_methods.is_empty() {
+        return;
+    }
+
+    let candidate_calls: Vec<(syntax_trees::expression::ExpressionHandle, u32, usize)> = context
+        .syntax
+        .expressions
+        .iter_expressions()
+        .filter_map(|(expr_handle, expr_node)| {
+            let syntax_trees::expression::ExpressionNode::Call(call) = expr_node else {
+                return None;
+            };
+            let expr_slot = context.dense_index.expression_slot(expr_handle)?;
+            let (raw_trait, callee_method) = if call.callee.is_valid() {
+                let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    context.syntax.expressions.expression(call.callee)
+                else {
+                    return None;
+                };
+                let path = context.syntax.expressions.identifier_path_members(*members);
+                if path.len() < 2 {
+                    return None;
+                }
+                (
+                    path[path.len() - 2].as_str(context.syntax),
+                    path[path.len() - 1].as_str(context.syntax),
+                )
+            } else if call.target_is_static {
+                let full = call.target.as_str(context.syntax);
+                full.rsplit_once("::")?
+            } else {
+                return None;
+            };
+            let callee_trait = raw_trait
+                .strip_prefix('|')
+                .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                .unwrap_or(raw_trait);
+            let method_idx = generic_methods.iter().position(|(t_name, m_name, _, _)| {
+                t_name == callee_trait && m_name == callee_method
+            })?;
+            Some((expr_handle, expr_slot, method_idx))
+        })
+        .collect();
+    if candidate_calls.is_empty() {
+        return;
+    }
+
+    let spec_list: Vec<Option<SpecId>> = if context.prepared.specialization_count() > 0 {
+        (0..context.prepared.specialization_count())
+            .map(|slot| Some(SpecId::from_zero_based(slot)))
+            .collect()
+    } else {
+        vec![None]
+    };
+
+    let mut registered_specializations: Vec<(
+        syntax_trees::item::StateSignatureHandle,
+        Vec<u32>,
+        Vec<(usize, u64)>,
+        semantic_vocabulary::BoundaryMachineId,
+    )> = Vec::new();
+
+    for (call_handle, call_slot, method_idx) in candidate_calls {
+        let (trait_name, method_name, sig_handle, total_params) =
+            generic_methods[method_idx].clone();
+        let syntax_trees::expression::ExpressionNode::Call(call) =
+            context.syntax.expressions.expression(call_handle).clone()
+        else {
+            continue;
+        };
+        let arg_handles: Vec<syntax_trees::expression::ExpressionHandle> = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+            .syntax
+            .items
+            .state_parameters(context.syntax.items.state_signature(sig_handle).parameters)
+            .to_vec();
+
+        for &spec_opt in &spec_list {
+            if let Some(spec_id) = spec_opt
+                && let Some(local_idx) = context.prepared.local_expression_index(spec_id, call_slot)
+                && let Some(target) = context.prepared.closed_call_target(spec_id, local_idx)
+                && matches!(
+                    target,
+                    prepared_source::side_table::PreparedCallTarget::Machine { .. }
+                        | prepared_source::side_table::PreparedCallTarget::Provider { .. }
+                )
+            {
+                continue;
+            }
+            let caller_spec_args: Vec<u32> = spec_opt
+                .map(|s| context.prepared.specialization_type_args(s).to_vec())
+                .unwrap_or_default();
+
+            let mut type_args: Vec<u32> = vec![0; total_params];
+            let mut const_overrides: Vec<(usize, u64)> = Vec::new();
+
+            // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`).
+            for (idx, static_arg) in call.machine_arguments.iter().enumerate() {
+                if idx >= total_params {
+                    break;
+                }
+                if let Some(lit) = &static_arg.const_literal
+                    && let Some(val) = lit.value_u64()
+                {
+                    if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                        type_args[idx] = const_ty;
+                    }
+                    const_overrides.push((idx, val));
+                } else if static_arg.type_reference.is_valid()
+                    && let Some(raw_ty) = context.type_reference_type(static_arg.type_reference)
+                {
+                    let concrete =
+                        substitute_caller_generic_param(context.typed, raw_ty, &caller_spec_args);
+                    if !matches!(
+                        context.typed.type_pool.kind(concrete),
+                        Some(typed_trees::side_table::TypeKind::GenericParam)
+                    ) {
+                        type_args[idx] = concrete.raw();
+                    }
+                }
+            }
+
+            // 2. Infer omitted type/const arguments from call actuals (`CText::length(@value.bytes)`).
+            for (&param_handle, &actual_expr) in param_handles.iter().zip(arg_handles.iter()) {
+                let param = context.syntax.items.state_parameter(param_handle);
+                let Some(param_ty) = context.type_reference_type(param.type_reference) else {
+                    continue;
+                };
+                let Some(raw_actual_ty) = context.effective_expression_type(spec_opt, actual_expr)
+                else {
+                    continue;
+                };
+                let actual_ty = unwrap_reference_type_id(
+                    context.typed,
+                    substitute_caller_generic_param(
+                        context.typed,
+                        raw_actual_ty,
+                        &caller_spec_args,
+                    ),
+                );
+                let param_inner = unwrap_reference_type_id(context.typed, param_ty);
+                let Some(param_row) = context.typed.type_pool.row(param_inner) else {
+                    continue;
+                };
+                match param_row.kind {
+                    typed_trees::side_table::TypeKind::GenericParam => {
+                        let idx = param_row.data_second as usize;
+                        if idx < total_params
+                            && type_args[idx] == 0
+                            && !matches!(
+                                context.typed.type_pool.kind(actual_ty),
+                                Some(typed_trees::side_table::TypeKind::GenericParam)
+                            )
+                        {
+                            type_args[idx] = actual_ty.raw();
+                        }
+                    }
+                    typed_trees::side_table::TypeKind::Array => {
+                        if let Some(actual_row) = context.typed.type_pool.row(actual_ty)
+                            && actual_row.kind == typed_trees::side_table::TypeKind::Array
+                        {
+                            if let Some(p_elem) = TypeId::new(param_row.data_first)
+                                && let Some(p_elem_row) = context.typed.type_pool.row(p_elem)
+                                && p_elem_row.kind
+                                    == typed_trees::side_table::TypeKind::GenericParam
+                            {
+                                let idx = p_elem_row.data_second as usize;
+                                if idx < total_params && type_args[idx] == 0 {
+                                    type_args[idx] = actual_row.data_first;
+                                }
+                            }
+                            if matches!(
+                                context.typed.type_pool.array_extent(param_inner),
+                                typed_trees::side_table::FixedArrayExtent::ConstParameter { .. }
+                            ) && let typed_trees::side_table::FixedArrayExtent::Literal(len) =
+                                context.typed.type_pool.array_extent(actual_ty)
+                                && let Some(const_slot) = (0..total_params).find(|&i| {
+                                    type_args[i] == 0
+                                        && !const_overrides.iter().any(|&(ci, _)| ci == i)
+                                })
+                            {
+                                if let Some(const_ty) = find_interned_const_u64(context.typed, len)
+                                {
+                                    type_args[const_slot] = const_ty;
+                                }
+                                const_overrides.push((const_slot, len));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Fail closed: every generic parameter must be concretely resolved.
+            let all_resolved = (0..total_params)
+                .all(|idx| type_args[idx] != 0 || const_overrides.iter().any(|&(ci, _)| ci == idx));
+            if !all_resolved {
+                continue;
+            }
+
+            let boundary_id = if let Some(&(_, _, _, existing)) = registered_specializations
+                .iter()
+                .find(|(entry_sig, entry_args, entry_consts, _)| {
+                    *entry_sig == sig_handle
+                        && *entry_args == type_args
+                        && *entry_consts == const_overrides
+                }) {
+                existing
+            } else {
+                context.active_const_overrides = const_overrides.clone();
+                let lowered = register_boundary_trait_method(
+                    context,
+                    bootstrap_machine,
+                    &trait_name,
+                    &method_name,
+                    sig_handle,
+                    &type_args,
+                );
+                context.active_const_overrides.clear();
+                let Some(id) = lowered else {
+                    continue;
+                };
+                registered_specializations.push((sig_handle, type_args, const_overrides, id));
+                id
+            };
+            context.bind_call_site_boundary(spec_opt, call_slot, boundary_id);
+        }
     }
 }
 

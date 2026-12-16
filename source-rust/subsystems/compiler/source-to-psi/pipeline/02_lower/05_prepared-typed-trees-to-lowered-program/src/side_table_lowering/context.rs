@@ -166,6 +166,14 @@ pub(crate) struct SideTableContext<'a> {
     builtin_unsigned_width_symbols: Vec<u32>,
     /// Builtin generic signed fixed-width `i<N>` owner symbols.
     builtin_signed_width_symbols: Vec<u32>,
+    /// Active existential `some T` witness records `(param_index, witness_record_id)` while
+    /// materializing a `DataDefinition` with `TypeParameterKind::SomeType` binders.
+    active_some_witnesses: Vec<(usize, StructuralTypeId)>,
+    /// Specialized generic `boundary trait` call-site bindings `(caller_spec, call_expr_slot, boundary_id)`.
+    call_site_to_boundary: Vec<(Option<SpecId>, u32, BoundaryMachineId)>,
+    /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
+    /// specialized generic `boundary trait` signature whose const argument was inferred.
+    pub(crate) active_const_overrides: Vec<(usize, u64)>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -221,7 +229,48 @@ impl<'a> SideTableContext<'a> {
             builtin_atomic_generic_symbols: Vec::new(),
             builtin_unsigned_width_symbols: Vec::new(),
             builtin_signed_width_symbols: Vec::new(),
+            active_some_witnesses: Vec::new(),
+            call_site_to_boundary: Vec::new(),
+            active_const_overrides: Vec::new(),
         }
+    }
+
+    pub(crate) fn bind_call_site_boundary(
+        &mut self,
+        spec_id: Option<SpecId>,
+        expr_slot: u32,
+        boundary_id: BoundaryMachineId,
+    ) {
+        self.call_site_to_boundary
+            .push((spec_id, expr_slot, boundary_id));
+    }
+
+    pub(crate) fn boundary_for_call_site(
+        &self,
+        spec_id: Option<SpecId>,
+        call_expression: ExpressionHandle,
+    ) -> Option<BoundaryMachineId> {
+        let expr_slot = self.dense_index.expression_slot(call_expression)?;
+        self.call_site_to_boundary
+            .iter()
+            .find_map(|&(entry_spec, entry_slot, boundary_id)| {
+                (entry_spec == spec_id && entry_slot == expr_slot).then_some(boundary_id)
+            })
+    }
+
+    fn active_some_witness_for_param(&self, param_index: usize) -> Option<StructuralTypeId> {
+        self.active_some_witnesses
+            .iter()
+            .rev()
+            .find_map(|&(idx, record_id)| (idx == param_index).then_some(record_id))
+    }
+
+    fn data_all_type_params_existential(&self, definition: &DataDefinition) -> bool {
+        self.syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .iter()
+            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
     }
 
     pub(crate) fn register_builtin_atomic_generic_symbol(&mut self, symbol_id: u32) {
@@ -1126,6 +1175,24 @@ impl<'a> SideTableContext<'a> {
                 }
                 _ => {}
             }
+        }
+        if !self
+            .dense_index
+            .expression_slot(call_expression)
+            .and_then(|slot| {
+                let spec_id = active_spec?;
+                let local_index = self.prepared.local_expression_index(spec_id, slot)?;
+                self.prepared.closed_call_target(spec_id, local_index)
+            })
+            .is_some_and(|target| {
+                matches!(
+                    target,
+                    PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
+                )
+            })
+            && let Some(boundary_id) = self.boundary_for_call_site(active_spec, call_expression)
+        {
+            return Some(ResolvedSideTableCall::Boundary(boundary_id));
         }
         // Prefer Stage 03's exact resolved boundary symbol before name-based lookup so overloaded
         // boundaries (e.g. `I32::from_f64` for Exact vs Saturating vs Trapping) pick the exact
@@ -2036,7 +2103,19 @@ impl<'a> SideTableContext<'a> {
                 if let Some(&raw_arg) = spec_type_args.get(row.data_second as usize)
                     && let Some(arg_type) = TypeId::new(raw_arg)
                 {
+                    if let Some(arg_row) = self.typed.type_pool.row(arg_type)
+                        && arg_row.kind == TypeKind::GenericParam
+                        && let Some(witness_id) =
+                            self.active_some_witness_for_param(arg_row.data_second as usize)
+                    {
+                        return Ok(Some(ValueType::record(witness_id)));
+                    }
                     return self.lower_type(machine_id, arg_type, &[]);
+                }
+                if let Some(witness_id) =
+                    self.active_some_witness_for_param(row.data_second as usize)
+                {
+                    return Ok(Some(ValueType::record(witness_id)));
                 }
                 Err(refuse(
                     machine_id,
@@ -2060,7 +2139,10 @@ impl<'a> SideTableContext<'a> {
                     ));
                 };
                 match self.syntax.items.item(item_handle).clone() {
-                    Item::Data(definition) if definition.type_parameters.is_empty() => {
+                    Item::Data(definition)
+                        if definition.type_parameters.is_empty()
+                            || self.data_all_type_params_existential(&definition) =>
+                    {
                         if self.materializing_data_symbols.contains(&row.data_first) {
                             return Err(refuse(
                                 machine_id,
@@ -2389,6 +2471,9 @@ impl<'a> SideTableContext<'a> {
                                     let arg_ty = TypeId::new(raw_arg)?;
                                     self.resolve_const_type_arg_u64(arg_ty)
                                 })
+                            })
+                            .or_else(|| {
+                                self.active_const_overrides.first().map(|&(_, value)| value)
                             });
                         resolved_const.ok_or_else(|| {
                             refuse(
@@ -2884,8 +2969,36 @@ impl<'a> SideTableContext<'a> {
                 .collect();
             format!("{base_name}<{}>", formatted_args.join(", "))
         };
-        let (shape, field_names, case_names, case_field_names) =
-            self.lower_data_shape(machine_id, definition, type_args)?;
+        let prev_witnesses_len = self.active_some_witnesses.len();
+        let type_params: Vec<syntax_trees::item::TypeParameter> = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .to_vec();
+        for (param_index, param) in type_params.iter().enumerate() {
+            if matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType) {
+                let witness_identity = format!("{record_name}::{}", param.name.as_str(self.syntax));
+                let witness_id = self.records.push(RecordType {
+                    multiplicity: StructuralMultiplicity::Linear,
+                    cleanup: None,
+                    identity: witness_identity,
+                    shape: StorageShape::Opaque,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                self.record_metadata.push(LoweredRecordMetadata {
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: Vec::new(),
+                });
+                self.active_some_witnesses.push((param_index, witness_id));
+            }
+        }
+        let shape_result = self.lower_data_shape(machine_id, definition, type_args);
+        self.active_some_witnesses.truncate(prev_witnesses_len);
+        let (shape, field_names, case_names, case_field_names) = shape_result?;
         let record_id = self.records.push(RecordType {
             multiplicity: source_multiplicity(definition.properties.multiplicity),
             cleanup: None,
