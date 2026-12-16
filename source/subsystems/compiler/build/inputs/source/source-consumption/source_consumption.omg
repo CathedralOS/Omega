@@ -2,6 +2,7 @@
 // coordinate comparison, generated-source join validation, and sorted source-ID lookup.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/source_consumption.rs` 1:1.
 
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/hashes/digest_encoder.omg as dde;
 use source_provenance.omg as sp;
 
@@ -27,8 +28,7 @@ public const GEN_JOIN_ERR_PATH_MISMATCH: u8 = 3u8;
 
 public data PackageEntryDigestRow [copy] {
     package_digest: [u8; 32];
-    build_entries_hash_present: bool;
-    build_entries_digest: [u8; 32];
+    build_entries: |entries|::EntryRange;
 }
 
 public data DependencyEdgeRow [copy] {
@@ -326,6 +326,7 @@ public machine derive_source_consumption_commitment(
     root_package: [u8; 32],
     root_role: u8,
     packages: @[PackageEntryDigestRow],
+    build_entries: @[|entries|::PackageBuildEntryRow],
     dependencies: @[DependencyEdgeRow],
     consumed_units: @[|sp|::ConsumedSourceUnitRow],
     pool: @[u8],
@@ -356,9 +357,9 @@ public machine derive_source_consumption_commitment(
                             |dde|::dde_raw(enc, @root_package[..]);
                             |dde|::dde_byte(enc, root_role);
                             |dde|::dde_u64(enc, packages.length);
-                            hash_packages(enc, packages, 0u64);
+                            let packages_ok: bool = hash_packages(enc, pool, packages, build_entries, 0u64);
                             |dde|::dde_u64(enc, dependencies.length);
-                            let deps_ok: bool = hash_deps(enc, dependencies, pool, 0u64);
+                            let deps_ok: bool = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
                             transition !deps_ok {
                                 true -> {
                                     res.status = CONSUMPTION_ERR_INVALID_SPAN;
@@ -431,9 +432,11 @@ public machine derive_source_consumption_commitment(
 
     machine hash_packages(
         enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
         rows: @[PackageEntryDigestRow],
+        build_entries: @[|entries|::PackageBuildEntryRow],
         idx: u64
-    )
+    ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
     {
@@ -441,13 +444,12 @@ public machine derive_source_consumption_commitment(
             true -> {
                 let row: PackageEntryDigestRow = rows[idx];
                 |dde|::dde_raw(enc, @row.package_digest[..]);
-                match row.build_entries_hash_present {
-                    true -> |dde|::dde_raw(enc, @row.build_entries_digest[..]),
-                    _ -> {}
-                };
-                hash_packages(enc, rows, idx + 1u64)
+                transition |entries|::hash_into(enc, pool, build_entries, row.build_entries) {
+                    false -> false,
+                    true -> hash_packages(enc, pool, rows, build_entries, idx + 1)
+                }
             },
-            _ -> {}
+            _ -> true
         }
     }
 
