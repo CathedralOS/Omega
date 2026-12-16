@@ -5,8 +5,8 @@ public const SF_MAX_BLOCKS: u64 = 16u64;
 public const SF_MAX_VREGS: u64 = 16u64;
 public const SF_MAX_BLOCK_PARAMS: u64 = 8u64;
 public const SF_PAGE_SIZE: u64 = 8u64;
-public const SF_MAX_PAGES: u64 = 4u64;
-public const SF_MAX_FUNCTIONS: u64 = 32u64;
+public const SF_MAX_PAGES: u64 = 16u64;
+public const SF_MAX_FUNCTIONS: u64 = SF_MAX_PAGES * SF_PAGE_SIZE;
 
 public const VREG_ORIGIN_ENTRY_PARAM: u8 = 0u8;
 public const VREG_ORIGIN_STRUCTURAL_PARAM: u8 = 1u8;
@@ -58,7 +58,7 @@ public data SelectedFunctionsTable [copy] {
     len: u64;
     page_count: u64;
     next_storage_id: u64;
-    pages: [FunctionPageSummary; 4];
+    pages: [FunctionPageSummary; SF_MAX_PAGES];
 }
 
 public data OptionalIndex [copy] {

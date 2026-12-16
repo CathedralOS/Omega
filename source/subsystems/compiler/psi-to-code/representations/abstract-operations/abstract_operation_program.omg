@@ -94,11 +94,13 @@ public const ADMIT_REFUSAL_TERMINATOR: u32 = 11u32;
 public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
-public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
+// Scalar publication admits 128 machines. The shared block and operation
+// tables stay independently bounded, regardless of the number of functions.
+public const MAX_ABSTRACT_FUNCTIONS: u64 = 128u64;
 // Slot zero is the absent value. The allocator solves two 64-bit words per function.
 public const MAX_ABSTRACT_VREGS: u64 = 128u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
-public const MAX_ABSTRACT_OPERATIONS: u64 = MAX_ABSTRACT_FUNCTIONS * 64u64;
+public const MAX_ABSTRACT_OPERATIONS: u64 = 512u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = MAX_ABSTRACT_OPERATIONS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
 
@@ -218,7 +220,7 @@ public data AdmittedNativeInputProgram {
     function_count: u64;
     block_count: u64;
     operation_count: u64;
-    functions: [AdmittedFunctionInput; 8];
+    functions: [AdmittedFunctionInput; MAX_ABSTRACT_FUNCTIONS];
     blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
     operations: [AdmittedOpInput; MAX_ABSTRACT_OPERATIONS];
 }
@@ -292,7 +294,7 @@ public data AbstractOperationProgram {
     function_count: u64;
     block_count: u64;
     operation_count: u64;
-    functions: [AbstractFunctionEntry; 8];
+    functions: [AbstractFunctionEntry; MAX_ABSTRACT_FUNCTIONS];
     blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
     operations: [AbstractOperationEntry; MAX_ABSTRACT_OPERATIONS];
     terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
@@ -332,7 +334,7 @@ public machine abstract_program_find_function(
     program: @AbstractOperationProgram,
     machine_id: u64
 ) -> |control_defs|::OptIndex {
-    mutable function_rows: [|control_defs|::AbstractFunctionRow; 8];
+    mutable function_rows: [|control_defs|::AbstractFunctionRow; MAX_ABSTRACT_FUNCTIONS];
     let bounded_functions: u64 = match program.function_count <= MAX_ABSTRACT_FUNCTIONS {
         true -> program.function_count,
         false -> MAX_ABSTRACT_FUNCTIONS

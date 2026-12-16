@@ -125,9 +125,9 @@ public const REWRITE_REFUSAL_ADDRESS_OFFSET: u32 = 203u32;
 public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
 public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
-public const MAX_SELECTED_FUNCTIONS: u64 = 8u64;
+public const MAX_SELECTED_FUNCTIONS: u64 = 128u64;
 public const MAX_SELECTED_VREGS: u64 = 128u64;
-public const MAX_SELECTED_INSTRUCTIONS: u64 = MAX_SELECTED_FUNCTIONS * 64u64;
+public const MAX_SELECTED_INSTRUCTIONS: u64 = 512u64;
 public const MAX_SELECTED_BLOCKS: u64 = MAX_SELECTED_INSTRUCTIONS;
 
 public data SelectedFunctionEntry [copy] {
@@ -218,7 +218,7 @@ public data SelectedInstructionProgram {
     slp_lane_matches: u64;
     published_flag_units: u64;
     body_facts_digest: u64;
-    functions: [SelectedFunctionEntry; 8];
+    functions: [SelectedFunctionEntry; MAX_SELECTED_FUNCTIONS];
     blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
     instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];
     terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
