@@ -78,7 +78,7 @@ machine emit(
                         |records|::DataItem::Definition { definition } -> {
                             let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
                             |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
-                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, program);
+                            let first_bound: u64 = program.field_bound_count;
                             match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
                                 true -> {
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
@@ -95,6 +95,7 @@ machine emit(
                                 },
                                 false -> {}
                             };
+                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, first_bound, program);
                         },
                         _ -> {}
                     },

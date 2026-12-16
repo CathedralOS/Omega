@@ -17,6 +17,7 @@ public machine retain_default(
     typed: @|types|::TypedSyntaxSideTable,
     definition: |decl|::DataDefinition,
     owner: u32,
+    first_bound: u64,
     program: @mutable |ir|::LoweredProgram
 ) {
     let id: u64 = owner as u64;
@@ -26,12 +27,57 @@ public machine retain_default(
             let next: u64 = program.default_candidate_count;
             match {
                 !plain_storage(tables, resolved, typed, definition, true) -> {},
+                definition.requires_facts.count > 0 && !zero_satisfies_bounds(program, @typed.pool, owner, first_bound) -> {},
                 next >= program.default_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                 _ -> {
                     program.default_candidates[next] = owner;
                     program.default_candidate_count = next + 1;
                 }
             };
+        }
+    }
+}
+
+// Each unsupported clause leaves a depth-zero obligation. A child or
+// inactive payload cannot establish a constraint on this record's field.
+machine zero_satisfies_bounds(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    owner: u32,
+    start: u64
+) -> bool {
+    let end: u64 = program.field_bound_count;
+    transition |ir|::record_for(program, owner) {
+        |ir|::SourceRecord::Fields { first, count } ->
+            start < end && end <= program.field_bounds.length && holds(program, pool, owner, first as u64, count as u64, start, end),
+        _ -> false
+    }
+
+    machine holds(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        first: u64,
+        count: u64,
+        index: u64,
+        end: u64
+    ) -> bool
+        requires index <= end && end <= program.field_bounds.length
+        terminates by end - index
+    {
+        transition index < end {
+            false -> true,
+            true -> {
+                let bound: |ir|::FieldBound = program.field_bounds[index];
+                let offset: u64 = bound.offsets[0] as u64;
+                let slot: u64 = first +| offset;
+                transition {
+                    bound.owner != owner || bound.depth != 1 || (!bound.lower && !bound.upper) || !|ir|::field_range_holds(bound, 0, 0) -> false,
+                    offset >= count || slot >= program.field_count || slot >= program.fields.length -> false,
+                    |types|::type_kind(pool, program.fields[slot].type_id) != |types|::TY_KIND_INT -> false,
+                    _ -> holds(program, pool, owner, first, count, index + 1, end)
+                }
+            }
         }
     }
 }
@@ -148,9 +194,9 @@ public machine plain_storage(
 ) -> bool {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
-    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && definition.requires_facts.count == 0 && definition.generics.type_parameters.count == 0
-        && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
-        && definition.retired.count == 0;
+    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (defaulting || definition.requires_facts.count == 0)
+        && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
+        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
     transition plain && first > 0 && count > 0 {
         false -> false,
         true -> {
@@ -238,13 +284,20 @@ machine direct_field(
             transition node {
                 |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, defaulting),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
-                    defaulting && element_type.generation == field.type_reference.generation && match (length, |types|::array_length(@typed.pool, ty)) {
-                        (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) ->
-                            value == extent && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), true),
-                        _ -> false
-                    },
+                    defaulting && element_type.generation == field.type_reference.generation && same_extent(length, |types|::array_length(@typed.pool, ty))
+                        && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), true),
                 _ -> false
             }
+        }
+    }
+
+    machine same_extent(
+        declared: |references|::FixedArrayLength,
+        resolved: |types|::FixedArrayLength
+    ) -> bool {
+        match (declared, resolved) {
+            (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
+            _ -> false
         }
     }
 

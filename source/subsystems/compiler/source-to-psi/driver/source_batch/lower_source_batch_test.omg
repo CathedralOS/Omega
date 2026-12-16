@@ -230,6 +230,26 @@ public machine test_default_dependencies_follow_the_active_payload()
     check(!(|envelope|::parse_through_check_text(qualified, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_default_bounds_and_restoration_agree()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let nested: @[u8] = "data Table [copy] { rows: [Row; 3]; } data Row [copy] requires count <= 8, used < 2 { count: u64; used: u64; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.field_bound_count == 2 && work.lowered.locals[0].defaulted);
+    let limit: @[u8] = "data Row [copy] requires self.count <= 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
+    check(|envelope|::parse_through_check_text(limit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let strict: @[u8] = "data Row [copy] requires self.count < 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
+    check(|envelope|::parse_through_check_text(strict, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.lowered.locals[0].defaulted);
+    let excluded: @[u8] = "data Row [copy] requires count <= 8, used > 0 { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
+    check(!(|envelope|::parse_through_check_text(excluded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let residual: @[u8] = "data Row [copy] requires count <= 8, used < count { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
+    check(!(|envelope|::parse_through_check_text(residual, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_record_defaults_require_unqualified_fields()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

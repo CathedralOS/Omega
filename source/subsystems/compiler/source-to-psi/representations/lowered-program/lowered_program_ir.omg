@@ -219,6 +219,17 @@ public data FieldBound [copy] {
     endpoint: u64;
 }
 
+// Establishing a field and restoring it after a write must agree at
+// both endpoints, including strict comparisons against zero.
+public machine field_range_holds(
+    bound: FieldBound,
+    low: i128,
+    high: i128
+) -> bool {
+    low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper || high < bound.endpoint
+        || (!bound.strict && high == bound.endpoint))
+}
+
 // Declaration handles are module-wide. Page-local member indices expire
 // when Stage 05 changes source, so keep the exact field declarations in
 // prepared order. An absent row is distinct from an empty record.
