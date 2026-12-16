@@ -4614,3 +4614,327 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
         "nested fixed array `[[i32 in Wrapping; 3]; 3]` must materialize scalar element, inner array, outer array, and owning record"
     );
 }
+
+#[test]
+fn side_table_private_machine_infers_callable_parameter_invocation_while_public_omits_it() {
+    for (is_public, expect_inferred) in [(false, true), (true, false)] {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u32_ref = make_named_type(&mut syntax, "u32");
+        let step_param_ref = make_named_type(&mut syntax, "Unary");
+        let val_param_ref = make_named_type(&mut syntax, "u32");
+
+        let step_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("step", 10),
+                type_reference: step_param_ref,
+                ..Default::default()
+            });
+        let val_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("value", 20),
+                type_reference: val_param_ref,
+                ..Default::default()
+            });
+        let params = push_params(&mut syntax, &[step_param, val_param]);
+        let callee_expr = make_name_expr(&mut syntax, &["step"]);
+        let arg_expr = make_name_expr(&mut syntax, &["value"]);
+        let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: callee_expr,
+                    receiver: ExpressionHandle::invalid(),
+                    target: make_ident("step", 30),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: call_args,
+                    evidence_arguments: HandleSpan::empty(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let tail_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmts = push_statements(&mut syntax, &[tail_stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("invoke_step", 1),
+            parameters: params,
+            return_type: u32_ref,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("invoke_step", 1),
+            is_public,
+            terminates_guarantee: true,
+            declares_no_crash_route: true,
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let machine_sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+        let callable_ty = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(step_param_ref).unwrap(),
+            callable_ty,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(val_param_ref).unwrap(),
+            TypeId::U32,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u32_ref).unwrap(),
+            TypeId::U32,
+        );
+        typed.bind_expression_type(
+            dense_index.expression_slot(callee_expr).unwrap(),
+            callable_ty,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U32);
+        typed.bind_expression_type(dense_index.expression_slot(call_expr).unwrap(), TypeId::U32);
+        prepared.register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        let elaboration = lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("machine invoking callable parameter must lower cleanly");
+        let envelope = elaboration
+            .module
+            .execution
+            .callables
+            .machine_envelopes
+            .first()
+            .and_then(|entry| entry.as_ref())
+            .expect("machine envelope must be published");
+        if expect_inferred {
+            assert_eq!(
+                envelope.envelope.invocations,
+                vec![terminal_psi::TerminalCallableInvocation::Parameter(0)],
+                "private machine with omitted `invokes` must infer callable parameter invocation"
+            );
+        } else {
+            assert!(
+                envelope.envelope.invocations.is_empty(),
+                "public machine with omitted `invokes` must not infer callable parameter invocation"
+            );
+        }
+    }
+}
+
+#[test]
+fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // trait Increment { machine apply(value: u32) -> u32; }
+    // trait Other { machine apply(value: u32) -> u32; }
+    let inc_param_ty = make_named_type(&mut syntax, "u32");
+    let inc_ret_ty = make_named_type(&mut syntax, "u32");
+    let inc_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 1),
+            type_reference: inc_param_ty,
+            ..Default::default()
+        });
+    let inc_params = push_params(&mut syntax, &[inc_param]);
+    let inc_sig = syntax
+        .items
+        .insert_state_signature(&syntax_trees::item::StateSignature {
+            name: make_ident("apply", 2),
+            parameters: inc_params,
+            return_type: inc_ret_ty,
+            ..Default::default()
+        });
+    let inc_sig_handle = syntax.items.append_state_signature_handle(inc_sig);
+    let inc_sigs = HandleSpan::from_parts(inc_sig_handle, 1);
+    let inc_trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+        is_boundary: false,
+        is_public: false,
+        name: make_ident("Increment", 3),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: inc_sigs,
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+
+    let other_param_ty = make_named_type(&mut syntax, "u32");
+    let other_ret_ty = make_named_type(&mut syntax, "u32");
+    let other_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 4),
+            type_reference: other_param_ty,
+            ..Default::default()
+        });
+    let other_params = push_params(&mut syntax, &[other_param]);
+    let other_sig = syntax
+        .items
+        .insert_state_signature(&syntax_trees::item::StateSignature {
+            name: make_ident("apply", 5),
+            parameters: other_params,
+            return_type: other_ret_ty,
+            ..Default::default()
+        });
+    let other_sig_handle = syntax.items.append_state_signature_handle(other_sig);
+    let other_sigs = HandleSpan::from_parts(other_sig_handle, 1);
+    let other_trait_item =
+        syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+            is_boundary: false,
+            is_public: false,
+            name: make_ident("Other", 6),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: other_sigs,
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+
+    // machine rebind(source: Increment) -> Other { Other { apply: source.apply } }
+    let src_param_ty = make_named_type(&mut syntax, "Increment");
+    let ret_ty = make_named_type(&mut syntax, "Other");
+    let src_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("source", 10),
+            type_reference: src_param_ty,
+            ..Default::default()
+        });
+    let fn_params = push_params(&mut syntax, &[src_param]);
+    let src_expr = make_name_expr(&mut syntax, &["source"]);
+    let member_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: src_expr,
+            access_source_span: dummy_span(12, 18),
+            qualifier: None,
+            member: make_ident("apply", 15),
+            position: None,
+            case_variant: None,
+        }));
+    let lit_fields = syntax
+        .expressions
+        .insert_struct_fields([TableStructLiteralField {
+            qualifier: None,
+            name: make_ident("apply", 16),
+            value: member_expr,
+        }]);
+    let other_type_ref = make_named_type(&mut syntax, "Other");
+    let struct_lit = syntax
+        .expressions
+        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: other_type_ref,
+            constructor_name: make_ident("Other", 11),
+            fields: lit_fields,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(struct_lit));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("rebind", 20),
+        parameters: fn_params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("rebind", 20),
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let inc_sym = SymbolId::new(2).unwrap();
+    let other_sym = SymbolId::new(3).unwrap();
+    let machine_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, inc_trait_item, inc_sym);
+    resolved.bind_item_symbol(&dense_index, other_trait_item, other_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let inc_ty = typed.type_pool.intern_data(inc_sym.raw());
+    let other_ty = typed.type_pool.intern_data(other_sym.raw());
+    let callable_ty = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(inc_param_ty).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(inc_ret_ty).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(other_param_ty).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(other_ret_ty).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(src_param_ty).unwrap(),
+        inc_ty,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(ret_ty).unwrap(), other_ty);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(other_type_ref).unwrap(),
+        other_ty,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(src_expr).unwrap(), inc_ty);
+    typed.bind_expression_type(
+        dense_index.expression_slot(member_expr).unwrap(),
+        callable_ty,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(struct_lit).unwrap(), other_ty);
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let result = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    });
+    assert!(
+        result.is_err(),
+        "rebinding a nominal trait callable `source.apply` into another trait `Other` must be refused fail-closed"
+    );
+}

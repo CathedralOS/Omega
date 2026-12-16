@@ -1098,6 +1098,20 @@ fn lower_machine_signature(
         && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.suspends));
     let specialized_blocks = machine_decl.blocks
         && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.blocks));
+    let has_callback_machines = !callback_machines.is_empty();
+    let any_callback_crashes = callback_machines.iter().any(|callback| {
+        context
+            .syntax
+            .items
+            .capability_contracts(callback.contracts)
+            .iter()
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    syntax_trees::item::CapabilityContractKind::Crashes { .. }
+                )
+            })
+    });
 
     let operational = OperationalCeilings {
         suspension: if specialized_suspends {
@@ -1160,6 +1174,18 @@ fn lower_machine_signature(
         state,
         &mut signature,
     )?;
+    // When a private generic machine specializes `const Callback` parameter(s) and only
+    // declares optional crash routes (`crashes? Abort`, not `must_crash`), narrow to
+    // `CrashCeiling::Inferred` if none of the supplied callbacks declare crash routes.
+    // Stage 06 still proves the specialized body's actual crash routes fail-closed.
+    if !machine_decl.is_public
+        && !signature.operational.must_crash
+        && has_callback_machines
+        && !any_callback_crashes
+        && matches!(signature.crashes, CrashCeiling::Authored(ref routes) if !routes.is_empty())
+    {
+        signature.crashes = CrashCeiling::Inferred;
+    }
     Ok(signature)
 }
 

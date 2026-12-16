@@ -815,6 +815,23 @@ fn lower_from_side_tables_internal(
                         }
                     }
                 }
+            } else if machine_decl.invokes.is_empty()
+                && !machine_decl.is_public
+                && matches!(plan.source, self::context::MachineSource::Item(_))
+            {
+                // Private non-conformance machines without an explicit `invokes` clause
+                // infer callable-parameter invocations from their callable parameters
+                // (`Ceiling::Inferred` in Stage 06).
+                for (param_pos, param_ty) in signature.parameters.iter().enumerate() {
+                    if matches!(
+                        param_ty,
+                        crate::ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(_), _)
+                    ) {
+                        invocations.push(terminal_psi::TerminalCallableInvocation::Parameter(
+                            param_pos as u32,
+                        ));
+                    }
+                }
             }
             let machine_name = machine_decl.name.as_str(context.syntax);
             let state_name = context

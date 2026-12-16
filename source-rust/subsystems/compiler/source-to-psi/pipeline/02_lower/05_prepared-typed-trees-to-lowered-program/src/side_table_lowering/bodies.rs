@@ -3140,6 +3140,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     target_name.clone()
                 };
 
+                let mut receiver_consumed_by_callable_field = false;
                 let callee = if let Some(resolved_target) = self.context.resolve_call_target(
                     self.source,
                     self.active_spec,
@@ -3198,6 +3199,71 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })
                 {
                     CallTarget::Machine(machine_id)
+                } else if call.receiver.is_valid()
+                    && !call.target_is_static
+                    && !effective_target_name.is_empty()
+                {
+                    // Callable field call (`record.run(args)` where `run` has Callable type).
+                    let raw_recv = self.lower_expression(call.receiver)?;
+                    let base_recv = match raw_recv.kind {
+                        ExpressionKind::Borrow { place, .. } => *place,
+                        _ => raw_recv,
+                    };
+                    let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("unresolved call target in PreparedSideTable"),
+                        ));
+                    };
+                    let Some(field_index) =
+                        self.context
+                            .record_metadata_for(recv_rec_id)
+                            .and_then(|meta| {
+                                meta.field_names
+                                    .iter()
+                                    .position(|name| name == &effective_target_name)
+                            })
+                    else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("unresolved call target in PreparedSideTable"),
+                        ));
+                    };
+                    let Some(field_ty) = self
+                        .context
+                        .records
+                        .get(recv_rec_id)
+                        .and_then(|rec| rec.fields().get(field_index))
+                        .map(|field| field.value_type)
+                    else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("unresolved call target in PreparedSideTable"),
+                        ));
+                    };
+                    let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("unresolved call target in PreparedSideTable"),
+                        ));
+                    };
+                    receiver_consumed_by_callable_field = true;
+                    CallTarget::Selected {
+                        callable: Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Field {
+                                base: Box::new(base_recv),
+                                field: field_index,
+                            },
+                            result: Some(field_ty),
+                            source,
+                        }),
+                        contract,
+                    }
                 } else if call.callee.is_valid() {
                     // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
                     let callable_expr = self.lower_expression(call.callee)?;
@@ -3253,11 +3319,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                         })
                     }
-                    CallTarget::Selected { .. } => None,
+                    CallTarget::Selected { contract, .. } => {
+                        self.context.callables.contracts.get(*contract).map(|c| {
+                            (
+                                c.signature.parameters.clone(),
+                                c.signature
+                                    .borrowed
+                                    .iter()
+                                    .map(|item| (item.position, item.access))
+                                    .collect(),
+                            )
+                        })
+                    }
                 };
 
                 let mut arguments = Vec::new();
-                if call.receiver.is_valid() && !call.target_is_static {
+                if call.receiver.is_valid()
+                    && !call.target_is_static
+                    && !receiver_consumed_by_callable_field
+                {
                     let recv_expr = self.lower_expression(call.receiver)?;
                     let adapted = self.adapt_call_argument(
                         call.receiver,
@@ -3300,9 +3380,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .get(*contract)
                         .and_then(|c| c.signature.result),
                 };
-                // Append runtime `TypeParameterKind::Value` arguments (e.g. `read_at::<count>(items)`
-                // or `read_at::<held.count>(items)`) matching the trailing runtime formals appended
-                // in `declarations.rs::lower_machine_signature`.
+                // Append runtime `TypeParameterKind::Value` arguments (e.g. `read_at::<count>(items)`,
+                // `read_at::<held.count>(items)`, or `selected::<width>(source)`) matching the
+                // trailing runtime formals appended in `declarations.rs::lower_machine_signature`
+                // and `context.rs` `TypeKind::Machine`.
+                if let CallTarget::Selected { .. } = &callee {
+                    let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                        if !call.machine_arguments.is_empty() {
+                            call.machine_arguments.to_vec()
+                        } else if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(application),
+                                ..
+                            } = self.context.syntax.expressions.expression(call.callee)
+                        {
+                            application.arguments.to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                    for static_arg in &static_args {
+                        let expected_ty = callee_sig_info
+                            .as_ref()
+                            .and_then(|(params, _)| params.get(arguments.len()).copied());
+                        let lowered_val =
+                            self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                        arguments.push(lowered_val);
+                    }
+                }
                 if let CallTarget::Machine(target_id) = callee
                     && let Some(target_plan) = self
                         .context
@@ -3469,7 +3573,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     })
                 } else {
-                    // Record construction: `Point { x: 1, y: 2 }`
+                    // Record construction: `Point { x: 1, y: 2 }` or nominal trait record
+                    // construction: `Increment { apply: next }`.
+                    let target_trait_name = self
+                        .context
+                        .trait_name_for_record(record_id)
+                        .map(str::to_owned);
                     let record_field_types: Vec<Option<ValueType>> = self
                         .context
                         .records
@@ -3489,6 +3598,89 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .iter()
                             .position(|name| name == field_name)
                             .unwrap_or(ordinal);
+                        // Fail-closed nominal trait check: a callable field projected from
+                        // another nominal trait (`Other { apply: source.apply }`) must not be
+                        // rebound to a different trait, and a named machine must satisfy the
+                        // target trait requirement.
+                        if let Some(ref target_trait) = target_trait_name {
+                            match self.context.syntax.expressions.expression(field.value) {
+                                ExpressionNode::Member(member) => {
+                                    let recv_expr = self.lower_expression(member.receiver)?;
+                                    let recv_base = match recv_expr.kind {
+                                        ExpressionKind::Borrow { place, .. } => *place,
+                                        _ => recv_expr,
+                                    };
+                                    if let Some(ValueType::Record(src_rec_id, _, _)) =
+                                        recv_base.result
+                                        && let Some(src_trait) =
+                                            self.context.trait_name_for_record(src_rec_id)
+                                        && src_trait != target_trait
+                                    {
+                                        return Err(refuse(
+                                            self.machine_id,
+                                            Construct::Machine,
+                                            Unserved::Expression(
+                                                "cannot rebind nominal trait callable to another trait",
+                                            ),
+                                        ));
+                                    }
+                                }
+                                ExpressionNode::Name { members, .. } => {
+                                    let target_machine = self
+                                        .context
+                                        .effective_expression_symbol(self.active_spec, field.value)
+                                        .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                                        .or_else(|| {
+                                            self.context
+                                                .syntax
+                                                .expressions
+                                                .identifier_path_members(*members)
+                                                .last()
+                                                .and_then(|ident| {
+                                                    self.context.machine_for_name(
+                                                        ident.as_str(self.context.syntax),
+                                                    )
+                                                })
+                                        });
+                                    if let Some(target_machine_id) = target_machine
+                                        && let Some(target_plan) = self
+                                            .context
+                                            .machine_plans
+                                            .iter()
+                                            .find(|p| p.machine_id == target_machine_id)
+                                        && let Some(target_decl) =
+                                            self.context.machine_decl(target_plan.source)
+                                    {
+                                        let satisfies_target = self
+                                            .context
+                                            .syntax
+                                            .items
+                                            .satisfies_clauses(target_decl.satisfies)
+                                            .iter()
+                                            .any(|clause| {
+                                                clause.trait_name.as_str(self.context.syntax)
+                                                    == target_trait
+                                                    && clause.requirement.as_ref().is_none_or(
+                                                        |req| {
+                                                            req.as_str(self.context.syntax)
+                                                                == field_name
+                                                        },
+                                                    )
+                                            });
+                                        if !satisfies_target {
+                                            return Err(refuse(
+                                                self.machine_id,
+                                                Construct::Machine,
+                                                Unserved::Expression(
+                                                    "machine does not satisfy target trait requirement",
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
                         let mut value = self.lower_expression(field.value)?;
                         if let Some(Some(expected_ty)) = record_field_types.get(field_index) {
                             if matches!(value.kind, ExpressionKind::Borrow { .. })
@@ -4596,7 +4788,38 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         let matched = super::contracts::find_machine_by_fnv_tag(self.context, raw_arg)?;
         let matched_name = matched.name.as_str(self.context.syntax);
-        self.context.machine_for_name(matched_name)
+        if let Some(machine_id) = self.context.machine_for_name(matched_name) {
+            return Some(machine_id);
+        }
+        let candidates: Vec<_> =
+            self.context
+                .machine_plans
+                .iter()
+                .filter(|plan| {
+                    plan.state_index == 0
+                        && self.context.machine_decl(plan.source).is_some_and(|decl| {
+                            decl.name.as_str(self.context.syntax) == matched_name
+                        })
+                })
+                .collect();
+        if candidates.len() == 1 {
+            return Some(candidates[0].machine_id);
+        }
+        let enclosing_non_cb_args: Vec<u32> = self
+            .spec_type_args
+            .iter()
+            .copied()
+            .filter(|&arg| (arg & 0x4000_0000) == 0)
+            .collect();
+        candidates
+            .iter()
+            .find(|plan| {
+                plan.spec_id.is_some_and(|plan_spec| {
+                    self.context.prepared.specialization_type_args(plan_spec)
+                        == enclosing_non_cb_args.as_slice()
+                })
+            })
+            .map(|plan| plan.machine_id)
     }
 
     fn lower_runtime_value_static_arg(

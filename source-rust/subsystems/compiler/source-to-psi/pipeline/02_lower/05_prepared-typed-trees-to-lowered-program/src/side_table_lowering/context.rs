@@ -158,6 +158,8 @@ pub(crate) struct SideTableContext<'a> {
     item_to_machine: Vec<(ItemHandle, MachineId)>,
     /// Interned service names indexed by 1-based `ServiceId`.
     service_names: Vec<String>,
+    /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
+    trait_records: Vec<(StructuralTypeId, String)>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -209,7 +211,15 @@ impl<'a> SideTableContext<'a> {
             machine_plans: Vec::new(),
             item_to_machine: Vec::new(),
             service_names: Vec::new(),
+            trait_records: Vec::new(),
         }
+    }
+
+    pub(crate) fn trait_name_for_record(&self, record_id: StructuralTypeId) -> Option<&str> {
+        self.trait_records
+            .iter()
+            .find(|(entry_id, _)| *entry_id == record_id)
+            .map(|(_, name)| name.as_str())
     }
 
     pub(crate) fn intern_service(&mut self, name: &str) -> semantic_vocabulary::ServiceId {
@@ -444,17 +454,52 @@ impl<'a> SideTableContext<'a> {
         if (raw_arg & 0x4000_0000) == 0 {
             return None;
         }
-        self.name_to_machine
+        if let Some(machine_id) =
+            self.name_to_machine
+                .iter()
+                .find_map(|(entry_name, machine_id)| {
+                    let mut hash: u32 = 2_166_136_261;
+                    for byte in entry_name.as_bytes() {
+                        hash ^= u32::from(*byte);
+                        hash = hash.wrapping_mul(16_777_619);
+                    }
+                    let tag = (hash & 0x3fff_ffff) | 0x4000_0000;
+                    (tag == raw_arg).then_some(*machine_id)
+                })
+        {
+            return Some(machine_id);
+        }
+        // Applied generic static callback (e.g. `apply::<FOUR, measure::<FOUR>>` or
+        // `operate::<Kind, increment<Kind>>`): match specialized `machine_plans`.
+        let matched = super::contracts::find_machine_by_fnv_tag(self, raw_arg)?;
+        let matched_name = matched.name.as_str(self.syntax);
+        let candidates: Vec<&LoweredMachinePlan> = self
+            .machine_plans
             .iter()
-            .find_map(|(entry_name, machine_id)| {
-                let mut hash: u32 = 2_166_136_261;
-                for byte in entry_name.as_bytes() {
-                    hash ^= u32::from(*byte);
-                    hash = hash.wrapping_mul(16_777_619);
-                }
-                let tag = (hash & 0x3fff_ffff) | 0x4000_0000;
-                (tag == raw_arg).then_some(*machine_id)
+            .filter(|plan| {
+                plan.state_index == 0
+                    && self
+                        .machine_decl(plan.source)
+                        .is_some_and(|decl| decl.name.as_str(self.syntax) == matched_name)
             })
+            .collect();
+        if candidates.len() == 1 {
+            return Some(candidates[0].machine_id);
+        }
+        let enclosing_non_cb_args: Vec<u32> = spec_args
+            .iter()
+            .copied()
+            .filter(|&arg| (arg & 0x4000_0000) == 0)
+            .collect();
+        candidates
+            .iter()
+            .find(|plan| {
+                plan.spec_id.is_some_and(|plan_spec| {
+                    self.prepared.specialization_type_args(plan_spec)
+                        == enclosing_non_cb_args.as_slice()
+                })
+            })
+            .map(|plan| plan.machine_id)
     }
 
     pub(crate) fn register_boundary(
@@ -908,6 +953,35 @@ impl<'a> SideTableContext<'a> {
             case_field_names: Vec::new(),
         });
         Ok(record_id)
+    }
+
+    pub(crate) fn intern_callable_contract(
+        &mut self,
+        identity: String,
+        signature: Signature,
+    ) -> CallableContractId {
+        if let Some((existing_id, _)) =
+            self.callables.contracts.iter().find(|(_, contract)| {
+                contract.requirement.is_none() && contract.signature == signature
+            })
+        {
+            return existing_id;
+        }
+        self.callables.contracts.push(CallableContract {
+            lifetimes: Vec::new(),
+            identity,
+            requirement: None,
+            signature,
+            envelope: SourceEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        })
     }
 
     pub(crate) fn intern_machine_descriptor(
@@ -1942,6 +2016,14 @@ impl<'a> SideTableContext<'a> {
                     let id = result?;
                     self.bind_symbol_record(row.data_first, id);
                     id
+                } else if let Some(item_handle) = self.item_for_symbol(row.data_first)
+                    && let Item::Trait(trait_def) = self.syntax.items.item(item_handle)
+                    && !trait_def.is_boundary
+                    && trait_def.type_parameters.is_empty()
+                {
+                    let id = self.materialize_trait_record(machine_id, trait_def, Some(type_id))?;
+                    self.bind_symbol_record(row.data_first, id);
+                    id
                 } else {
                     return Err(refuse(
                         machine_id,
@@ -2351,6 +2433,41 @@ impl<'a> SideTableContext<'a> {
                 } else {
                     None
                 };
+                if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+                    let tparam_span = self
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .type_parameters;
+                    let value_type_refs: Vec<TypeReferenceHandle> = self
+                        .syntax
+                        .items
+                        .type_parameters(tparam_span)
+                        .iter()
+                        .filter_map(|tparam| match tparam.kind {
+                            syntax_trees::item::TypeParameterKind::Value { type_reference } => {
+                                Some(type_reference)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    for value_type_ref in value_type_refs {
+                        let Some(val_ty_id) = self.type_reference_type(value_type_ref) else {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "callable value type parameter missing TypeId in TypedSideTable",
+                                ),
+                            ));
+                        };
+                        if let Some(lowered_val_ty) =
+                            self.lower_type(machine_id, val_ty_id, spec_type_args)?
+                        {
+                            parameters.push(lowered_val_ty);
+                        }
+                    }
+                }
                 let mut contract_sig = Signature {
                     operational: OperationalCeilings {
                         suspension: Some(false),
@@ -2393,21 +2510,8 @@ impl<'a> SideTableContext<'a> {
                         &mut contract_sig,
                     )?;
                 }
-                let contract_id = self.callables.contracts.push(CallableContract {
-                    lifetimes: Vec::new(),
-                    identity: format!("callable#{}", type_id.raw()),
-                    requirement: None,
-                    signature: contract_sig,
-                    envelope: SourceEnvelope {
-                        service_reach: Vec::new(),
-                        invocations: Vec::new(),
-                        suspends: false,
-                        blocks: false,
-                        termination: terminal_psi::TerminalCallableTermination::Terminates {
-                            premises: Vec::new(),
-                        },
-                    },
-                });
+                let contract_id = self
+                    .intern_callable_contract(format!("callable#{}", type_id.raw()), contract_sig);
                 self.bind_type_callable_contract(type_id, contract_id);
                 Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))))
             }
@@ -2609,6 +2713,160 @@ impl<'a> SideTableContext<'a> {
         if !type_args.is_empty() {
             self.data_instances
                 .push((owner_symbol, type_args.to_vec(), record_id));
+        }
+        Ok(record_id)
+    }
+
+    pub(crate) fn materialize_trait_record(
+        &mut self,
+        machine_id: MachineId,
+        trait_def: &syntax_trees::item::TraitDefinition,
+        cache_type_id: Option<TypeId>,
+    ) -> Checked<StructuralTypeId> {
+        let trait_name = trait_def.name.as_str(self.syntax).to_owned();
+        let sig_handles: Vec<StateSignatureHandle> = self
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .to_vec();
+        let mut fields = Vec::with_capacity(sig_handles.len());
+        let mut field_names = Vec::with_capacity(sig_handles.len());
+
+        for sig_handle in sig_handles {
+            let state_sig = self.syntax.items.state_signature(sig_handle);
+            let method_name = state_sig.name.as_str(self.syntax).to_owned();
+            if !state_sig.type_parameters.is_empty() {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("generic trait machine field cannot be lowered to RecordType"),
+                ));
+            }
+            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = self
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .to_vec();
+            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut borrowed = Vec::new();
+            for param_handle in param_handles {
+                let param = self.syntax.items.state_parameter(param_handle);
+                if param.relevance == language_core::BindingRelevance::Erased {
+                    continue;
+                }
+                let param_type_id =
+                    self.type_reference_type(param.type_reference)
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("trait machine parameter missing TypeId"),
+                            )
+                        })?;
+                if let Some(value_type) = self.lower_type(machine_id, param_type_id, &[])? {
+                    let position = parameters.len();
+                    if let Some(access) = self.reference_access(param_type_id) {
+                        let home = match value_type {
+                            ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                            ValueType::Record(..) | ValueType::Rigid(_) => None,
+                        };
+                        borrowed.push(Borrowed {
+                            position,
+                            proof_fields: Vec::new(),
+                            access,
+                            referent: BorrowedReferent::Value,
+                            regions: Regions::NONE,
+                            home,
+                        });
+                    }
+                    parameters.push(value_type);
+                }
+            }
+            let result = if state_sig.return_type.is_valid() {
+                let ret_type_id =
+                    self.type_reference_type(state_sig.return_type)
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("trait machine return type missing TypeId"),
+                            )
+                        })?;
+                self.lower_type(machine_id, ret_type_id, &[])?
+            } else {
+                None
+            };
+            let reaches_span = self
+                .syntax
+                .items
+                .state_signature(sig_handle)
+                .service_reaches;
+            let reaches = if !reaches_span.is_empty() {
+                Ceiling::Authored(self.lower_service_reaches(reaches_span))
+            } else {
+                Ceiling::Authored(Vec::new())
+            };
+            let mut contract_sig = Signature {
+                operational: OperationalCeilings {
+                    suspension: Some(state_sig.suspends),
+                    blocking: Some(state_sig.blocks),
+                    must_suspend: false,
+                    must_block: false,
+                    must_crash: false,
+                },
+                parameters,
+                erased: Vec::new(),
+                borrowed,
+                result,
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                content_ensures: Vec::new(),
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                crashes: CrashCeiling::Authored(Vec::new()),
+                reaches,
+                invokes: Ceiling::Authored(Vec::new()),
+                termination: Termination::Promised,
+                ranking: None,
+            };
+            super::contracts::lower_state_signature_contracts(
+                self,
+                machine_id,
+                &[],
+                sig_handle,
+                &mut contract_sig,
+            )?;
+            let contract_id =
+                self.intern_callable_contract(format!("{trait_name}::{method_name}"), contract_sig);
+            let field_id = self.allocate_field_id();
+            fields.push(RecordField {
+                id: field_id,
+                identity: method_name.clone(),
+                value_type: ValueType::plain(ScalarType::Callable(contract_id)),
+                byte_predicates: ByteSequencePredicateSet::EMPTY,
+            });
+            field_names.push(method_name);
+        }
+
+        let record_id = self.records.push(RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: trait_name.clone(),
+            shape: StorageShape::Record(fields),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: !trait_def.lifetime_parameters.is_empty(),
+            erased: Vec::new(),
+        });
+        self.record_metadata.push(LoweredRecordMetadata {
+            field_names,
+            case_names: Vec::new(),
+            case_field_names: Vec::new(),
+        });
+        self.trait_records.push((record_id, trait_name));
+        if let Some(type_id) = cache_type_id {
+            self.bind_type_record(type_id, record_id);
         }
         Ok(record_id)
     }
