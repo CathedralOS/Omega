@@ -1,3 +1,4 @@
+use host/native_requests.omg as adapter;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native.omg as returned;
 use host/native_requests_test.omg as requests;
@@ -117,10 +118,11 @@ machine imports(
         part0: |decoder|::LocatorSpan { offset: 0, len: 1 },
         ..
     };
-    buffers.session.host.native_bindings.imports[0] = first;
-    buffers.session.host.native_bindings.imports[1] = first;
-    buffers.session.host.native_bindings.imports[1].part0.offset = 1;
-    buffers.session.host.native_bindings.imports[1].ordinal = 53;
+    mutable second: |decoder|::DecodedImportLocator = first;
+    second.part0.offset = 1;
+    second.ordinal = 53;
+    buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import { value: first };
+    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     buffers.session.host.native_bindings.pool.used = 2;
     buffers.session.host.native_bindings.pool.bytes[0] = 65;
     buffers.session.host.native_bindings.pool.bytes[1] = 66;
@@ -145,7 +147,7 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     let first: |returned|::Binding = buffers.session.native.rows[0];
     let second: |returned|::Binding = buffers.session.native.rows[1];
     check(first.target == |catalog|::TARGET_WINDOWS_X86_64 && second.target == |catalog|::TARGET_WINDOWS_ARM64);
-    check(first.locator.ordinal == 42 && second.locator.ordinal == 53 && second.locator.part0.offset == 1);
+    check(|requests|::imported(first.locator).ordinal == 42 && |requests|::imported(second.locator).ordinal == 53 && |requests|::imported(second.locator).part0.offset == 1);
     check(buffers.session.native.pool.used == 2 && buffers.session.native.pool.bytes[1] == 66);
     check(first.declaration.occurrence == 5 && first.declaration.selecting_machine.source_id == 2);
     check(second.declaration.operand.source_span.span.start == 18 && second.declaration.operand.subject.written.start == 32);
@@ -168,15 +170,17 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
     begin(buffers, 0);
     execute(@mutable buffers.session.host.roots, |catalog|::TARGET_LINUX_X86_64, 1);
-    buffers.session.host.native_bindings.imports[0] = |decoder|::DecodedImportLocator {
-        binding_kind: |decoder|::BINDING_SYSCALL,
-        syscall_number: 257,
-        ..
+    buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import {
+        value: |decoder|::DecodedImportLocator {
+            binding_kind: |decoder|::BINDING_SYSCALL,
+            syscall_number: 257,
+            ..
+        }
     };
     check(!retain(buffers, 2, 7));
     finish(@mutable buffers.session.host.roots);
     check(retain(buffers, 2, 7));
-    check(buffers.session.native.count == 1 && buffers.session.native.rows[0].locator.syscall_number == 257);
+    check(buffers.session.native.count == 1 && |requests|::imported(buffers.session.native.rows[0].locator).syscall_number == 257);
     check(!retain(buffers, 1, 7) && !retain(buffers, 2, 8));
     check(buffers.session.native.count == 0 && buffers.session.native.names.count == 0);
     buffers.session.host.native_bindings.owner.fingerprint[7] = 28;
@@ -200,16 +204,21 @@ public machine test_invalid_second_import_discards_the_entire_result(
     buffers.session.host.roots.native_rows[1].index = 1;
     check(!retain(buffers, 2, 7));
     buffers.session.host.roots.native_rows[1].index = 0;
-    buffers.session.host.native_bindings.imports[1].part0.offset = 0;
+    mutable second: |decoder|::DecodedImportLocator = |requests|::imported(buffers.session.host.native_bindings.locators[1]);
+    second.part0.offset = 0;
+    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     check(!retain(buffers, 2, 7));
-    buffers.session.host.native_bindings.imports[1].part0.offset = 1;
+    second.part0.offset = 1;
+    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     buffers.session.host.native_bindings.pool.used = 1;
     check(!retain(buffers, 2, 7));
     buffers.session.host.native_bindings.pool.used = 2;
-    buffers.session.host.native_bindings.imports[1].ordinal = 0;
+    second.ordinal = 0;
+    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     check(!retain(buffers, 2, 7));
     check(buffers.session.native.count == 0 && buffers.session.native.names.count == 0 && buffers.session.native.pool.used == 0);
-    buffers.session.host.native_bindings.imports[1].ordinal = 53;
+    second.ordinal = 53;
+    buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
     check(retain(buffers, 2, 7));
     buffers.session.host.native_bindings.names.count = 0;
     check(!retain(buffers, 2, 7) && buffers.session.native.owner.invocation == 0);

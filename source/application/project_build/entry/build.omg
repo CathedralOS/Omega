@@ -12,6 +12,7 @@ use host/installed_requests_test.omg as installed;
 use host/native_requests_test.omg as native;
 use activation/returned_native_test.omg as returned_native;
 use host/native_imports_test.omg as imports;
+use host/native_function_fields_test.omg as function_fields;
 use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
 use host/path_requests_test.omg as paths;
@@ -122,6 +123,7 @@ machine build(
     _ = builder.tests.group::<|native|::NativeRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|returned_native|::ReturnedNativeTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|imports|::NativeImportTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|function_fields|::NativeFunctionFieldTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|query|::QueryRequestTests::run, |imported|::with_product>();

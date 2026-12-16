@@ -7,7 +7,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_result}/executed_bindings.omg as executed;
-use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -39,7 +38,7 @@ public data Bindings {
     // already be reused when Product scope resolves the retained name.
     selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
     // Indexed by the one-based Native.locator_id in execution order.
-    imports: [|decoder|::DecodedImportLocator; |tickets|::MAX_BINDING_PAIRS];
+    locators: [|adapter|::Locator; |tickets|::MAX_BINDING_PAIRS];
     pool: |text|::Pool;
 }
 
@@ -206,32 +205,27 @@ public machine commit(
                 index >= bindings.selections.length -> Outcome::Refused,
                 _ -> {
                     let selected: Selection = bindings.selections[index];
-                    transition selected.locator {
-                        |native|::Locator::Import { object_length, symbol_length, version_length } -> {
-                            let published: |adapter|::Import = |adapter|::Import {
-                                site: selected.site,
-                                storage: selected.storage,
-                                widths: |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length }
-                            };
-                            let owner: |tickets|::Owner = |tickets|::Owner {
-                                invocation: invocation,
-                                fingerprint: vm.waiting.summary.identity.program_fingerprint
-                            };
-                            transition |adapter|::commit_import(
-                                    host,
-                                    owner,
-                                    @mutable bindings.imports[..],
-                                    @mutable bindings.pool,
-                                    published,
-                                    semantic,
-                                    identities,
-                                    records,
-                                    vm
-                                ) {
-                                |tickets|::Result::Unit -> Outcome::Committed,
-                                _ -> Outcome::Refused
-                            }
-                        },
+                    let published: |adapter|::Published = |adapter|::Published {
+                        site: selected.site,
+                        storage: selected.storage,
+                        locator: selected.locator
+                    };
+                    let owner: |tickets|::Owner = |tickets|::Owner {
+                        invocation: invocation,
+                        fingerprint: vm.waiting.summary.identity.program_fingerprint
+                    };
+                    transition |adapter|::commit(
+                            host,
+                            owner,
+                            @mutable bindings.locators[..],
+                            @mutable bindings.pool,
+                            published,
+                            semantic,
+                            identities,
+                            records,
+                            vm
+                        ) {
+                        |tickets|::Result::Unit -> Outcome::Committed,
                         _ -> Outcome::Refused
                     }
                 }

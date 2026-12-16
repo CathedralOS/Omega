@@ -1,0 +1,309 @@
+// build/evaluation/host/bindings/native_bindings/function_field.rs.
+// Read the owned locator, including the two nested records. The request
+// carries the reflection values through to Product for later verification.
+use host/query_results.omg as results;
+use host/binding_arguments.omg as arguments;
+use {build_evaluation_host_product_queries}/product_queries.omg as queries;
+use {compiler_foundation}/semantic-records/source/source_records.omg as source;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/tags.omg;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Result [copy] {
+    case Invalid;
+    case Read(value: |source|::FunctionFieldBinding, end: u64);
+}
+
+data Record [copy] {
+    type_id: u64;
+    path: |storage|::PathKey;
+}
+
+data Member [copy] {
+    span: |source|::ByteSpan;
+    word: u64;
+    flag: bool;
+}
+
+data Description {
+    members: [Member; 11];
+    layout: [|queries|::RecordFieldExpectation; 11];
+    next: u64;
+}
+
+public machine read(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    home: |storage|::PlaceBinding,
+    output: @mutable [u8],
+    start: u64
+) -> Result {
+    let table: Record = child(semantic, identities, records, home, "table");
+    let field: Record = child(semantic, identities, records, home, "field");
+    mutable parameter: Description;
+    mutable member: Description;
+    parameter.next = start;
+    transition {
+        start > output.length || !arity(records, home.type_id, 2) -> Result::Invalid,
+        !arity(records, table.type_id, 6) || !arity(records, field.type_id, 11) -> Result::Invalid,
+        !describe(semantic, identities, records, vm, home.root_id, table, true, output, @mutable parameter, 0, 6) -> Result::Invalid,
+        _ -> {
+            member.next = parameter.next;
+            transition describe(semantic, identities, records, vm, home.root_id, field, false, output, @mutable member, 0, 11) {
+                false -> Result::Invalid,
+                true -> {
+                    let value: |source|::FunctionFieldBinding = |source|::FunctionFieldBinding {
+                        table: |source|::ParameterDescription {
+                            requirement_identity: parameter.members[0].span,
+                            requirement_application: parameter.members[1].span,
+                            parameter_identity: parameter.members[2].span,
+                            qualified_type: parameter.members[3].span,
+                            declaration_position: parameter.members[4].word,
+                            source_revision: parameter.members[5].span
+                        },
+                        field: |source|::FieldInfoDescription {
+                            member_identity: member.members[0].span,
+                            case_identity: member.members[1].span,
+                            owner_identity: member.members[2].span,
+                            owner_application: member.members[3].span,
+                            name: member.members[4].span,
+                            qualified_type: member.members[5].span,
+                            declaration_position: member.members[6].word,
+                            has_stable_number: member.members[7].flag,
+                            is_erased: member.members[8].flag,
+                            stable_number: member.members[9].word,
+                            source_revision: member.members[10].span
+                        }
+                    };
+                    Result::Read { value: value, end: member.next }
+                }
+            }
+        }
+    }
+}
+
+// Exact arity and a lookup of each distinct required name together rule
+// out duplicate, missing and extra fields, regardless of physical order.
+machine arity(
+    records: @[|catalog|::StructuralRow],
+    owner: u64,
+    count: u64
+) -> bool {
+    let index: u64 = |results|::find(records, owner, 0);
+    owner != 0 && index < records.length && records[index].field_count == count
+}
+
+machine child(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    home: |storage|::PlaceBinding,
+    name: @[u8]
+) -> Record {
+    transition |catalog|::find_field(semantic, identities, records, home.type_id, name) {
+        |catalog|::NamedField::Found { value } -> {
+            transition {
+                value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> Record { .. },
+                _ ->
+                    match value.field_type {
+                        |fields|::FieldType::Structural { type_id } ->
+                            Record {
+                                type_id: type_id,
+                                path: |storage|::path_append(home.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
+                            },
+                        _ -> Record { .. }
+                    }
+            }
+        },
+        _ -> Record { .. }
+    }
+}
+
+machine name(
+    parameter: bool,
+    slot: u64
+) -> @[u8] {
+    transition parameter {
+        true ->
+            match slot {
+                0 -> "requirement_identity",
+                1 -> "requirement_application",
+                2 -> "parameter_identity",
+                3 -> "qualified_type",
+                4 -> "declaration_position",
+                5 -> "source_revision",
+                _ -> ""
+            },
+        false ->
+            match slot {
+                0 -> "member_identity",
+                1 -> "case_identity",
+                2 -> "owner_identity",
+                3 -> "owner_application",
+                4 -> "name",
+                5 -> "qualified_type",
+                6 -> "declaration_position",
+                7 -> "has_stable_number",
+                8 -> "is_erased",
+                9 -> "stable_number",
+                10 -> "source_revision",
+                _ -> ""
+            }
+    }
+}
+
+machine describe(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    root: u64,
+    owner: Record,
+    parameter: bool,
+    output: @mutable [u8],
+    result: @mutable Description,
+    slot: u64,
+    count: u64
+) -> bool
+    requires slot <= count
+    terminates by count - slot
+{
+    transition {
+        slot == count -> {
+            let role: u8 = match parameter {
+                true -> |queries|::DESCRIPTION_ROLE_PARAMETER,
+                false -> |queries|::DESCRIPTION_ROLE_FIELD
+            };
+            count <= result.layout.length && |queries|::validate_record_description_fields(role, @result.layout[..], count) == |queries|::RECORD_CONTENT_OK
+        },
+        slot >= result.layout.length -> false,
+        _ ->
+            match |catalog|::find_field(semantic, identities, records, owner.type_id, name(parameter, slot)) {
+                |catalog|::NamedField::Found { value } -> {
+                    let path: |storage|::PathKey = |storage|::path_append(owner.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                    let kind: u8 = |results|::shape(@value);
+                    result.layout[slot] = |queries|::RecordFieldExpectation { field_slot_index: slot as u8, field_shape: kind };
+                    transition {
+                        value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+                        !observe(semantic, vm, root, path, kind, output, result, slot) -> false,
+                        _ -> describe(semantic, identities, records, vm, root, owner, parameter, output, result, slot + 1, count)
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine observe(
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    kind: u8,
+    output: @mutable [u8],
+    result: @mutable Description,
+    slot: u64
+) -> bool {
+    transition {
+        slot >= result.members.length -> false,
+        kind == |queries|::VALUE_SHAPE_BYTES -> {
+            let view: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, path);
+            let binding: |storage|::PlaceBinding = view.binding;
+            let start: u64 = result.next;
+            transition {
+                !view.found || binding.len > binding.cap -> false,
+                binding.access != |tags|::ACCESS_SHARED_BORROW && binding.access != |tags|::ACCESS_OWNED -> false,
+                start > output.length || binding.len > output.length - start -> false,
+                _ -> {
+                    let ok: bool = match {
+                        binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> copy(semantic, binding, output, start),
+                        binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
+                            copy(@vm.byte_arena[..vm.byte_arena_used], binding, output, start),
+                        _ -> false
+                    };
+                    transition ok {
+                        false -> false,
+                        true -> {
+                            result.members[slot].span = |source|::ByteSpan { start: start, len: binding.len };
+                            result.next = start + binding.len;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
+            let scalar: |values|::ScalarVal = cell.val;
+            transition {
+                !cell.found -> false,
+                kind == |queries|::VALUE_SHAPE_WORD && |arguments|::unsigned(scalar) -> {
+                    result.members[slot].word = scalar.lo;
+                    true
+                },
+                kind != |queries|::VALUE_SHAPE_BOOLEAN || scalar.tag != |values|::VAL_BOOL || scalar.sign != 0 || scalar.width_bits != 1 || scalar.hi != 0 || scalar.lo > 1 ->
+                    false,
+                _ -> {
+                    result.members[slot].flag = scalar.lo == 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine copy(
+    backing: @[u8],
+    binding: |storage|::PlaceBinding,
+    output: @mutable [u8],
+    start: u64
+) -> bool {
+    let offset: u64 = binding.offset;
+    let length: u64 = binding.len;
+    offset <= backing.length && length <= backing.length - offset && |bytes|::write_bytes(output, start, @backing[offset..offset + length]).ok
+}
+
+// A returned binding owns exactly the views appended by that one commit.
+public machine retained(
+    value: |source|::FunctionFieldBinding,
+    start: u64,
+    end: u64
+) -> bool {
+    let spans: [|source|::ByteSpan; 12] = [
+        value.table.requirement_identity,
+        value.table.requirement_application,
+        value.table.parameter_identity,
+        value.table.qualified_type,
+        value.table.source_revision,
+        value.field.member_identity,
+        value.field.case_identity,
+        value.field.owner_identity,
+        value.field.owner_application,
+        value.field.name,
+        value.field.qualified_type,
+        value.field.source_revision
+    ];
+    packed(@spans[..], start, end, 0)
+}
+
+machine packed(
+    spans: @[|source|::ByteSpan],
+    start: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    transition {
+        index == spans.length -> start == end,
+        spans[index].start != start || start > end || spans[index].len > end - start -> false,
+        _ -> packed(spans, start + spans[index].len, end, index + 1)
+    }
+}

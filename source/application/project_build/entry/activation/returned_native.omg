@@ -2,6 +2,8 @@
 // Keep the installed declaration and committed locator together after the
 // VM and publication are reused. Product resolution still owns admission.
 use host/native_sites.omg as sites;
+use host/native_requests.omg as requests;
+use host/native_function_fields.omg as functions;
 use host/native_imports.omg as imports;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -17,7 +19,7 @@ use {wire}/codec_bytes.omg as bytes;
 public data Binding [copy] {
     declaration: |sites|::Declaration;
     target: u8;
-    locator: |decoder|::DecodedImportLocator;
+    locator: |requests|::Locator;
 }
 
 public data Executed {
@@ -57,7 +59,7 @@ public machine retain(
         host.original.root != root || host.original.record_type != receiver -> false,
         bindings.owner.invocation != invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @owner.fingerprint) -> false,
         bindings.count != host.native_sites || bindings.count > bindings.selections.length -> false,
-        count > host.native_rows.length || count > bindings.imports.length || count > output.rows.length -> false,
+        count > host.native_rows.length || count > bindings.locators.length || count > output.rows.length -> false,
         used > bindings.pool.bytes.length || used > output.pool.bytes.length -> false,
         !collect(bindings, @host.native_rows[..count], @bindings.pool.bytes[..used], output, 0, 0) -> {
             clear(output);
@@ -91,22 +93,33 @@ machine collect(
 {
     transition {
         cursor == rows.length -> start == pool.length,
-        cursor >= bindings.imports.length || cursor >= output.rows.length -> false,
+        cursor >= bindings.locators.length || cursor >= output.rows.length -> false,
         _ -> {
             let row: |tickets|::Native = rows[cursor];
             let index: u64 = row.index;
             transition {
                 index >= bindings.count || index >= bindings.selections.length -> false,
-                row.kind != |vocabulary|::EXT_BIND_FOREIGN || row.target >= |catalog|::TARGET_COUNT || row.locator_id != cursor + 1 -> false,
+                row.target >= |catalog|::TARGET_COUNT || row.locator_id != cursor + 1 -> false,
                 _ -> {
                     let selected: |sites|::Selection = bindings.selections[index];
-                    let locator: |decoder|::DecodedImportLocator = bindings.imports[cursor];
+                    let locator: |requests|::Locator = bindings.locators[cursor];
                     mutable declaration: |sites|::Declaration = selected.declaration;
                     declaration.operand.subject.name = |roots|::keep(@bindings.names, declaration.operand.subject.name, @mutable output.names);
-                    let next: u64 = start +| locator.part0.len +| locator.part1.len +| locator.part2.len;
+                    let next: u64 = |requests|::end_offset(locator, start);
+                    let valid: bool = match locator {
+                        |requests|::Locator::Import { value } ->
+                            row.kind == |vocabulary|::EXT_BIND_FOREIGN && valid_import(selected.locator, value, pool, start),
+                        |requests|::Locator::FunctionField { value, end } ->
+                            row.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD && (selected.locator in |native|::Locator::FunctionField) && |functions|::retained(
+                                value,
+                                start,
+                                end
+                            ),
+                        _ -> false
+                    };
                     transition {
                         declaration.occurrence == 0 || declaration.operand.subject.name == 0 || declaration.operand.provider.name != 0 -> false,
-                        next > pool.length || !valid_import(selected.locator, locator, pool, start) -> false,
+                        !valid || next > pool.length -> false,
                         _ -> {
                             output.rows[cursor] = Binding {
                                 declaration: declaration,
