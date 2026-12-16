@@ -5912,18 +5912,43 @@ public machine matches_sync_obligation_count(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> bool {
+    matches_calls(semantic, summary, tables, expected_calls, false)
+}
+
+// A saved program can also discharge a catalog call when every possible
+// target has a local body. Keep the original obligation count for boundary
+// requests and refuse every other row, including a suspension crossing.
+public machine matches_execution_calls(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64
+) -> bool {
+    matches_calls(semantic, summary, tables, expected_calls, expected_calls == 0)
+}
+
+machine matches_calls(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64,
+    allow_catalog: bool
+) -> bool {
     let count: u64 = summary.counts.machine_count;
+    let descriptors: u64 = summary.counts.callable_descriptor_count;
     transition {
         count == 0u64 || count > tables.machines.length -> false,
+        descriptors > tables.callable_descriptors.length -> false,
         semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
         _ -> {
             let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
-            // Indirect calls always create an obligation, even for a closed catalog.
-            scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
-            stats.out_ok && stats.rows > 0u64 && stats.obligations == expected_calls && stats.has_slots == (expected_calls != 0)
+            let local: bool = allow_catalog && descriptors != 0 && sync_all_descriptors_local(@tables.callable_descriptors[..descriptors], machines, 0);
+            scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
+            stats.out_ok && stats.rows > 0 && stats.catalog_calls <= stats.obligations && stats.obligations - stats.catalog_calls == expected_calls
+                && stats.has_slots == (expected_calls != 0)
         }
     }
 }

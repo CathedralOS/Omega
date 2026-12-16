@@ -6113,6 +6113,7 @@ public data MachineSyncScanState [copy] {
     term_pass: SyncTerminatorPass;
     rows: u64;
     obligations: u64;
+    catalog_calls: u64;
     first_row: u64;
     first_tag: u8;
     has_slots: bool;
@@ -6128,6 +6129,7 @@ public machine zero_machine_sync_scan_state(
         term_pass: SyncTerminatorPass::Layout,
         rows: 0u64,
         obligations: 0u64,
+        catalog_calls: 0u64,
         first_row: 0u64,
         first_tag: 0u8,
         has_slots: false,
@@ -6527,6 +6529,14 @@ machine sync_observe_operation(
                     match local_catalog {
                         true -> {
                             state.computed = true;
+                            // Count only actual CallMachine sites with a closed
+                            // descriptor catalog. Keep their obligation rows.
+                            match mode == SYNC_SCAN_STATS {
+                                true -> {
+                                    state.catalog_calls = state.catalog_calls +| 1;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
