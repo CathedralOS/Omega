@@ -721,10 +721,15 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
     bufs.abstract_program.blocks[0].row.op_count = 1;
     bufs.abstract_program.blocks[0].operations_len = 1;
     bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_CMP_LE,
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_OR_EQUAL,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
         result_value_id: 2,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 0,
         right_value_id: 1,
         ..
@@ -739,12 +744,13 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 6, 1, 0);
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
-    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.operations[0].comparison.right_type = |abstract_ir|::SCALAR_TYPE_I64;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 7, 1, 0);
 
     // The strict comparison already has the correct operand order.
-    bufs.abstract_program.operations[0].operation_kind = |abstract_ir|::ADMIT_OP_CMP_LT;
+    bufs.abstract_program.operations[0].comparison.predicate = |abstract_ir|::COMPARE_LESS_THAN;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 5, 0, 1);
 
@@ -776,10 +782,15 @@ public machine test_branch_keeps_cross_block_boolean(
     bufs.abstract_program.blocks[0].row.op_count = 1;
     bufs.abstract_program.blocks[0].operations_len = 1;
     bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_CMP_EQ,
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_EQUAL,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
         result_value_id: 2,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 0,
         right_value_id: 1,
         ..
@@ -918,4 +929,43 @@ public machine test_branch_transfers_preserve_parallel_bindings(
             scalar_type: |abstract_ir|::SCALAR_TYPE_U64
         }
     }
+}
+
+public machine test_mixed_comparison_normalizes_and_checks_the_sign(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operation_count = 1;
+    bufs.abstract_program.blocks[0].operations_len = 1;
+    bufs.abstract_program.blocks[0].row.op_count = 1;
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        result_value_id: 3,
+        left_value_id: 1,
+        right_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        comparison: |abstract_ir|::ScalarComparison {
+            left_type: |abstract_ir|::SCALAR_TYPE_I8,
+            right_type: |abstract_ir|::SCALAR_TYPE_U16,
+            predicate: |abstract_ir|::COMPARE_LESS_OR_EQUAL
+        },
+        ..
+    };
+    bufs.abstract_program.terminators[0].value_id = 3;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instruction_count == 9);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
+    require_ok(bufs.selected_program.instructions[3].source_left_vreg == bufs.selected_program.instructions[2].destination_vreg);
+    require_ok(bufs.selected_program.instructions[3].source_right_vreg == bufs.selected_program.instructions[0].destination_vreg);
+    require_ok(bufs.selected_program.instructions[8].destination_vreg == 3);
+    bufs.abstract_program.operations[0].comparison.predicate = |abstract_ir|::COMPARE_EQUAL;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[3].source_left_vreg == bufs.selected_program.instructions[0].destination_vreg);
+    bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_COMPARE);
 }

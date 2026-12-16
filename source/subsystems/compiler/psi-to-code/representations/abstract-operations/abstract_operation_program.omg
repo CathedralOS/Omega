@@ -103,9 +103,7 @@ public const ADMIT_OP_BIT_AND: u8 = 7u8;
 public const ADMIT_OP_BIT_OR: u8 = 8u8;
 public const ADMIT_OP_BIT_XOR: u8 = 9u8;
 public const ADMIT_OP_SHIFT: u8 = 10u8;
-public const ADMIT_OP_CMP_EQ: u8 = 13u8;
-public const ADMIT_OP_CMP_LT: u8 = 14u8;
-public const ADMIT_OP_CMP_LE: u8 = 15u8;
+public const ADMIT_OP_COMPARE: u8 = 13u8;
 public const ADMIT_OP_CALL_MACHINE: u8 = 16u8;
 public const ADMIT_OP_CALL_EXTERNAL: u8 = 17u8;
 public const ADMIT_OP_LOAD_FIELD: u8 = 18u8;
@@ -318,7 +316,33 @@ public data AdmittedBlockInput [copy] {
     edge_structural_arg_count: u64;
 }
 
+public const COMPARE_EQUAL: u64 = 0;
+public const COMPARE_LESS_THAN: u64 = 1;
+public const COMPARE_LESS_OR_EQUAL: u64 = 2;
+
+public data ScalarComparison [copy] {
+    predicate: u64;
+    left_type: u8;
+    right_type: u8;
+}
+
+public machine valid_comparison(
+    operands: ScalarComparison,
+    result: u8,
+    immediate: bool
+) -> bool {
+    let left: u8 = operands.left_type;
+    let right: u8 = operands.right_type;
+    match {
+        result != SCALAR_TYPE_BOOL || operands.predicate > COMPARE_LESS_OR_EQUAL -> false,
+        left == SCALAR_TYPE_BOOL -> right == SCALAR_TYPE_BOOL && operands.predicate == COMPARE_EQUAL,
+        immediate -> left == right && integer_bits(left) == 64,
+        _ -> is_integer(left) && is_integer(right)
+    }
+}
+
 public data AdmittedOpInput [copy] {
+    comparison: ScalarComparison;
     operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_operation: u64;
@@ -416,6 +440,7 @@ public data AbstractBlockEntry [copy] {
 }
 
 public data AbstractOperationEntry [copy] {
+    comparison: ScalarComparison;
     operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_operation: u64;

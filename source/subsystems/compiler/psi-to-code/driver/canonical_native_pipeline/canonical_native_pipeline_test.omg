@@ -1123,8 +1123,13 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs.bridge_workspace.input_program.functions[0].blocks_len = 3;
     bufs.bridge_workspace.input_program.functions[0].result_kind = 0;
     bufs.bridge_workspace.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
-    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_CMP_LT;
-    bufs.bridge_workspace.input_program.operations[2].register_class = |abstract_ir|::REG_CLASS_FLAGS;
+    bufs.bridge_workspace.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
+    bufs.bridge_workspace.input_program.operations[2].comparison = |abstract_ir|::ScalarComparison {
+        predicate: |abstract_ir|::COMPARE_LESS_THAN,
+        left_type: |abstract_ir|::SCALAR_TYPE_U64,
+        right_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.bridge_workspace.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     bufs.bridge_workspace.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
     bufs.bridge_workspace.input_program.blocks[0].terminator_return_kind = 0;
     bufs.bridge_workspace.input_program.blocks[0].true_target_block = 2;

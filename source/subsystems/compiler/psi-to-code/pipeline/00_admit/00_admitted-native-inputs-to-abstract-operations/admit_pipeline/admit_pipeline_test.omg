@@ -741,3 +741,26 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.abstract_program.admitted);
 }
+
+public machine test_comparison_operands_are_independent_of_the_boolean_result(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
+    bufs.input_program.operations[1].comparison = |abstract_ir|::ScalarComparison {
+        predicate: |abstract_ir|::COMPARE_LESS_THAN,
+        left_type: |abstract_ir|::SCALAR_TYPE_I8,
+        right_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.input_program.operations[1].has_immediate = false;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    bufs.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.operations[1].comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && bufs.abstract_program.operations[1].comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.input_program.operations[1].comparison.right_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}

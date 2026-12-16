@@ -2097,7 +2097,7 @@ CLI_DEPENDENCIES = {
     'aggregate_array_and_zeroed_inputs': (),
     'arithmetic_policies_and_shifts': (),
     'boolean_branch_fusion': (),
-    'boolean_value_and_conversion': (),
+    'boolean_value_and_conversion': ('native_abstract_operations', 'native_selected_instructions'),
     'call_marshaling_and_dispatch': (),
     'control_flow_and_terminators': (),
     'local_slot_forwarding': (),
