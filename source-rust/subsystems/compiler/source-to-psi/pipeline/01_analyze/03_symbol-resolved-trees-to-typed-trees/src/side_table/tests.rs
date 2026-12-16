@@ -1011,3 +1011,106 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
         typed_valid.refusals()
     );
 }
+
+#[test]
+fn types_const_generic_callables_and_boundary_trait_static_calls() {
+    let source = "
+        data Step = machine(value: u32) -> u32 requires value <= 42 reaches none;
+        machine apply<const F: Step>(value: u32) -> u32 requires value <= 42 { F(value) }
+        machine done_step(value: u32) -> u32 requires value <= 42 { value }
+
+        public boundary trait Mark {
+            machine read() -> u64 reaches Mark;
+            machine record<T>(value: @T, hits: @mutable u64) reaches none;
+        }
+        MarkerMark satisfies Mark {
+            machine read() -> u64 { 7 }
+            machine record<Value>(value: @Value, hits: @mutable u64) { $hits = 1; }
+        }
+
+        boundary trait Identity<Value> {
+            machine identity(value: u64) -> u64 reaches none;
+        }
+        Provider satisfies Identity<u64> {
+            machine identity(value: u64) -> u64 { value }
+        }
+
+        machine main() -> u64 reaches Mark {
+            let a: u32 = apply::<done_step>(42);
+            let b: u64 = Mark::read();
+            let c: u64 = Identity::<u64>::identity(b);
+            c
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "const generic callable, boundary trait static call, and alpha-renamed conformance method must type cleanly, got stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn types_const_generic_array_extents_and_cross_width_integer_comparisons() {
+    let source = "
+        boundary trait CText {
+            machine length<const Count: u64>(text: @[u8; Count]) -> u64
+            requires Count > 0
+            reaches none;
+        }
+        machine read_at<Index: u32>(items: @[u8]) -> u8
+        requires Index < items.length
+        {
+            items[Index]
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "const-generic array extent and cross-width integer comparison must type cleanly, got stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_leak() {
+    let valid = r#"
+        machine label<'name>(ignored: @u32) -> @'name [u8] {
+            transition $ignored == 1 {
+                true -> "ok",
+                false -> "ok"
+            }
+        }
+        machine main() -> u8 {
+            let bytes: @[u8] = "omega";
+            bytes[0]
+        }
+    "#;
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "string literal -> @[u8] / @'name [u8] must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    let invalid = r#"
+        machine leak<'name>(text: @[u8]) -> @'name [u8] { text }
+        machine main() {
+            let s: @[u8] = "hi";
+            _ = leak(s);
+        }
+    "#;
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "returning anonymous input borrow at caller-chosen lifetime 'name must be refused, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
