@@ -357,7 +357,10 @@ public data FieldApplication [copy] {
 public data TypedSyntaxSideTable {
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
+    field_application_buckets: [u32; TYPE_HASH_BUCKETS];
     field_application_count: u64;
+    field_application_indexed_count: u64;
+    field_application_epoch: u16;
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
     selection_names: |symbols|::NamePool;
     selections: [BuildSelection; MAX_TYPES];
@@ -447,18 +450,168 @@ public machine valid_data_application(
     }
 }
 
+machine field_application_bucket(
+    receiver: u32,
+    symbol: u32
+) -> u64
+    ensures result < TYPE_HASH_BUCKETS
+{
+    mix_type_hash(((receiver as u64) << 32u64) | (symbol as u64)) & TYPE_HASH_MASK
+}
+
+machine field_application_index_fresh(
+    typed: @TypedSyntaxSideTable
+) -> bool {
+    typed.field_application_epoch != 0u16 && typed.field_application_indexed_count == typed.field_application_count
+}
+
+machine field_application_bucket_entry(
+    typed: @TypedSyntaxSideTable,
+    bucket: u64
+) -> u16
+    requires bucket < TYPE_HASH_BUCKETS
+{
+    let word: u32 = typed.field_application_buckets[bucket];
+    transition (word >> 16u32) == (typed.field_application_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_field_application_epoch(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    match typed.field_application_epoch < 65535u16 {
+        true -> {
+            typed.field_application_epoch = typed.field_application_epoch + 1u16;
+        },
+        false -> {
+            typed.field_application_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+            typed.field_application_epoch = 1u16;
+        }
+    };
+}
+
+public machine rebuild_field_application_index(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    bump_field_application_epoch(typed);
+    let limit: u64 = match typed.field_application_count <= MAX_TYPES {
+        true -> typed.field_application_count,
+        false -> MAX_TYPES
+    };
+    reindex(typed, 0u64, limit);
+    typed.field_application_indexed_count = limit;
+
+    machine reindex(
+        typed: @mutable TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let row: FieldApplication = typed.field_applications[slot];
+                let epoch: u16 = typed.field_application_epoch;
+                let start_bucket: u64 = field_application_bucket(row.receiver, row.symbol);
+                insert_boundary_bucket(@mutable typed.field_application_buckets[..], epoch, start_bucket, (slot + 1u64) as u32);
+                reindex(typed, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_field_application(
+    typed: @mutable TypedSyntaxSideTable,
+    slot: u64,
+    entry_id: u32,
+    receiver: u32,
+    symbol: u32
+)
+    requires slot < MAX_TYPES
+{
+    transition {
+        typed.field_application_epoch == 0u16 && slot == 0u64 -> {
+            typed.field_application_epoch = 1u16;
+            let start_bucket: u64 = field_application_bucket(receiver, symbol);
+            insert_boundary_bucket(@mutable typed.field_application_buckets[..], 1u16, start_bucket, entry_id);
+            typed.field_application_indexed_count = slot + 1u64;
+        },
+        typed.field_application_epoch != 0u16 && typed.field_application_indexed_count == slot -> {
+            let epoch: u16 = typed.field_application_epoch;
+            let start_bucket: u64 = field_application_bucket(receiver, symbol);
+            insert_boundary_bucket(@mutable typed.field_application_buckets[..], epoch, start_bucket, entry_id);
+            typed.field_application_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_field_application_index(typed)
+    }
+}
+
+public machine append_field_application(
+    typed: @mutable TypedSyntaxSideTable,
+    receiver: u32,
+    symbol: u32,
+    type_id: u32
+) -> bool {
+    let slot: u64 = typed.field_application_count;
+    transition slot < MAX_TYPES {
+        false -> false,
+        true -> {
+            let entry_id: u32 = (slot + 1u64) as u32;
+            typed.field_applications[slot] = FieldApplication { receiver: receiver, symbol: symbol, type_id: type_id };
+            typed.field_application_count = slot + 1u64;
+            index_appended_field_application(typed, slot, entry_id, receiver, symbol);
+            true
+        }
+    }
+}
+
 public machine applied_field_type(
     typed: @TypedSyntaxSideTable,
     receiver: u32,
     symbol: u32
 ) -> u32 {
     let field: u64 = symbol as u64;
+    let limit: u64 = typed.field_application_count;
     transition {
         field == 0 || field > typed.sym_types.length -> TYPE_NONE,
         type_kind(@typed.pool, receiver) == TY_KIND_DATA -> typed.sym_types[field - 1],
         !valid_data_application(typed, receiver) -> TYPE_NONE,
         type_data_c(@typed.pool, receiver) == 0 -> typed.sym_types[field - 1],
+        limit <= MAX_TYPES && field_application_index_fresh(typed) -> probe(typed, receiver, symbol, limit, field_application_bucket(receiver, symbol), 0u64),
         _ -> find(typed, receiver, symbol, 0)
+    }
+
+    machine probe(
+        typed: @TypedSyntaxSideTable,
+        receiver: u32,
+        symbol: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires limit <= MAX_TYPES && bucket < TYPE_HASH_BUCKETS && steps <= TYPE_HASH_BUCKETS
+        terminates by TYPE_HASH_BUCKETS - steps
+    {
+        transition steps == TYPE_HASH_BUCKETS {
+            true -> TYPE_NONE,
+            false -> {
+                let entry: u16 = field_application_bucket_entry(typed, bucket);
+                transition entry == 0u16 {
+                    true -> TYPE_NONE,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && typed.field_applications[slot].receiver == receiver && typed.field_applications[slot].symbol == symbol {
+                            true -> typed.field_applications[slot].type_id,
+                            false -> probe(typed, receiver, symbol, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine find(
@@ -1763,6 +1916,8 @@ public machine init_typed_side_table(
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
     typed.field_application_count = 0;
+    bump_field_application_epoch(typed);
+    typed.field_application_indexed_count = 0u64;
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();

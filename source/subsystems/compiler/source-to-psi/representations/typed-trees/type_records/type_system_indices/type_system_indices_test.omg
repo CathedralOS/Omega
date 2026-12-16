@@ -416,3 +416,46 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     let fresh_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
     require_true(fresh_arr != |side|::TYPE_NONE && typed.pool.length_count == 1u32 && typed.pool.length_indexed_count == 1u32);
 }
+
+public machine test_field_application_o1_index_epoch_and_fallback()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+
+    // Build two valid generic data receivers for owner symbol 5 with 1 type argument.
+    typed.data_parameters[4u64] = |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    let recv_a: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
+    let recv_b: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 1u32, 1u32);
+
+    require_true(|side|::append_field_application(@mutable typed, recv_a, 10u32, |side|::TYPE_U32));
+    require_true(|side|::append_field_application(@mutable typed, recv_b, 10u32, |side|::TYPE_BOOL));
+    require_true(|side|::append_field_application(@mutable typed, recv_a, 11u32, |side|::TYPE_U64));
+    require_true(typed.field_application_indexed_count == 3u64);
+
+    require_true(|side|::applied_field_type(@typed, recv_a, 10u32) == |side|::TYPE_U32);
+    require_true(|side|::applied_field_type(@typed, recv_b, 10u32) == |side|::TYPE_BOOL);
+    require_true(|side|::applied_field_type(@typed, recv_a, 11u32) == |side|::TYPE_U64);
+    require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_NONE);
+
+    // Direct mutation triggers transparent linear fallback; rebuild restores O(1).
+    typed.field_applications[3u64] = |side|::FieldApplication { receiver: recv_b, symbol: 11u32, type_id: |side|::TYPE_I64 };
+    typed.field_application_count = 4u64;
+    require_true(typed.field_application_indexed_count != typed.field_application_count);
+    require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_I64);
+    |side|::rebuild_field_application_index(@mutable typed);
+    require_true(typed.field_application_indexed_count == 4u64);
+    require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_I64);
+    require_true(|side|::applied_field_type(@typed, recv_a, 10u32) == |side|::TYPE_U32);
+
+    // Re-init bumps epoch in O(1); stale entries read TYPE_NONE.
+    |side|::init_typed_side_table(@mutable typed);
+    typed.data_parameters[4u64] = |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    let recv_fresh: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
+    require_true(recv_fresh == recv_a);
+    require_true(|side|::applied_field_type(@typed, recv_fresh, 10u32) == |side|::TYPE_NONE);
+}
