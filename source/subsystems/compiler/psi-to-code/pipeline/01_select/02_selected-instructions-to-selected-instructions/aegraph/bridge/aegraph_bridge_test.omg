@@ -2721,16 +2721,48 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         mk_mix_input(|pir|::MIX_OP_INPUT, 5u32)
     ];
     let x86_classes: [|pir|::MixedGraphClass; 6] = [
-        |pir|::MixedGraphClass { forms_start: 0u32, forms_len: 2u32 },
-        |pir|::MixedGraphClass { forms_start: 2u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 3u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 4u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 5u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 6u32, forms_len: 1u32 }
+        |pir|::MixedGraphClass { rank: 2u32, forms_start: 0u32, forms_len: 2u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 2u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 3u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 1u32, forms_start: 4u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 5u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 6u32, forms_len: 1u32 }
     ];
     let x86_picks: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let x86_roots: [u32; 3] = [0u32, 1u32, 2u32];
     let x86_demands: [u32; 3] = [7u32, 8u32, 10u32];
+    // Local agreement between multiply and shift cannot ground their operands.
+    mutable circular: [|pir|::MixedGraphForm; 7] = x86_forms;
+    circular[0u64].child0 = 0u32;
+    circular[1u64].child0 = 0u32;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @circular[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    circular = x86_forms;
+    circular[4u64].child1 = 0u32;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @circular[..], @x86_picks[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    // An unused class has no retained row to expose a cycle.
+    circular = x86_forms;
+    circular[2u64] = x86_forms[0u64];
+    circular[2u64].child0 = 1u32;
+    mutable unpicked: [u32; 6] = x86_picks;
+    unpicked[1u64] = |pir|::MIX_PICK_NONE;
+    require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @circular[..], @unpicked[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    mutable ranked: [|pir|::MixedGraphClass; 6] = x86_classes;
+    ranked[3u64].rank = ranked[0u64].rank;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @ranked[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
+    // Ranks witness dependency order, independently of storage order or gaps.
+    ranked[0u64].rank = 4294967295u32;
+    require_true(|pir|::verify_mixed_alternatives(@ranked[..], @x86_forms[..], @x86_picks[..], false) == |pir|::MIX_STATUS_OK);
+
     require_true(|pir|::verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
@@ -3227,15 +3259,25 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 1u64, 4u32, 1u32, 0u8, 0u32, 0u32)
     ];
     let arm_classes: [|pir|::MixedGraphClass; 5] = [
-        |pir|::MixedGraphClass { forms_start: 0u32, forms_len: 2u32 },
-        |pir|::MixedGraphClass { forms_start: 2u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 3u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 4u32, forms_len: 1u32 },
-        |pir|::MixedGraphClass { forms_start: 5u32, forms_len: 1u32 }
+        |pir|::MixedGraphClass { rank: 1u32, forms_start: 0u32, forms_len: 2u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 2u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 3u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 4u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 5u32, forms_len: 1u32 }
     ];
     let arm_picks: [u32; 5] = [1u32, 0u32, 0u32, 0u32, |pir|::MIX_PICK_NONE];
     let arm_roots: [u32; 3] = [0u32, 1u32, 2u32];
     let arm_demands: [u32; 3] = [34u32, 35u32, 36u32];
+    // Put AddImm first. Only the unused Add names the folded literal.
+    mutable literal_forms: [|pir|::MixedGraphForm; 6] = arm_forms;
+    literal_forms[0u64] = arm_forms[1u64];
+    literal_forms[1u64] = arm_forms[0u64];
+    mutable literal_picks: [u32; 5] = arm_picks;
+    literal_picks[0u64] = 0u32;
+    mutable literal_classes: [|pir|::MixedGraphClass; 5] = arm_classes;
+    require_true(|pir|::verify_mixed_alternatives(@literal_classes[..], @literal_forms[..], @literal_picks[..], true) == |pir|::MIX_STATUS_OK);
+    literal_classes[4u64].rank = literal_classes[0u64].rank;
+    require_true(|pir|::verify_mixed_alternatives(@literal_classes[..], @literal_forms[..], @literal_picks[..], true) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
     // Dropping a dead result cannot by itself discharge overflow.
     mutable erased: [|pir|::MixedInstRow; 3] = arm_orig;
     erased[0u64].uses = 0u32;

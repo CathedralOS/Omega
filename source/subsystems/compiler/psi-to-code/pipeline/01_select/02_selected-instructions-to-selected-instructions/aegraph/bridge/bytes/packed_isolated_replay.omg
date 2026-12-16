@@ -122,6 +122,7 @@ public data MixedGraphForm [copy] {
 }
 
 public data MixedGraphClass [copy] {
+    rank: u32;
     forms_start: u32;
     forms_len: u32;
 }
@@ -929,10 +930,31 @@ machine same_expression(
         && (left.child_count < 3u8 || left.child2 == right.child2)
 }
 
+// For this isolated DAG domain, every operand must have a finite
+// derivation. Check raw edges before canonicalization can fold a literal.
+machine lower_rank(
+    classes: @[MixedGraphClass],
+    child: u32,
+    rank: u32
+) -> bool {
+    let index: u64 = child as u64;
+    index < classes.length && classes[index].rank < rank
+}
+
+machine operands_precede_class(
+    classes: @[MixedGraphClass],
+    form: MixedGraphForm,
+    rank: u32
+) -> bool {
+    (form.child_count < 1u8 || lower_rank(classes, form.child0, rank)) && (form.child_count < 2u8 || lower_rank(classes, form.child1, rank)) && (form.child_count < 3u8
+        || lower_rank(classes, form.child2, rank))
+}
+
 machine verify_class_members(
     classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
     reference: MixedGraphForm,
+    rank: u32,
     cursor: u64,
     end: u64
 ) -> bool
@@ -942,8 +964,11 @@ machine verify_class_members(
     transition cursor >= end {
         true -> true,
         false ->
-            match cursor < forms.length && same_expression(reference, canonical_form(classes, forms, forms[cursor])) {
-                true -> verify_class_members(classes, forms, reference, cursor + 1u64, end),
+            match cursor < forms.length && operands_precede_class(classes, forms[cursor], rank) && same_expression(
+                    reference,
+                    canonical_form(classes, forms, forms[cursor])
+                ) {
+                true -> verify_class_members(classes, forms, reference, rank, cursor + 1u64, end),
                 false -> false
             }
     }
@@ -966,13 +991,14 @@ machine verify_class_equivalence(
             match start < forms.length && start < end && end <= forms.length {
                 false -> MIX_STATUS_INVALID_CLASS_SPAN,
                 true -> {
-                    let agrees: bool = group.forms_len == 1u32 || verify_class_members(
+                    let agrees: bool = operands_precede_class(classes, forms[start], group.rank) && (group.forms_len == 1u32 || verify_class_members(
                         classes,
                         forms,
                         canonical_form(classes, forms, forms[start]),
+                        group.rank,
                         start + 1u64,
                         end
-                    );
+                    ));
                     match agrees {
                         true -> verify_class_equivalence(classes, forms, index + 1u64),
                         false -> MIX_STATUS_UNPROVEN_EQUIVALENCE
