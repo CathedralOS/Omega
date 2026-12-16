@@ -489,9 +489,12 @@ pub fn attach_side_table_program_entry_contracts(
         {
             let mut signature_ids = Vec::new();
             for (requirement, names, result) in arrivals {
+                let declaring_owner = requirement
+                    .rsplit_once("::")
+                    .map_or(entry.boundary_schema, |(owner, _)| owner);
                 let id = semantic_vocabulary::CallingAbiIdentity {
                     requirement_identity: requirement.to_owned(),
-                    declaring_application: entry.boundary_schema.to_owned(),
+                    declaring_application: declaring_owner.to_owned(),
                     operands: Vec::new(),
                 }
                 .id();
@@ -505,6 +508,7 @@ pub fn attach_side_table_program_entry_contracts(
                 {
                     continue;
                 }
+                let declaring_application_id = identities.intern(declaring_owner);
                 let mut storage_type = |name: &str| {
                     if name == "Extent" {
                         return ensure_side_table_extent_structural_type(
@@ -547,7 +551,7 @@ pub fn attach_side_table_program_entry_contracts(
                     terminal_psi::CallingAbiDeclaration {
                         id,
                         requirement_identity: identities.intern(requirement),
-                        declaring_application: application_id,
+                        declaring_application: declaring_application_id,
                         operands: Vec::new(),
                         formals: Vec::new(),
                         default_eligible: true,

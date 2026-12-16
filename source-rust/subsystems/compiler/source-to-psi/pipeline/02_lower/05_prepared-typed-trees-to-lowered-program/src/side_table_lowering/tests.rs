@@ -291,6 +291,61 @@ fn entry_signatures_keep_complete_structural_backing() {
 }
 
 #[test]
+fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    let mut elaboration = lowered_addition();
+    let entry = super::MachineId::new(1).unwrap();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    super::attach_side_table_program_entry_contracts(
+        &mut elaboration,
+        &[
+            super::SideTableEntryContractInput {
+                target_name: "linux_x86_64",
+                boundary_schema: "LinuxX86_64ProgramEntry",
+                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
+                physical_parameters: &["u64", "address"],
+                physical_result: None,
+                physical_source_digest: [1; 32],
+                policy_machine: Some(entry),
+                custody: DeclarationCustody::Toolchain,
+            },
+            super::SideTableEntryContractInput {
+                target_name: "windows_x86_64",
+                boundary_schema: "WindowsX86_64ProgramEntry",
+                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
+                physical_parameters: &[],
+                physical_result: Some("u32"),
+                physical_source_digest: [2; 32],
+                policy_machine: Some(entry),
+                custody: DeclarationCustody::Toolchain,
+            },
+        ],
+    );
+
+    let signatures = &elaboration.module.interfaces.calling_abi_signatures;
+    assert_eq!(signatures.len(), 3);
+    assert_eq!(
+        elaboration.module.interfaces.calling_policy_requests.len(),
+        2
+    );
+    let semantic_id = semantic_vocabulary::CallingAbiIdentity {
+        requirement_identity: "ProgramStorageEntry::enter".into(),
+        declaring_application: "ProgramStorageEntry".into(),
+        operands: Vec::new(),
+    }
+    .id();
+    for request in &elaboration.module.interfaces.calling_policy_requests {
+        let instances = request.instances.as_ref().unwrap();
+        let sig_ids = instances[0].signatures.as_ref().unwrap();
+        assert_eq!(sig_ids.len(), 2);
+        assert!(sig_ids.contains(&semantic_id));
+    }
+}
+
+#[test]
 fn lowers_monomorphic_scalar_arithmetic_with_safety_obligation() {
     let elaboration = lowered_addition();
 

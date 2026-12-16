@@ -645,6 +645,11 @@ pub fn compile_product_via_side_tables(
         let Some((target_name, _)) = binding.slot.split_once("::") else {
             continue;
         };
+        if !source.product.calling_targets.is_empty()
+            && !source.product.calling_targets.contains(&target_name)
+        {
+            continue;
+        }
         let Some(profile) = source
             .product
             .targets
