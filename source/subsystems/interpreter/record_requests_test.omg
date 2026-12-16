@@ -152,8 +152,9 @@ machine prepare(
 ) -> |mi|::ModuleSummary
     crashes? Trap
 {
-    let length: u64 = write_graph(bufs, false, access);
+    let length: u64 = write_graph(bufs, calls.length == 2, access);
     |fixtures|::require_ok(launch(bufs, calls));
+    bufs.vm.next_root_id = 41;
     let loan: |st|::PlaceBinding = |st|::PlaceBinding {
         kind: |st|::PLACE_HOME,
         access: |tags|::ACCESS_MUTABLE_BORROW,
@@ -228,4 +229,86 @@ public machine test_invalid_request_never_yields_arguments(
     let owned: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+}
+
+data Recorder {
+    refuse_first: bool;
+    seen: u64;
+    first_cost: u64;
+    second_cost: u64;
+}
+
+machine issue(
+    host: @mutable Recorder,
+    receiver: u64,
+    call: |requests|::Pending,
+    semantic: @[u8],
+    vm: @|st|::InterpreterState
+) -> u64 {
+    let first: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 9);
+    transition {
+        !call.available || receiver != 41 || vm.tmp_places[0].root_id != receiver || semantic.length == 0 -> 0,
+        call.result_type != 22 || |st|::frame_get_place(vm, call.result_place).found -> 0,
+        host.seen == 0 && call.site.operation_id == 202 && call.result_place == 9 -> {
+            host.seen = 1;
+            host.first_cost = vm.work.usage.total_units;
+            match host.refuse_first {
+                true -> 0,
+                false -> 701
+            }
+        },
+        host.seen == 1 && call.site.operation_id == 203 && call.result_place == 10 && first.found && |st|::opaque_identity(vm, first.binding) == 701 -> {
+            host.seen = 2;
+            host.second_cost = vm.work.usage.total_units;
+            702
+        },
+        _ -> 0
+    }
+}
+
+machine run_pair(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    host: @mutable Recorder
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [site(), site()];
+    calls[1].operation_id = 203;
+    let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    let length: u64 = summary.sections.semantic_len;
+    |fixtures|::require_ok(length <= bufs.semantic.length);
+    let semantic: @[u8] = @bufs.semantic[..length];
+    mutable pending: |requests|::Pending;
+    let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+    |fixtures|::require_ok(pending.available);
+    |eng|::finish_requests::<issue>(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], 41, @mutable pending, event, host)
+}
+
+public machine test_issuer_resumes_the_same_frame_and_budget(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: Recorder;
+    let event: |eng|::RunEvent = run_pair(bufs, @mutable host);
+    |fixtures|::require_ok(|fixtures|::is_complete_unit(event) && host.seen == 2);
+    |fixtures|::require_ok(host.first_cost > 0 && host.second_cost > host.first_cost && bufs.vm.work.usage.total_units >= host.second_cost);
+    |fixtures|::require_ok(bufs.vm.cell_count == 2 && bufs.vm.cells[0].opaque_identity == 701 && bufs.vm.cells[1].opaque_identity == 702);
+}
+
+public machine test_refusal_stops_before_the_next_request(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: Recorder = Recorder { refuse_first: true, .. };
+    let event: |eng|::RunEvent = run_pair(bufs, @mutable host);
+    |fixtures|::require_ok(event in |eng|::RunEvent::SynchronizationRefused && host.seen == 1);
+    |fixtures|::require_ok(host.first_cost == bufs.vm.work.usage.total_units && bufs.vm.cell_count == 0);
+    |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1 && !|st|::frame_get_place(@bufs.vm, 9).found);
 }

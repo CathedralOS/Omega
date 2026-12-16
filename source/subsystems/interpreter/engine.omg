@@ -6764,7 +6764,8 @@ public machine execute_compilation(
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
-    execute_bound(
+    mutable closed_host: |requests|::Closed;
+    execute_bound::<|requests|::refuse>(
         artifact,
         fingerprint,
         bound_entry,
@@ -6777,7 +6778,8 @@ public machine execute_compilation(
         @empty[..0],
         "",
         @calls[..],
-        vm
+        vm,
+        @mutable closed_host
     )
 }
 
@@ -6840,35 +6842,29 @@ public machine execute_record_with_contents(
     terminates?
 {
     let calls: [|requests|::Site; 0] = [];
-    match start_record_with_requests(
-            artifact,
-            fingerprint,
-            bound_entry,
-            receiver_type_id,
-            fields,
-            spans,
-            bytes,
-            @calls[..],
-            work_budget,
-            identities,
-            declaration_scratch,
-            metadata,
-            tables,
-            vm
-        ) {
-        RecordStart::Finished { invocation } -> invocation,
-        RecordStart::Requested { .. } -> RecordInvocation { event: RunEvent::SynchronizationRefused, root_id: 0 }
-    }
+    mutable closed_host: |requests|::Closed;
+    execute_record_with_issuer::<|requests|::refuse>(
+        artifact,
+        fingerprint,
+        bound_entry,
+        receiver_type_id,
+        fields,
+        spans,
+        bytes,
+        @calls[..],
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        vm,
+        @mutable closed_host
+    )
 }
 
-public data RecordStart [copy] {
-    case Finished(invocation: RecordInvocation);
-    case Requested(call: |requests|::Pending);
-}
-
-// Reopen the source host's exact artifact. A request is an observation,
-// never a successful return, a supplied result or authority to perform I/O.
-public machine start_record_with_requests(
+// The embedding selects its issuer at compile time. Admission and each
+// subsequent step borrow the same semantic bytes, catalog and call table.
+public machine execute_record_with_issuer<Host, const Issue: |requests|::Issuer<Host>>(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
@@ -6882,15 +6878,16 @@ public machine start_record_with_requests(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |st|::InterpreterState
-) -> RecordStart
+    vm: @mutable |st|::InterpreterState,
+    host: @mutable Host
+) -> RecordInvocation
     terminates?
 {
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
         false ->
-            execute_bound(
+            execute_bound::<Issue>(
                 artifact,
                 fingerprint,
                 bound_entry,
@@ -6903,25 +6900,20 @@ public machine start_record_with_requests(
                 spans,
                 bytes,
                 calls,
-                vm
+                vm,
+                host
             )
     };
-    transition input.pending.available {
-        true -> RecordStart::Requested { call: input.pending },
-        false ->
-            RecordStart::Finished {
-                invocation: RecordInvocation {
-                    event: event,
-                    root_id: match event {
-                        RunEvent::CompleteUnit -> input.root_id,
-                        _ -> 0
-                    }
-                }
-            }
+    RecordInvocation {
+        event: event,
+        root_id: match event {
+            RunEvent::CompleteUnit -> input.root_id,
+            _ -> 0
+        }
     }
 }
 
-machine execute_bound(
+machine execute_bound<Host, const Issue: |requests|::Issuer<Host>>(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
@@ -6934,7 +6926,8 @@ machine execute_bound(
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     calls: @[|requests|::Site],
-    vm: @mutable |st|::InterpreterState
+    vm: @mutable |st|::InterpreterState,
+    host: @mutable Host
 ) -> RunEvent
     terminates?
 {
@@ -6953,7 +6946,11 @@ machine execute_bound(
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
                                 id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, calls, vm)
+                                _ -> {
+                                    let semantic: @[u8] = @artifact[start..start + length];
+                                    let event: RunEvent = execute_selected(semantic, @summary, tables, work_budget, input, spans, bytes, calls, vm);
+                                    finish_requests::<Issue>(semantic, @summary, tables, vm, calls, input.root_id, @mutable input.pending, event, host)
+                                }
                             }
                         },
                         _ -> RunEvent::NoTargetEntry
@@ -6997,32 +6994,65 @@ machine execute_selected(
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending)
     }
+}
 
-    // Only the admitted branch above can enter this loop. The recursive
-    // call carries the same semantic bytes, selected entry and catalog.
-    machine step_until_event(
-        semantic: @[u8],
-        summary: @|mi|::ModuleSummary,
-        tables: @|catalog|::ModuleCatalogTables,
-        vm: @mutable |st|::InterpreterState,
-        calls: @[|requests|::Site],
-        pending: @mutable |requests|::Pending
-    ) -> RunEvent
-        terminates?
-    {
-        transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
-            false -> RunEvent::Malformed { code: 120u8 },
-            true -> {
-                let fidx: u64 = vm.frame_depth - 1u64;
-                let ops_rem: u64 = vm.frames[fidx].ops_remaining;
-                let outcome: OpOutcome = match ops_rem > 0u64 {
-                    true -> exec_with_requests(semantic, summary, tables, vm, calls, pending),
-                    false -> exec_terminator(semantic, summary, tables, vm)
-                };
-                transition outcome.kind == 2u8 {
-                    true -> outcome.event,
-                    false -> step_until_event(semantic, summary, tables, vm, calls, pending)
+// Resume only a request yielded by an admitted operation. A refusal ends
+// this invocation. The caller cannot replace the graph, adjust the budget,
+// or supply a value for another frame while the issuer runs.
+machine finish_requests<Host, const Issue: |requests|::Issuer<Host>>(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState,
+    calls: @[|requests|::Site],
+    receiver: u64,
+    pending: @mutable |requests|::Pending,
+    event: RunEvent,
+    host: @mutable Host
+) -> RunEvent
+    terminates?
+{
+    transition {
+        !pending.available -> event,
+        receiver == 0 -> RunEvent::SynchronizationRefused,
+        _ -> {
+            let call: |requests|::Pending = $pending;
+            pending.available = false;
+            let identity: u64 = Issue(host, receiver, call, semantic, vm);
+            transition {
+                identity == 0 -> RunEvent::SynchronizationRefused,
+                !|st|::bind_opaque_result(vm, call.result_place, call.result_type, identity) -> RunEvent::Unavailable,
+                _ -> {
+                    let next: RunEvent = step_until_event(semantic, summary, tables, vm, calls, pending);
+                    finish_requests::<Issue>(semantic, summary, tables, vm, calls, receiver, pending, next, host)
                 }
+            }
+        }
+    }
+}
+
+machine step_until_event(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState,
+    calls: @[|requests|::Site],
+    pending: @mutable |requests|::Pending
+) -> RunEvent
+    terminates?
+{
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+        false -> RunEvent::Malformed { code: 120u8 },
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+            let outcome: OpOutcome = match ops_rem > 0u64 {
+                true -> exec_with_requests(semantic, summary, tables, vm, calls, pending),
+                false -> exec_terminator(semantic, summary, tables, vm)
+            };
+            transition outcome.kind == 2u8 {
+                true -> outcome.event,
+                false -> step_until_event(semantic, summary, tables, vm, calls, pending)
             }
         }
     }

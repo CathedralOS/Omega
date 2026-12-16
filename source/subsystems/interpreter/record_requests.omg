@@ -4,6 +4,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
+use memory/storage.omg as st;
 
 public data Site [copy] {
     machine_id: u64;
@@ -20,6 +21,22 @@ public data Pending [copy] {
     structural_count: u64;
     result_place: u64;
     result_type: u64;
+}
+
+// An embedding may inspect the current arguments and issue one identity.
+// Zero refuses the request. Only the interpreter can write the result.
+public data Issuer<Host> = machine(host: @mutable Host, receiver: u64, call: Pending, semantic: @[u8], vm: @|st|::InterpreterState) -> u64;
+
+public data Closed {}
+
+public machine refuse(
+    host: @mutable Closed,
+    receiver: u64,
+    call: Pending,
+    semantic: @[u8],
+    vm: @|st|::InterpreterState
+) -> u64 {
+    0
 }
 
 // An operation can belong to only one declaration, even if a second row
