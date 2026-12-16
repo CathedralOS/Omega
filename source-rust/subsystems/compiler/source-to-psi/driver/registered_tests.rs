@@ -708,6 +708,34 @@ pub fn discover_tests_from_side_tables(
     discovered
 }
 
+/// Discovers concrete, monomorphic, body-bearing, zero-parameter top-level test
+/// machines directly from a [`crate::StageSource`] via Stages 02 -> 04 additive
+/// side-tables ([`discover_tests_from_side_tables`], zero `TypedTrees`).
+pub fn discover_stage_tests_via_side_tables(
+    source: &crate::StageSource<'_>,
+    name_prefix: Option<&str>,
+    timings: &mut crate::CompileTimings,
+) -> Result<Vec<SideTableDiscoveredTest>, Vec<Diagnostic>> {
+    let request = crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source(
+        source, None, timings,
+    )?;
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    Ok(discover_tests_from_side_tables(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &prepared,
+        name_prefix,
+    ))
+}
+
 /// Compiles and seals one discovered test machine end-to-end through the
 /// additive side-table pipeline (`Stages 02 -> 07`) without touching legacy
 /// `TypedTrees`.

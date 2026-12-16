@@ -6,11 +6,114 @@ use super::{
     RegisteredTests, StageTimingStats, TargetProfile, TestExecution, run_test,
 };
 use provider_admission::IsolatedExecutionGrant;
-use source_compiler::registered_tests::{TestEnginePolicy, TestRoot};
+use source_compiler::registered_tests::{
+    TestEnginePolicy, TestRoot, publish_discovered_test_via_side_tables,
+};
+use source_declarations::declaration_selection::BuildOperation;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod bindings;
+
+pub(super) fn side_table_test_psi_is_self_contained(
+    artifact: &source_compiler::PublishedPsi,
+    target: TargetProfile,
+) -> bool {
+    let module = artifact.view().module();
+    module.entry.is_some()
+        && module.program_entry_contract(target.target_name()).is_ok()
+        && module.interfaces.boundary_machines.is_empty()
+        && module.interfaces.provider_selections.is_empty()
+        && module.interfaces.external_providers.is_empty()
+        && module.interfaces.boundary_application_demands.is_empty()
+}
+
+fn can_publish_single_test_via_side_tables(
+    stage: &ProductStage<'_>,
+    root: &TestRoot,
+    assumptions: &[InstallationEnvironmentAssumption],
+) -> bool {
+    let configuration = &stage.product.evaluated().configuration;
+    let has_incompatible_policy_request =
+        configuration
+            .product_selection_requests
+            .iter()
+            .any(|event| match event.request.operation {
+                BuildOperation::TestGroupRegistration => event.request.operands.len() != 1,
+                BuildOperation::LogWriteLine => false,
+                _ => true,
+            });
+    assumptions.is_empty()
+        && root.providers.is_empty()
+        && !root.inputs.private_filesystem
+        && !root.name.contains("::")
+        && stage.product.runtime_consents.is_none()
+        && stage.product.package_inputs().is_none()
+        && configuration.enabled_unsafe_atoms.is_empty()
+        && configuration.native_binding_requests.is_empty()
+        && configuration.native_export_requests.is_empty()
+        && configuration.behavior_exclusion_requests.is_empty()
+        && !has_incompatible_policy_request
+}
+
+fn authorize_side_table_test_program<'a>(
+    stage: &'a ProductStage<'a>,
+    profile: TargetProfile,
+    artifact: source_compiler::PublishedPsi,
+) -> Option<Program<'a>> {
+    let target = stage.native_target(profile, Vec::new()).ok()?;
+    let artifact_identity = artifact.manifest().identity();
+    let producer = psi_authorization::HostProducerTrust::accept("current compiler invocation");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(artifact, Some(&producer)).ok()?;
+    Some(Program::Psi {
+        program: authorized,
+        target: compiler::NativeTarget {
+            profile: target.profile,
+            requested_boundaries: Vec::new(),
+            installation: compiler::TargetProviderInstallation::new(
+                artifact_identity,
+                target.profile,
+                Default::default(),
+            ),
+            application: target.settings.application,
+            optimizations: target.settings.optimizations,
+            behavior_exclusions: &[],
+            x86_features: target.settings.x86_features,
+            x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
+        },
+    })
+}
+
+fn try_prepare_side_table_single_program<'a>(
+    stage: &'a ProductStage<'a>,
+    target: TargetProfile,
+    root: &TestRoot,
+    assumptions: &[InstallationEnvironmentAssumption],
+) -> Option<Program<'a>> {
+    if !can_publish_single_test_via_side_tables(stage, root, assumptions) {
+        return None;
+    }
+    let source = stage.source();
+    let mut side_table_timings = source_compiler::CompileTimings::default();
+    let request = source_compiler::SideTablePipelineRequest::from_stage_source(
+        &source,
+        None,
+        &mut side_table_timings,
+    )
+    .ok()?;
+    let artifact = publish_discovered_test_via_side_tables(
+        request.resolution.syntax,
+        request.resolution.sources,
+        &root.name,
+        &mut side_table_timings,
+    )
+    .ok()?;
+    if !side_table_test_psi_is_self_contained(&artifact, target) {
+        return None;
+    }
+    authorize_side_table_test_program(stage, target, artifact)
+}
 
 pub(super) struct PlannedTest {
     pub(super) roster_index: usize,
@@ -518,24 +621,31 @@ impl PlannedTest {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
                 ]);
             }
-            let mut native_target = stage.native_target(target, assumptions.to_vec())?;
-            native_target.isolated_execution_grant =
-                Some(IsolatedExecutionGrant::captured_process(
-                    target,
-                    super::standard_input(&root.inputs, target).is_some(),
-                    root.inputs.private_filesystem,
-                ));
             let t_src = Instant::now();
-            let publication = suite.compile(&root).map_err(|mut errors| {
-                stage.product.attribute_diagnostics(&mut errors);
-                errors
-            })?;
-            stats.single_source_to_psi += t_src.elapsed();
-            let program = Program::CheckedSource {
-                publication,
-                suppliers: stage,
-                runtime_consent: stage.runtime_consent(target)?,
-                target: native_target,
+            let program = if let Some(side_table_program) =
+                try_prepare_side_table_single_program(stage, target, &root, assumptions)
+            {
+                stats.single_source_to_psi += t_src.elapsed();
+                side_table_program
+            } else {
+                let mut native_target = stage.native_target(target, assumptions.to_vec())?;
+                native_target.isolated_execution_grant =
+                    Some(IsolatedExecutionGrant::captured_process(
+                        target,
+                        super::standard_input(&root.inputs, target).is_some(),
+                        root.inputs.private_filesystem,
+                    ));
+                let publication = suite.compile(&root).map_err(|mut errors| {
+                    stage.product.attribute_diagnostics(&mut errors);
+                    errors
+                })?;
+                stats.single_source_to_psi += t_src.elapsed();
+                Program::CheckedSource {
+                    publication,
+                    suppliers: stage,
+                    runtime_consent: stage.runtime_consent(target)?,
+                    target: native_target,
+                }
             };
             let request = match compile_native {
                 true => CompileRequest::Native {
