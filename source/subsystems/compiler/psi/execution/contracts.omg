@@ -292,18 +292,23 @@ public machine invocation_requires_span(
             }
         },
         false -> {
-            transition has_required {
-                true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
-                false -> {
-                    let boundary_index: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
-                    transition boundary_index < boundaries_len {
-                        false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
-                        true -> {
-                            let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
-                            SpanLookup {
-                                found: true,
-                                start: boundary_row.scalar_requires_start,
-                                len: boundary_row.scalar_requires_len
+            transition target_kind == TARGET_BOUNDARY {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    transition has_required {
+                        true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                        false -> {
+                            let boundary_index: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
+                            transition boundary_index < boundaries_len {
+                                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                                true -> {
+                                    let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
+                                    SpanLookup {
+                                        found: true,
+                                        start: boundary_row.scalar_requires_start,
+                                        len: boundary_row.scalar_requires_len
+                                    }
+                                }
                             }
                         }
                     }
@@ -341,15 +346,20 @@ public machine callable_structural_params_span(
             }
         },
         false -> {
-            let boundary_index: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
-            transition boundary_index < boundaries_len {
+            transition target_kind == TARGET_BOUNDARY {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
-                    SpanLookup {
-                        found: true,
-                        start: boundary_row.structural_params_start,
-                        len: boundary_row.structural_params_len
+                    let boundary_index: u64 = find_boundary_summary_step(boundaries, 0u64, boundaries_len, target_id);
+                    transition boundary_index < boundaries_len {
+                        false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                        true -> {
+                            let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
+                            SpanLookup {
+                                found: true,
+                                start: boundary_row.structural_params_start,
+                                len: boundary_row.structural_params_len
+                            }
+                        }
                     }
                 }
             }
@@ -422,9 +432,9 @@ public machine invocation_structural_params_span(
             }
         },
         false -> {
-            transition has_required {
-                true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
-                false -> callable_structural_params_span(machines, machines_len, boundaries, boundaries_len, target_kind, target_id)
+            transition target_kind == TARGET_BOUNDARY && !has_required {
+                false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
+                true -> callable_structural_params_span(machines, machines_len, boundaries, boundaries_len, target_kind, target_id)
             }
         }
     }
