@@ -421,3 +421,58 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
     require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && buffers.work.pending == 0);
 }
+
+machine external(
+    buffers: @mutable Buffers,
+    requester: @[u8],
+    member: @[u8]
+) -> |children|::Result
+    crashes? Trap
+{
+    |children|::reset(@mutable buffers.work);
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    |children|::retain_external(
+        @buffers.host,
+        1,
+        buffers.host.issued[1].marker,
+        buffers.host.dependencies[1].alias,
+        requester,
+        member,
+        named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
+        0,
+        "compiler_psi",
+        @mutable buffers.work
+    )
+}
+
+public machine test_returned_external_child_retains_its_issued_locator(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    local_second(@mutable buffers.host, "engine");
+    let requester: @[u8] = "/work tree/source/application";
+    let member: @[u8] = "/work tree/source/subsystems/compiler/psi";
+    require_ok(external(buffers, requester, member) in |children|::Result::Retained);
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+    require_ok(buffers.work.pending == 2 && !buffers.host.issued[1].prepared);
+    require_ok(external(buffers, "/other/application", member) in |children|::Result::InvalidRegistration);
+    require_ok(external(buffers, requester, "/work tree/source/subsystems/compiler/xyz") in |children|::Result::InvalidRegistration);
+    require_ok(external(buffers, requester, "work tree/source/subsystems/compiler/psi") in |children|::Result::InvalidRegistration);
+    require_ok(external(buffers, requester, "/work tree/source/application/../subsystems/compiler/psi") in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+
+    let location: @[u8] = "/work tree/tmp/../source/./subsystems/compiler/psi";
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.host.text[..], 14, location);
+    require_ok(written.ok);
+    buffers.host.used = written.next_pos;
+    buffers.host.dependencies[1].locator.length = location.length;
+    require_ok(external(buffers, member, member) in |children|::Result::InvalidRegistration);
+    require_ok(external(buffers, requester, member) in |children|::Result::Retained);
+    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 14, "/some"));
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+}
