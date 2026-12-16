@@ -127,12 +127,34 @@ public machine schedule_region(
                 false -> {
                     let _suffix: u64 = write_identity(ws, n, count);
                     let _clr: u64 = clear_nodes(ws, 0u64, n);
-                    let _dag: u64 = build_dag_outer(@insns[0u64..n], ws, 0u64, n);
+                    let has_barrier: bool = region_has_barrier(@insns[0u64..n], 0u64, n);
+                    let _dag: u64 = build_dag_outer(@insns[0u64..n], ws, 0u64, n, has_barrier);
                     let _ht: u64 = compute_heights(@insns[0u64..n], ws, n, n);
                     let ready_len: u64 = init_ready(ws, 0u64, n, 0u64);
                     let emitted: u64 = list_schedule(ws, n, ready_len, 0u64, 0u32);
                     let diff: bool = is_non_identity(ws, 0u64, n);
                     ScheduleResult { ok: emitted == n, changed: diff, count: count }
+                }
+            }
+        }
+    }
+
+    machine region_has_barrier(
+        insns: @[DecodedInsn],
+        idx: u64,
+        n: u64
+    ) -> bool
+        requires n <= 64u64 && insns.length == n && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true -> {
+                let d: DecodedInsn = insns[idx];
+                match d.is_barrier || d.mem_kind > MEM_STORE {
+                    true -> true,
+                    false -> region_has_barrier(insns, idx + 1u64, n)
                 }
             }
         }
@@ -269,7 +291,8 @@ public machine schedule_region(
         insns: @[DecodedInsn],
         w: @mutable SchedulerWorkspace,
         i: u64,
-        n: u64
+        n: u64,
+        has_barrier: bool
     ) -> u64
         requires n <= 64u64 && insns.length == n && i <= n
         reaches none
@@ -279,11 +302,12 @@ public machine schedule_region(
             false -> i,
             true -> {
                 let a: DecodedInsn = insns[i];
-                let _inner: u64 = match !a.is_barrier && a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags && a.mem_kind == MEM_NONE {
+                let _inner: u64 = match !has_barrier && !a.is_barrier && a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags
+                        && a.mem_kind == MEM_NONE {
                     true -> n,
                     false -> build_dag_inner(insns, w, i, i + 1u64, n, 0u64)
                 };
-                build_dag_outer(insns, w, i + 1u64, n)
+                build_dag_outer(insns, w, i + 1u64, n, has_barrier)
             }
         }
     }

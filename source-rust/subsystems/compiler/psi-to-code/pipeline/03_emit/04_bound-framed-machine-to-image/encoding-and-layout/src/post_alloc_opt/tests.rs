@@ -283,6 +283,32 @@ fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
     assert_eq!(schedule_region(&flag_decoded), None);
 }
 
+#[test]
+fn list_scheduler_serializes_barriers_including_preceding_zero_reg_ops() {
+    use super::aarch64_decode::DecodedInsn;
+
+    // Positive twin: independent `add` hoists ahead of load->use stall.
+    let load = decode_aarch64(ldr_x(0, 1, 0));
+    let dep_add = decode_aarch64(add_reg(2, 0, 3));
+    let indep_add = decode_aarch64(add_reg(4, 5, 6));
+    assert_eq!(
+        schedule_region(&[load, dep_add, indep_add]),
+        Some(vec![0, 2, 1])
+    );
+
+    // Negative twin 1: a barrier between load and independent add must not be crossed.
+    assert_eq!(
+        schedule_region(&[load, DecodedInsn::BARRIER, indep_add]),
+        None
+    );
+
+    // Negative twin 2: a zero-register pure instruction (e.g., NOP) before a barrier
+    // must stay before the barrier even when the suffix after the barrier has higher
+    // critical-path height.
+    let nop = DecodedInsn::pure(0, 0, 1);
+    assert_eq!(schedule_region(&[nop, DecodedInsn::BARRIER, load]), None);
+}
+
 fn make_row(
     id: u32,
     offset: u64,
