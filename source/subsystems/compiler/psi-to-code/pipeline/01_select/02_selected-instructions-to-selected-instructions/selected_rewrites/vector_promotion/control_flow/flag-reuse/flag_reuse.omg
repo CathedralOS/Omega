@@ -846,10 +846,14 @@ public machine account_spill_vreg_uses(
     account_spill_vreg_uses_loop(spill_vregs, 0u64, use_counts, true)
 }
 
-public machine fold_block_flag_reuse(
+// Mirrors `flag_reuse.rs::fold_select_flag_reuse` (`#19184`):
+// skips blocks carrying `boundary_settlements` so deleting dead compares or
+// materializations cannot shift settlement instruction indices.
+public machine fold_block_flag_reuse_guarded(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
     term: |fs|::TermRec,
+    block_has_settlement: bool,
     is_multi_def: @[bool],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
@@ -857,7 +861,7 @@ public machine fold_block_flag_reuse(
     targets: @mutable [SelectTarget],
     delete_flags: @mutable [bool]
 ) -> FoldResult {
-    transition inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
+    transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> FoldResult { changed: false, kept_len: inst_count, term: term },
         false -> {
             _ = clear_u8_val(const_01, |fs|::CONST_NONE, 0u64);
@@ -890,4 +894,18 @@ public machine fold_block_flag_reuse(
             }
         }
     }
+}
+
+public machine fold_block_flag_reuse(
+    insts: @mutable [|fs|::InstRec],
+    inst_count: u64,
+    term: |fs|::TermRec,
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_producers: @mutable [u8],
+    targets: @mutable [SelectTarget],
+    delete_flags: @mutable [bool]
+) -> FoldResult {
+    fold_block_flag_reuse_guarded(insts, inst_count, term, false, is_multi_def, use_counts, const_01, bool_producers, targets, delete_flags)
 }

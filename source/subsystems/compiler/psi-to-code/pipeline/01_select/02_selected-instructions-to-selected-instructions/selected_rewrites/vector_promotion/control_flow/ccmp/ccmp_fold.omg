@@ -1139,11 +1139,15 @@ machine write_inst_if(
 
 // ---------- Block-Level Fixpoint Driver ----------
 
-public machine fold_block_ccmp_chains(
+// Mirrors `ccmp.rs::fold_select_chains_to_ccmp` (`#19184`):
+// skips blocks carrying `boundary_settlements` so instruction rewriting and
+// compaction cannot shift settlement instruction indices.
+public machine fold_block_ccmp_chains_guarded(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
     term_reads_nzcv: bool,
     can_transfer_work: bool,
+    block_has_settlement: bool,
     is_multi_def: @[bool],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
@@ -1151,7 +1155,7 @@ public machine fold_block_ccmp_chains(
     metas: @mutable [|cm|::ChainMeta],
     delete_flags: @mutable [bool]
 ) -> BlockFoldResult {
-    transition inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
+    transition block_has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false ->
             fixpoint_loop(
@@ -1171,6 +1175,33 @@ public machine fold_block_ccmp_chains(
                 inst_count
             )
     }
+}
+
+public machine fold_block_ccmp_chains(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    can_transfer_work: bool,
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    delete_flags: @mutable [bool]
+) -> BlockFoldResult {
+    fold_block_ccmp_chains_guarded(
+        insts,
+        inst_count,
+        term_reads_nzcv,
+        can_transfer_work,
+        false,
+        is_multi_def,
+        use_counts,
+        const_01,
+        bool_chains,
+        metas,
+        delete_flags
+    )
 }
 
 machine fixpoint_loop(

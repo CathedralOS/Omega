@@ -477,3 +477,52 @@ public machine test_ccmp_fail_closed_guards(
     require_true(kept_oob.changed && kept_oob.kept_len == 4u64);
     require_true(bufs.insts[3u64].id == 75u64 && bufs.insts[3u64].op0 == 99u64);
 }
+
+// Mirrors Rust `#19184`: settled blocks skip CCMP chain folding, while the
+// unsettled positive twin folds the identical sequence.
+public machine test_ccmp_settlement_guard(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_imm(80u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(81u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(82u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(83u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(84u64, 4u64, 3u64, 5u64, |cm|::COND_ULT);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    let neg: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains_guarded(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!neg.changed && neg.kept_len == 5u64);
+
+    let pos: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains_guarded(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(pos.changed && pos.kept_len == 3u64);
+}

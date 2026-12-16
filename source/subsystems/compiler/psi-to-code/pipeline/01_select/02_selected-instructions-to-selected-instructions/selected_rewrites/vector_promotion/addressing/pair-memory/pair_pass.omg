@@ -1401,10 +1401,14 @@ machine pair_block_loop(
     }
 }
 
-public machine pair_block_loads_and_stores(
+// Mirrors `pair_memory.rs::pair_aarch64_loads_and_stores` (`#19184`):
+// skips blocks carrying `boundary_settlements` so instruction compaction
+// cannot shift settlement instruction indices.
+public machine pair_block_loads_and_stores_guarded(
     insts: @mutable [|pm|::InstRec],
     inst_count: u64,
     caps: |pm|::PairCapabilities,
+    block_has_settlement: bool,
     non_escaping_locals: @[u8],
     multi_def: @[u8],
     global_kind: @[u8],
@@ -1422,7 +1426,7 @@ public machine pair_block_loads_and_stores(
     requires inst_count <= removed.length
 {
     let cand_count: u64 = count_pairable_loop(insts, 0u64, inst_count, caps, 0u64);
-    transition inst_count < 2u64 || cand_count < 2u64 {
+    transition block_has_settlement || inst_count < 2u64 || cand_count < 2u64 {
         true -> PairResult {
                 changed: 0u8,
                 new_inst_count: inst_count,
@@ -1473,6 +1477,46 @@ public machine pair_block_loads_and_stores(
             }
         }
     }
+}
+
+public machine pair_block_loads_and_stores(
+    insts: @mutable [|pm|::InstRec],
+    inst_count: u64,
+    caps: |pm|::PairCapabilities,
+    non_escaping_locals: @[u8],
+    multi_def: @[u8],
+    global_kind: @[u8],
+    global_id: @[u32],
+    global_off: @[u32],
+    vreg_kind: @mutable [u8],
+    vreg_id: @mutable [u32],
+    vreg_off: @mutable [u32],
+    outgoing_escape: @mutable [u64],
+    removed: @mutable [u8],
+    origin_remaps: @mutable [|pm|::OriginRemap],
+    mem_remaps: @mutable [|pm|::MemRemap]
+) -> PairResult
+    requires inst_count <= insts.length
+    requires inst_count <= removed.length
+{
+    pair_block_loads_and_stores_guarded(
+        insts,
+        inst_count,
+        caps,
+        false,
+        non_escaping_locals,
+        multi_def,
+        global_kind,
+        global_id,
+        global_off,
+        vreg_kind,
+        vreg_id,
+        vreg_off,
+        outgoing_escape,
+        removed,
+        origin_remaps,
+        mem_remaps
+    )
 }
 
 // 1:1 port of `pair_memory.rs::collect_global_non_escaping_local_ptrs` using a CSR BFS worklist
