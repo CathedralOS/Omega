@@ -1002,7 +1002,13 @@ machine supported_expressions(
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
-                |values|::ExpressionNode::Block { value } -> value.statements.count == 1 && |flow|::ends_in_crash(@roots.tables.statements, value),
+                // A terminal arm can dispatch again on a bound field. The
+                // statement walk checks the nested dispatch and all its arms.
+                |values|::ExpressionNode::Block { value } ->
+                    value.statements.count == 1 && (|flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
+                        @roots.tables.statements,
+                        value
+                    )),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
