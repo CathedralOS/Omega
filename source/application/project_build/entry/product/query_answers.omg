@@ -65,7 +65,7 @@ machine matches(
             transition {
                 name.length == 0 || start > path.length || !|bytes|::bytes_equal(name, @path[start..]) -> false,
                 parent == |symbols|::ROOT_SYMBOL -> start == 0,
-                start <= 2 || path[start - 1] != 58 || path[start - 2] != 58 -> false,
+                start <= 2 || !|bytes|::bytes_equal(@path[start - 2..start], "::") -> false,
                 _ -> matches(product, parent, @path[..start - 2], depth - 1)
             }
         }
