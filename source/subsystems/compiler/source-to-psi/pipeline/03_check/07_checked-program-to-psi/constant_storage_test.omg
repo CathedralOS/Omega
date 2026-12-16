@@ -141,6 +141,21 @@ public machine test_locator_widths_authenticate_nested_application_and_array(
         @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
         "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(9),integer(8),integer(0))"
     ));
+    // Construct the nested value, beyond declaring its parameter storage.
+    // The binding supplies the width for the array in its DllImport case.
+    let data_value: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, bytes, 0, 0, 0);
+    |fixtures|::require_ok(data_value == 4 && |ir|::append_arg(@mutable program, data_value));
+    let dll_case: u64 = program.cases[1].symbol as u64;
+    let import_value: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CASE_INIT, dll, 0, 1, dll_case);
+    |fixtures|::require_ok(import_value == 5 && |ir|::append_arg(@mutable program, import_value));
+    let binding_case: u64 = program.cases[0].symbol as u64;
+    _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_CASE_INIT, binding, 1, 1, binding_case);
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |fixtures|::require_ok(bufs.workspace.input.record_field_init_count == 2 && bufs.workspace.input.struct_arg_count == 2);
+    program.insts[3].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[3].type_id = bytes;
+
     typed.field_applications[1].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.field_applications[1].type_id = bytes;

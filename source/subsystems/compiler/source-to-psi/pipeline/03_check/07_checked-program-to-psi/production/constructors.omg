@@ -99,12 +99,15 @@ machine append_fields(
     let target: u64 = input.record_field_init_count;
     transition {
         i == fields.count -> true,
-        first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
+        slot >= program.insts.length || first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
         field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
         _ -> {
             let id: u64 = program.args[first] as u64;
             let key: u64 = input.structural_fields[field].id;
-            let ty: u32 = program.fields[source].type_id;
+            // Storage authenticated the declaration against this receiver.
+            // Compare the operand with its concrete field type, including
+            // any array extent supplied by the enclosing application.
+            let ty: u32 = |types|::applied_field_type(typed, program.insts[slot].type_id, program.fields[source].symbol);
             let symbol: u64 = program.fields[source].symbol as u64;
             transition {
                 key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
