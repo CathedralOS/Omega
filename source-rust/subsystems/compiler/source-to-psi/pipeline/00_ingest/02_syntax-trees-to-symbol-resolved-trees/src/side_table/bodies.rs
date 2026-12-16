@@ -17,9 +17,9 @@ use syntax_trees::expression::{
     TableCallExpression, TableDestructurePattern, TableStructLiteral,
 };
 use syntax_trees::item::{
-    CapabilityContract, CapabilityMember, ConformanceMember, DataMember, Item, ItemHandle, Machine,
-    MachineParameterContract, MathematicalDefinitionBody, MathematicalTypeHandle,
-    MathematicalTypeNode, ProofFact, StateSignature, TypeParameterKind,
+    CapabilityContract, CapabilityContractKind, CapabilityMember, ConformanceMember, DataMember,
+    Item, ItemHandle, Machine, MachineParameterContract, MathematicalDefinitionBody,
+    MathematicalTypeHandle, MathematicalTypeNode, ProofFact, StateSignature, TypeParameterKind,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
@@ -997,7 +997,11 @@ fn resolve_contracts(
 ) {
     let contracts = program.ast.items.capability_contracts(contracts).to_vec();
     for contract in contracts {
-        let contract_scope = if let Some(binding) = &contract.binding {
+        let is_ensures = matches!(
+            contract.kind,
+            CapabilityContractKind::Ensures | CapabilityContractKind::EnsuresForResultCase { .. }
+        );
+        let contract_scope = if contract.binding.is_some() || is_ensures {
             let block_scope = symbols.insert_symbol(
                 SideTableSymbolKind::BlockScope,
                 Some(scope),
@@ -1006,15 +1010,37 @@ fn resolve_contracts(
                 false,
                 None,
             );
-            let name_id = symbols.intern_identifier(&program.ast, binding);
-            symbols.insert_symbol(
-                SideTableSymbolKind::Local,
-                Some(block_scope),
-                name_id,
-                source_id,
-                false,
-                None,
-            );
+            if let Some(binding) = &contract.binding {
+                let name_id = symbols.intern_identifier(&program.ast, binding);
+                symbols.insert_symbol(
+                    SideTableSymbolKind::Local,
+                    Some(block_scope),
+                    name_id,
+                    source_id,
+                    false,
+                    None,
+                );
+            }
+            if is_ensures {
+                let result_name = symbols.names.intern("result");
+                if symbols
+                    .find_direct_child_by_name_and_kind(
+                        block_scope,
+                        result_name,
+                        SideTableSymbolKind::Local,
+                    )
+                    .is_none()
+                {
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::Local,
+                        Some(block_scope),
+                        result_name,
+                        source_id,
+                        false,
+                        None,
+                    );
+                }
+            }
             block_scope
         } else {
             scope
@@ -1041,6 +1067,36 @@ fn resolve_proof_facts(
             ProofFact::Membership(membership) => {
                 if membership.value.is_valid() {
                     resolve_expression(program, symbols, scope, source_id, membership.value, false);
+                }
+                let domain_idents = program
+                    .ast
+                    .items
+                    .identifier_path_members(membership.domain)
+                    .to_vec();
+                if !domain_idents.is_empty() {
+                    let segments_owned: Vec<String> = domain_idents
+                        .iter()
+                        .map(|ident| ident.as_str(&program.ast).to_owned())
+                        .collect();
+                    let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
+                    if matches!(
+                        symbols.resolve_qualified_path(
+                            &program.side_table,
+                            scope,
+                            source_id,
+                            &segments,
+                            NS_DOMAIN | NS_TYPE,
+                        ),
+                        QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
+                    ) {
+                        SideTableSymbolIndex::record_refusal(
+                            &mut program.side_table,
+                            ResolveRefusalKind::UndeclaredType,
+                            domain_idents[0].source_span(),
+                            None,
+                            None,
+                        );
+                    }
                 }
                 let args = program
                     .ast

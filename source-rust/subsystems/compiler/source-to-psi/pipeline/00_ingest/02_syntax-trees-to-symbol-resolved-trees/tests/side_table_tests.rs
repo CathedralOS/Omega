@@ -514,3 +514,56 @@ fn side_table_records_build_selection_call_routes() {
     assert!(saw_root_path, "expected RootPath call route");
     assert!(saw_product, "expected Product call route");
 }
+
+#[test]
+fn side_table_resolves_ensures_result_and_unqualified_domain_names() {
+    let source = "
+        domain u16::Small requires self <= 10;
+
+        machine headroom(value: u16) -> u16
+            requires value in Small
+            ensures result <= 10
+        {
+            10 - value
+        }
+
+        machine check_qualified(value: u16) -> bool {
+            let bare: bool = value in Small;
+            let qualified: bool = value in u16::Small;
+            bare && qualified
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "ensures `result` and bare/qualified domain names should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+
+    let domain_sym = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| match program.ast.root_item(handle) {
+            Item::Domain(_) => program.item_symbol(handle),
+            _ => None,
+        })
+        .expect("domain symbol should be bound");
+
+    let mut membership_symbols = Vec::new();
+    for (_, expr_handle) in program.dense_index.expressions.handles() {
+        if matches!(
+            program.ast.expressions.expression(expr_handle),
+            ExpressionNode::Membership(_)
+        ) {
+            membership_symbols.push(
+                program
+                    .expression_symbol(expr_handle)
+                    .expect("membership expression should bind domain symbol"),
+            );
+        }
+    }
+    assert_eq!(membership_symbols, vec![domain_sym, domain_sym]);
+}

@@ -549,6 +549,19 @@ impl SideTableSymbolIndex {
             let Some(member) =
                 self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
             else {
+                // Carrier-qualified domain names such as `u16::Small` index `Small` in
+                // the module's `NS_DOMAIN` namespace; allow resolving them through the
+                // carrier prefix when looking up a domain.
+                if is_last
+                    && segments.len() == 2
+                    && (final_namespace_mask & NS_DOMAIN) != 0
+                    && let Some(domain_sym) = self.lexical_candidate(scope, segment, NS_DOMAIN)
+                {
+                    return QualifiedNameLookup::Resolved {
+                        symbol: domain_sym,
+                        public_only: false,
+                    };
+                }
                 return QualifiedNameLookup::UnknownMember {
                     parent: lookup_parent,
                 };

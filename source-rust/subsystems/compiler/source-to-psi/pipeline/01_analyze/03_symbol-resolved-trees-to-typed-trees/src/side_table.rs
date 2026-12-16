@@ -18,10 +18,11 @@ use syntax_trees::expression::{
     StaticMachineArgument, TableCallExpression, TableDestructurePattern, UnaryOperator,
 };
 use syntax_trees::item::{
-    CapabilityContract, CapabilityDefinition, CapabilityMember, ConformanceItem, ConformanceMember,
-    ConstDefinition, DataDefinition, DataMember, DomainDefinition, Item, ItemHandle, Machine,
-    MeasureDefinition, ProofFact, PropositionDefinition, State, StateSignature, TraitDefinition,
-    TypeAliasDefinition, TypeParameterKind,
+    CapabilityContract, CapabilityContractKind, CapabilityDefinition, CapabilityMember,
+    ConformanceItem, ConformanceMember, ConstDefinition, DataDefinition, DataMember,
+    DomainDefinition, Item, ItemHandle, Machine, MeasureDefinition, ProofFact,
+    PropositionDefinition, State, StateSignature, TraitDefinition, TypeAliasDefinition,
+    TypeParameterKind,
 };
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionGuardNode, TransitionTargetNode,
@@ -1808,7 +1809,10 @@ impl<'input> SideTableTyper<'input> {
                     is_parameter: true,
                 });
             }
-            self.type_contracts(machine.contracts);
+            let entry_return_ty = self
+                .lower_type_reference(entry_state.return_type, machine.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            self.type_contracts(machine.contracts, entry_return_ty);
             for &subject in self
                 .ast
                 .expressions
@@ -1836,14 +1840,35 @@ impl<'input> SideTableTyper<'input> {
         self.active_generic_params.truncate(saved_owner_generics);
     }
 
-    fn type_contracts(&mut self, contracts: arena::HandleSpan<CapabilityContract>) {
+    fn type_contracts(
+        &mut self,
+        contracts: arena::HandleSpan<CapabilityContract>,
+        return_type: TypeId,
+    ) {
         for contract in self.ast.items.capability_contracts(contracts) {
             let saved_locals = self.local_bindings.len();
+            let is_ensures = matches!(
+                contract.kind,
+                CapabilityContractKind::Ensures
+                    | CapabilityContractKind::EnsuresForResultCase { .. }
+            );
             if let Some(binding) = &contract.binding {
                 self.local_bindings.push(LocalBindingEntry {
                     symbol_id: None,
                     name_text: binding.as_str(self.ast).to_owned(),
-                    type_id: TypeId::UNIT,
+                    type_id: if is_ensures {
+                        return_type
+                    } else {
+                        TypeId::UNIT
+                    },
+                    is_parameter: false,
+                });
+            }
+            if is_ensures {
+                self.local_bindings.push(LocalBindingEntry {
+                    symbol_id: None,
+                    name_text: "result".to_owned(),
+                    type_id: return_type,
                     is_parameter: false,
                 });
             }
@@ -1902,7 +1927,7 @@ impl<'input> SideTableTyper<'input> {
             .lower_type_reference(state.return_type, state.name.source_span())
             .unwrap_or(TypeId::UNIT);
 
-        self.type_contracts(state.contracts);
+        self.type_contracts(state.contracts, return_type);
         for &statement_handle in self.ast.items.statements(state.statements) {
             self.type_statement(statement_handle, return_type);
         }

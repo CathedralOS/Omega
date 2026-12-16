@@ -505,7 +505,12 @@ fn index_item(
         Item::Domain(domain) => {
             let domain = domain.clone();
             let source_id = domain.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(&program.ast, &domain.name);
+            let raw_domain_name = domain.name.as_str(&program.ast);
+            let leaf_domain_name = raw_domain_name
+                .rsplit("::")
+                .next()
+                .unwrap_or(raw_domain_name);
+            let name_id = symbols.names.intern(leaf_domain_name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
