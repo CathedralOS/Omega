@@ -3444,7 +3444,7 @@ terminates?
 fn omega_compiler_sync_model_mirror_proof_checks() {
     let sync_model_src = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/psi/semantics/storage/synchronization/adapter/model/sync_model.omg"
+        "/../../../../../../../source/subsystems/compiler/psi/semantics/storage/synchronization/model/sync_model.omg"
     ));
     let harness = format!(
         r#"{sync_model_src}

@@ -112,3 +112,54 @@ fn parallel_checks_select_the_lowest_structurally_failing_machine() {
         }
     }
 }
+
+#[test]
+fn late_declarations_preserve_call_requirements_and_termination_checks() {
+    use std::fmt::Write;
+
+    // Populate multiple pages of declarations and contract clauses. Keep the
+    // padding identical when changing only the final call or its guarantee.
+    let mut prefix = String::new();
+    for index in 0..129 {
+        writeln!(prefix, "const seed{index}: u64 = {index};").unwrap();
+    }
+    for index in 0..65 {
+        writeln!(
+            prefix,
+            "machine prior{index}(value: u64) -> u64
+            requires value >= 1, value <= 100 {{ value }}"
+        )
+        .unwrap();
+    }
+    let tail = "
+        data LateBox<T> [copy] { item: T; }
+        data Pair [copy] { left: u64; right: u64; }
+        machine sum(pair: Pair) -> u64
+            requires pair.left <= 10, pair.right <= 12
+            ensures result == pair.left + pair.right { pair.left + pair.right }
+        machine example() -> u64 {
+            let boxed: LateBox<u64> = LateBox::<u64> { item: seed20 };
+            boxed.item + sum(Pair { left: 10, right: 12 })
+        }
+    ";
+    let check = |source: &str| crate::tests::entryless::judged(&format!("{prefix}{source}"), false);
+    let valid = check(tail);
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+    let invalid = check(&tail.replace("left: 10", "left: 99"));
+    assert!(
+        matches!(invalid, RouteVerdict::Rejected { ref unproved, .. }
+        if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+            && row.statement.contains("sum"))),
+        "{invalid:?}"
+    );
+    let unranked = check(
+        "public machine pending() -> u64 terminates? { 1 }
+        machine example() -> u64 { pending() }",
+    );
+    assert!(
+        matches!(unranked, RouteVerdict::Rejected { ref exceeded, .. }
+        if exceeded.iter().any(|failure| failure.axis == crate::ceilings::Axis::Termination
+            && failure.statement.contains("pending"))),
+        "{unranked:?}"
+    );
+}

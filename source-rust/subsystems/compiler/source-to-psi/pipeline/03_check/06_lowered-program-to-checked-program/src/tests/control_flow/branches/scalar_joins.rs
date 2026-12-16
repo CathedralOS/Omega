@@ -915,3 +915,99 @@ machine main_entry() -> u32 { bad(7u32) }
         "wrong-carrier qualified constant match pattern must be rejected: {wrong_verdict:?}"
     );
 }
+
+#[test]
+fn remaining_length_bounds_follow_the_same_slice_position_and_count() {
+    let judge = |requirement: &str, body: &str| {
+        let source = format!(
+            "machine need(bytes: @mutable [u8], position: u64, count: u64)
+                requires position <= bytes.length && count <= bytes.length - position
+                reaches none {{}}
+            machine forward(bytes: @mutable [u8], other: @mutable [u8], position: u64, count: u64)
+                requires {requirement}
+                reaches none {{ {body} }}"
+        );
+        crate::tests::entryless::judged(&source, false)
+    };
+    let room = "count <= bytes.length && position <= bytes.length - count";
+    for (requirement, call) in [
+        (room, "need(bytes, position, count);"),
+        (
+            room,
+            "let end: u64 = position + count; need(bytes, position, count);",
+        ),
+        (
+            "16 <= bytes.length && position <= bytes.length - 16",
+            "need(bytes, position, 16);",
+        ),
+    ] {
+        let verdict = judge(requirement, call);
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{call} gave {verdict:?}"
+        );
+    }
+    for call in [
+        "need(other, position, count);",
+        "need(bytes, position, count + 1);",
+        "mutable cursor: u64 = position; cursor = bytes.length; need(bytes, cursor, count);",
+    ] {
+        // The first argument's position bound and the increment itself are
+        // safe. Only the requested remaining length lacks evidence.
+        let verdict = judge(
+            &format!("{room}, position <= other.length, count < 32"),
+            call,
+        );
+        assert!(
+            matches!(verdict, RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))),
+            "{call} gave {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn guarded_subtraction_requires_the_original_boolean_value() {
+    let source = r#"
+        machine take(bits: u64, left: u64, right: u64) -> u64 {
+            let enabled: bool = bits % 2u64 == 1u64;
+            match enabled && right > left {
+                true -> 0,
+                false -> match enabled { true -> left - right, false -> left }
+            }
+        }
+    "#;
+    for valid in [
+        source.to_owned(),
+        source
+            .replace("bits: u64", "input: bool")
+            .replace("bits % 2u64 == 1u64", "input"),
+        source.replace("right > left", "left < right"),
+        "machine add(bits: u64, total: u64, delta: u64) -> u64 {
+            let odd: bool = bits % 2u64 == 1u64;
+            let room: u64 = 18446744073709551615u64 - total;
+            match odd && delta > room {
+                true -> 0,
+                false -> match odd { true -> total + delta, false -> total }
+            }
+        }"
+        .to_owned(),
+    ] {
+        let verdict = crate::tests::entryless::judged(&valid, false);
+        assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    }
+    for invalid in [
+        source.replace("match enabled {", "match bits % 3u64 == 1u64 {"),
+        source.replace("let enabled", "mutable enabled").replace(
+            "false -> match enabled { true -> left - right, false -> left }",
+            "false -> { enabled = true; match enabled { true -> left - right, false -> left } }",
+        ),
+    ] {
+        let verdict = crate::tests::entryless::judged(&invalid, false);
+        assert!(
+            matches!(verdict, RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+            "{invalid} gave {verdict:?}"
+        );
+    }
+}
