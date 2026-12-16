@@ -268,9 +268,10 @@ public machine bounded_byte_owner_capacity(
     required_predicates: |predicates|::ByteSequencePredicateSet
 ) -> ExtentResult {
     let nonlinear_actual: bool = loan.actual_multiplicity == MULT_UNRESTRICTED || loan.actual_multiplicity == MULT_AFFINE;
+    let borrowed_arg: bool = loan.arg_access == ACCESS_SHARED_BORROW || loan.arg_access == ACCESS_MUTABLE_BORROW || loan.arg_access == ACCESS_WRITE_ONLY_BORROW;
     let basic_ok: bool = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
-        && nonlinear_actual && loan.arg_access != ACCESS_OWNED && (path_empty || !actual_has_quals) && expected_decl.shape_kind == SHAPE_BOUNDED_OWNED
-        && actual_decl_or_field_is_bounded_owned && actual_capacity == expected_decl.capacity_or_len && projection_accessible;
+        && nonlinear_actual && borrowed_arg && (path_empty || !actual_has_quals) && expected_decl.shape_kind == SHAPE_BOUNDED_OWNED && actual_decl_or_field_is_bounded_owned
+        && actual_capacity == expected_decl.capacity_or_len && projection_accessible;
     match basic_ok {
         false -> ExtentResult { found: false, extent: 0u64 },
         true -> {

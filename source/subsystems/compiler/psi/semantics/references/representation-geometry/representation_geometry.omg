@@ -3,6 +3,7 @@
 public const ACCESS_OWNED: u64 = 1u64;
 public const ACCESS_SHARED_BORROW: u64 = 2u64;
 public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 4u64;
 
 public const PLACE_OPERATION_RESULT: u64 = 1u64;
 public const PLACE_BYTE_LITERAL: u64 = 2u64;
@@ -93,15 +94,19 @@ public machine validate_reference_view_source(
 ) -> u64 {
     match is_arrival_param {
         true ->
-            match param_access != ACCESS_OWNED && is_primitive_scalar {
-                false -> ERR_OK,
-                true ->
-                    match has_export_width {
-                        false -> ERR_NO_FIXED_WIDTH,
+            match param_access < ACCESS_OWNED || param_access > ACCESS_WRITE_ONLY_BORROW {
+                true -> ERR_NO_STORAGE_ROOT,
+                false ->
+                    match param_access != ACCESS_OWNED && is_primitive_scalar {
+                        false -> ERR_OK,
                         true ->
-                            match export_width == storage_width {
-                                true -> ERR_OK,
-                                false -> ERR_WIDTH_CHANGED
+                            match has_export_width {
+                                false -> ERR_NO_FIXED_WIDTH,
+                                true ->
+                                    match export_width == storage_width {
+                                        true -> ERR_OK,
+                                        false -> ERR_WIDTH_CHANGED
+                                    }
                             }
                     }
             },
@@ -136,13 +141,17 @@ public machine validate_reference_view_target(
 ) -> u64 {
     match !is_ref {
         true -> ERR_OK,
-        false -> {
-            let deferred_target: bool = ref_access != ACCESS_SHARED_BORROW && all_fields_total;
-            match proof_gated_bool || deferred_target || whole_total {
-                true -> ERR_OK,
-                false -> ERR_TARGET_INVALID
+        false ->
+            match ref_access < ACCESS_SHARED_BORROW || ref_access > ACCESS_WRITE_ONLY_BORROW {
+                true -> ERR_TARGET_INVALID,
+                false -> {
+                    let deferred_target: bool = (ref_access == ACCESS_MUTABLE_BORROW || ref_access == ACCESS_WRITE_ONLY_BORROW) && all_fields_total;
+                    match proof_gated_bool || deferred_target || whole_total {
+                        true -> ERR_OK,
+                        false -> ERR_TARGET_INVALID
+                    }
+                }
             }
-        }
     }
 }
 

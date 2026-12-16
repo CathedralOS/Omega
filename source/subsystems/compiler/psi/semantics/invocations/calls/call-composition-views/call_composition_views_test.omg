@@ -262,4 +262,27 @@ public machine test_element_array_and_bounded_byte_owner()
     };
     let equivalent_owner: |ccv|::ExtentResult = |ccv|::bounded_byte_owner_capacity(mut_loan, true, false, true, expected_owner, true, 32u64, ascii_utf8, ascii);
     assert_true(equivalent_owner.found);
+
+    // Negative twin: unknown access tag fails closed even when arg_access == expected_access.
+    let bad_access_loan: |ccv|::LoanParamsSpec = |ccv|::LoanParamsSpec {
+        actual_place: 1u32,
+        arg_place: 1u32,
+        actual_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        arg_access: 99u8,
+        expected_access: 99u8,
+        actual_multiplicity: |ccv|::MULT_UNRESTRICTED,
+        expected_multiplicity: |ccv|::MULT_UNRESTRICTED
+    };
+    let bad_access_owner: |ccv|::ExtentResult = |ccv|::bounded_byte_owner_capacity(
+        bad_access_loan,
+        true,
+        false,
+        true,
+        expected_owner,
+        true,
+        32u64,
+        ascii,
+        ascii
+    );
+    assert_true(!bad_access_owner.found);
 }

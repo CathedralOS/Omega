@@ -53,6 +53,11 @@ public machine test_successor_access_and_straight_line()
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_OWNED, |paw|::ACCESS_SHARED, |paw|::ACCESS_SHARED, true) == |paw|::SUCC_ERR_BORROW_CLAIMS_OWNED);
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, false) == |paw|::SUCC_ERR_PROJECTION_INACCESSIBLE);
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, true) == |paw|::SUCC_OK);
+    assert_true(|paw|::structural_access_covers(|paw|::ACCESS_MUTABLE, |paw|::ACCESS_WRITE_ONLY));
+    assert_true(!|paw|::structural_access_covers(|paw|::ACCESS_WRITE_ONLY, |paw|::ACCESS_SHARED));
+    assert_true(!|paw|::structural_access_covers(99u64, |paw|::ACCESS_SHARED));
+    assert_true(!|paw|::structural_access_covers(|paw|::ACCESS_OWNED, 99u64));
+    assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, 99u64, true) == |paw|::SUCC_ERR_ACCESS_COVER);
 
     let jumps_ok: [bool; 8] = [true, true, false, false, false, false, false, false];
     let no_succs: [bool; 8] = [false, false, true, false, false, false, false, false];

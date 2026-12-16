@@ -449,9 +449,10 @@ machine check_inputs_canonical_and_static_loop(
                     match order_ok {
                         false -> STATUS_ERR_MEMBER_ORDER,
                         true -> {
+                            let borrowed_access: bool = row.access == ACCESS_SHARED || row.access == ACCESS_MUTABLE || row.access == ACCESS_WRITE_ONLY;
                             let static_ok: bool = match row.kind == INPUT_REFERENT {
-                                true -> row.access != ACCESS_OWNED,
-                                false -> row.kind == INPUT_STORED && row.access != ACCESS_OWNED && declared_lifetime_path_is_static(segs, row.path)
+                                true -> borrowed_access,
+                                false -> row.kind == INPUT_STORED && borrowed_access && declared_lifetime_path_is_static(segs, row.path)
                             };
                             match static_ok {
                                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
