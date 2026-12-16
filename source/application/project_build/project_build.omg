@@ -1,9 +1,15 @@
 use project_build/bundled_input.omg as bundled;
+use project_build/child_input.omg as acquisition;
+use project_build/path_input.omg as local_child;
 use {build_entry}/host/dependency_requests.omg as requests;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {build_entry}/host/staged_children.omg as children;
+use {build_entry}/host/successor_plan.omg as joined;
+use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
+use {pm_bundled_build_store}/member.omg;
 use project_build/check_subject.omg as subject;
 use {cli_options}/subcommands.omg as tokens;
 use {build_entry}/activation/returned_product.omg as returned;
@@ -57,6 +63,7 @@ public data Project {
     loaded: bool;
     product: |subject|::Subject;
     children: |bundled|::Workspace;
+    child: ChildWorkspace;
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
@@ -64,6 +71,21 @@ public data Project {
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
     roots: |planner|::EntryDeclarations;
+}
+
+// Both commands own this storage in their page allocation. Keep the
+// preparing stage's parsed pages, checked program and receiver intact
+// while a child uses its own compiler and interpreter. Siblings reuse it.
+public data ChildWorkspace {
+    cursor: |acquisition|::Cursor;
+    inputs: |build_sources|::Workspace;
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication: |frontend|::ApplicationPublicationWorkspace;
+    artifact: [u8; 8388608];
+    execution: |activation|::InterpreterWorkspace;
+    candidates: |children|::Workspace;
+    manifest: |planner|::ParsedBuildManifest;
+    plan: |planner|::ValidatedBuildPlan;
 }
 
 machine report_fs_error(
@@ -568,41 +590,113 @@ machine follow(
             transition selected {
                 |successor|::Selection::Selected { source } -> {
                     let retained: |batch|::BatchResult = |build_sources|::retain_successor(source, @mutable frontend_workspace.parsed, inputs);
-                    transition retained {
-                        |batch|::BatchResult::Complete { .. } -> {
-                            let size: u64 = inputs.source_length;
-                            transition size <= inputs.pool.length {
-                                false -> BuildInputResult::Capacity,
-                                true -> {
-                                    let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
-                                    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-                                    request.is_successor = true;
-                                    let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
-                                    transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
-                                        false -> BuildInputResult::InvalidSelection,
-                                        true -> {
-                                            let result: BuildInputResult = evaluate_stage(
-                                                @stage,
-                                                path,
-                                                arguments,
-                                                inputs,
-                                                frontend_workspace,
-                                                publication,
-                                                artifact,
-                                                runtime
-                                            );
-                                            follow(result, target, chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
-                        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
-                        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
-                    }
+                    let result: BuildInputResult = evaluate_retained(
+                        retained,
+                        path,
+                        target,
+                        true,
+                        arguments,
+                        inputs,
+                        frontend_workspace,
+                        publication,
+                        artifact,
+                        runtime
+                    );
+                    follow(result, target, chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
                 },
                 _ -> BuildInputResult::SuccessorRefused { reason: selected }
+            }
+        }
+    }
+}
+
+// The coordinator lends the exact member range and a separate child
+// workspace. The returned receiver and registrations still require package
+// validation and a dependency join. Never inherit the parent's arguments.
+public machine evaluate_child(
+    entry: |member|::EntryPath,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    target: u8,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    |installed|::clear(@mutable runtime.dependencies);
+    let path: @[u8] = match entry {
+        |member|::EntryPath::Build { .. } -> "build.omg",
+        |member|::EntryPath::Main { .. } -> "main.omg",
+        _ -> ""
+    };
+    let file: |member|::Entry = match entry {
+        |member|::EntryPath::Build { file as root } -> root,
+        |member|::EntryPath::Main { file as root } -> root,
+        _ -> |member|::Entry { .. }
+    };
+    transition path.length == 0 || entries.length == 0 {
+        true -> BuildInputResult::InvalidSelection,
+        false -> {
+            let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs);
+            evaluate_retained(retained, path, target, false, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+        }
+    }
+}
+
+machine evaluate_retained(
+    retained: |batch|::BatchResult,
+    path: @[u8],
+    target: u8,
+    successor: bool,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    transition retained {
+        |batch|::BatchResult::Complete { .. } ->
+            evaluate_captured(path, target, successor, arguments, inputs, frontend_workspace, publication, artifact, runtime),
+        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
+        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
+        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
+    }
+}
+
+machine evaluate_captured(
+    path: @[u8],
+    target: u8,
+    successor: bool,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    let size: u64 = inputs.source_length;
+    transition size <= inputs.pool.length {
+        false -> BuildInputResult::Capacity,
+        true -> {
+            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
+            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            request.is_successor = successor;
+            let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
+            transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
+                false -> BuildInputResult::InvalidSelection,
+                true -> evaluate_stage(@stage, path, arguments, inputs, frontend_workspace, publication, artifact, runtime)
             }
         }
     }
@@ -704,7 +798,7 @@ machine prepare_selected(
                         true ->
                             check_selected(
                                 entry.symbol_id,
-                                inputs.successor_name.len != 0,
+                                inputs.child || inputs.successor_name.len != 0,
                                 arguments,
                                 @inputs.entry_binding,
                                 frontend_workspace,
@@ -723,7 +817,7 @@ machine prepare_selected(
 
 machine check_selected(
     symbol: u64,
-    is_successor: bool,
+    nested: bool,
     arguments: @|capture|::BuildArguments,
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -768,16 +862,7 @@ machine check_selected(
                                         |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
                                         |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
                                             BuildInputResult::Activation {
-                                                result: |activation|::start(
-                                                    artifact,
-                                                    written,
-                                                    fingerprint,
-                                                    machine_id,
-                                                    publication,
-                                                    is_successor,
-                                                    arguments,
-                                                    runtime
-                                                )
+                                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
                                             }
                                     }
                                 }
@@ -1141,57 +1226,317 @@ machine child_error(
         |bundled|::Result::MissingDirectory { .. } -> "the installed package directory is missing",
         |bundled|::Result::MissingEntry { .. } -> "the bundled package has neither build.omg nor main.omg",
         |bundled|::Result::Capacity -> "bundled package sources exceed hosted storage",
-        |bundled|::Result::Captured -> "the hosted compiler cannot yet evaluate the acquired package Build",
+        |bundled|::Result::Captured -> "invalid bundled Build source batch",
         |bundled|::Result::Empty -> "Build returned no dependency requests"
     }
 }
 
-// The Linux development compiler has no embedded release digest. The host
-// profile belongs to this compiler, independent of the requested target.
-// Keep both the returned plan and the selected files alive for the child.
+machine fail_child(
+    command: SourceCommand,
+    path: @[u8],
+    reason: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    source_error(command, "", path, "", ": ", reason);
+    false
+}
+
+machine child_reason(
+    result: |children|::Result
+) -> @[u8] {
+    match result {
+        |children|::Result::DuplicateAlias -> "duplicate product dependency alias in staged Build",
+        |children|::Result::InvalidName -> "invalid dependency alias or declared package name",
+        |children|::Result::Checked { .. } -> "Build inputs still require package and provider admission",
+        |children|::Result::Capacity -> "dependencies exceed hosted plan storage",
+        _ -> "invalid registration on the completed Build"
+    }
+}
+
+// Derive the plan from the stage that actually returned, which need not
+// be the first entry selected on the command line. Its parse and text
+// still belong to the parent. No bytes are reopened during the join.
+machine plan_children<'stage>(
+    outcome: BuildInputResult,
+    target: u8,
+    inputs: @'stage |build_sources|::Workspace,
+    parsed: @|syntax|::ParsedText,
+    text: @[u8],
+    host: @|requests|::Host,
+    child: @mutable ChildWorkspace
+) -> @'stage[u8] {
+    let stage: |custody|::TextSpan = inputs.files[0].path;
+    let size: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let result: |initial|::Invocation = match outcome {
+        BuildInputResult::Activation { result as invocation } -> invocation,
+        _ -> |initial|::Invocation::InvalidPublication
+    };
+    let next: bool = match result {
+        |initial|::Invocation::Completed { destination,.. } -> destination in |returned|::Destination::Successor,
+        _ -> false
+    };
+    transition {
+        !next -> child_reason(|children|::check(host, @mutable child.candidates)),
+        size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
+            "invalid retained Build entry",
+        _ -> {
+            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
+            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            request.is_successor = inputs.successor_name.len != 0;
+            let planned: |joined|::Result = |joined|::prepare(
+                roots,
+                @inputs.pool[stage.start..stage.start + stage.len],
+                |targets|::profile_target_name(target),
+                request,
+                result,
+                text,
+                host,
+                @mutable child.candidates,
+                @mutable child.manifest,
+                @mutable child.plan
+            );
+            transition planned {
+                |joined|::Result::InvalidReturn -> "successor Build does not belong to the completed receiver",
+                |joined|::Result::Children { reason } -> child_reason(reason),
+                |joined|::Result::InvalidPlan { status } -> |planner|::plan_status_message(status),
+                |joined|::Result::Ready { .. } -> {
+                    let entry: |planner|::ManifestTextSpan = child.plan.entry_path;
+                    let limit: u64 = child.plan.normalized_pool_len;
+                    transition {
+                        entry.length == 0 || limit > child.plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
+                            "invalid planned successor path",
+                        !|build_sources|::captured_entry(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], inputs) ->
+                            "successor Build entry is absent from the captured package",
+                        _ -> "successor Build requires checked package libraries and providers"
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Local acquisition has already parsed the retained pages. A bundled
+// selection names one contiguous member range in the pinned library.
+machine evaluate_selected(
+    selected: |acquisition|::Result,
+    slot: u64,
+    target: u8,
+    library: @|bundled|::Workspace,
+    child: @mutable ChildWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    transition selected {
+        |acquisition|::Result::Path { slot as ordinal,.. } -> {
+            transition ordinal == slot {
+                false -> BuildInputResult::InvalidSelection,
+                true -> {
+                    |installed|::clear(@mutable child.execution.dependencies);
+                    child.inputs.child = true;
+                    evaluate_captured(
+                        "build.omg",
+                        target,
+                        false,
+                        @child.cursor.inventory.arguments,
+                        @mutable child.inputs,
+                        @mutable child.frontend_workspace,
+                        @mutable child.publication,
+                        @mutable child.artifact[..],
+                        @mutable child.execution
+                    )
+                }
+            }
+        },
+        |acquisition|::Result::Bundled { slot as ordinal } -> {
+            let row: |bundled|::Source = library.batch.sources[0];
+            let count: u64 = library.batch.used;
+            let used: u64 = match library.library {
+                |toolchain|::Snapshot::Verified { used as size,.. } -> size,
+                _ -> 0
+            };
+            transition {
+                ordinal != slot || !library.opened || library.batch.count != 1 || row.slot != slot -> BuildInputResult::InvalidSelection,
+                row.first != 0 || row.count != count || count == 0 || count > library.batch.members.length || used == 0 || used > library.bytes.length ->
+                    BuildInputResult::InvalidSelection,
+                _ ->
+                    evaluate_child(
+                        row.entry,
+                        @library.bytes[..used],
+                        @library.batch.members[..count],
+                        target,
+                        @child.cursor.inventory.arguments,
+                        @mutable child.inputs,
+                        @mutable child.frontend_workspace,
+                        @mutable child.publication,
+                        @mutable child.artifact[..],
+                        @mutable child.execution
+                    )
+            }
+        },
+        _ -> BuildInputResult::InvalidSelection
+    }
+}
+
+machine capture_error(
+    result: |acquisition|::Result
+) -> @[u8] {
+    match result {
+        |acquisition|::Result::BundleRefused { reason } -> child_error(reason),
+        |acquisition|::Result::PathRefused { reason } ->
+            match reason {
+                |local_child|::Result::Refused { .. } -> "invalid dependency path in this workspace",
+                |local_child|::Result::InvalidRoot -> "invalid workspace root for dependency",
+                |local_child|::Result::Unavailable -> "cannot open local dependency Build",
+                |local_child|::Result::InvalidSource { .. } -> "cannot parse local dependency Build",
+                |local_child|::Result::Capacity -> "local dependency exceeds hosted storage",
+                _ -> "invalid local dependency inventory"
+            },
+        |acquisition|::Result::Capacity -> "dependency locator exceeds hosted storage",
+        |acquisition|::Result::UnsupportedSource -> "unsupported dependency source",
+        _ -> "invalid registration on the completed Build"
+    }
+}
+
+// Only one child owns the reusable pages. Check and retain its issued
+// marker, path and name before a sibling can overwrite those pages.
+machine visit_children(
+    command: SourceCommand,
+    path: @[u8],
+    target: u8,
+    root: @[u8],
+    base_dir: @[u8],
+    host: @|requests|::Host,
+    library: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slot: u64
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let invalid: @[u8] = "invalid registration on the completed Build";
+    transition {
+        slot != child.candidates.pending -> fail_child(command, path, invalid),
+        slot == host.registrations.count -> true,
+        slot >= host.registrations.count || slot >= host.dependencies.length || slot >= host.issued.length -> fail_child(command, path, invalid),
+        _ -> {
+            let first: u64 = host.dependencies[slot].locator.offset;
+            let length: u64 = host.dependencies[slot].locator.length;
+            transition first <= host.used && length > 0 && length <= host.used - first && host.used <= host.text.length {
+                false -> fail_child(command, path, invalid),
+                true -> {
+                    let name: @[u8] = @host.text[first..first + length];
+                    // Development builds use the host profile to capture the
+                    // installed library. The child runs for the requested target.
+                    let selected: |acquisition|::Result = blocks? |acquisition|::capture(
+                        host,
+                        slot,
+                        |acquisition|::Requester::Workspace,
+                        root,
+                        base_dir,
+                        |hosted|::HostTarget::profile(),
+                        "",
+                        @mutable child.cursor,
+                        library,
+                        @mutable child.frontend_workspace.parsed,
+                        @mutable child.inputs,
+                        @mutable child.candidates
+                    );
+                    transition selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
+                        false -> fail_child(command, name, capture_error(selected)),
+                        true -> {
+                            let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
+                            transition needs_children(outcome) {
+                                false -> {
+                                    report_build_input_error(command, name, outcome, @child.inputs, @child.execution.product_text[..]);
+                                    false
+                                },
+                                true -> {
+                                    let retained: |children|::Result = match outcome {
+                                        BuildInputResult::Activation { result } ->
+                                            |acquisition|::retain(
+                                                host,
+                                                result,
+                                                |installed|::pending(@child.execution.dependencies),
+                                                @child.execution.product_text[..],
+                                                @mutable child.cursor,
+                                                @mutable child.candidates
+                                            ),
+                                        _ -> |children|::Result::InvalidReturn
+                                    };
+                                    transition retained {
+                                        |children|::Result::Retained ->
+                                            blocks? visit_children(command, path, target, root, base_dir, host, library, child, slot + 1),
+                                        |children|::Result::NotPackage -> fail_child(command, name, "dependency Build did not return a package"),
+                                        |children|::Result::NeedsDependencies -> fail_child(command, name, "dependency Build requires its own prepared inputs"),
+                                        _ -> fail_child(command, name, child_reason(retained))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The command keeps the parent receiver, source pages and argument
+// storage intact. A child starts with an empty inventory and arguments.
 public machine continue_build(
     command: SourceCommand,
     path: @[u8],
     outcome: BuildInputResult,
     inputs: @|build_sources|::Workspace,
-    runtime: @|activation|::InterpreterWorkspace,
-    children: @mutable |bundled|::Workspace
+    parsed: @|syntax|::ParsedText,
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    children: @mutable |bundled|::Workspace,
+    target: u8,
+    root: @[u8],
+    child: @mutable ChildWorkspace
 )
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
-    transition needs_children(outcome) {
-        false -> report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
-        true -> {
+    |children|::reset(@mutable child.candidates);
+    let stage: |custody|::TextSpan = inputs.files[0].path;
+    let used: u64 = inputs.prepared.byte_count;
+    transition {
+        !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 ->
+            report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
+        used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
+            source_error(command, "", path, "", ": ", "invalid retained Build entry"),
+        _ -> {
+            let manifest: @[u8] = @inputs.pool[stage.start..stage.start + stage.len];
+            let base_dir: @[u8] = |planner|::manifest_directory_slice(manifest);
             let host: @|requests|::Host = @runtime.dependencies.host;
-            let result: |bundled|::Result = blocks? |bundled|::collect(host, |hosted|::HostTarget::profile(), "", children);
-            transition result {
-                |bundled|::Result::Empty -> report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
-                |bundled|::Result::MissingPackage { slot } -> {
-                    transition slot < host.registrations.count && slot < host.dependencies.length {
-                        false -> source_error(command, "", path, "", ": ", child_error(result)),
-                        true -> {
-                            let start: u64 = host.dependencies[slot].locator.offset;
-                            let length: u64 = host.dependencies[slot].locator.length;
-                            let end: u64 = start +| length;
-                            transition start < end && end <= host.text.length && end <= host.used && end - start == length {
-                                true ->
-                                    source_error(
-                                        command,
-                                        "",
-                                        path,
-                                        "",
-                                        ": the installed library does not supply bundled package named ",
-                                        @host.text[start..end]
-                                    ),
-                                false -> source_error(command, "", path, "", ": ", child_error(result))
-                            }
-                        }
-                    }
-                },
-                _ -> source_error(command, "", path, "", ": ", child_error(result))
-            }
+            child.cursor.inventory.count = 0;
+            child.cursor.inventory.used = 0;
+            child.cursor.inventory.arguments.cursor.count = 0;
+            child.cursor.inventory.arguments.cursor.used = 0;
+            child.cursor.inventory.issue = |capture|::Issue::None;
+            child.cursor.selected = |requests|::Source::Unknown;
+            child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
+            let complete: bool = blocks? visit_children(command, path, target, root, base_dir, host, children, child, 0);
+            match complete {
+                false -> {},
+                true -> {
+                    let reason: @[u8] = plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child);
+                    source_error(command, "", path, "", ": ", reason);
+                }
+            };
+            runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
+            |installed|::clear(@mutable child.execution.dependencies);
+            child.cursor.selected = |requests|::Source::Unknown;
+            |children|::reset(@mutable child.candidates);
         }
     }
 }
@@ -1254,6 +1599,7 @@ machine check_product(
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
+    root: @[u8],
     manifest_path: @[u8],
     logical_path: @[u8],
     arguments: @|capture|::BuildArguments,
@@ -1316,8 +1662,12 @@ public machine plan_target(
                         display_path,
                         outcome,
                         @project.build_inputs,
-                        @project.execution,
-                        @mutable project.children
+                        @project.workspace.parsed,
+                        @mutable project.execution,
+                        @mutable project.children,
+                        plan.selected_target_profile,
+                        root,
+                        @mutable project.child
                     );
                     false
                 }

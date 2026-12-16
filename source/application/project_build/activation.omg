@@ -30,19 +30,19 @@ public machine start(
     fingerprint: [u8; 32],
     machine_id: u32,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    is_successor: bool,
+    nested: bool,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates?
 {
     // Build arguments belong to the root invocation alone. Neither the
-    // spans nor their packed backing enter a successor receiver.
-    let count: u64 = match is_successor {
+    // spans nor their packed backing enter a child or successor receiver.
+    let count: u64 = match nested {
         true -> 0,
         false -> arguments.cursor.count
     };
-    let used: u64 = match is_successor {
+    let used: u64 = match nested {
         true -> 0,
         false -> arguments.cursor.used
     };

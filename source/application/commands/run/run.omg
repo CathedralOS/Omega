@@ -463,6 +463,7 @@ public machine run_artifact(
 domain SourceRunScratch::RunMemory;
 data SourceRunScratch {
     children: |bundled|::Workspace;
+    child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
     frontend_workspace: |frontend|::Stage06Workspace;
@@ -483,6 +484,7 @@ machine source_failure(
 
 machine compile_and_run(
     inventory: @|capture|::Inventory,
+    root: @[u8],
     prefix: @[u8],
     display_path: @[u8],
     logical_path: @[u8],
@@ -540,8 +542,12 @@ machine compile_and_run(
                                 display_path,
                                 outcome,
                                 @scratch.build_inputs,
-                                @scratch.execution.runtime,
-                                @mutable scratch.children
+                                @scratch.frontend_workspace.parsed,
+                                @mutable scratch.execution.runtime,
+                                @mutable scratch.children,
+                                plan.selected_target_profile,
+                                root,
+                                @mutable scratch.child
                             );
                             |run_policy|::compile_failure_exit_status(true, false)
                         }
@@ -634,6 +640,7 @@ machine run_source_in_slots(
                                                 true ->
                                                     blocks? compile_and_run(
                                                         inventory,
+                                                        @resolved[..root_end],
                                                         @resolved[..name_start],
                                                         @resolved[..end],
                                                         @resolved[name_start..end],
