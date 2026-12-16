@@ -318,6 +318,42 @@ impl crate::ProductStage<'_> {
     }
 }
 
+/// Match entry-contract boundary schemas against source-free
+/// `(service_id, source_file, declaration_path)` entries without `TypedTrees`.
+pub(super) fn entry_contract_services_from_entries<'a>(
+    targets: &[source_compiler::compile_product::source_targets::SourceTarget],
+    entries: impl IntoIterator<
+        Item = (
+            semantic_vocabulary::ServiceId,
+            &'a source_admission::SourceFile,
+            &'a str,
+        ),
+    >,
+) -> Vec<semantic_vocabulary::ServiceId> {
+    if !targets.iter().any(|target| target.entry_contract.is_some()) {
+        return Vec::new();
+    }
+    let mut matched = Vec::new();
+    for (service_id, file, declaration_path) in entries {
+        let Ok(relative_path) = file.path.strip_prefix(&file.package_root) else {
+            continue;
+        };
+        let is_entry_schema = targets.iter().any(|target| {
+            let Some(contract) = &target.entry_contract else {
+                return false;
+            };
+            file.package_identity == contract.package_owner
+                && file.package_root == contract.installed_root
+                && relative_path == std::path::Path::new(contract.relative_source)
+                && target.owns_boundary_schema(declaration_path)
+        });
+        if is_entry_schema {
+            matched.push(service_id);
+        }
+    }
+    matched
+}
+
 /// Entry-contract boundary schemas for all targets checked in this product
 /// (including inactive targets bound by multi-target Build rows) appear in
 /// `module.interfaces.services` without being owned by the root package or
@@ -333,43 +369,20 @@ fn entry_contract_services(
     {
         return Vec::new();
     }
-    let mut matched = Vec::new();
-    for reviewed in services {
-        let Some(file) = typed
-            .symbols
-            .symbol_source_span(reviewed.owner)
-            .and_then(|span| typed.symbols.source_file(span))
-        else {
-            continue;
-        };
-        let Ok(relative_path) = file.path.strip_prefix(&file.package_root) else {
-            continue;
-        };
-        let mut declaration_path: Option<String> = None;
-        let is_entry_schema = targets.iter().any(|target| {
-            let Some(contract) = &target.entry_contract else {
-                return false;
-            };
-            if file.package_identity != contract.package_owner
-                || file.package_root != contract.installed_root
-                || relative_path != std::path::Path::new(contract.relative_source)
-            {
-                return false;
-            }
-            let path = match declaration_path.as_deref() {
-                Some(path) => path,
-                None => {
-                    let Some(declaration) = typed.trait_definition_by_symbol(reviewed.owner) else {
-                        return false;
-                    };
-                    declaration_path.insert(typed.trait_declaration_path(declaration))
-                }
-            };
-            target.owns_boundary_schema(path)
-        });
-        if is_entry_schema {
-            matched.push(reviewed.id);
-        }
-    }
-    matched
+    let rows: Vec<_> = services
+        .iter()
+        .filter_map(|reviewed| {
+            let file = typed
+                .symbols
+                .symbol_source_span(reviewed.owner)
+                .and_then(|span| typed.symbols.source_file(span))?;
+            let declaration = typed.trait_definition_by_symbol(reviewed.owner)?;
+            Some((reviewed.id, file, typed.trait_declaration_path(declaration)))
+        })
+        .collect();
+    entry_contract_services_from_entries(
+        targets,
+        rows.iter()
+            .map(|(service_id, file, path)| (*service_id, *file, path.as_str())),
+    )
 }

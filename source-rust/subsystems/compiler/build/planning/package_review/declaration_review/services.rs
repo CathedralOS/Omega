@@ -7,9 +7,7 @@ use review_evidence::record::{
 };
 use semantic_vocabulary::ServiceId;
 use source_compiler::representations::source_state::signature::StateSignature;
-use source_compiler::representations::source_state::trait_definition::{
-    AppliedTraitScope, TraitDefinition,
-};
+use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
@@ -19,45 +17,43 @@ pub(in crate::planning::package_review) struct ReviewedService {
     pub identity: PackageReviewServiceIdentity,
 }
 
-/// Every published service carries its receiver application and the exact owning
-/// declaration in the Terminal module. Join the latter to the checked source.
-pub(in crate::planning::package_review) fn identities(
-    source: &source_compiler::representations::source_state::TypedTrees,
+/// Source-free boundary service declaration metadata used to join published
+/// `TerminalModule` services without reading `TypedTrees`.
+#[derive(Clone)]
+pub(in crate::planning::package_review) struct ReviewedServiceDeclaration {
+    pub exact_identity: String,
+    pub owner: symbols::SymbolHandle,
+    pub nominal: review_evidence::record::PackageReviewNominalIdentity,
+    pub is_applied: bool,
+}
+
+/// Join each published service in `module` to its exact source-free declaration
+/// metadata without touching legacy `TypedTrees`.
+pub(in crate::planning::package_review) fn identities_from_declarations(
+    declarations: &[ReviewedServiceDeclaration],
     module: &TerminalModule,
-    exact_sources: &[(source_text::SourceId, [u8; 32])],
-    purpose: source_provenance::DependencyScope,
 ) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
-    use source_compiler::representations::source_state::service_declarations::exact_identity;
     if module.interfaces.services.is_empty() {
         return Ok(Vec::new());
     }
-    let mut declarations: Vec<(String, &TraitDefinition)> = Vec::new();
-    for slot in source.traits().iter().filter(|slot| {
-        slot.is_boundary
-            && source
-                .symbols
-                .symbol_is_in_dependency_scope(slot.symbol, purpose)
-    }) {
-        if let Ok(id) = exact_identity(source, slot.symbol, exact_sources) {
-            declarations.push((id, slot));
-        }
+    let mut indexed: Vec<(String, usize)> = declarations
+        .iter()
+        .enumerate()
+        .map(|(index, declaration)| (declaration.exact_identity.clone(), index))
+        .collect();
+    if indexed.len() > 1 {
+        indexed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     }
-    if declarations.len() > 1 {
-        declarations.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    }
-    // Terminal schemas use the pair (physical declaration, receiver
-    // application). A Build nomination can retain the same receiver through
-    // its own declaration. Join the Product source before selecting its schema.
     let mut surfaces = Vec::with_capacity(module.interfaces.service_schemas.len());
     for schema in &module.interfaces.service_schemas {
         let key = module
             .identities
             .text(schema.declaration)
             .ok_or_else(|| unavailable("the checked schema's physical declaration"))?;
-        match lookup_declaration_by_key(&declarations, key) {
+        match lookup_declaration_by_key(&indexed, key) {
             DeclarationLookup::Missing => {}
-            DeclarationLookup::Unique(owner) => {
-                surfaces.push((schema.application, schema, Some(owner)))
+            DeclarationLookup::Unique(owner_index) => {
+                surfaces.push((schema.application, schema, Some(owner_index)))
             }
             DeclarationLookup::Duplicate => surfaces.push((schema.application, schema, None)),
         }
@@ -75,7 +71,7 @@ pub(in crate::planning::package_review) fn identities(
         .services
         .iter()
         .map(|service| {
-            let (_, schema, owner) =
+            let (_, schema, owner_index) =
                 lookup_sorted_by_key(&surfaces, &service.identity, |&(app, _, _)| app)
                     .map(|slot| surfaces[slot])
                     .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
@@ -88,23 +84,55 @@ pub(in crate::planning::package_review) fn identities(
                     "the same receiver on the service and its checked schema",
                 ));
             }
-            let owner = owner.ok_or_else(|| {
+            let owner_index = owner_index.ok_or_else(|| {
                 unavailable("a unique original declaration of the exported service")
             })?;
-            let applied =
-                !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty();
+            let owner = &declarations[owner_index];
             Ok(ReviewedService {
                 id: service.id,
-                owner: owner.symbol,
+                owner: owner.owner,
                 identity: PackageReviewServiceIdentity {
-                    declaration: nominal_identity(source, exact_sources, owner.symbol)?,
-                    application: applied.then(|| PackageReviewTypeIdentity {
+                    declaration: owner.nominal.clone(),
+                    application: owner.is_applied.then(|| PackageReviewTypeIdentity {
                         canonical: application.to_owned(),
                     }),
                 },
             })
         })
         .collect()
+}
+
+/// Every published service carries its receiver application and the exact owning
+/// declaration in the Terminal module. Join the latter to the checked source.
+pub(in crate::planning::package_review) fn identities(
+    source: &source_compiler::representations::source_state::TypedTrees,
+    module: &TerminalModule,
+    exact_sources: &[(source_text::SourceId, [u8; 32])],
+    purpose: source_provenance::DependencyScope,
+) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
+    use source_compiler::representations::source_state::service_declarations::exact_identity;
+    if module.interfaces.services.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut declarations: Vec<ReviewedServiceDeclaration> = Vec::new();
+    for slot in source.traits().iter().filter(|slot| {
+        slot.is_boundary
+            && source
+                .symbols
+                .symbol_is_in_dependency_scope(slot.symbol, purpose)
+    }) {
+        if let Ok(id) = exact_identity(source, slot.symbol, exact_sources) {
+            let nominal = nominal_identity(source, exact_sources, slot.symbol)?;
+            declarations.push(ReviewedServiceDeclaration {
+                exact_identity: id,
+                owner: slot.symbol,
+                nominal,
+                is_applied: !slot.type_parameters.is_empty()
+                    || !slot.lifetime_parameters.is_empty(),
+            });
+        }
+    }
+    identities_from_declarations(&declarations, module)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

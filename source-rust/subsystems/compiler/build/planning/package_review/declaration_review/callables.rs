@@ -29,10 +29,11 @@ pub(in crate::planning::package_review) fn exposes_machine_interface(
     machine.interface_exposure == AuthoredDeclarationSelectionExposure::PublicInterface
 }
 
-fn callable_role(
-    declaration: &source_compiler::representations::source_state::machine::Machine,
+pub(in crate::planning::package_review) fn callable_role_from_supply(
+    supply_mode: source_declarations::MachineSupplyMode,
+    exposes_public_interface: bool,
 ) -> Result<(PackagePolicyCallableRole, PackageReviewCallableSupply), Vec<Diagnostic>> {
-    let role = match declaration.supply_mode {
+    let role = match supply_mode {
         source_declarations::MachineSupplyMode::CheckedBody => (
             PackagePolicyCallableRole::Public,
             PackageReviewCallableSupply::CheckedBody,
@@ -50,7 +51,7 @@ fn callable_role(
         // policy"): a public claim is part of the boundary, and a
         // private one is the package's own assumption.
         source_declarations::MachineSupplyMode::AdmissionClaim => (
-            if exposes_machine_interface(declaration) {
+            if exposes_public_interface {
                 PackagePolicyCallableRole::Boundary
             } else {
                 PackagePolicyCallableRole::PrivateAssumption
@@ -60,6 +61,15 @@ fn callable_role(
         _ => return Err(unavailable("this callable's supply and authority contract")),
     };
     Ok(role)
+}
+
+fn callable_role(
+    declaration: &source_compiler::representations::source_state::machine::Machine,
+) -> Result<(PackagePolicyCallableRole, PackageReviewCallableSupply), Vec<Diagnostic>> {
+    callable_role_from_supply(
+        declaration.supply_mode,
+        exposes_machine_interface(declaration),
+    )
 }
 
 struct CallableInventory<'a> {

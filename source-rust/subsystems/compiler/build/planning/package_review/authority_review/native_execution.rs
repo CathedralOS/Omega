@@ -29,6 +29,37 @@ pub(in crate::planning::package_review) struct NativeExecutionInventory {
     pub services: Vec<ServiceId>,
 }
 
+/// Classify published `TerminalModule` services into native-image-load and
+/// foreign-code-execution sets from sorted identity lists without `TypedTrees`.
+pub(in crate::planning::package_review) fn classify_native_execution_services(
+    module: &terminal_psi::TerminalModule,
+    load_identities: &[String],
+    foreign_identities: &[String],
+) -> (Vec<ServiceId>, Vec<ServiceId>) {
+    let mut load_services: Vec<ServiceId> = Vec::new();
+    let mut foreign_services: Vec<ServiceId> = Vec::new();
+    if !load_identities.is_empty() || !foreign_identities.is_empty() {
+        for row in &module.interfaces.services {
+            let Some(identity) = module.identities.text(row.identity) else {
+                continue;
+            };
+            if contains_sorted_str(load_identities, identity) {
+                load_services.push(row.id);
+            }
+            if contains_sorted_str(foreign_identities, identity) {
+                foreign_services.push(row.id);
+            }
+        }
+    }
+    if load_services.len() > 1 {
+        load_services.sort_unstable();
+    }
+    if foreign_services.len() > 1 {
+        foreign_services.sort_unstable();
+    }
+    (load_services, foreign_services)
+}
+
 impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn native_execution(
         &self,
@@ -77,27 +108,8 @@ impl PolicySource<'_> {
             foreign_identities.dedup();
         }
 
-        let mut load_services: Vec<ServiceId> = Vec::new();
-        let mut foreign_services: Vec<ServiceId> = Vec::new();
-        if !load_identities.is_empty() || !foreign_identities.is_empty() {
-            for row in &module.interfaces.services {
-                let Some(identity) = module.identities.text(row.identity) else {
-                    continue;
-                };
-                if contains_sorted_str(&load_identities, identity) {
-                    load_services.push(row.id);
-                }
-                if contains_sorted_str(&foreign_identities, identity) {
-                    foreign_services.push(row.id);
-                }
-            }
-        }
-        if load_services.len() > 1 {
-            load_services.sort_unstable();
-        }
-        if foreign_services.len() > 1 {
-            foreign_services.sort_unstable();
-        }
+        let (load_services, foreign_services) =
+            classify_native_execution_services(module, &load_identities, &foreign_identities);
 
         if load_services.is_empty() && foreign_services.is_empty() {
             return Ok(NativeExecutionInventory {
