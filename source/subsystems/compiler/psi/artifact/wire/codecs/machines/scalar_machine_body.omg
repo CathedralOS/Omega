@@ -205,6 +205,9 @@ public data ScalarOperation [copy] {
     id: u64;
     result: ScalarValue;
     kind: u8;
+    // Native linking matches the structural argument to its formal.
+    // Scalar-only calls leave this byte zero.
+    record_access: u8;
     // Literal bits, the TrappingInteger primitive, or the direct call's
     // decoded Truth continuation mask (checked against the callee).
     constant: u64;
@@ -1124,7 +1127,9 @@ machine record_call(
             let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
             pos.offset = reader.offset;
             transition {
-                status != |err|::CODEC_OK || source.access != |tags|::ACCESS_OWNED || source.path.len != 0 -> false,
+                status != |err|::CODEC_OK || source.path.len != 0 -> false,
+                source.access != |tags|::ACCESS_OWNED && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
+                source.place == locals.shared_parameter && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
                 source.place == 0 || source.place > locals.slots.length || !|local_records|::stable_record(locals, source.place) -> false,
                 !empty_lists(bytes, pos, 2) -> false,
                 _ -> {
@@ -1136,7 +1141,15 @@ machine record_call(
                     op.right = home.storage;
                     op.constant_high = home.count;
                     op.constant = mask as u64;
-                    locals.retire = source.place;
+                    op.record_access = source.access;
+                    // Only a by-value call may retire a temporary on the
+                    // following jump. A shared call leaves its source live.
+                    match source.access == |tags|::ACCESS_OWNED {
+                        true -> {
+                            locals.retire = source.place;
+                        },
+                        false -> {}
+                    };
                     mask != 255u8
                 }
             }
@@ -1349,7 +1362,7 @@ machine read_operands(
             op.constant = index;
             transition {
                 !place.ok || status != |err|::CODEC_OK || !field.ok || index >= locals.ids.length -> false,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || path.len != 0) -> false,
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || path.len != 0 || place.value == locals.shared_parameter) -> false,
                 !entry && path.len == 0 && !|local_records|::stable_record(locals, place.value) -> false,
                 op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
@@ -2135,11 +2148,15 @@ machine record_parameter(
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
             let position: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable pos);
             let storage: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+            let multiplicity: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, @mutable pos);
+            let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, @mutable pos);
             transition {
                 !place.ok || place.value == 0 || !position.ok || position.value != 0 || !storage.ok || storage.value == 0 -> false,
-                !byte_is(bytes, @mutable pos, |tags|::MULTIPLICITY_UNRESTRICTED) || !byte_is(bytes, @mutable pos, |tags|::ACCESS_OWNED) -> false,
+                !multiplicity.ok || multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                !access.ok || (access.value != |tags|::ACCESS_OWNED && access.value != |tags|::ACCESS_SHARED_BORROW) -> false,
                 !empty_lists(bytes, @mutable pos, 3) -> false,
                 _ -> {
+                    out.access = access.value;
                     out.place = place.value;
                     out.storage = storage.value;
                     out.start = start;
@@ -3782,6 +3799,7 @@ public machine call_at(
             false,
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
+        ops[op_index].record_access != callee.layout.parameter.access -> false,
         ops[op_index].right != callee.layout.parameter.storage || ops[op_index].constant_high != callee.layout.parameter.count -> false,
         (ops[op_index].left == 0) != (callee.layout.parameter.place == 0) -> false,
         !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
