@@ -720,3 +720,124 @@ data RawHandle { raw: u64; }
         );
     }
 }
+
+/// Side-table counterpart of [`capture_package_native_bindings`]: validates
+/// native binding formation operands and delegates directly to
+/// `capture_package_intents_from_side_tables` with zero `TypedTrees` dependency.
+#[allow(dead_code)]
+pub(crate) fn capture_package_native_bindings_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    formations: &[crate::declaration_selection::NativeBindingFormation],
+    executed: &[ExecutedNativeBinding],
+) -> Result<
+    (
+        Vec<crate::compile_product::bindings::native_binding_declarations::SideTableCapturedNativeDeclaration>,
+        Vec<SideTableNativeBindingSelection>,
+    ),
+    Vec<Diagnostic>,
+>{
+    if formations.is_empty() && executed.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    for formation in formations {
+        if formation.request.operands.len() != 1 {
+            return Err(vec![
+                Diagnostic::error("native formation lost its exact requirement operand")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(formation.request.source_span),
+            ]);
+        }
+    }
+    crate::compile_product::bindings::native_binding_declarations::capture_package_intents_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        package,
+        formations,
+        executed,
+    )
+}
+
+#[cfg(test)]
+mod side_table_product_policy_tests {
+    use super::*;
+    use crate::declaration_selection::{
+        BuildOperation, NativeBindingFormation, ProductDeclarationRequest,
+    };
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_text::{SourceSpan, Span};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    #[test]
+    fn side_table_capture_package_native_bindings_validates_and_fails_closed() {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let pkg = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
+        let src = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
+public machine main() -> u64 { 0u64 }";
+        let sid = files
+            .add_checked_instance(
+                Path::new("pkg/main.omg").to_path_buf(),
+                src,
+                "pkg".into(),
+                Some(pkg),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![sid], vec![]).unwrap();
+        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        req.sources = Some(Arc::new(files.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
+        assert!(resolved.is_ok());
+
+        // Positive: empty formations + executed bindings succeeds cleanly.
+        let (decls, intents) = capture_package_native_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            pkg,
+            &[],
+            &[],
+        )
+        .expect("empty native bindings capture succeeds");
+        assert!(decls.is_empty() && intents.is_empty());
+
+        // Negative twin (fail closed): formation missing its exact requirement operand is refused.
+        let occ = SourceSpan::new(sid, Span::new(0, 6));
+        let malformed_formation = NativeBindingFormation {
+            author: occ,
+            request: Arc::new(ProductDeclarationRequest {
+                operation: BuildOperation::NativeBinding,
+                operands: Vec::new().into_boxed_slice(),
+                source_span: occ,
+            }),
+            author_package: Some(pkg),
+            root_scope: true,
+            declaration_path: "Clock::now".to_owned(),
+            callable_identity: "Clock::now".to_owned(),
+            source_occurrence_digest: [0u8; 32],
+            resolution_stratum: source_admission::SourceResolutionStratum::Base,
+        };
+        let err = capture_package_native_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            pkg,
+            &[malformed_formation],
+            &[],
+        )
+        .expect_err("formation with missing operand must be refused");
+        assert!(err[0].message.contains("exact requirement operand"));
+    }
+}

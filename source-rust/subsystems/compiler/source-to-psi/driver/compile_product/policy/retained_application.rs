@@ -246,6 +246,68 @@ pub(in super::super) fn prepare(
     Ok(application)
 }
 
+/// Side-table counterpart of [`capture`]: canonicalizes a closed
+/// [`ProductStaticOperandGraph`] directly against the ambient [`SourceMap`]
+/// with zero `TypedTrees` dependency, refusing empty identities and missing
+/// source anchors fail-closed.
+#[allow(dead_code)]
+pub(in super::super) fn capture_from_side_tables(
+    mut graph: crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+    ambient: &crate::source_inputs::SourceMap,
+    identity: String,
+) -> Result<RetainedProductApplication, String> {
+    if identity.is_empty() {
+        return Err("retained product application requires a non-empty identity".to_owned());
+    }
+    let sources = canonicalize_application_sources(&mut graph, ambient)?;
+    Ok(RetainedProductApplication {
+        graph,
+        sources,
+        identity,
+    })
+}
+
+/// Side-table counterpart of [`prepare`]'s source re-anchoring step: remaps all
+/// declaration anchors in `retained.graph` onto `receiving_files` in `scope`,
+/// failing closed with [`DriverRefusalKind::RetainedDeclarationMissing`] if any
+/// anchor points to an unloaded, foreign, or ambiguous source.
+#[allow(dead_code)]
+pub(in super::super) fn reanchor_retained_application_for_receiving_sources(
+    retained: &RetainedProductApplication,
+    receiving_files: &crate::source_inputs::SourceMap,
+    authored_path: &str,
+    scope: source_provenance::DependencyScope,
+) -> Result<crate::declaration_selection::product_operands::ProductStaticOperandGraph, Diagnostic> {
+    let own = |span: source_text::SourceSpan| -> Option<source_text::SourceSpan> {
+        let file = retained.sources.get(span.source_id)?;
+        let here = receiving_file(receiving_files, file, scope)?;
+        Some(source_text::SourceSpan::new(here.source_id, span.span))
+    };
+    let mut graph = retained.graph.clone();
+    let mut foreign = false;
+    let mut anchor = |declaration: &mut Option<source_text::SourceSpan>| {
+        if let Some(span) = *declaration {
+            match own(span) {
+                Some(here) => *declaration = Some(here),
+                None => foreign = true,
+            }
+        }
+    };
+    graph
+        .names
+        .for_each_mut(|_, name| anchor(&mut name.declaration));
+    graph
+        .operands
+        .for_each_mut(|_, operand| anchor(&mut operand.declaration));
+    if foreign {
+        return Err(Diagnostic::error(format!(
+            "internal compiler error: saved provider choice `{authored_path}` applies to a declaration in an unloaded source"
+        ))
+        .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
+    }
+    Ok(graph)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +455,72 @@ mod tests {
         let ambiguous_map = crate::source_inputs::SourceMap::from_files(vec![dup_a, dup_b]);
         assert!(
             receiving_file(&ambiguous_map, &original_named, DependencyScope::Product).is_none()
+        );
+    }
+
+    #[test]
+    fn side_table_retained_application_captures_reanchors_and_fails_closed() {
+        let package_identity =
+            semantic_vocabulary::PackageKeyIdentity::from_digest([9u8; 32]).unwrap();
+        let mut build_file = sample_file(2, "entry.omg", "machine run() {}");
+        build_file.package_identity = Some(package_identity);
+        build_file.dependency_scope = DependencyScope::Build;
+        let ambient = crate::source_inputs::SourceMap::from_files(vec![
+            sample_file(0, "unrelated.omg", "machine other() {}"),
+            sample_file(1, "filler.omg", "machine filler() {}"),
+            build_file.clone(),
+        ]);
+
+        // Positive: capture canonicalizes source_id 2 -> 0 and preserves identity.
+        let graph = single_anchor_graph(SourceId(2), Span::new(8, 11));
+        let retained = capture_from_side_tables(graph, &ambient, "Entry::run".to_owned())
+            .expect("side-table capture succeeds");
+        assert_eq!(retained.identity, "Entry::run");
+        assert_eq!(
+            retained.sources.get(SourceId(0)).unwrap().path,
+            PathBuf::from("/pkg/entry.omg")
+        );
+
+        // Positive: reanchor maps canonical SourceId(0) -> receiving SourceId(7) across Build -> Product.
+        let mut receiving_product = build_file.clone();
+        receiving_product.source_id = SourceId(7);
+        receiving_product.dependency_scope = DependencyScope::Product;
+        let receiving_map = crate::source_inputs::SourceMap::from_files(vec![receiving_product]);
+        let reanchored = reanchor_retained_application_for_receiving_sources(
+            &retained,
+            &receiving_map,
+            "Entry::run",
+            DependencyScope::Product,
+        )
+        .expect("reanchor succeeds for matching named package file");
+        assert_eq!(
+            reanchored.operands.get(reanchored.root).declaration,
+            Some(SourceSpan::new(SourceId(7), Span::new(8, 11)))
+        );
+
+        // Negative twin 1: empty identity refused fail-closed.
+        let empty_id_err = capture_from_side_tables(
+            single_anchor_graph(SourceId(2), Span::new(8, 11)),
+            &ambient,
+            String::new(),
+        )
+        .expect_err("empty identity must be refused");
+        assert!(empty_id_err.contains("non-empty identity"));
+
+        // Negative twin 2: unloaded receiving source refused fail-closed.
+        let empty_receiving = crate::source_inputs::SourceMap::default();
+        let unloaded_err = reanchor_retained_application_for_receiving_sources(
+            &retained,
+            &empty_receiving,
+            "Entry::run",
+            DependencyScope::Product,
+        )
+        .expect_err("unloaded receiving source must be refused");
+        assert_eq!(
+            unloaded_err.refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::RetainedDeclarationMissing
+            ))
         );
     }
 }
