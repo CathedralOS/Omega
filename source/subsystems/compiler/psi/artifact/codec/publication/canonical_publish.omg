@@ -3758,33 +3758,23 @@ public machine push_indexed_scalar_read(
     input: @mutable CanonicalPublishInput,
     producer: u64,
     source: u64,
-    index: ArrayIndex,
+    first: u64,
     result: |scalar|::ScalarValue
 ) -> bool {
-    let segment: u64 = input.path_seg_count;
+    let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
     let op: u64 = input.op_count;
-    let selector: PublishedPathSeg = match index {
-        ArrayIndex::Fixed { offset } -> PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: offset, .. },
-        ArrayIndex::Runtime { value, obligation } -> PublishedPathSeg {
-                tag: |places|::SEG_RUNTIME_INDEX,
-                u64_a: value,
-                u64_b: obligation,
-                ..
-            }
-    };
     transition {
-        selector.tag == |places|::SEG_RUNTIME_INDEX && (selector.u64_a == 0 || selector.u64_b == 0) -> false,
-        source == 0 || segment >= input.path_segs.length || item >= input.struct_ops.length || op >= input.ops.length -> false,
+        first >= end || end > input.path_segs.length || end - first > 16 -> false,
+        !valid_index(input.path_segs[end - 1]) -> false,
+        source == 0 || item >= input.struct_ops.length || op >= input.ops.length -> false,
         _ -> {
-            input.path_segs[segment] = selector;
-            input.path_seg_count = segment + 1;
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
                 result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
                 id_a: source,
-                first_a: segment as u32,
-                count_a: 1,
+                first_a: first as u32,
+                count_a: (end - first) as u32,
                 ..
             };
             input.struct_op_count = item + 1;
@@ -3798,6 +3788,12 @@ public machine push_indexed_scalar_read(
             input.op_count = op + 1;
             true
         }
+    }
+
+    machine valid_index(
+        selector: PublishedPathSeg
+    ) -> bool {
+        selector.tag == |places|::SEG_FIXED_INDEX || (selector.tag == |places|::SEG_RUNTIME_INDEX && selector.u64_a != 0 && selector.u64_b != 0)
     }
 }
 
