@@ -3,8 +3,10 @@
 The [hosted build](../../../application/project_build/source_to_native/application_image.omg)
 passes a checked artifact to the [artifact bridge](driver/canonical_native_pipeline/psiart_to_canonical_native.omg).
 Follow the [canonical driver](driver/canonical_native_pipeline/canonical_native_pipeline.omg)
-to see which stages run. [compile_saved_psi](driver/psi_to_native.omg)
-is the driver entry for a saved program.
+to see which stages run. [compile_saved_psi](driver/saved_psi_to_native/saved_psi_to_native.omg)
+is the driver entry for a saved program. It routes register targets to that same bridge.
+The [freestanding Wasm path](driver/saved_psi_to_native/saved_psi_wasm.omg)
+exports `_start` for a closed single-block expression and traps on a nonzero result.
 
 | Phase | First decision | Next owner |
 | --- | --- | --- |
