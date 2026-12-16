@@ -103,9 +103,76 @@ impl InlineBitset {
 
     /// Returns `true` iff no bits are set.
     #[inline]
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.inline == 0 && (!self.spill_dirty || self.spill.iter().all(|&word| word == 0))
+    }
+
+    /// Unions `other` into `self` in O(1) for `<= 64` bits (`|=`) and O(words)
+    /// when spilled.
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn union_with(&mut self, other: &Self) {
+        self.inline |= other.inline;
+        if other.spill_dirty {
+            if self.spill.len() < other.spill.len() {
+                self.spill.resize(other.spill.len(), 0);
+            }
+            for (dst, &src) in self.spill.iter_mut().zip(other.spill.iter()) {
+                *dst |= src;
+            }
+            self.spill_dirty = true;
+        }
+    }
+
+    /// Intersects `self` with `other` in O(1) for `<= 64` bits (`&=`) and
+    /// O(words) when spilled.
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn intersect_with(&mut self, other: &Self) {
+        self.inline &= other.inline;
+        if self.spill_dirty {
+            if !other.spill_dirty {
+                self.spill.fill(0);
+                self.spill_dirty = false;
+            } else {
+                let common = self.spill.len().min(other.spill.len());
+                for index in 0..common {
+                    self.spill[index] &= other.spill[index];
+                }
+                for word in &mut self.spill[common..] {
+                    *word = 0;
+                }
+            }
+        }
+    }
+
+    /// If exactly one bit is set across inline and spill storage, returns its
+    /// index in O(1) (`is_power_of_two` + `trailing_zeros`) on the `<= 64` fast path.
+    #[inline]
+    pub(crate) fn exact_singleton(&self) -> Option<usize> {
+        if !self.spill_dirty {
+            return self
+                .inline
+                .is_power_of_two()
+                .then_some(self.inline.trailing_zeros() as usize);
+        }
+        let mut found: Option<usize> = None;
+        if self.inline != 0 {
+            if !self.inline.is_power_of_two() {
+                return None;
+            }
+            found = Some(self.inline.trailing_zeros() as usize);
+        }
+        for (word_index, &word) in self.spill.iter().enumerate() {
+            if word == 0 {
+                continue;
+            }
+            if found.is_some() || !word.is_power_of_two() {
+                return None;
+            }
+            found = Some(64 + (word_index << 6) + word.trailing_zeros() as usize);
+        }
+        found
     }
 
     /// Returns `true` iff `self` and `other` share at least one set bit.
@@ -228,9 +295,96 @@ impl CrossedEntries {
     }
 }
 
+/// Possible-variant bitmask for a sum place (`place_tag_mask` fast path).
+///
+/// Uses a single inline `u64` word for sums with `<= 64` variants (single-instruction
+/// `|`, `&`, `&!`, `is_power_of_two`, `trailing_zeros`), transparently spilling to
+/// growable `Vec<u64>` when a sum has `> 64` variants (zero hard caps).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SumTagMask {
+    bits: InlineBitset,
+}
+
+impl SumTagMask {
+    #[inline]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            bits: InlineBitset::new(),
+        }
+    }
+
+    /// Seeds a mask with all `variant_count` variants possible (`0..variant_count`).
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn all_variants(variant_count: usize) -> Self {
+        let mut mask = Self::empty();
+        if variant_count == 0 {
+            return mask;
+        }
+        if variant_count <= 64 {
+            mask.bits.inline = if variant_count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << variant_count) - 1
+            };
+            return mask;
+        }
+        mask.bits.inline = u64::MAX;
+        let extra = variant_count - 64;
+        let full_words = extra >> 6;
+        let rem_bits = extra & 63;
+        let total_words = full_words + usize::from(rem_bits > 0);
+        mask.bits.spill = vec![u64::MAX; total_words];
+        if rem_bits > 0 {
+            mask.bits.spill[full_words] = (1u64 << rem_bits) - 1;
+        }
+        mask.bits.spill_dirty = true;
+        mask
+    }
+
+    #[inline]
+    pub(crate) fn insert_variant(&mut self, variant_index: usize) {
+        self.bits.insert(variant_index);
+    }
+
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn exclude_variant(&mut self, variant_index: usize) {
+        self.bits.remove(variant_index);
+    }
+
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn join_with(&mut self, other: &Self) {
+        self.bits.union_with(&other.bits);
+    }
+
+    #[inline]
+    #[cfg(test)]
+    pub(crate) fn intersect_with(&mut self, other: &Self) {
+        self.bits.intersect_with(&other.bits);
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, variant_index: usize) -> bool {
+        self.bits.contains(variant_index)
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bits.is_empty()
+    }
+
+    /// Returns `Some(variant_index)` iff exactly one variant bit is set.
+    #[inline]
+    pub(crate) fn exact_variant(&self) -> Option<usize> {
+        self.bits.exact_singleton()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CrossedEntries, InlineBitset};
+    use super::{CrossedEntries, InlineBitset, SumTagMask};
 
     #[test]
     fn inline_bitset_handles_fast_path_boundary_and_spill_growth() {
@@ -421,6 +575,100 @@ mod tests {
             vec_ns / bits_ns.max(0.01),
             old_crossed_ns / fast_crossed_ns.max(0.01),
             btree_ns / flat_ns.max(0.01),
+        );
+    }
+
+    #[test]
+    fn sum_tag_mask_handles_inline_exact_and_spill_variants() {
+        // Inline fast path (<=64 variants): zero spill allocation.
+        let mut mask = SumTagMask::all_variants(4);
+        assert!(mask.contains(0) && mask.contains(3) && !mask.contains(4));
+        assert_eq!(mask.exact_variant(), None);
+        mask.exclude_variant(0);
+        mask.exclude_variant(1);
+        mask.exclude_variant(3);
+        assert_eq!(mask.exact_variant(), Some(2));
+        mask.exclude_variant(2);
+        assert!(mask.is_empty());
+        assert_eq!(mask.exact_variant(), None);
+
+        // Join & intersect across inline variants.
+        let mut left = SumTagMask::empty();
+        left.insert_variant(1);
+        left.insert_variant(5);
+        let mut right = SumTagMask::empty();
+        right.insert_variant(5);
+        right.insert_variant(9);
+        let mut joined = left.clone();
+        joined.join_with(&right);
+        assert!(joined.contains(1) && joined.contains(5) && joined.contains(9));
+        left.intersect_with(&right);
+        assert_eq!(left.exact_variant(), Some(5));
+
+        // Spill (>64 variants, e.g. 80 variants across 63/64/65 boundary).
+        let mut big = SumTagMask::all_variants(80);
+        assert!(big.contains(63) && big.contains(64) && big.contains(79) && !big.contains(80));
+        let mut narrow = SumTagMask::empty();
+        narrow.insert_variant(72);
+        big.intersect_with(&narrow);
+        assert_eq!(big.exact_variant(), Some(72));
+        assert!(!big.is_empty());
+        big.exclude_variant(72);
+        assert!(big.is_empty());
+    }
+
+    #[test]
+    fn sum_tag_mask_release_microbench() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const ITERATIONS: usize = 50_000;
+        const VARIANTS: usize = 16;
+
+        // Baseline: Vec<bool> per-variant join + exclude + exact check.
+        let start_vec = Instant::now();
+        let mut vec_hits = 0usize;
+        for _ in 0..ITERATIONS {
+            let mut m = vec![true; VARIANTS];
+            for (variant, alive) in m.iter_mut().enumerate() {
+                if variant != 11 {
+                    *alive = false;
+                }
+            }
+            let mut single = None;
+            for (v, &alive) in m.iter().enumerate() {
+                if alive {
+                    single = if single.is_none() { Some(v) } else { None };
+                }
+            }
+            if single == Some(11) {
+                vec_hits += 1;
+            }
+            black_box(&m);
+        }
+        let vec_ns = start_vec.elapsed().as_nanos() as f64 / ITERATIONS as f64;
+
+        // Fast path: inline u64 SumTagMask.
+        let start_mask = Instant::now();
+        let mut mask_hits = 0usize;
+        for _ in 0..ITERATIONS {
+            let mut m = SumTagMask::all_variants(VARIANTS);
+            for v in 0..VARIANTS {
+                if v != 11 {
+                    m.exclude_variant(v);
+                }
+            }
+            if m.exact_variant() == Some(11) {
+                mask_hits += 1;
+            }
+            black_box(&m);
+        }
+        let mask_ns = start_mask.elapsed().as_nanos() as f64 / ITERATIONS as f64;
+
+        assert_eq!(vec_hits, mask_hits);
+        eprintln!(
+            "BENCH_STAGE06_TAG_MASK (variants={VARIANTS}): vec_bool={vec_ns:.1}ns sum_tag_mask={mask_ns:.1}ns speedup={:.1}x",
+            vec_ns / mask_ns.max(0.01),
         );
     }
 }

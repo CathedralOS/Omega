@@ -1,6 +1,8 @@
 //! A loop that promises to finish must decrease on every cycle. Check the actual
 //! graph, the measure passed to each successor, and each required comparison.
 
+use crate::control_flow::csr_scc::CsrGraph;
+use crate::storage::places::InlineBitset;
 use crate::{graph::Graph, places::Storage, refusal};
 use semantic_vocabulary::{
     BlockId, CycleComponentId, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId,
@@ -92,7 +94,7 @@ struct Binding {
 pub(crate) struct Bindings {
     machine: MachineId,
     rows: Vec<(ObligationId, Binding)>,
-    contains_preserving_cycle: Vec<bool>,
+    contains_preserving_cycle: InlineBitset,
 }
 
 impl Bindings {
@@ -264,7 +266,7 @@ pub(crate) fn form(
         ));
     }
     let mut expected = Vec::new();
-    let mut contains_preserving_cycle = Vec::with_capacity(ranked.len());
+    let mut contains_preserving_cycle = InlineBitset::new();
     let mut descriptors = Vec::new();
     let mut pure_callees = Vec::new();
     let mut normalizer = Normalize {
@@ -421,9 +423,11 @@ pub(crate) fn form(
                 "ranking has surplus unbound observations",
             ));
         }
-        contains_preserving_cycle.push(!acyclic(machine, cycle, |_, edge| {
+        if !acyclic(machine, cycle, |_, edge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
-        })?);
+        })? {
+            contains_preserving_cycle.insert(cycle_index);
+        }
     }
     if expected.len() > 1 {
         expected.sort_by_key(|(key, _, _)| *key);
@@ -576,40 +580,7 @@ fn acyclic(
         return Ok(true);
     }
     let rank_count = cycle.ranks.len();
-    let mut incoming = vec![0usize; rank_count];
-    let mut outgoing_offsets = vec![0usize; rank_count + 1];
-    for &(source, target) in &retained_edges {
-        incoming[target] += 1;
-        outgoing_offsets[source + 1] += 1;
-    }
-    for slot in 0..rank_count {
-        outgoing_offsets[slot + 1] += outgoing_offsets[slot];
-    }
-    let mut outgoing_cursor = outgoing_offsets[..rank_count].to_vec();
-    let mut outgoing_targets = vec![0usize; retained_edges.len()];
-    for &(source, target) in &retained_edges {
-        let cursor = &mut outgoing_cursor[source];
-        outgoing_targets[*cursor] = target;
-        *cursor += 1;
-    }
-    let mut ready = Vec::with_capacity(rank_count);
-    for (rank_slot, &in_degree) in incoming.iter().enumerate() {
-        if in_degree == 0 {
-            ready.push(rank_slot);
-        }
-    }
-    let mut queue_head = 0usize;
-    while queue_head < ready.len() {
-        let block = ready[queue_head];
-        queue_head += 1;
-        for &target in &outgoing_targets[outgoing_offsets[block]..outgoing_offsets[block + 1]] {
-            incoming[target] -= 1;
-            if incoming[target] == 0 {
-                ready.push(target);
-            }
-        }
-    }
-    Ok(queue_head == rank_count)
+    Ok(CsrGraph::from_edges(rank_count, &retained_edges).is_acyclic())
 }
 
 /// A changed rank expression can preserve its value. Try a weaker proof on
@@ -768,7 +739,7 @@ pub(crate) fn well_founded(
             "well-foundedness names an edge comparison",
         ));
     }
-    if bindings.contains_preserving_cycle[binding.cycle] {
+    if bindings.contains_preserving_cycle.contains(binding.cycle) {
         return Err(refusal(
             RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
             machine.id,
