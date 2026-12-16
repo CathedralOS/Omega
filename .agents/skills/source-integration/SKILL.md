@@ -28,7 +28,8 @@ cases, translated machines and operations against the previous revision.
 These counters describe partial work, including on refusal. Read the error
 code in [the publisher](../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg).
 A buffer refusal needs a larger output slice before diagnosing the program.
-Unbound publication can choose a different entry. Require nonzero written
+Pass the checked row and source symbol to `publish_checked_callable`.
+An empty entry name can select the last machine. Require nonzero written
 bytes, zero publication error and a matching entry before counting even
 a standalone policy. The application still has to bind the policy to its
 own published machine and the schema's required signatures.

@@ -1443,6 +1443,35 @@ public machine publish_for_entry(
     publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)
 }
 
+// A callable selected by lowering may take parameters and need not be the
+// final machine. Keep this separate from nullary application name lookup.
+// The ID is local to this checked program, never a link into another module.
+public machine publish_checked_callable(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    machine_id: u32,
+    machine_symbol: u32,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult {
+    workspace.boundaries.requests.entry_id = 0;
+    let id: u64 = machine_id as u64;
+    let symbol: u64 = machine_symbol as u64;
+    transition {
+        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count ->
+            failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0, 0),
+        id == 0 || machine_id > program.machine_count || id > program.machines.length -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        symbol == 0 || machine_symbol > resolved.symbol_count || symbol > resolved.symbol_kind.length ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE || program.machines[id - 1].sym_id != machine_symbol || program.machines[id - 1].block_count == 0 ->
+            failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        _ -> publish_selected(resolved, typed, program, verdict, custody, id, |typed_table|::TYPE_NONE, false, workspace, output)
+    }
+}
+
 // Publish checked code only. The activation still owns admission and the
 // live BuildPlan loan. Neither is granted by a portable artifact.
 public machine publish_build_entry(
