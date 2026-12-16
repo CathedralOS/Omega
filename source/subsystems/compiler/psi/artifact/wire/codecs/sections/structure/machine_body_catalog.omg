@@ -2158,7 +2158,8 @@ machine decode_projected_primitive_store(
 
 public data TrappingIntegerRead [copy] {
     primitive: u8;
-    exact: |scalar|::ProofBearingRow;
+    is_conversion: bool;
+    is_shift: bool;
     inputs: IntegerInputs;
 }
 
@@ -2173,7 +2174,12 @@ public machine decode_trapping_integer(
         !exact.valid -> IntegerInputs { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
         _ -> read_integer_inputs(reader, bytes, exact)
     };
-    TrappingIntegerRead { primitive: primitive.value, exact: exact, inputs: inputs }
+    TrappingIntegerRead {
+        primitive: primitive.value,
+        is_conversion: exact.operands == |scalar|::OPERANDS_EXACT_CAST,
+        is_shift: exact.operands == |scalar|::OPERANDS_SHIFT,
+        inputs: inputs
+    }
 }
 
 machine decode_atomic_access(
