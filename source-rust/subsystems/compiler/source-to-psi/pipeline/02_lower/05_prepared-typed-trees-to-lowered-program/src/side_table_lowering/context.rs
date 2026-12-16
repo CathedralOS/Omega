@@ -81,6 +81,19 @@ pub(crate) struct LoweredMachinePlan {
     pub state_index: usize,
 }
 
+/// Canonical structural identity for a generic data type argument, normalizing
+/// equivalent constant encodings and recursively substituting active specialization
+/// arguments inside nested `GenericInstance` arguments (e.g. `Choice<'storage, N>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CanonicalGenericArg {
+    Raw(u32),
+    ConstU64(u64),
+    GenericInstance {
+        owner_symbol: u32,
+        args: Vec<CanonicalGenericArg>,
+    },
+}
+
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
@@ -126,7 +139,7 @@ pub(crate) struct SideTableContext<'a> {
     /// (for arrays, slices, strings, tuples, and generic data instances).
     type_to_record: Vec<Option<StructuralTypeId>>,
     /// Concrete applications, including substitutions that have no dedicated TypeId.
-    data_instances: Vec<(u32, Vec<u32>, StructuralTypeId)>,
+    data_instances: Vec<(u32, Vec<CanonicalGenericArg>, StructuralTypeId)>,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
@@ -330,18 +343,72 @@ impl<'a> SideTableContext<'a> {
         self.resolve_const_type_arg_u64(arg_ty)
     }
 
-    fn generic_type_args_match(&self, left: &[u32], right: &[u32]) -> bool {
-        left.len() == right.len()
-            && left.iter().zip(right.iter()).all(|(&lhs, &rhs)| {
-                lhs == rhs
-                    || matches!(
-                        (
-                            self.resolve_raw_const_arg_u64(lhs),
-                            self.resolve_raw_const_arg_u64(rhs),
-                        ),
-                        (Some(a), Some(b)) if a == b
-                    )
-            })
+    fn canonicalize_generic_arg(
+        &self,
+        raw_arg: u32,
+        spec_type_args: &[u32],
+        depth: u8,
+    ) -> (CanonicalGenericArg, bool) {
+        if depth > 8 {
+            return (CanonicalGenericArg::Raw(raw_arg), false);
+        }
+        if let Some(const_value) = self.resolve_raw_const_arg_u64(raw_arg) {
+            return (CanonicalGenericArg::ConstU64(const_value), false);
+        }
+        if let Some(arg_type) = TypeId::new(raw_arg)
+            && let Some(arg_row) = self.typed.type_pool.row(arg_type)
+        {
+            match arg_row.kind {
+                TypeKind::GenericParam => {
+                    if let Some(&concrete_raw) = spec_type_args.get(arg_row.data_second as usize)
+                        && concrete_raw != raw_arg
+                    {
+                        let (canonical, _) =
+                            self.canonicalize_generic_arg(concrete_raw, &[], depth + 1);
+                        return (canonical, true);
+                    }
+                }
+                TypeKind::GenericInstance => {
+                    let owner_symbol = arg_row.data_first;
+                    let nested_raw = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(arg_row.data_second, arg_row.data_third);
+                    let mut nested_args = Vec::with_capacity(nested_raw.len());
+                    let mut substituted_any = false;
+                    for &nested_arg in nested_raw {
+                        let (canonical, substituted) =
+                            self.canonicalize_generic_arg(nested_arg, spec_type_args, depth + 1);
+                        nested_args.push(canonical);
+                        substituted_any |= substituted;
+                    }
+                    return (
+                        CanonicalGenericArg::GenericInstance {
+                            owner_symbol,
+                            args: nested_args,
+                        },
+                        substituted_any,
+                    );
+                }
+                _ => {}
+            }
+        }
+        (CanonicalGenericArg::Raw(raw_arg), false)
+    }
+
+    fn canonicalize_generic_args(
+        &self,
+        raw_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> (Vec<CanonicalGenericArg>, bool) {
+        let mut canonical = Vec::with_capacity(raw_args.len());
+        let mut substituted_any = false;
+        for &raw_arg in raw_args {
+            let (arg, substituted) = self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
+            canonical.push(arg);
+            substituted_any |= substituted;
+        }
+        (canonical, substituted_any)
     }
 
     pub(crate) fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
@@ -2413,6 +2480,7 @@ impl<'a> SideTableContext<'a> {
                         owner_symbol,
                         &definition,
                         &instance_args,
+                        spec_type_args,
                         None,
                     );
                     self.materializing_data_symbols.pop();
@@ -2647,6 +2715,7 @@ impl<'a> SideTableContext<'a> {
                             row.data_first,
                             &definition,
                             &[],
+                            &[],
                             Some(type_id),
                         );
                         self.materializing_data_symbols.pop();
@@ -2713,7 +2782,8 @@ impl<'a> SideTableContext<'a> {
                     .arguments_slice(row.data_second, row.data_third)
                     .to_vec();
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
-                let mut substituted_any = false;
+                let (_, mut substituted_any) =
+                    self.canonicalize_generic_args(&raw_instance_args, spec_type_args);
                 for raw_arg in raw_instance_args {
                     if let Some(arg_type) = TypeId::new(raw_arg)
                         && let Some(arg_row) = self.typed.type_pool.row(arg_type)
@@ -2862,6 +2932,7 @@ impl<'a> SideTableContext<'a> {
                             owner_symbol,
                             &definition,
                             &instance_args,
+                            spec_type_args,
                             cache_key,
                         );
                         self.materializing_data_symbols.pop();
@@ -3536,12 +3607,15 @@ impl<'a> SideTableContext<'a> {
         owner_symbol: u32,
         definition: &DataDefinition,
         type_args: &[u32],
+        spec_type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        if !type_args.is_empty()
-            && let Some(&(_, _, id)) = self.data_instances.iter().find(|(owner, args, _)| {
-                *owner == owner_symbol && self.generic_type_args_match(args, type_args)
-            })
+        let (canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        if !canonical_args.is_empty()
+            && let Some(&(_, _, id)) = self
+                .data_instances
+                .iter()
+                .find(|(owner, args, _)| *owner == owner_symbol && *args == canonical_args)
         {
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, id);
@@ -3559,9 +3633,9 @@ impl<'a> SideTableContext<'a> {
         if let Some(record_row) = self.records.get_mut(record_id) {
             record_row.requires = data_requires;
         }
-        if !type_args.is_empty() {
+        if !canonical_args.is_empty() {
             self.data_instances
-                .push((owner_symbol, type_args.to_vec(), record_id));
+                .push((owner_symbol, canonical_args, record_id));
         }
         Ok(record_id)
     }

@@ -3599,3 +3599,78 @@ fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
         );
     }
 }
+
+#[test]
+fn stage05_checker_defect_field_where_index_and_atomic_bounded_fetch_twins() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .expect("canonical repo root");
+    let library_root = repo_root.join("source/library");
+    let run = |rel: &str| publish_sample_entry_with_imports(&repo_root, rel, &library_root);
+
+    for rel in [
+        "samples/spec/language/field_where_index/main.omg",
+        "samples/spec/language/field_where_index/local/main.omg",
+    ] {
+        let outcome = run(rel);
+        assert!(
+            outcome.is_ok(),
+            "expected {rel} to publish cleanly via side-table pipeline, got: {:?}",
+            outcome.err()
+        );
+    }
+
+    // Both `atomic_bounded_fetch` variants must clear `Stage 06 CheckerDefect`
+    // ("join argument has another scalar carrier"); remaining `UnprovedOperationSafety`
+    // on `100 - observed` is tracked separately for nominal `Atomic<u32 in AtMost<100>>`
+    // domain-catalog wiring.
+    for rel in [
+        "samples/spec/language/atomic_bounded_fetch/main.omg",
+        "samples/spec/language/atomic_bounded_fetch/local/main.omg",
+    ] {
+        if let Err(diags) = run(rel) {
+            assert!(
+                !diags.iter().any(|diag| matches!(
+                    diag.refusal_kind,
+                    Some(diagnostics::RefusalKind::Checking(
+                        diagnostics::CheckingRefusalKind::CheckerDefect
+                    ))
+                )),
+                "expected {rel} to clear Stage 06 CheckerDefect, got: {diags:?}"
+            );
+        }
+    }
+
+    // Fail-closed negative twin 1: domain-entry literal violating `u32::AtMost<100>` (`101 <= 100` false).
+    let neg_atomic = r#"
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+data Cell { value: Atomic<u32 in AtMost<100>>; }
+machine main() {
+    let cell: Cell;
+    cell.value.store(101 as +AtMost<100>, NoOrdering);
+}
+"#;
+    let neg_atomic_outcome = check_additive_pipeline(neg_atomic);
+    assert!(
+        neg_atomic_outcome.is_err(),
+        "expected `101 as +AtMost<100>` to fail closed in Stage 06"
+    );
+
+    // Fail-closed negative twin 2: mismatched const implementation argument must remain distinct.
+    let neg_impl_forwarding = r#"
+trait Tag { machine mark(); }
+Choice<'held, const Index: u64> satisfies Tag { machine mark() {} }
+data Holder<const Implementation: Tag> [copy] { value: u64; }
+machine observed<'environment, const N: u64>(value: Holder<Choice<'environment, N>>) -> u64 { value.value }
+machine main() -> u64 {
+    let value: Holder<Choice<'environment, 8u64> > = Holder { value: 42u64 };
+    observed::<7u64>(value)
+}
+"#;
+    let neg_impl_outcome = check_additive_pipeline(neg_impl_forwarding);
+    assert!(
+        neg_impl_outcome.is_err(),
+        "expected mismatched `Choice<'environment, 8u64>` vs `observed::<7u64>` to fail closed"
+    );
+}

@@ -677,6 +677,64 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    fn lower_domain_entry_clauses_for_cast(
+        &self,
+        cast: &syntax_trees::expression::TableCastExpression,
+        scalar_type: ScalarType,
+    ) -> Checked<Option<Vec<semantic_vocabulary::Proposition>>> {
+        let domain_name = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(cast.semantic_domain)
+            .last()
+            .map(|ident| ident.as_str(self.context.syntax).to_owned())
+            .unwrap_or_default();
+        let Some(domain_def) = self.context.domain_definition_by_name(&domain_name) else {
+            return Ok(None);
+        };
+        let mut const_bindings = Vec::new();
+        let type_params = self
+            .context
+            .syntax
+            .items
+            .type_parameters(domain_def.type_parameters);
+        let domain_args = self
+            .context
+            .syntax
+            .type_references
+            .type_reference_handles(cast.semantic_domain_arguments);
+        for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+            if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
+                self.context.syntax.type_references.type_reference(arg_ref)
+                && let ExpressionNode::Integer(literal) =
+                    self.context.syntax.expressions.expression(*expr_handle)
+                && let Some(bignum_val) = literal.value_bignum()
+            {
+                let int_ty = match scalar_type {
+                    ScalarType::Integer(int_type) => int_type,
+                    _ => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                };
+                if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum_val) {
+                    const_bindings.push((
+                        param.name.as_str(self.context.syntax).to_owned(),
+                        term,
+                        ScalarType::Integer(int_ty),
+                    ));
+                }
+            }
+        }
+        let clauses = super::contracts::lower_domain_entry_clauses(
+            self.context,
+            self.machine_id,
+            self.spec_type_args,
+            domain_def,
+            scalar_type,
+            const_bindings,
+        )?;
+        Ok((!clauses.is_empty()).then_some(clauses))
+    }
+
     pub(super) fn coerce_literal_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -722,6 +780,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
                     };
                     expr.kind = ExpressionKind::Float(ieee);
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::StructLiteral(_), ValueType::Record(dst_rec, _, _)) => {
+                if let ExpressionKind::Record { fields, .. } = &expr.kind
+                    && let Some(ValueType::Record(src_rec, _, _)) = expr.result
+                    && src_rec != dst_rec
+                    && let (Some(src_record), Some(dst_record)) = (
+                        self.context.records.get(src_rec),
+                        self.context.records.get(dst_rec),
+                    )
+                    && (src_record.identity == dst_record.identity
+                        || dst_record
+                            .identity
+                            .starts_with(&format!("{}<", src_record.identity)))
+                    && src_record.fields().len() == dst_record.fields().len()
+                    && dst_record.fields().len() == fields.len()
+                    && fields.iter().all(|(field_index, field_expr)| {
+                        dst_record
+                            .fields()
+                            .get(*field_index)
+                            .is_some_and(|dst_field| {
+                                field_expr.result == Some(dst_field.value_type)
+                            })
+                    })
+                {
                     expr.result = Some(target_ty);
                 }
             }
@@ -814,12 +898,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             expr.result = Some(target_ty);
                         }
                     }
-                    ExpressionKind::Establish { operand: inner, .. } => {
+                    ExpressionKind::Establish {
+                        operand: inner,
+                        clauses,
+                        ..
+                    } => {
+                        let old_scalar = inner.result.and_then(ValueType::scalar);
                         if inner.result != Some(target_ty) {
                             self.coerce_literal_expression(value_handle, inner, target_ty);
                         }
                         if inner.result == Some(target_ty) {
                             expr.result = Some(target_ty);
+                            if let Some(new_scalar) = target_ty.scalar()
+                                && old_scalar != Some(new_scalar)
+                                && let Ok(Some(relowered)) =
+                                    self.lower_domain_entry_clauses_for_cast(cast, new_scalar)
+                            {
+                                *clauses = relowered;
+                            }
                         }
                     }
                     _ => {
@@ -3314,78 +3410,42 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         language_core::cast_form::CastForm::Entry(entry)
                             if entry.kind == language_core::cast_form::CastEntryKind::Add
                     ) && !cast.semantic_domain.is_empty()
-                        && let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
                     {
-                        let domain_name = self
-                            .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(cast.semantic_domain)
-                            .last()
-                            .map(|ident| ident.as_str(self.context.syntax).to_owned())
-                            .unwrap_or_default();
-                        if let Some(domain_def) =
-                            self.context.domain_definition_by_name(&domain_name)
+                        if let Some(target_scalar) = target_type.and_then(ValueType::scalar)
+                            && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
                         {
-                            let mut const_bindings = Vec::new();
-                            let type_params = self
+                            self.coerce_literal_expression(
+                                cast.value,
+                                &mut operand,
+                                ValueType::plain(target_scalar),
+                            );
+                        }
+                        if let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
+                            && let Some(clauses) =
+                                self.lower_domain_entry_clauses_for_cast(&cast, scalar_type)?
+                        {
+                            let domain_name = self
                                 .context
                                 .syntax
-                                .items
-                                .type_parameters(domain_def.type_parameters);
-                            let domain_args = self
-                                .context
-                                .syntax
-                                .type_references
-                                .type_reference_handles(cast.semantic_domain_arguments);
-                            for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
-                                if let syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                    expr_handle,
-                                ) = self.context.syntax.type_references.type_reference(arg_ref)
-                                    && let ExpressionNode::Integer(literal) =
-                                        self.context.syntax.expressions.expression(*expr_handle)
-                                    && let Some(bignum_val) = literal.value_bignum()
-                                {
-                                    let int_ty = match scalar_type {
-                                        ScalarType::Integer(int_type) => int_type,
-                                        _ => IntegerType::new(IntegerSign::Unsigned, 64)
-                                            .expect("u64"),
-                                    };
-                                    if let Ok(term) =
-                                        ScalarTerm::integer_literal(int_ty, bignum_val)
-                                    {
-                                        const_bindings.push((
-                                            param.name.as_str(self.context.syntax).to_owned(),
-                                            term,
-                                            ScalarType::Integer(int_ty),
-                                        ));
-                                    }
-                                }
-                            }
-                            let clauses = super::contracts::lower_domain_entry_clauses(
-                                self.context,
-                                self.machine_id,
-                                self.spec_type_args,
-                                domain_def,
-                                scalar_type,
-                                const_bindings,
-                            )?;
-                            if !clauses.is_empty() {
-                                let effective = operand.result;
-                                return Ok(Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Establish {
-                                        operand: Box::new(operand),
-                                        clauses,
-                                        const_values: Vec::new(),
-                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                            format!("domain `{domain_name}`"),
-                                        ),
-                                    },
-                                    result: effective,
-                                    source,
-                                });
-                            }
+                                .expressions
+                                .identifier_path_members(cast.semantic_domain)
+                                .last()
+                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                                .unwrap_or_default();
+                            let effective = operand.result;
+                            return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses,
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                        format!("domain `{domain_name}`"),
+                                    ),
+                                },
+                                result: effective,
+                                source,
+                            });
                         }
                     }
                     // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
@@ -6602,6 +6662,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.machine_id,
                 field_info_symbol,
                 field_info_def,
+                &[],
                 &[],
                 None,
             )?,
