@@ -223,13 +223,52 @@ pub struct TypeRow {
     pub data_third: u32,
 }
 
+#[inline]
+const fn mix_type_hash(mut value: u64) -> u64 {
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    value ^ (value >> 33)
+}
+
+#[inline]
+fn hash_type_words(mut acc: u64, words: &[u32]) -> u64 {
+    for &word in words {
+        acc = mix_type_hash(acc ^ u64::from(word));
+    }
+    acc
+}
+
+/// Open-addressed hash table indexing [`TypePool::rows`] by canonical structural identity.
+#[derive(Debug, Clone, Default)]
+struct TypeRowIndex {
+    /// 1-based [`TypeId`] raw values (`0` = empty slot).
+    buckets: Vec<u32>,
+    /// Precomputed structural hashes aligned with `TypePool::rows[..indexed_rows]`.
+    hashes: Vec<u64>,
+    indexed_rows: usize,
+}
+
 /// Flat canonical interned type pool with pre-seeded builtin [`TypeId`]s (`1..=18`).
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, record_storage::Record)]
 pub struct TypePool {
     pub rows: Vec<TypeRow>,
     pub arguments: Vec<u32>,
     pub array_extents: Vec<FixedArrayExtent>,
+    #[record(skip)]
+    intern_index: TypeRowIndex,
 }
+
+impl PartialEq for TypePool {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+            && self.arguments == other.arguments
+            && self.array_extents == other.array_extents
+    }
+}
+
+impl Eq for TypePool {}
 
 impl Default for TypePool {
     fn default() -> Self {
@@ -245,6 +284,7 @@ impl TypePool {
             rows: Vec::with_capacity(32),
             arguments: Vec::new(),
             array_extents: Vec::new(),
+            intern_index: TypeRowIndex::default(),
         };
         pool.seed_builtins();
         pool
@@ -377,6 +417,61 @@ impl TypePool {
         }
     }
 
+    fn hash_row_parts(
+        &self,
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> u64 {
+        let base = mix_type_hash(u64::from(kind as u8));
+        match kind {
+            TypeKind::Machine => {
+                let acc =
+                    mix_type_hash(base ^ (((data_third as u64) << 32) | u64::from(data_second)));
+                hash_type_words(acc, self.arguments_slice(data_first, data_second))
+            }
+            TypeKind::GenericInstance => {
+                let acc =
+                    mix_type_hash(base ^ (((data_first as u64) << 32) | u64::from(data_third)));
+                hash_type_words(acc, self.arguments_slice(data_second, data_third))
+            }
+            TypeKind::Tuple => {
+                let acc = mix_type_hash(base ^ u64::from(data_second));
+                hash_type_words(acc, self.arguments_slice(data_first, data_second))
+            }
+            _ => mix_type_hash(
+                base ^ (((data_first as u64) << 32) | u64::from(data_second))
+                    ^ (u64::from(data_third).rotate_left(17)),
+            ),
+        }
+    }
+
+    fn rebuild_intern_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.rows.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        let mut hashes = Vec::with_capacity(self.rows.len());
+        for (slot_index, &row) in self.rows.iter().enumerate() {
+            let hash =
+                self.hash_row_parts(row.kind, row.data_first, row.data_second, row.data_third);
+            hashes.push(hash);
+            let mut bucket = (hash as usize) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = (slot_index as u32) + 1;
+        }
+        self.intern_index = TypeRowIndex {
+            buckets,
+            hashes,
+            indexed_rows: self.rows.len(),
+        };
+    }
+
     /// Interns a canonical [`TypeRow`], returning an existing [`TypeId`] when structurally equal.
     pub fn intern(
         &mut self,
@@ -385,19 +480,51 @@ impl TypePool {
         data_second: u32,
         data_third: u32,
     ) -> TypeId {
-        for (slot_index, &existing) in self.rows.iter().enumerate() {
-            if self.row_matches(existing, kind, data_first, data_second, data_third) {
+        if self.intern_index.indexed_rows != self.rows.len()
+            || self.intern_index.buckets.is_empty()
+            || (self.rows.len() + 1) * 10 >= self.intern_index.buckets.len() * 7
+        {
+            let target_cap = self
+                .intern_index
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(self.rows.len().saturating_mul(2))
+                .max(64);
+            self.rebuild_intern_index(target_cap);
+        }
+        let hash = self.hash_row_parts(kind, data_first, data_second, data_third);
+        let mask = self.intern_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let entry_id = self.intern_index.buckets[bucket];
+            if entry_id == 0 {
+                let slot_index = self.rows.len();
+                self.rows.push(TypeRow {
+                    kind,
+                    data_first,
+                    data_second,
+                    data_third,
+                });
+                self.intern_index.hashes.push(hash);
+                self.intern_index.indexed_rows = self.rows.len();
+                self.intern_index.buckets[bucket] = (slot_index as u32) + 1;
                 return TypeId::from_zero_based(slot_index);
             }
+            let slot_index = (entry_id - 1) as usize;
+            if self.intern_index.hashes[slot_index] == hash
+                && self.row_matches(
+                    self.rows[slot_index],
+                    kind,
+                    data_first,
+                    data_second,
+                    data_third,
+                )
+            {
+                return TypeId::from_zero_based(slot_index);
+            }
+            bucket = (bucket + 1) & mask;
         }
-        let slot_index = self.rows.len();
-        self.rows.push(TypeRow {
-            kind,
-            data_first,
-            data_second,
-            data_third,
-        });
-        TypeId::from_zero_based(slot_index)
     }
 
     /// Interns a reference type (`@T` or `@mutable T`).
@@ -979,5 +1106,55 @@ impl TypedSideTable {
     #[inline]
     pub fn refusals(&self) -> &[TypeRefusal] {
         &self.type_refusals
+    }
+}
+
+#[cfg(test)]
+mod intern_index_tests {
+    use super::*;
+
+    #[test]
+    fn type_pool_intern_index_deduplicates_across_rehashes_and_arg_slices() {
+        let mut pool = TypePool::new();
+        assert_eq!(pool.intern(TypeKind::Bool, 0, 0, 0), TypeId::BOOL);
+        assert_eq!(pool.intern(TypeKind::Int, 0, 64, 0), TypeId::U64);
+
+        let mut data_ids = Vec::new();
+        for sym in 1..=150u32 {
+            let id = pool.intern_data(sym);
+            assert_eq!(pool.intern_data(sym), id);
+            data_ids.push(id);
+        }
+        for (i, &id) in data_ids.iter().enumerate() {
+            assert_eq!(pool.intern_data((i as u32) + 1), id);
+        }
+
+        let tuple_a = pool.intern_tuple(&[TypeId::U64, data_ids[0], TypeId::BOOL]);
+        let arg_len_after_first = pool.arguments.len();
+        let tuple_b = pool.intern_tuple(&[TypeId::U64, data_ids[0], TypeId::BOOL]);
+        assert_eq!(tuple_a, tuple_b);
+        assert_eq!(pool.arguments.len(), arg_len_after_first);
+
+        let machine_a = pool.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64);
+        let machine_b = pool.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64);
+        assert_eq!(machine_a, machine_b);
+
+        let gen_a = pool.intern_generic_instance(42, &[TypeId::U64.raw(), data_ids[2].raw()]);
+        let gen_b = pool.intern_generic_instance(42, &[TypeId::U64.raw(), data_ids[2].raw()]);
+        assert_eq!(gen_a, gen_b);
+
+        // A freshly constructed pool with copied rows rebuilds its index transparently.
+        let mut rebuilt = TypePool {
+            rows: pool.rows.clone(),
+            arguments: pool.arguments.clone(),
+            array_extents: pool.array_extents.clone(),
+            intern_index: TypeRowIndex::default(),
+        };
+        assert_eq!(rebuilt, pool);
+        assert_eq!(rebuilt.intern_data(42), data_ids[41]);
+        assert_eq!(
+            rebuilt.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64),
+            machine_a
+        );
     }
 }
