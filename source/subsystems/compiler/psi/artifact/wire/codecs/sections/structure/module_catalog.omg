@@ -206,7 +206,7 @@ public data ModuleCatalogTables {
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
     service_schema_identities: [|schema_wire|::ByteSpan; 256];
-    structural_types: [|structural|::StructuralRow; 256];
+    structural_types: [|structural|::StructuralRow; 512];
     structural_referents: [|service_reach|::StructuralReferentRow; 256];
     structural_domains: [|domains|::StructuralDomainRow; 256];
     qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 256];
@@ -753,7 +753,7 @@ machine structural_catalog_error(
     scratch: @mutable [u64]
 ) -> u8 {
     // One index per structural type and referent slot in ModuleCatalogTables.
-    mutable names: [u64; 512];
+    mutable names: [u64; 768];
     transition {
         type_count > tables.structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > tables.structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
@@ -884,15 +884,17 @@ machine structural_reference_error(
     {
         let half: u64 = remaining / 2;
         let middle: u64 = start +% half;
-        transition half < remaining && middle >= start && middle < tables.structural_types.length && middle < tables.structural_referents.length {
+        transition half < remaining && middle >= start {
             true -> {
-                let candidate: u64 = match identity_only {
-                    true -> tables.structural_referents[middle].referent_id,
-                    false -> tables.structural_types[middle].header.type_id
+                let candidate: u64 = match {
+                    identity_only && middle < tables.structural_referents.length -> tables.structural_referents[middle].referent_id,
+                    !identity_only && middle < tables.structural_types.length -> tables.structural_types[middle].header.type_id,
+                    _ -> 0
                 };
                 let next: u64 = middle +% 1;
                 let consumed: u64 = half + 1;
                 transition {
+                    candidate == 0 -> 0,
                     candidate == target -> next,
                     candidate < target -> {
                         transition consumed <= remaining {
@@ -1032,7 +1034,7 @@ public machine decode_module_catalog_with_sites(
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
                     // Reuse the type ID slots for the following type and referent name check.
-                    mutable structural_scratch: [u64; 512];
+                    mutable structural_scratch: [u64; 768];
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
                         bytes,
                         structural_offset,
