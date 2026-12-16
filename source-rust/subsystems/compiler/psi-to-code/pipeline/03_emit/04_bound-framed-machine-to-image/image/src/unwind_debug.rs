@@ -1,0 +1,458 @@
+/*
+Target-neutral `dirty`-gated Structure-of-Arrays (SoA) unwind and line-map tables
+(Mark 3 M22 win: `wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
+
+Each table stores entries in parallel flat `Vec` columns with zero hard caps and
+an explicit `dirty` gate:
+- When `!dirty`, `reset_dirty()` returns `0` immediately in O(1) without touching
+  any column vector (0 ns reset for frameless or debug-free modules/functions).
+- When `dirty`, `reset_dirty()` clears every column while retaining heap capacity
+  so subsequent functions/modules reuse hot L1/L2 backing memory with zero
+  reallocations.
+- `LineMapTable::record_from_byte_offsets` composes `diagnostics::LineCursor` to
+  convert sorted `(code_offset, source_byte_offset)` pairs into `(line, column)`
+  entries in O(N) total time.
+*/
+
+use diagnostics::LineCursor;
+
+/// Target-neutral unwind record for one framed machine/function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnwindEntry {
+    pub code_start: u32,
+    pub code_length: u32,
+    pub prologue_length: u16,
+    pub frame_bytes: u32,
+    pub saved_register_mask: u32,
+    pub flags: u8,
+}
+
+/// Target-neutral `dirty`-gated SoA unwind table (growable, zero hard caps).
+#[derive(Debug, Clone, Default)]
+pub struct UnwindTable {
+    code_starts: Vec<u32>,
+    code_lengths: Vec<u32>,
+    prologue_lengths: Vec<u16>,
+    frame_bytes: Vec<u32>,
+    saved_register_masks: Vec<u32>,
+    flags: Vec<u8>,
+    dirty: bool,
+    sorted: bool,
+}
+
+impl UnwindTable {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            code_starts: Vec::new(),
+            code_lengths: Vec::new(),
+            prologue_lengths: Vec::new(),
+            frame_bytes: Vec::new(),
+            saved_register_masks: Vec::new(),
+            flags: Vec::new(),
+            dirty: false,
+            sorted: true,
+        }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            code_starts: Vec::with_capacity(capacity),
+            code_lengths: Vec::with_capacity(capacity),
+            prologue_lengths: Vec::with_capacity(capacity),
+            frame_bytes: Vec::with_capacity(capacity),
+            saved_register_masks: Vec::with_capacity(capacity),
+            flags: Vec::with_capacity(capacity),
+            dirty: false,
+            sorted: true,
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.code_starts.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.code_starts.is_empty()
+    }
+
+    #[inline]
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    #[inline]
+    pub const fn is_sorted(&self) -> bool {
+        self.sorted
+    }
+
+    #[inline]
+    pub fn push(&mut self, entry: UnwindEntry) {
+        if let Some(&previous_start) = self.code_starts.last()
+            && entry.code_start < previous_start
+        {
+            self.sorted = false;
+        }
+        self.code_starts.push(entry.code_start);
+        self.code_lengths.push(entry.code_length);
+        self.prologue_lengths.push(entry.prologue_length);
+        self.frame_bytes.push(entry.frame_bytes);
+        self.saved_register_masks.push(entry.saved_register_mask);
+        self.flags.push(entry.flags);
+        self.dirty = true;
+    }
+
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<UnwindEntry> {
+        Some(UnwindEntry {
+            code_start: *self.code_starts.get(index)?,
+            code_length: self.code_lengths[index],
+            prologue_length: self.prologue_lengths[index],
+            frame_bytes: self.frame_bytes[index],
+            saved_register_mask: self.saved_register_masks[index],
+            flags: self.flags[index],
+        })
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = UnwindEntry> + '_ {
+        (0..self.len()).map(|index| UnwindEntry {
+            code_start: self.code_starts[index],
+            code_length: self.code_lengths[index],
+            prologue_length: self.prologue_lengths[index],
+            frame_bytes: self.frame_bytes[index],
+            saved_register_mask: self.saved_register_masks[index],
+            flags: self.flags[index],
+        })
+    }
+
+    /// Sort entries by `code_start` in place if they were appended out of order.
+    pub fn ensure_sorted_by_code_start(&mut self) {
+        if self.sorted || self.code_starts.len() <= 1 {
+            self.sorted = true;
+            return;
+        }
+        let mut order: Vec<usize> = (0..self.len()).collect();
+        order.sort_unstable_by_key(|&index| self.code_starts[index]);
+        let old_starts = std::mem::replace(&mut self.code_starts, Vec::with_capacity(order.len()));
+        let old_lengths =
+            std::mem::replace(&mut self.code_lengths, Vec::with_capacity(order.len()));
+        let old_prologues =
+            std::mem::replace(&mut self.prologue_lengths, Vec::with_capacity(order.len()));
+        let old_frames = std::mem::replace(&mut self.frame_bytes, Vec::with_capacity(order.len()));
+        let old_masks = std::mem::replace(
+            &mut self.saved_register_masks,
+            Vec::with_capacity(order.len()),
+        );
+        let old_flags = std::mem::replace(&mut self.flags, Vec::with_capacity(order.len()));
+        for index in order {
+            self.code_starts.push(old_starts[index]);
+            self.code_lengths.push(old_lengths[index]);
+            self.prologue_lengths.push(old_prologues[index]);
+            self.frame_bytes.push(old_frames[index]);
+            self.saved_register_masks.push(old_masks[index]);
+            self.flags.push(old_flags[index]);
+        }
+        self.sorted = true;
+    }
+
+    /// Look up the unwind entry covering `code_offset` in O(log N) when sorted.
+    pub fn lookup_code_offset(&self, code_offset: u32) -> Option<UnwindEntry> {
+        if self.is_empty() {
+            return None;
+        }
+        if self.sorted {
+            let pos = self
+                .code_starts
+                .partition_point(|&start| start <= code_offset);
+            let index = pos.checked_sub(1)?;
+            let start = self.code_starts[index];
+            let length = self.code_lengths[index];
+            if code_offset - start < length {
+                self.get(index)
+            } else {
+                None
+            }
+        } else {
+            self.iter().find(|entry| {
+                code_offset >= entry.code_start
+                    && code_offset - entry.code_start < entry.code_length
+            })
+        }
+    }
+
+    /// O(1) `dirty`-gated reset: returns `0` immediately when untouched, or clears
+    /// all columns while preserving heap capacities and returns the cleared count.
+    #[inline]
+    pub fn reset_dirty(&mut self) -> usize {
+        if !self.dirty {
+            return 0;
+        }
+        let cleared = self.code_starts.len();
+        self.code_starts.clear();
+        self.code_lengths.clear();
+        self.prologue_lengths.clear();
+        self.frame_bytes.clear();
+        self.saved_register_masks.clear();
+        self.flags.clear();
+        self.dirty = false;
+        self.sorted = true;
+        cleared
+    }
+}
+
+/// Target-neutral code-offset to source-line mapping entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineMapEntry {
+    pub code_offset: u32,
+    pub source_id: u32,
+    pub line: u32,
+    pub column: u16,
+    pub flags: u8,
+}
+
+/// Target-neutral `dirty`-gated SoA line-map table (growable, zero hard caps).
+#[derive(Debug, Clone, Default)]
+pub struct LineMapTable {
+    code_offsets: Vec<u32>,
+    source_ids: Vec<u32>,
+    lines: Vec<u32>,
+    columns: Vec<u16>,
+    flags: Vec<u8>,
+    dirty: bool,
+    sorted: bool,
+}
+
+impl LineMapTable {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            code_offsets: Vec::new(),
+            source_ids: Vec::new(),
+            lines: Vec::new(),
+            columns: Vec::new(),
+            flags: Vec::new(),
+            dirty: false,
+            sorted: true,
+        }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            code_offsets: Vec::with_capacity(capacity),
+            source_ids: Vec::with_capacity(capacity),
+            lines: Vec::with_capacity(capacity),
+            columns: Vec::with_capacity(capacity),
+            flags: Vec::with_capacity(capacity),
+            dirty: false,
+            sorted: true,
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.code_offsets.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.code_offsets.is_empty()
+    }
+
+    #[inline]
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    #[inline]
+    pub const fn is_sorted(&self) -> bool {
+        self.sorted
+    }
+
+    #[inline]
+    pub fn push(&mut self, entry: LineMapEntry) {
+        if let Some(&previous_offset) = self.code_offsets.last()
+            && entry.code_offset < previous_offset
+        {
+            self.sorted = false;
+        }
+        self.code_offsets.push(entry.code_offset);
+        self.source_ids.push(entry.source_id);
+        self.lines.push(entry.line);
+        self.columns.push(entry.column);
+        self.flags.push(entry.flags);
+        self.dirty = true;
+    }
+
+    /// Push `entry` only if its `(source_id, line, column, flags)` differs from
+    /// the last recorded entry (collapsing consecutive instructions on the same
+    /// source location).
+    #[inline]
+    pub fn push_dedup(&mut self, entry: LineMapEntry) -> bool {
+        if let Some(last_index) = self.code_offsets.len().checked_sub(1)
+            && self.source_ids[last_index] == entry.source_id
+            && self.lines[last_index] == entry.line
+            && self.columns[last_index] == entry.column
+            && self.flags[last_index] == entry.flags
+        {
+            return false;
+        }
+        self.push(entry);
+        true
+    }
+
+    /// Convert `(code_offset, source_byte_offset)` pairs into `LineMapEntry`
+    /// records using an O(N) incremental [`LineCursor`] over `source`.
+    pub fn record_from_byte_offsets(
+        &mut self,
+        source_id: u32,
+        source: &str,
+        code_and_byte_offsets: &[(u32, usize)],
+    ) {
+        let mut cursor = LineCursor::new(source);
+        for &(code_offset, byte_offset) in code_and_byte_offsets {
+            let line_column = cursor.advance_to(byte_offset);
+            let column = u16::try_from(line_column.column).unwrap_or(u16::MAX);
+            self.push_dedup(LineMapEntry {
+                code_offset,
+                source_id,
+                line: line_column.line,
+                column,
+                flags: 0,
+            });
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<LineMapEntry> {
+        Some(LineMapEntry {
+            code_offset: *self.code_offsets.get(index)?,
+            source_id: self.source_ids[index],
+            line: self.lines[index],
+            column: self.columns[index],
+            flags: self.flags[index],
+        })
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = LineMapEntry> + '_ {
+        (0..self.len()).map(|index| LineMapEntry {
+            code_offset: self.code_offsets[index],
+            source_id: self.source_ids[index],
+            line: self.lines[index],
+            column: self.columns[index],
+            flags: self.flags[index],
+        })
+    }
+
+    /// Look up the latest entry with `entry.code_offset <= code_offset` in O(log N)
+    /// when sorted.
+    pub fn lookup_code_offset(&self, code_offset: u32) -> Option<LineMapEntry> {
+        if self.is_empty() {
+            return None;
+        }
+        if self.sorted {
+            let pos = self
+                .code_offsets
+                .partition_point(|&offset| offset <= code_offset);
+            let index = pos.checked_sub(1)?;
+            self.get(index)
+        } else {
+            self.iter()
+                .filter(|entry| entry.code_offset <= code_offset)
+                .max_by_key(|entry| entry.code_offset)
+        }
+    }
+
+    /// O(1) `dirty`-gated reset: returns `0` immediately when untouched, or clears
+    /// all columns while preserving heap capacities and returns the cleared count.
+    #[inline]
+    pub fn reset_dirty(&mut self) -> usize {
+        if !self.dirty {
+            return 0;
+        }
+        let cleared = self.code_offsets.len();
+        self.code_offsets.clear();
+        self.source_ids.clear();
+        self.lines.clear();
+        self.columns.clear();
+        self.flags.clear();
+        self.dirty = false;
+        self.sorted = true;
+        cleared
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LineMapEntry, LineMapTable, UnwindEntry, UnwindTable};
+
+    #[test]
+    fn unwind_table_tracks_dirty_sorts_and_looks_up_ranges() {
+        let mut table = UnwindTable::new();
+        assert!(!table.is_dirty());
+        assert_eq!(table.reset_dirty(), 0);
+
+        // Insert out-of-order entries, verify sorting and lookup.
+        table.push(UnwindEntry {
+            code_start: 0x200,
+            code_length: 0x40,
+            prologue_length: 12,
+            frame_bytes: 64,
+            saved_register_mask: 0x1008,
+            flags: 1,
+        });
+        table.push(UnwindEntry {
+            code_start: 0x100,
+            code_length: 0x30,
+            prologue_length: 8,
+            frame_bytes: 32,
+            saved_register_mask: 0x0008,
+            flags: 0,
+        });
+        assert!(table.is_dirty());
+        assert!(!table.is_sorted());
+        table.ensure_sorted_by_code_start();
+        assert!(table.is_sorted());
+        assert_eq!(table.lookup_code_offset(0x110).unwrap().frame_bytes, 32);
+        assert_eq!(table.lookup_code_offset(0x220).unwrap().frame_bytes, 64);
+        assert!(table.lookup_code_offset(0x130).is_none());
+
+        assert_eq!(table.reset_dirty(), 2);
+        assert!(!table.is_dirty());
+        assert!(table.is_empty());
+        assert_eq!(table.reset_dirty(), 0);
+    }
+
+    #[test]
+    fn line_map_table_records_via_line_cursor_dedups_and_resets_dirty() {
+        let source = "fn main()\r\n{\n    let a = 1;\n    let b = 2;\n}\n";
+        let mut table = LineMapTable::new();
+        assert!(!table.is_dirty());
+        assert_eq!(table.reset_dirty(), 0);
+
+        table.record_from_byte_offsets(7, source, &[(0, 0), (4, 17), (8, 17), (12, 32)]);
+        assert!(table.is_dirty());
+        // Duplicate (line 3, col 5) at code_offset 8 was collapsed.
+        assert_eq!(table.len(), 3);
+        assert_eq!(
+            table.lookup_code_offset(0),
+            Some(LineMapEntry {
+                code_offset: 0,
+                source_id: 7,
+                line: 1,
+                column: 1,
+                flags: 0,
+            })
+        );
+        assert_eq!(table.lookup_code_offset(10).unwrap().line, 3);
+        assert_eq!(table.lookup_code_offset(12).unwrap().line, 4);
+
+        assert_eq!(table.reset_dirty(), 3);
+        assert!(!table.is_dirty());
+        assert!(table.is_empty());
+        assert_eq!(table.reset_dirty(), 0);
+    }
+}

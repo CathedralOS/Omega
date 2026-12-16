@@ -119,6 +119,7 @@ mod sliding_window;
 #[path = "imports/slot_thunk.rs"]
 mod slot_thunk;
 mod symbols;
+mod unwind_debug;
 
 pub use builder::{FinalImageInput, build_final_image};
 pub use dirty_buffer::{DirtyBuffer, DirtyRangeState};
@@ -149,6 +150,7 @@ pub use symbols::{
     final_image_entry_symbol, final_image_imports_symbol, final_image_symbol_address,
     final_image_symbol_name,
 };
+pub use unwind_debug::{LineMapEntry, LineMapTable, UnwindEntry, UnwindTable};
 
 pub fn align_to(value: usize, alignment: usize) -> usize {
     let alignment = alignment.max(1);
