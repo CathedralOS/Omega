@@ -320,7 +320,6 @@ impl Packages<'_> {
             Some(
                 "source/subsystems/compiler/psi-to-code"
                 | "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline"
-                | "source/subsystems/compiler/psi-to-code/driver/full_native_pipeline"
                 | "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native"
                 | "source/subsystems/compiler/psi-to-code/targets/wasm",
             ) => matches!(
