@@ -74,11 +74,11 @@ public machine test_conservative_syscall_and_normalized_foreign()
         42,
         42,
         10,
-        @decls,
+        @decls[..],
         1,
-        @calls,
+        @calls[..],
         1,
-        @types,
+        @types[..],
         1
     );
     require_true(res.status == |em|::EM_OK);
@@ -92,11 +92,11 @@ public machine test_conservative_syscall_and_normalized_foreign()
         42,
         42,
         10,
-        @decls,
+        @decls[..],
         1,
-        @calls,
+        @calls[..],
         1,
-        @types,
+        @types[..],
         1
     );
     require_true(bad_target.status == |em|::ERR_UNSUPPORTED_TARGET);
@@ -109,11 +109,11 @@ public machine test_conservative_syscall_and_normalized_foreign()
         42,
         42,
         10,
-        @decls,
+        @decls[..],
         1,
-        @calls,
+        @calls[..],
         1,
-        @types,
+        @types[..],
         1
     );
     require_true(bad_call.status == |em|::ERR_CALL_CONTRACT_MISMATCH);
@@ -127,11 +127,11 @@ public machine test_conservative_syscall_and_normalized_foreign()
         42,
         42,
         10,
-        @decls,
+        @decls[..],
         1,
-        @calls,
+        @calls[..],
         1,
-        @types,
+        @types[..],
         1
     );
     require_true(bad_scalar.status == |em|::ERR_UNBOUNDED_INT_UNSUPPORTED);
@@ -153,12 +153,12 @@ public machine test_posix_checked_calls_and_classification()
         args_admitted: 1
     };
 
-    let chk: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs, 1);
+    let chk: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs[..], 1);
     require_true(chk.status == |em|::EM_OK);
     require_true(chk.checked_contract_digest != 0);
 
     // Unmatched original call refused.
-    let chk_unmatched: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 1, 1000, 1, 10, @pairs, 1);
+    let chk_unmatched: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 1, 1000, 1, 10, @pairs[..], 1);
     require_true(chk_unmatched.status == |em|::ERR_POSIX_CONTRACT_REFUSED);
 
     // classify_checked_posix_calls upgrades only AdmittedPlan unclassified leaves with a contract.
@@ -183,18 +183,18 @@ public machine test_posix_checked_calls_and_classification()
         checked_contract_digest: 99,
         disposition_mask: 4
     };
-    let upgraded: u64 = |em|::classify_checked_posix_calls(@mutable leaves, 2, chk.checked_contract_digest, 1);
+    let upgraded: u64 = |em|::classify_checked_posix_calls(@mutable leaves[..], 2, chk.checked_contract_digest, 1);
     require_true(upgraded == 1);
     require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_CHECKED);
     require_true(leaves[0].checked_contract_digest == chk.checked_contract_digest);
     require_true(leaves[1].checked_contract_digest == 99);
 
     // Over-capacity POSIX pairs and leaves fail closed without mutating leaves.
-    let chk_over: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs, 17);
+    let chk_over: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs[..], 17);
     require_true(chk_over.status == |em|::ERR_POSIX_CONTRACT_REFUSED);
     leaves[0].arg_contract_kind = |em|::FOREIGN_ARG_ADMITTED_PLAN;
     leaves[0].checked_contract_digest = 0;
-    require_true(|em|::classify_checked_posix_calls(@mutable leaves, 9, chk.checked_contract_digest, 1) == 0);
+    require_true(|em|::classify_checked_posix_calls(@mutable leaves[..], 9, chk.checked_contract_digest, 1) == 0);
     require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_ADMITTED_PLAN);
 
     // Syscall: over-capacity counts, unknown scalar kind, and non-zero qual flag fail closed.
@@ -223,11 +223,11 @@ public machine test_posix_checked_calls_and_classification()
     mutable types: [|em|::StructuralTypeDecl; 8];
     types[0] = |em|::StructuralTypeDecl { id: 30, identity: 901 };
 
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 9, @calls, 1, @types, 1).status == |em|::ERR_CAPACITY);
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 17, @types, 1).status == |em|::ERR_CAPACITY);
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 1, @types, 1).status == |em|::ERR_UNKNOWN_SCALAR_KIND);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 9, @calls[..], 1, @types[..], 1).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 17, @types[..], 1).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 1, @types[..], 1).status == |em|::ERR_UNKNOWN_SCALAR_KIND);
 
     decls[0].scalars[0].kind = |em|::SCALAR_INT_FIXED;
     decls[0].structurals[0].has_root_quals = 2;
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 1, @types, 1).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 1, @types[..], 1).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
 }

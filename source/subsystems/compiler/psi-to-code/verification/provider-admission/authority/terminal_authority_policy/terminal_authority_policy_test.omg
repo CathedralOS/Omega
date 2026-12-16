@@ -124,7 +124,7 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     rows[1].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
     rows[1].disposition_mask = |tap|::AUTH_PORT_IO;
 
-    let pol: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@rows, 2);
+    let pol: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@rows[..], 2);
     require_true(pol.status == |tap|::POLICY_OK);
     require_true(pol.row_count == 2);
     require_true(pol.rows[0].mechanism.canonical_key == 200);
@@ -148,7 +148,7 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     reviewed[1].mechanism.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
     reviewed[1].disposition_mask = |tap|::AUTH_PROCESS_INPUT;
 
-    let merged: |tap|::TerminalAuthorityPolicy = |tap|::with_reviewed_operations(@pol, @reviewed, 2);
+    let merged: |tap|::TerminalAuthorityPolicy = |tap|::with_reviewed_operations(@pol, @reviewed[..], 2);
     require_true(merged.status == |tap|::POLICY_OK);
     require_true(merged.row_count == 3);
     require_true(|tap|::classify_mechanism(@merged, rows[0].mechanism).disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
@@ -157,34 +157,34 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     // Refusals: reserved compiler intrinsic, port write missing PortIo, non-Linux syscall, duplicate.
     mutable bad_rows: [|tap|::PolicyRow; 16];
     bad_rows[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     bad_rows[0].mechanism.kind = |tap|::MECH_CHECKED_PHYSICAL;
     bad_rows[0].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
     bad_rows[0].disposition_mask = |tap|::AUTH_NONE;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
 
     bad_rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
     bad_rows[0].mechanism.target = |tap|::TARGET_MACOS_ARM64;
     bad_rows[0].mechanism.arg_contract_nonzero = 1;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_UNSUPPORTED_SYSCALL_TARGET);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_UNSUPPORTED_SYSCALL_TARGET);
 
     bad_rows[0] = rows[0];
     bad_rows[1] = rows[0];
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 
     // Unknown foreign argument contract kind and unknown physical op refused.
     bad_rows[0] = reviewed[1];
     bad_rows[0].mechanism.arg_contract_kind = 99;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_CHECKED_FOREIGN_ARG);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_FOREIGN_ARG);
 
     bad_rows[0] = rows[1];
     bad_rows[0].mechanism.physical_op = 99;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
 
     // Oversized row counts refused with ERR_ROW_CAPACITY_EXCEEDED instead of clamped.
-    require_true(|tap|::terminal_authority_policy_with_rows(@rows, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
-    require_true(|tap|::with_reviewed_operations(@pol, @reviewed, 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(|tap|::terminal_authority_policy_with_rows(@rows[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(|tap|::with_reviewed_operations(@pol, @reviewed[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
 
     // Unassigned intrinsic family hole 5 is excluded and unclassified.
     require_true(!|tap|::is_committed_policy_mechanism(5));
@@ -196,11 +196,11 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     // Non-0/1 flag values refused in explicit rows.
     bad_rows[0] = reviewed[1];
     bad_rows[0].mechanism.impl_contract_nonzero = 2;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
 
     bad_rows[0] = rows[0];
     bad_rows[0].mechanism.arg_contract_nonzero = 2;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_EMPTY_CHECKED_SYSCALL_ARG);
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_SYSCALL_ARG);
 
     // Mechanism kind mismatch or unknown kind on matching canonical_key refused.
     mutable wrong_kind: |tap|::MechanismIdentity = rows[0].mechanism;
@@ -213,23 +213,23 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     mutable failed_pol: |tap|::TerminalAuthorityPolicy = pol;
     failed_pol.status = |tap|::ERR_DUPLICATE_MECHANISM;
     require_true(|tap|::classify_mechanism(@failed_pol, rows[0].mechanism).status == |tap|::ERR_DUPLICATE_MECHANISM);
-    require_true(|tap|::with_reviewed_operations(@failed_pol, @reviewed, 1).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(|tap|::with_reviewed_operations(@failed_pol, @reviewed[..], 1).status == |tap|::ERR_DUPLICATE_MECHANISM);
 
     mutable unsorted_pol: |tap|::TerminalAuthorityPolicy = pol;
     unsorted_pol.rows[0] = pol.rows[1];
     unsorted_pol.rows[1] = pol.rows[0];
     require_true(|tap|::classify_mechanism(@unsorted_pol, rows[0].mechanism).status == |tap|::ERR_INVALID_POLICY);
-    require_true(|tap|::with_reviewed_operations(@unsorted_pol, @reviewed, 1).status == |tap|::ERR_INVALID_POLICY);
+    require_true(|tap|::with_reviewed_operations(@unsorted_pol, @reviewed[..], 1).status == |tap|::ERR_INVALID_POLICY);
 
     // Invalid reviewed row sharing an existing canonical_key is still validated and refused.
     mutable bad_shadow: [|tap|::PolicyRow; 16];
     bad_shadow[0] = rows[0];
     bad_shadow[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
-    require_true(|tap|::with_reviewed_operations(@pol, @bad_shadow, 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(|tap|::with_reviewed_operations(@pol, @bad_shadow[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     // Duplicate new reviewed keys are rejected instead of silently dropped.
     mutable dup_reviewed: [|tap|::PolicyRow; 16];
     dup_reviewed[0] = reviewed[1];
     dup_reviewed[1] = reviewed[1];
-    require_true(|tap|::with_reviewed_operations(@pol, @dup_reviewed, 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(|tap|::with_reviewed_operations(@pol, @dup_reviewed[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 }
