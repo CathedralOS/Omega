@@ -47,7 +47,7 @@ public machine start(
                 @artifact[..written],
                 fingerprint,
                 machine_id as u64,
-                @publication.publication.boundaries.requests,
+                |frontend|::build_request_sites(publication),
                 @mutable workspace.dependencies,
                 @arguments.spans[..count],
                 @arguments.bytes[..used],

@@ -21,6 +21,7 @@ use driver/source_batch/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {checked_program_to_psi}/production/build_requests.omg;
 
 public data ParseAndResolveResult [copy] {
     case Complete;
@@ -1027,6 +1028,14 @@ machine supported_expressions(
 // Keep the stage-specific publication tables behind the frontend's API.
 public data ApplicationPublicationWorkspace {
     publication: CanonicalPsiartWorkspace;
+}
+
+// The frontend owns the stage boundary. The launcher borrows the exact
+// companion that belongs to this workspace until the next publication.
+public machine build_request_sites(
+    workspace: @ApplicationPublicationWorkspace
+) -> @|build_requests|::Companions {
+    @workspace.publication.boundaries.requests
 }
 
 public data ApplicationPublication [copy] {

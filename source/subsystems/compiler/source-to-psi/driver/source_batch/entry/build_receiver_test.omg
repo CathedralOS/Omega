@@ -268,7 +268,7 @@ machine exercise(
                                     check(publication.publication.input.structural_field_count == 8);
                                 }
                             };
-                            let sites: @|requests|::Companions = @publication.publication.boundaries.requests;
+                            let sites: @|requests|::Companions = |frontend|::build_request_sites(@publication);
                             check(sites.entry_id == id as u64 && !sites.refused);
                             check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
                             match scenario {
@@ -307,7 +307,7 @@ machine exercise(
                         _ -> {}
                     };
                     check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
-                    check(publication.publication.boundaries.requests.entry_id == 0);
+                    check(|frontend|::build_request_sites(@publication).entry_id == 0);
                 },
                 false -> {}
             };
