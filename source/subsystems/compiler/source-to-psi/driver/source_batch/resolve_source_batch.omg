@@ -125,6 +125,13 @@ machine index_roots(
                         false,
                         resolved
                     );
+                    let first: u64 = declaration.path.start.arena_index as u64;
+                    match declaration.path.count == 1 && first > 0 && first <= members.length && declaration.path.start.generation != 0 && declaration.path.start.generation == roots.tables.text.sources[0].generation {
+                        true -> {
+                            index_vocabulary(source, origin, members[first - 1], machine_sym, resolved);
+                        },
+                        false -> {}
+                    };
                     match declaration.bodyless && !(origin in PageOrigin::User) && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length {
                         true -> {
                             resolved.installed_machine_header[(machine_sym - 1) as u64] = true;
@@ -520,6 +527,11 @@ machine page_origin(
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_REFLECT) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_REFLECT
+            },
         indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_EXTERNAL_BINDING) ->
             PageOrigin::Bundled {
                 source_id: file.source_id.index,
@@ -647,6 +659,7 @@ public machine resolve_imported_with_entry(
             resolved.demand_imported_bodies = selection.demand_imported_bodies;
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
+            resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
             allocate_scopes(bytes, additional, selection.shared_count, imports, bindings, resolved, 0);
             let named: ModuleResult = bind_namespaces(bytes, additional, @selection, bindings, resolved, 0);
             transition named in ModuleResult::Complete {

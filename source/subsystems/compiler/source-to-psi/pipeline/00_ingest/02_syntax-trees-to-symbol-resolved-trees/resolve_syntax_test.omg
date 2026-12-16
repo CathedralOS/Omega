@@ -1,3 +1,6 @@
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -582,4 +585,90 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved.refusal.span_start == 6 && resolved.refusal.span_end == 13);
     require_ok(resolved.refusal.missing_name != 0 && resolved.refusal.lookup_scope == retry);
+}
+
+public machine test_build_reflection_keeps_a_product_member_symbolic()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    reflection(true, true, false);
+    reflection(false, true, false);
+    reflection(true, false, false);
+    reflection(true, true, true);
+}
+
+machine reflection(
+    build_scope: bool,
+    installed: bool,
+    bound: bool
+)
+    crashes? Trap
+{
+    let source: @[u8] = "|r|::field(|p|::Data::member)";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    resolved.has_file_selection = true;
+    resolved.module_in_build_scope[0] = build_scope;
+    let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+    let field: u32 = |rside|::intern_name(@mutable resolved.names, "field");
+    let target: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, module, field, true, 0, 0, 0);
+    require_ok(target > 0 && (target as u64) <= resolved.core_vocabulary.length);
+    match installed && target > 0 && (target as u64) <= resolved.core_vocabulary.length {
+        true -> {
+            resolved.core_vocabulary[(target -1) as u64] = |vocabulary|::core_vocabulary_classify_bundled(|core_files|::BF_CORE_REFLECT, "field");
+        },
+        false -> {}
+    };
+    let api: u32 = |rside|::intern_name(@mutable resolved.names, "r");
+    let file: u32 = |rside|::intern_name(@mutable resolved.names, "p");
+    resolved.file_aliases[0] = |rside|::FileAlias { name: api, scope: module, .. };
+    resolved.file_aliases[1] = |rside|::FileAlias { name: file, scope: module, .. };
+    resolved.file_alias_count = match bound {
+        true -> 2,
+        false -> 1
+    };
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    tables.expressions.path_count = 3;
+    tables.expressions.path_members[0] = make_ident(0, 10);
+    tables.expressions.path_members[1] = make_ident(11, 20);
+    tables.expressions.path_members[2] = make_ident(22, 28);
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.handle_count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0, 10),
+        members: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(11, 28),
+        members: make_span(1, 2),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0),
+            target: make_ident(0, 10),
+            target_is_static: true,
+            arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.count = 3;
+    let symbol: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |rside|::ROOT_SYMBOL, @mutable resolved);
+    match build_scope && installed && !bound {
+        true -> {
+            require_ok(symbol == target && |resolver|::is_ok(@resolved));
+            require_ok(resolved.call_routes[2].kind == |rside|::CALL_PRODUCT && resolved.call_routes[2].operation == |build_ops|::BUILD_OP_FIELD_DESCRIPTION);
+            require_ok(resolved.expr_syms[0] == target && resolved.expr_syms[1] == 0);
+        },
+        false -> {
+            require_ok(symbol == 0 && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+            require_ok(resolved.call_routes[2].kind != |rside|::CALL_PRODUCT);
+        }
+    }
 }
