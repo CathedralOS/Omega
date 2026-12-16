@@ -195,6 +195,19 @@ fn check(
     region: &[SelectedInstruction],
     outputs: &[usize],
 ) {
+    // Demand 3 requires two distinct destinations even though both values
+    // agree. A zip against the padded reference alone can miss a lost output.
+    assert_eq!(
+        outputs.len(),
+        [1, 2, 3, 2][case.demand],
+        "matrix output count in case {index}"
+    );
+    for (position, output) in outputs.iter().enumerate() {
+        assert!(
+            !outputs[..position].contains(output),
+            "repeated matrix output register in case {index}"
+        );
+    }
     let mut defined = [false; REGISTERS];
     defined[..INPUTS].fill(true);
     for instruction in region {
@@ -273,6 +286,37 @@ fn check(
 #[test]
 #[should_panic(expected = "matrix result mismatch")]
 fn misdirecting_only_the_duplicate_result_fails_validation() {
+    mutate_results(1, |region, _| {
+        let copy = region.last_mut().unwrap();
+        assert_eq!(copy.kind, SelectedInstructionKind::CopyI64);
+        copy.operands[0].virtual_register = VirtualRegisterId(0);
+    });
+}
+
+#[test]
+#[should_panic(expected = "matrix output count")]
+fn dropping_the_duplicate_result_fails_validation() {
+    mutate_results(1, |_, outputs| {
+        outputs.pop();
+    });
+}
+
+#[test]
+#[should_panic(expected = "matrix output count")]
+fn adding_an_unrequested_result_fails_validation() {
+    mutate_results(2, |_, outputs| {
+        assert_eq!(outputs.len(), 3);
+        outputs.push(0);
+    });
+}
+
+#[test]
+#[should_panic(expected = "repeated matrix output register")]
+fn aliasing_the_duplicate_result_fails_validation() {
+    mutate_results(1, |_, outputs| outputs[1] = outputs[0]);
+}
+
+fn mutate_results(index: usize, mutate: impl FnOnce(&mut [SelectedInstruction], &mut Vec<usize>)) {
     let target = NativeTarget::linux_arm64();
     let environment = baseline_target_register_environment(target).unwrap();
     let rows = EmitRows::resolve(
@@ -281,14 +325,12 @@ fn misdirecting_only_the_duplicate_result_fails_validation() {
         target.architecture,
     )
     .unwrap();
-    let case = Case::new(1);
-    assert_eq!(case.demand, 3);
+    let case = Case::new(index);
+    assert_eq!(case.demand, if index == 1 { 3 } else { 2 });
     let mut region = Vec::new();
-    let outputs = case.emit(&rows, &mut region);
-    let copy = region.last_mut().unwrap();
-    assert_eq!(copy.kind, SelectedInstructionKind::CopyI64);
-    copy.operands[0].virtual_register = VirtualRegisterId(0);
-    check(1, &case, &environment, &rows, &region, &outputs);
+    let mut outputs = case.emit(&rows, &mut region);
+    mutate(&mut region, &mut outputs);
+    check(index, &case, &environment, &rows, &region, &outputs);
 }
 
 // Preserve the pairwise prefix. Starting with its uncovered triples, repeatedly
