@@ -68,6 +68,7 @@ data ValueDecl [copy] {
     status: u8;
     id: u64;
     ty: |places|::ScalarTypeWire;
+    qualifications: u64;
 }
 
 data PathRead [copy] {
@@ -114,16 +115,21 @@ machine read_value_decl(
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let id_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     match id_r.status != |codec|::CODEC_OK {
-        true -> ValueDecl { status: id_r.status, id: 0u64, ty: zero_ty },
+        true -> ValueDecl { status: id_r.status, id: 0u64, ty: zero_ty, .. },
         false -> {
             let ty_r: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, semantic);
             match ty_r.status != |codec|::CODEC_OK {
-                true -> ValueDecl { status: ty_r.status, id: 0u64, ty: zero_ty },
+                true -> ValueDecl { status: ty_r.status, id: 0u64, ty: zero_ty, .. },
                 false -> {
-                    let span_r: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
-                    match span_r.status != |codec|::CODEC_OK {
-                        true -> ValueDecl { status: span_r.status, id: 0u64, ty: zero_ty },
-                        false -> ValueDecl { status: |codec|::CODEC_OK, id: id_r.value, ty: ty_r.value }
+                    let quals: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
+                    match quals.status != |codec|::CODEC_OK {
+                        true -> ValueDecl { status: quals.status, id: 0u64, ty: zero_ty, .. },
+                        false -> ValueDecl {
+                                status: |codec|::CODEC_OK,
+                                id: id_r.value,
+                                ty: ty_r.value,
+                                qualifications: quals.value
+                            }
                     }
                 }
             }
@@ -213,6 +219,7 @@ data OperationSite [copy] {
     has_scalar: bool;
     scalar_id: u64;
     scalar_type: |places|::ScalarTypeWire;
+    scalar_qualifications: u64;
     has_place: bool;
     place_id: u64;
     place_type: u64;
@@ -240,6 +247,7 @@ machine read_operation(
                     site.has_scalar = true;
                     site.scalar_id = decl.id;
                     site.scalar_type = decl.ty;
+                    site.scalar_qualifications = decl.qualifications;
                     decl.status
                 },
                 result.value == 2u8 -> {
@@ -408,6 +416,17 @@ machine skip_ops_for_index(
     }
 }
 
+machine supported_request(
+    site: OperationSite
+) -> bool {
+    transition {
+        site.tag != 35 || site.crossing -> false,
+        site.has_place -> !site.has_scalar && site.place_id != 0 && site.place_type != 0 && site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
+        site.has_scalar -> site.scalar_id != 0 && site.scalar_qualifications == 0 && |requests|::is_unsigned_word(site.scalar_type),
+        _ -> true
+    }
+}
+
 // Require an exact ordered correspondence, including dormant blocks.
 // The execution order may differ from this publication order.
 machine index_request(
@@ -419,7 +438,7 @@ machine index_request(
 ) -> bool {
     let at: u64 = $seen;
     transition {
-        site.tag != 35u8 || !site.has_place || site.has_scalar || site.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+        !supported_request(site) -> false,
         at >= calls.length -> false,
         _ -> {
             let row: |requests|::Site = calls[at];
@@ -6040,16 +6059,23 @@ machine stage_request(
     let remaining: u64 = vm.frames[fidx].ops_remaining;
     let refused: OpOutcome = yield_op(RunEvent::SynchronizationRefused);
     transition {
-        site.crossing || !site.has_place || site.has_scalar || site.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> refused,
+        !supported_request(site) -> refused,
         boundary.status != |codec|::CODEC_OK || count > tables.boundary_machines.length || remaining == 0 -> refused,
-        !|requests|::selected(calls, key) || |st|::frame_get_place(vm, site.place_id).found -> refused,
+        !|requests|::selected(calls, key) -> refused,
+        site.has_place && |st|::frame_get_place(vm, site.place_id).found -> refused,
+        site.has_scalar && |st|::frame_get_scalar(vm, site.scalar_id).found -> refused,
         _ -> {
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], boundary.value);
             transition found.found && found.index < count {
                 false -> refused,
                 true -> {
                     let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[found.index];
-                    transition !|requests|::accepts_result(semantic, row, site.place_type) {
+                    let tag: u8 = match {
+                        site.has_place -> |tags|::CALL_RESULT_STRUCTURAL,
+                        site.has_scalar -> |tags|::CALL_RESULT_SCALAR,
+                        _ -> |tags|::CALL_RESULT_UNIT
+                    };
+                    transition !|requests|::accepts_result(semantic, row, tag, site.place_type) {
                         true -> refused,
                         false -> {
                             let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
@@ -6069,6 +6095,8 @@ machine stage_request(
                                                 site: key,
                                                 scalar_count: args.scalars,
                                                 structural_count: args.structural,
+                                                result_tag: tag,
+                                                result_scalar: site.scalar_id,
                                                 result_place: site.place_id,
                                                 result_type: site.place_type,
                                                 ..
@@ -7014,13 +7042,38 @@ machine finish_record(
     }
 }
 
-// The embedding retains the same catalog and VM for this invocation.
-// Consume the outstanding call before accepting a response. A stale or
-// refused response cannot be retried or advance the suspended machine.
 public machine resume_record_with_requests(
     artifact: @[u8],
     calls: @[|requests|::Site],
     reply: |requests|::Reply,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, vm)
+}
+
+machine supply_result(
+    vm: @mutable |st|::InterpreterState,
+    call: |requests|::Pending,
+    response: |requests|::Response
+) -> bool {
+    match response {
+        |requests|::Response::Opaque { reply } -> |st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity),
+        |requests|::Response::Unsigned { serial as _, value } ->
+            !|st|::frame_get_scalar(vm, call.result_scalar).found && |st|::frame_set_scalar(vm, call.result_scalar, |vals|::u64_val(value)),
+        |requests|::Response::Unit { serial as _ } -> true
+    }
+}
+
+// The embedding retains the same catalog and VM for this invocation.
+// Consume the outstanding call before accepting a response. A stale or
+// refused response cannot be retried or advance the suspended machine.
+public machine resume_record_response(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    response: |requests|::Response,
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
@@ -7034,7 +7087,7 @@ public machine resume_record_with_requests(
     let length: u64 = summary.sections.semantic_len;
     let refused: RecordStart = finished(RunEvent::SynchronizationRefused, 0);
     transition {
-        !call.available || reply.serial == 0 || call.serial != reply.serial || reply.identity == 0 || reply.result_type != call.result_type -> refused,
+        !call.available || call.serial == 0 || !|requests|::answers(call, response) -> refused,
         depth == 0 || depth > |st|::MAX_CALL_DEPTH || depth != vm.waiting.depth || vm.work.usage.total_units != vm.waiting.used -> refused,
         vm.frames[depth - 1].machine_id != call.site.machine_id || vm.frames[depth - 1].op_offset != vm.waiting.offset -> refused,
         start > artifact.length || length > artifact.length - start -> refused,
@@ -7042,7 +7095,7 @@ public machine resume_record_with_requests(
             let binding: [u8; 32] = |requests|::binding(artifact, calls);
             transition {
                 !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
-                !|st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity) -> finished(RunEvent::Unavailable, 0),
+                !supply_result(vm, call, response) -> finished(RunEvent::Unavailable, 0),
                 _ -> {
                     mutable pending: |requests|::Pending;
                     let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);

@@ -75,6 +75,8 @@ machine stage(
         site: site,
         scalar_count: 1,
         structural_count: 5,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_scalar: 0,
         result_place: 3,
         result_type: 16
     };
