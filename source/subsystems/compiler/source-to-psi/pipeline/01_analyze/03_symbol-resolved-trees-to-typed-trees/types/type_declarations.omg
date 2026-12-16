@@ -2209,7 +2209,7 @@ public machine enqueue_nested_machines(
         stack: @mutable MachineBodyStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires offset <= count && base <= 128u64 && count <= 128u64 - base
+        requires offset <= count && base <= |machines|::MACHINE_PAGE_CAPACITY && count <= |machines|::MACHINE_PAGE_CAPACITY - base
         terminates by count - offset
     {
         transition offset < count && |tside|::is_ok(typed) {
