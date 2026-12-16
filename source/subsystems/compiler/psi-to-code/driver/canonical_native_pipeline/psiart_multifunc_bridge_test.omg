@@ -315,7 +315,9 @@ public machine test_divisor_proof_preserves_each_overflow_policy(
     let unknown: |facts|::OperandFact = |facts|::OperandFact { .. };
     require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 1, division, 3146, 2, ty, ty, unknown, one));
     require_ok(!compile_helper(bufs));
+    require_ok(!compile_for_profile(bufs, |target_profile_mod|::PROFILE_WASM32_FREESTANDING));
     require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 2, remainder, 3146, 2, ty, ty, unknown, one));
+    require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_WASM32_FREESTANDING));
     require_ok(compile_helper(bufs));
     let q: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     let r: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
@@ -377,6 +379,15 @@ machine compile_helper(
 ) -> bool
     crashes? Trap
 {
+    compile_for_profile(state, |target_profile_mod|::PROFILE_LINUX_X64)
+}
+
+machine compile_for_profile(
+    state: @mutable PsiartMultifuncTestBufs,
+    profile: u8
+) -> bool
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @state.publish_input,
         @mutable state.publish_scratch,
@@ -385,7 +396,7 @@ machine compile_helper(
     require_ok(published.ok && published.written <= state.psiart_bytes.length);
     let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @state.psiart_bytes[..published.written],
-        |target_profile_mod|::PROFILE_LINUX_X64,
+        profile,
         @mutable state.bridge_workspace,
         @mutable state.image_output[..]
     );

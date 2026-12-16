@@ -971,6 +971,15 @@ public machine test_wrapping_integer_carriers(
     let sum: [u8; 4] = [0x6A, 0xC1, 0x21, 2];
     check(buffers, half, 32767, half, 1, |scalar_body|::WRAPPING_INTEGER_ADD, @sum[..]);
 
+    // Saturation selects the carrier bound when the operand magnitude
+    // exceeds the remaining distance. Multiplication divides the limit
+    // by a nonzero magnitude before that same comparison.
+    let clamp: [u8; 4] = [0x54, 0x1b, 0xa7, 0xc0];
+    check(buffers, byte, 127, byte, 1, |scalar_body|::SATURATING_INTEGER_ADD, @clamp[..]);
+    check(buffers, byte, 18446744073709551488, byte, 1, |scalar_body|::SATURATING_INTEGER_SUBTRACT, @clamp[..]);
+    let product: [u8; 4] = [0x50, 0x1b, 0x80, 0x20];
+    check(buffers, word, 18446744073709551615, word, 2, |scalar_body|::SATURATING_INTEGER_MULTIPLY, @product[..]);
+
     // A negative count must be reduced before it is narrowed to i32.
     let odd: |scalar_body|::ScalarType = |scalar_body|::signed_type(24);
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(64);
@@ -1485,23 +1494,11 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     );
     require_true(no_entry_res.status == |wasm_compiler|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE);
 
-    // 8. Unsupported operation (`SATURATING_INTEGER_ADD`) fails closed.
-    let unsupported_op: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(
-        buffers,
-        19u64,
-        23u64,
-        true,
-        |scalar_body|::SATURATING_INTEGER_ADD
-    );
-    require_true(unsupported_op.ok && unsupported_op.written > 0u64 && unsupported_op.written <= 16384u64);
-    let unsupported_res: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
-        @buffers.artifact_bytes[0u64..unsupported_op.written],
-        load_limits,
-        |wasm_compiler|::CoreEntry::Function,
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection,
-        @mutable buffers.compile_workspace,
-        @mutable buffers.wasm_output[..]
-    );
-    require_true(unsupported_res.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+    // An invalid select condition must fail even with two matching values.
+    let signature: |module_codec|::WasmFuncTypeSpan = buffers.compile_workspace.func_types[0];
+    buffers.compile_workspace.ops_pool[0] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 1);
+    buffers.compile_workspace.ops_pool[1] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 2);
+    buffers.compile_workspace.ops_pool[2] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0);
+    buffers.compile_workspace.ops_pool[3] = |atomics|::wasm_op_simple(|atomics|::OP_SELECT_I64);
+    require_true(|wasm_compiler|::validate_function_wasm_ops(signature, 0, 0, 0, 4, 1, @mutable buffers.compile_workspace) == |validator|::VALIDATE_ERR_TYPE_MISMATCH);
 }
