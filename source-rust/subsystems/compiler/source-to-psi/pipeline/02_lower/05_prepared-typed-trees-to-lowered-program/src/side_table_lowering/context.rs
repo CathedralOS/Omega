@@ -291,7 +291,7 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
+    pub(crate) fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
         if let Some(length) = self.typed.type_pool.const_u64_value(arg_ty) {
             return Some(length);
         }
@@ -327,6 +327,35 @@ impl<'a> SideTableContext<'a> {
             .iter()
             .find(|(entry_id, _)| *entry_id == record_id)
             .map(|(_, name)| name.as_str())
+    }
+
+    /// Resolves a non-generic `boundary trait` service name (e.g. `invokes SelectedBodyCheck`)
+    /// to its interned `ServiceId`, returning `None` for generic or unknown services so callers
+    /// fail closed on unlowered service terms like `invokes Sensor<17u64>`.
+    pub(crate) fn resolve_non_generic_boundary_service_id(
+        &self,
+        name: &str,
+    ) -> Option<semantic_vocabulary::ServiceId> {
+        let leaf = name.rsplit("::").next().unwrap_or(name);
+        if leaf.is_empty() || leaf == "none" {
+            return None;
+        }
+        let is_non_generic_boundary_trait = self.syntax.root_items().any(|item| {
+            matches!(
+                item,
+                syntax_trees::item::Item::Trait(trait_def)
+                    if trait_def.is_boundary
+                        && trait_def.type_parameters.is_empty()
+                        && trait_def.name.as_str(self.syntax) == leaf
+            )
+        });
+        if !is_non_generic_boundary_trait {
+            return None;
+        }
+        self.service_names
+            .iter()
+            .position(|entry| entry == leaf)
+            .and_then(|pos| semantic_vocabulary::ServiceId::new((pos + 1) as u64))
     }
 
     pub(crate) fn intern_service(&mut self, name: &str) -> semantic_vocabulary::ServiceId {

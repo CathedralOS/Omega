@@ -4287,6 +4287,97 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    fn lower_domain_membership_predicate(
+        &mut self,
+        subject: Expression,
+        domain_name: &str,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let Some(domain_def) = self.context.domain_definition_by_name(domain_name) else {
+            return Ok(None);
+        };
+        if let Some(access_policy) = domain_def.access_policy.as_deref()
+            && !self.access_policy_is_unrestricted(access_policy)
+        {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression(
+                    "this executable membership test requires retained authorized provenance",
+                ),
+            ));
+        }
+        let domain_facts: Vec<syntax_trees::item::ProofFact> = self
+            .context
+            .syntax
+            .items
+            .proof_facts(domain_def.facts)
+            .to_vec();
+        if domain_facts.is_empty() {
+            if domain_def.access_policy.is_none() {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("nominal domain membership without lowered carrier facts"),
+                ));
+            }
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            }));
+        }
+        let previous_self = self.self_substitution.replace(subject);
+        let mut combined: Option<Expression> = None;
+        for fact in domain_facts {
+            let fact_expr = match fact {
+                syntax_trees::item::ProofFact::Expression(expr_handle) => {
+                    self.lower_expression(expr_handle)
+                }
+                syntax_trees::item::ProofFact::Membership(inner) => {
+                    let inner_subject = self.lower_expression(inner.value);
+                    match inner_subject {
+                        Ok(_) => Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(true),
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source,
+                        }),
+                        Err(err) => Err(err),
+                    }
+                }
+            };
+            let fact_expr = match fact_expr {
+                Ok(expr) => expr,
+                Err(err) => {
+                    self.self_substitution = previous_self;
+                    return Err(err);
+                }
+            };
+            combined = Some(match combined {
+                None => fact_expr,
+                Some(prev) => Expression {
+                    call_context: None,
+                    kind: ExpressionKind::ShortCircuit {
+                        conjunction: true,
+                        left: Box::new(prev),
+                        right: Box::new(fact_expr),
+                    },
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source,
+                },
+            });
+        }
+        self.self_substitution = previous_self;
+        Ok(Some(combined.unwrap_or(Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source,
+        })))
+    }
+
     fn lower_match_expression(
         &mut self,
         match_expr: syntax_trees::expression::TableMatchExpression,
@@ -4421,6 +4512,38 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }),
                                 arm_value,
                             ));
+                        } else if let syntax_trees::expression::ExpressionNode::Name {
+                            members, ..
+                        } = *self.context.syntax.expressions.expression(pattern_expr)
+                            && let Some(domain_name) = self
+                                .context
+                                .syntax
+                                .expressions
+                                .identifier_path_members(members)
+                                .last()
+                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                            && let Some(domain_pred) = self.lower_domain_membership_predicate(
+                                subject_expr.clone(),
+                                &domain_name,
+                                arm_origin,
+                            )?
+                        {
+                            let selector_guard = if arm.guard.is_valid() {
+                                let guard_expr = self.lower_expression(arm.guard)?;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::ShortCircuit {
+                                        conjunction: true,
+                                        left: Box::new(domain_pred),
+                                        right: Box::new(guard_expr),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                }
+                            } else {
+                                domain_pred
+                            };
+                            arms.push((Selector::Guard(selector_guard), arm_value));
                         } else {
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
@@ -5156,6 +5279,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .is_none()
             {
                 u64::from(raw_arg)
+            } else if let Some(type_id) = TypeId::new(raw_arg)
+                && let Some(val) = self.context.resolve_const_type_arg_u64(type_id)
+            {
+                val
             } else {
                 continue;
             };

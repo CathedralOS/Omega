@@ -2653,3 +2653,28 @@ fn inferred_array_equation_call_positive_and_negative_twins() {
         "expected {neg_rel} to fail closed when array equation does not hold"
     );
 }
+
+#[test]
+fn pure_no_use_invokes_service_and_domain_pattern_match_twins() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+    for rel in [
+        "samples/spec/language/checked_asm_compare_preserves/local/main.omg",
+        "samples/spec/language/invokes_callable_ceiling/valid/main.omg",
+        "samples/spec/language/domain_pattern_match_bound/local/main.omg",
+    ] {
+        let files = vec![rel.to_owned()];
+        publish_sample_files_via_side_tables(&root, &files, &product_inputs)
+            .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
+    }
+    for rel in [
+        "samples/spec/language/invokes_callable_ceiling/invalid/main.omg",
+        "samples/spec/language/domain_membership_test/invalid_local/main.omg",
+    ] {
+        let files = vec![rel.to_owned()];
+        assert!(
+            publish_sample_files_via_side_tables(&root, &files, &product_inputs).is_err(),
+            "expected negative sample {rel} to fail closed"
+        );
+    }
+}
