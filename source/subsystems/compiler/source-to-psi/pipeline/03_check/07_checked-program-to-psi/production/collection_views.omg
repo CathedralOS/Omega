@@ -31,9 +31,48 @@ machine sequence(
     }
 }
 
+// Byte slices have their own wire carrier. Other fixed scalar
+// elements use the same declaration in the array and both views.
+public machine scalar_slice(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    let slice: u32 = |types|::type_data_a(pool, ty);
+    let element: u32 = |types|::type_data_a(pool, slice);
+    |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, ty) == |types|::REF_ACCESS_SHARED && |types|::type_data_c(pool, ty) == 0
+        && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE && element != |types|::TYPE_U8 && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
+}
+
+// The helper can precede its caller. Intern the primitive row in
+// either order, then retain the bare sequence for its parameter.
+public machine declare_scalar_slice(
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let slice: u32 = |types|::type_data_a(@typed.pool, ty);
+    let element: u32 = |types|::type_data_a(@typed.pool, slice);
+    let index: u64 = (element as u64) -| 1;
+    transition {
+        !scalar_slice(@typed.pool, ty) || index >= map.ids.length -> 0,
+        _ -> {
+            let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
+            let id: u64 = |codec|::scalar_storage_type(input, carrier, false, 0);
+            transition {
+                id == 0 || (map.ids[index] != 0 && map.ids[index] != id) -> 0,
+                _ -> {
+                    map.ids[index] = id;
+                    sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice)
+                }
+            }
+        }
+    }
+}
+
 // The shared parameter stores a bare slice. Its reference descriptor is
 // only materialized when a window is passed to another machine.
-public machine nominal_element(
+public machine declared_element(
     pool: @|types|::TypePool,
     ty: u32,
     source: |projection|::Place,
@@ -46,7 +85,7 @@ public machine nominal_element(
     transition {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
         |types|::type_data_b(pool, ty) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, ty) != 0 -> 0,
-        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || !|projection|::nominal(pool, element) -> 0,
+        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
         |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
@@ -136,7 +175,7 @@ public machine shared_descriptor(
 }
 
 public machine establish(
-    pool: @|types|::TypePool,
+    typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64,
     producer: u64,
@@ -149,23 +188,24 @@ public machine establish(
     let inst: |ir|::LoweredInst = program.insts[slot];
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
-    let slice: u32 = |types|::type_data_a(pool, inst.type_id);
+    let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
     transition {
         base == 0 || base > slot -> false,
         at >= program.insts.length || at >= places.length -> false,
         inst.arg_b != 0 || inst.imm_u64 != 0 -> false,
-        |types|::type_kind(pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
-        |types|::type_data_b(pool, inst.type_id) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, inst.type_id) != 0 -> false,
-        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> false,
+        |types|::type_kind(@typed.pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
+        |types|::type_data_b(@typed.pool, inst.type_id) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(@typed.pool, inst.type_id) != 0 -> false,
+        |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
             let array: u32 = program.insts[at].type_id;
             let source: |projection|::Place = places[at];
-            let element: u32 = |types|::type_data_a(pool, slice);
+            let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
             transition {
                 |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_OWNED -> false,
-                |types|::type_kind(pool, array) != |types|::TY_KIND_ARRAY || |types|::type_data_a(pool, array) != element -> false,
+                |types|::type_kind(@typed.pool, array) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array) != element -> false,
                 element == 0 || index >= map.ids.length -> false,
+                scalar_slice(@typed.pool, inst.type_id) && declare_scalar_slice(typed, inst.type_id, map, input) == 0 -> false,
                 map.ids[index] == 0 -> false,
                 _ -> {
                     let id: u64 = map.ids[index];

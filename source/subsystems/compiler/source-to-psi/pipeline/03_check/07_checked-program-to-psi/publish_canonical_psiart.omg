@@ -1522,6 +1522,7 @@ machine emit_array_access(
 // The read reuses the length operation's argument. No path, source or
 // selector is reconstructed from the original expression.
 machine emit_measured_read(
+    byte: bool,
     scalar: |scalar_body|::ScalarType,
     path: @|projection|::Projection,
     fact: |facts|::OperandFact,
@@ -1550,9 +1551,10 @@ machine emit_measured_read(
         _ -> {
             let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
             workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
-                op_tag: match path.count == 0 {
-                    true -> |structural|::OP_BYTE_SEQUENCE_READ,
-                    false -> |stores|::OP_ELEMENT_VIEW_READ_PROJECTED
+                op_tag: match {
+                    byte -> |structural|::OP_BYTE_SEQUENCE_READ,
+                    path.count == 0 -> |stores|::OP_ELEMENT_VIEW_READ,
+                    _ -> |stores|::OP_ELEMENT_VIEW_READ_PROJECTED
                 },
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                 first_a: argument as u32,
@@ -1614,8 +1616,12 @@ machine emit_element_view(
             let ty: u32 = program.insts[a - 1].type_id;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
-            let record: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
-            let tag: u8 = match record != 0 {
+            let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let record: u64 = match |collection_views|::scalar_slice(@typed.pool, ty) {
+                true -> 0,
+                false -> declared
+            };
+            let tag: u8 = match declared != 0 && (length || read || record != 0) {
                 true -> |structural|::OP_ELEMENT_VIEW_LENGTH,
                 false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
             };
@@ -1643,7 +1649,7 @@ machine emit_element_view(
             // Translate the checked relation only for the exact reloads
             // at this read. The upper operand is the adjacent measurement.
             let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
-            let limit: u64 = match read && (record != 0 || byte) && guard.collection == inst.arg_a && guard.index == inst.arg_b {
+            let limit: u64 = match read && (declared != 0 || byte) && guard.collection == inst.arg_a && guard.index == inst.arg_b {
                 true -> measured.id,
                 false -> 0
             };
@@ -1679,11 +1685,24 @@ machine emit_element_view(
                     next
                 },
                 b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
-                byte || projected -> {
+                byte || projected || (read && declared != 0 && record == 0) -> {
                     let index: u64 = workspace.val_remap[b - 1];
                     let bound: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, index, @workspace.input, state.first_op);
                     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, program.insts[output].type_id);
-                    emit_measured_read(scalar, path, bound, verdict.index_minimum_length[slot], limit, output, index, argument, measured.id, next, workspace)
+                    emit_measured_read(
+                        byte,
+                        scalar,
+                        path,
+                        bound,
+                        verdict.index_minimum_length[slot],
+                        limit,
+                        output,
+                        index,
+                        argument,
+                        measured.id,
+                        next,
+                        workspace
+                    )
                 },
                 _ -> {
                     let selector: u64 = workspace.val_remap[b - 1];
@@ -1790,7 +1809,7 @@ machine emit_place(
             emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
-                    @typed.pool,
+                    typed,
                     program,
                     slot,
                     state.next_op_id,
@@ -1965,7 +1984,7 @@ machine emit_place(
                     }
             }
         },
-        inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && |views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id) ->
+        inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && (|views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id) || |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id)) ->
             emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> emit_array_access(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
@@ -2791,18 +2810,22 @@ machine translate_program(
         transition !local.is_param || access == 0 {
             true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
             false -> {
-                let selected: |storage|::Declaration = match |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(
-                        @typed.pool,
-                        local.type_id
-                    ) {
-                    true -> {
+                let selected: |storage|::Declaration = match {
+                    |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(@typed.pool, local.type_id) -> {
                         let id: u64 = |views|::declare(@typed.pool, local.type_id, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
                         match id == 0 {
                             true -> |storage|::Declaration::Full,
                             false -> |storage|::Declaration::Ready { id: id }
                         }
                     },
-                    false -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
+                    |collection_views|::scalar_slice(@typed.pool, local.type_id) -> {
+                        let id: u64 = |collection_views|::declare_scalar_slice(typed, local.type_id, @mutable workspace.storage_types, @mutable workspace.input);
+                        match id == 0 {
+                            true -> |storage|::Declaration::Full,
+                            false -> |storage|::Declaration::Ready { id: id }
+                        }
+                    },
+                    _ -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
                 };
                 transition selected {
                     |storage|::Declaration::Unsupported -> CANONICAL_PUB_UNSUPPORTED_TYPE,
