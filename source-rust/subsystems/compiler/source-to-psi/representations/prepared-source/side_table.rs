@@ -275,13 +275,13 @@ pub struct SpecializationEntry {
     pub specialized_consts: DenseSliceRange,
 }
 
-/// Sorted lookup key for O(log S) specialization deduplication without hash maps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct SpecLookupKey {
-    key_hash: u64,
-    declaration_symbol_id: u32,
-    type_arg_count: u32,
-    spec_id: SpecId,
+/// Open-addressed hash table indexing [`PreparedSideTable::specs`] by
+/// `(declaration_symbol_id, type_args)` in O(1) without hash maps or `Vec::insert`.
+#[derive(Debug, Clone, Default)]
+struct SpecLookupIndex {
+    /// 1-based [`SpecId`] raw values (`0` = empty slot).
+    buckets: Vec<u32>,
+    indexed_specs: usize,
 }
 
 /// Fail-closed Stage 04 preparation refusal kinds (mirrors `PREP_REFUSAL_*` in Omega).
@@ -353,7 +353,7 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
 ///
 /// All dense and sparse tables live in flat contiguous `Vec`s with zero
 /// `HashMap`/`BTreeMap` and pure `u32` slot indexing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct PreparedSideTable {
     /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
     pub const_values: Vec<PreparedConstValue>,
@@ -370,8 +370,8 @@ pub struct PreparedSideTable {
     pub specs: Vec<SpecializationEntry>,
     /// Flat contiguous backing buffer of type argument IDs for all [`Self::specs`].
     pub spec_type_args: Vec<u32>,
-    /// Sorted lookup index over [`Self::specs`] for O(log S) deduplication.
-    spec_lookup_index: Vec<SpecLookupKey>,
+    /// Open-addressed hash index over [`Self::specs`] for O(1) lookup and registration.
+    spec_lookup_index: SpecLookupIndex,
 
     /// Flat contiguous per-specialization specialized `TypeId` slices (`0 = NONE`).
     pub spec_expr_types: Vec<u32>,
@@ -393,6 +393,28 @@ pub struct PreparedSideTable {
     pub metrics: PreparedMetrics,
 }
 
+impl PartialEq for PreparedSideTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.const_values == other.const_values
+            && self.evaluated_constants == other.evaluated_constants
+            && self.symbol_consts == other.symbol_consts
+            && self.expression_consts == other.expression_consts
+            && self.const_eval_states == other.const_eval_states
+            && self.specs == other.specs
+            && self.spec_type_args == other.spec_type_args
+            && self.spec_expr_types == other.spec_expr_types
+            && self.spec_expr_symbols == other.spec_expr_symbols
+            && self.spec_expr_coercions == other.spec_expr_coercions
+            && self.spec_expr_consts == other.spec_expr_consts
+            && self.closed_calls == other.closed_calls
+            && self.provider_bindings == other.provider_bindings
+            && self.prepare_refusals == other.prepare_refusals
+            && self.metrics == other.metrics
+    }
+}
+
+impl Eq for PreparedSideTable {}
+
 impl PreparedSideTable {
     /// Creates an empty [`PreparedSideTable`].
     pub fn new() -> Self {
@@ -408,7 +430,7 @@ impl PreparedSideTable {
         Self {
             specs: Vec::with_capacity(specialization_capacity),
             spec_type_args: Vec::with_capacity(type_arg_capacity),
-            spec_lookup_index: Vec::with_capacity(specialization_capacity),
+            spec_lookup_index: SpecLookupIndex::default(),
             spec_expr_types: Vec::with_capacity(specialized_expression_capacity),
             spec_expr_symbols: Vec::with_capacity(specialized_expression_capacity),
             spec_expr_coercions: Vec::with_capacity(specialized_expression_capacity),
@@ -594,35 +616,92 @@ impl PreparedSideTable {
     // Specializations and per-specialization dense slices
     // -------------------------------------------------------------------------
 
+    fn rebuild_spec_lookup_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.specs.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        for (slot_index, entry) in self.specs.iter().enumerate() {
+            let mut bucket = (entry.key_hash as usize) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = SpecId::from_zero_based(slot_index).raw();
+        }
+        self.spec_lookup_index = SpecLookupIndex {
+            buckets,
+            indexed_specs: self.specs.len(),
+        };
+    }
+
+    #[inline]
+    fn spec_slot_matches(
+        &self,
+        slot_index: usize,
+        key_hash: u64,
+        declaration_symbol_id: u32,
+        type_arg_count: u32,
+        type_args: &[u32],
+    ) -> bool {
+        let Some(entry) = self.specs.get(slot_index) else {
+            return false;
+        };
+        entry.key_hash == key_hash
+            && entry.declaration_symbol_id == declaration_symbol_id
+            && entry.type_args.length == type_arg_count
+            && self
+                .spec_type_args
+                .get(entry.type_args.as_usize_range())
+                .is_some_and(|stored| stored == type_args)
+    }
+
     /// Finds an existing specialization matching `(declaration_symbol_id, type_args)`
-    /// in O(log S) using the sorted lookup index.
+    /// in O(1) using the open-addressed lookup table (falling back to a linear scan
+    /// if [`Self::specs`] was mutated externally).
     pub fn find_specialization(
         &self,
         declaration_symbol_id: u32,
         type_args: &[u32],
     ) -> Option<SpecId> {
-        if declaration_symbol_id == NONE_SENTINEL {
+        if declaration_symbol_id == NONE_SENTINEL || self.specs.is_empty() {
             return None;
         }
         let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
         let type_arg_count = u32::try_from(type_args.len()).ok()?;
-        let start_position = self.spec_lookup_index.partition_point(|candidate| {
-            (
-                candidate.key_hash,
-                candidate.declaration_symbol_id,
-                candidate.type_arg_count,
-            ) < (key_hash, declaration_symbol_id, type_arg_count)
-        });
-        for candidate in &self.spec_lookup_index[start_position..] {
-            if candidate.key_hash != key_hash
-                || candidate.declaration_symbol_id != declaration_symbol_id
-                || candidate.type_arg_count != type_arg_count
-            {
-                break;
+        if self.spec_lookup_index.indexed_specs == self.specs.len()
+            && !self.spec_lookup_index.buckets.is_empty()
+        {
+            let mask = self.spec_lookup_index.buckets.len() - 1;
+            let mut bucket = (key_hash as usize) & mask;
+            loop {
+                let raw = self.spec_lookup_index.buckets[bucket];
+                if raw == 0 {
+                    return None;
+                }
+                let slot_index = (raw - 1) as usize;
+                if self.spec_slot_matches(
+                    slot_index,
+                    key_hash,
+                    declaration_symbol_id,
+                    type_arg_count,
+                    type_args,
+                ) {
+                    return SpecId::new(raw);
+                }
+                bucket = (bucket + 1) & mask;
             }
-            let entry = &self.specs[candidate.spec_id.zero_based_index()];
-            if &self.spec_type_args[entry.type_args.as_usize_range()] == type_args {
-                return Some(candidate.spec_id);
+        }
+        for slot_index in 0..self.specs.len() {
+            if self.spec_slot_matches(
+                slot_index,
+                key_hash,
+                declaration_symbol_id,
+                type_arg_count,
+                type_args,
+            ) {
+                return Some(SpecId::from_zero_based(slot_index));
             }
         }
         None
@@ -634,7 +713,8 @@ impl PreparedSideTable {
         self.find_specialization(declaration_symbol_id, &[])
     }
 
-    /// Registers `(declaration_symbol_id, type_args)` or returns its existing [`SpecId`].
+    /// Registers `(declaration_symbol_id, type_args)` or returns its existing [`SpecId`]
+    /// in O(1) amortized time.
     ///
     /// For a newly registered specialization, pre-allocates contiguous zeroed
     /// (`0 = NONE`) slices of length `body_expression_count` in the four flat
@@ -653,15 +733,46 @@ impl PreparedSideTable {
         if declaration_symbol_id == NONE_SENTINEL {
             return None;
         }
-        if let Some(existing) = self.find_specialization(declaration_symbol_id, type_args) {
-            return Some(existing);
-        }
-
-        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
-        let type_arg_offset =
-            u32::try_from(self.spec_type_args.len()).expect("spec_type_args offset exceeds u32");
         let type_arg_count =
             u32::try_from(type_args.len()).expect("specialization type_args length exceeds u32");
+        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
+
+        if self.spec_lookup_index.indexed_specs != self.specs.len()
+            || self.spec_lookup_index.buckets.is_empty()
+            || (self.specs.len() + 1) * 10 >= self.spec_lookup_index.buckets.len() * 7
+        {
+            let target_cap = self
+                .spec_lookup_index
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(self.specs.len().saturating_mul(2))
+                .max(64);
+            self.rebuild_spec_lookup_index(target_cap);
+        }
+
+        let mask = self.spec_lookup_index.buckets.len() - 1;
+        let mut bucket = (key_hash as usize) & mask;
+        loop {
+            let raw = self.spec_lookup_index.buckets[bucket];
+            if raw == 0 {
+                break;
+            }
+            let slot_index = (raw - 1) as usize;
+            if self.spec_slot_matches(
+                slot_index,
+                key_hash,
+                declaration_symbol_id,
+                type_arg_count,
+                type_args,
+            ) {
+                return SpecId::new(raw);
+            }
+            bucket = (bucket + 1) & mask;
+        }
+
+        let type_arg_offset =
+            u32::try_from(self.spec_type_args.len()).expect("spec_type_args offset exceeds u32");
         self.spec_type_args.extend_from_slice(type_args);
 
         let specialized_types =
@@ -687,18 +798,8 @@ impl PreparedSideTable {
             specialized_coercions,
             specialized_consts,
         });
-
-        let lookup_key = SpecLookupKey {
-            key_hash,
-            declaration_symbol_id,
-            type_arg_count,
-            spec_id,
-        };
-        let insert_position = self
-            .spec_lookup_index
-            .binary_search(&lookup_key)
-            .unwrap_or_else(|position| position);
-        self.spec_lookup_index.insert(insert_position, lookup_key);
+        self.spec_lookup_index.buckets[bucket] = spec_id.raw();
+        self.spec_lookup_index.indexed_specs = self.specs.len();
 
         if !type_args.is_empty() {
             self.metrics.generic_specializations_count =
@@ -1126,4 +1227,72 @@ const fn provider_binding_key(
         None => SpecId::NONE,
     };
     (requirement_symbol_id, spec_raw)
+}
+
+#[cfg(test)]
+mod spec_lookup_index_tests {
+    use super::*;
+
+    #[test]
+    fn specialization_index_deduplicates_across_rehashes_and_external_mutation() {
+        let mut table = PreparedSideTable::new();
+        let mut mono_ids = Vec::new();
+        for sym in 1..=120u32 {
+            let id = table
+                .register_monomorphic_specialization(sym, sym, false, 0, 0)
+                .expect("monomorphic specialization should register");
+            assert_eq!(
+                table.register_monomorphic_specialization(sym, sym, false, 0, 0),
+                Some(id)
+            );
+            mono_ids.push(id);
+        }
+        for (index, &id) in mono_ids.iter().enumerate() {
+            assert_eq!(
+                table.find_monomorphic_specialization((index as u32) + 1),
+                Some(id)
+            );
+        }
+
+        let mut generic_ids = Vec::new();
+        for arg in 1..=80u32 {
+            let id = table
+                .register_specialization(500, 10, false, &[arg, arg + 1], 0, 2)
+                .expect("generic specialization should register");
+            assert_eq!(
+                table.register_specialization(500, 10, false, &[arg, arg + 1], 0, 2),
+                Some(id)
+            );
+            generic_ids.push(id);
+        }
+        for (index, &id) in generic_ids.iter().enumerate() {
+            let arg = (index as u32) + 1;
+            assert_eq!(table.find_specialization(500, &[arg, arg + 1]), Some(id));
+        }
+        assert_eq!(table.find_specialization(500, &[999, 1000]), None);
+
+        // External mutation falls back cleanly on lookup and self-heals on next registration.
+        let manual_offset = u32::try_from(table.spec_type_args.len()).unwrap();
+        table.spec_type_args.extend_from_slice(&[777, 888]);
+        let manual_id = SpecId::from_zero_based(table.specs.len());
+        table.specs.push(SpecializationEntry {
+            declaration_symbol_id: 900,
+            declaration_index: 1,
+            is_nested: false,
+            type_args: DenseSliceRange::new(manual_offset, 2),
+            key_hash: hash_specialization_key(900, &[777, 888]),
+            body_expression_base: 0,
+            body_expression_count: 0,
+            specialized_types: DenseSliceRange::EMPTY,
+            specialized_symbols: DenseSliceRange::EMPTY,
+            specialized_coercions: DenseSliceRange::EMPTY,
+            specialized_consts: DenseSliceRange::EMPTY,
+        });
+        assert_eq!(table.find_specialization(900, &[777, 888]), Some(manual_id));
+        let next = table
+            .register_monomorphic_specialization(901, 2, false, 0, 0)
+            .unwrap();
+        assert_eq!(table.find_specialization(900, &[777, 888]), Some(manual_id));
+        assert_eq!(table.find_monomorphic_specialization(901), Some(next));
+    }
 }
