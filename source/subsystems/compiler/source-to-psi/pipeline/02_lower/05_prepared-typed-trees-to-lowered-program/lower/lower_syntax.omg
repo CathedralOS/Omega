@@ -3213,9 +3213,9 @@ machine lower_instance(
                 let clause: |machines|::OperationalClause = page.items[slot];
                 match clause.kind {
                     |machines|::ClauseKind::ReachesNone -> {
-                        match machine_id > 0 && machine_id as u64 <= program.authored_reach.length {
+                        match machine_id > 0 && machine_id as u64 <= program.reach.authored.length {
                             true -> {
-                                program.authored_reach[(machine_id - 1) as u64] = true;
+                                program.reach.authored[(machine_id - 1) as u64] = true;
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
