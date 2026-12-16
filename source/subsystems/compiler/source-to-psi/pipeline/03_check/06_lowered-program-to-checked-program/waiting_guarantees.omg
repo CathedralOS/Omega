@@ -1,0 +1,293 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {stage06_effects_check}/operational.omg;
+
+use call_progress.omg as calls;
+
+public data Waiting {
+    required: [u8; |ir|::MAX_LOWERED_MACHINES];
+    summaries: [u8; |ir|::MAX_LOWERED_MACHINES];
+}
+
+// effects/operational.rs seeds the greatest fixed point with published
+// possibilities. A declaration alone never discharges a guarantee.
+public machine seed(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64,
+    count: u64,
+    waits: @mutable Waiting,
+    needed: bool
+) -> bool
+    requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> needed,
+        true -> {
+            let owner: u64 = program.machines[slot].sym_id as u64;
+            let contract: |types|::WaitingContract = match owner > 0 && owner <= typed.waiting.length {
+                true -> typed.waiting[owner - 1],
+                false -> |types|::WaitingContract { .. }
+            };
+            let suspension: u8 = contract.suspend_modality;
+            let blocking: u8 = contract.block_modality;
+            let required: u8 = mask(suspension == |semantics|::MODALITY_MUST, blocking == |semantics|::MODALITY_MUST);
+            waits.required[slot] = required;
+            waits.summaries[slot] = mask(suspension != |semantics|::MODALITY_NEVER, blocking != |semantics|::MODALITY_NEVER);
+            seed(program, typed, slot + 1, count, waits, needed || required != 0)
+        }
+    }
+
+    machine mask(
+        suspension: bool,
+        blocking: bool
+    ) -> u8 {
+        let first: u8 = match suspension {
+            true -> |operational|::MUST_SUSPEND,
+            false -> 0
+        };
+        let second: u8 = match blocking {
+            true -> |operational|::MUST_BLOCK,
+            false -> 0
+        };
+        first | second
+    }
+}
+
+public machine check(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+{
+    mutable scratch: Scratch;
+    // Each changing pass loses at least one of the two bits on one
+    // machine. One final pass observes convergence.
+    transition converge(program, graph, count, waits, @mutable scratch, 2 * count + 1) {
+        false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        true -> verify(waits, 0, count, verdict)
+    }
+}
+
+machine converge(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    scratch: @mutable Scratch,
+    budget: u64
+) -> bool
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+    terminates by budget
+{
+    let blocks: u64 = program.block_count as u64;
+    transition {
+        budget == 0 || blocks > |ir|::MAX_LOWERED_BLOCKS -> false,
+        !fill(program, graph, waits, 0, blocks, scratch) -> false,
+        !update(program, 0, count, blocks, waits, scratch, false) -> true,
+        _ -> converge(program, graph, count, waits, scratch, budget - 1)
+    }
+
+    machine update(
+        program: @|ir|::LoweredProgram,
+        slot: u64,
+        count: u64,
+        blocks: u64,
+        waits: @mutable Waiting,
+        scratch: @mutable Scratch,
+        changed: bool
+    ) -> bool
+        requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
+        requires
+        blocks <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by count - slot
+    {
+        transition slot < count {
+            false -> changed,
+            true -> {
+                let entry: u64 = program.machines[slot].entry_block as u64;
+                let before: u8 = waits.summaries[slot];
+                let after: u8 = match before == 0 || entry == 0 || entry > blocks {
+                    true -> 0,
+                    false ->
+                        before & |operational|::compute_machine_must(
+                            blocks,
+                            entry - 1,
+                            @scratch.blocks[..],
+                            @scratch.successors[..],
+                            @mutable scratch.reachable[..],
+                            @mutable scratch.incoming[..],
+                            @mutable scratch.queued[..],
+                            @mutable scratch.worklist[..]
+                        )
+                };
+                waits.summaries[slot] = after;
+                update(program, slot + 1, count, blocks, waits, scratch, changed || before != after)
+            }
+        }
+    }
+}
+
+machine verify(
+    waits: @Waiting,
+    slot: u64,
+    count: u64,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
+    terminates by count - slot
+{
+    transition slot < count {
+        false -> {},
+        true -> {
+            let missing: u8 = waits.required[slot] & (waits.summaries[slot] ^ |operational|::MUST_BOTH);
+            transition {
+                (missing & |operational|::MUST_SUSPEND) != 0 ->
+                    |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_MUST_SUSPEND, (slot + 1) as u32, 0, 0, 0),
+                (missing & |operational|::MUST_BLOCK) != 0 ->
+                    |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_MUST_BLOCK, (slot + 1) as u32, 0, 0, 0),
+                _ -> verify(waits, slot + 1, count, verdict)
+            }
+        }
+    }
+}
+
+data Scratch {
+    blocks: [|operational|::OpEffectBlock; |ir|::MAX_LOWERED_BLOCKS];
+    successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
+    reachable: [bool; |ir|::MAX_LOWERED_BLOCKS];
+    incoming: [u8; |ir|::MAX_LOWERED_BLOCKS];
+    queued: [bool; |ir|::MAX_LOWERED_BLOCKS];
+    worklist: [u32; |ir|::MAX_LOWERED_BLOCKS];
+}
+
+// Use global block slots so a folded tail edge can reach another
+// member's entry. Only normal returns participate in the intersection.
+machine fill(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    waits: @Waiting,
+    index: u64,
+    count: u64,
+    scratch: @mutable Scratch
+) -> bool
+    requires index <= count && count <= |ir|::MAX_LOWERED_BLOCKS
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            let block: |ir|::LoweredBlock = program.blocks[index];
+            let kind: u8 = block.terminator_kind;
+            let first: u64 = block.inst_start as u64;
+            let length: u64 = block.inst_count as u64;
+            let limit: u64 = program.inst_count as u64;
+            let edge: u64 = index + index;
+            let jump: u32 = loop_target(program, graph, index, first + length);
+            let primary: u32 = match jump == 0 {
+                true -> block.term_target_true,
+                false -> jump
+            };
+            let width: u64 = match {
+                jump != 0 || kind == |ir|::TERM_JUMP -> 1,
+                kind == |ir|::TERM_BRANCH -> 2,
+                kind == |ir|::TERM_RETURN || kind == |ir|::TERM_CRASH -> 0,
+                _ -> 3
+            };
+            transition {
+                first > limit || length > limit - first || width > 2 -> false,
+                width > 0 && !put_target(scratch, edge, primary, count) -> false,
+                width == 2 && !put_target(scratch, edge + 1, block.term_target_false, count) -> false,
+                _ -> {
+                    // A folded call contributes on the outgoing jump. It is
+                    // never a normal return from this block.
+                    let mask: u8 = body_mask(program, graph, waits, first, length, 0);
+                    transition mask > |operational|::MUST_BOTH {
+                        true -> false,
+                        false -> {
+                            scratch.blocks[index] = |operational|::OpEffectBlock {
+                                is_return: kind == |ir|::TERM_RETURN && jump == 0,
+                                body_must_mask: mask,
+                                edge_must_mask: 0,
+                                succ_start: edge as u32,
+                                succ_end: (edge + width) as u32
+                            };
+                            fill(program, graph, waits, index + 1, count, scratch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// lower/control/control.rs::loops folds tail calls inside a recursive
+// component. A cycle with no reachable return proves no guarantee.
+machine loop_target(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    index: u64,
+    end: u64
+) -> u32
+    requires index < |ir|::MAX_LOWERED_BLOCKS
+{
+    let caller: u64 = graph.tail_callers[index] as u64;
+    transition {
+        caller == 0 || caller > graph.component.length || end == 0 || end > graph.callees.length -> 0,
+        _ -> {
+            let target: u64 = graph.callees[end - 1] as u64;
+            let target_slot: u64 = target -| 1;
+            let group: u64 = graph.component[caller - 1];
+            transition {
+                target_slot >= |ir|::MAX_LOWERED_MACHINES || target == 0 || group == 0 -> 0,
+                group != graph.component[target_slot] -> 0,
+                _ -> program.machines[target_slot].entry_block
+            }
+        }
+    }
+}
+
+machine put_target(
+    scratch: @mutable Scratch,
+    edge: u64,
+    target: u32,
+    count: u64
+) -> bool {
+    transition edge < scratch.successors.length && target > 0 && (target as u64) <= count {
+        false -> false,
+        true -> {
+            scratch.successors[edge] = target -1;
+            true
+        }
+    }
+}
+
+machine body_mask(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    waits: @Waiting,
+    at: u64,
+    remaining: u64,
+    mask: u8
+) -> u8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> mask,
+        at >= program.insts.length -> 4,
+        program.insts[at].op != |ir|::OP_CALL -> body_mask(program, graph, waits, at + 1, remaining - 1, mask),
+        _ -> {
+            let id: u64 = graph.callees[at] as u64;
+            transition {
+                id == 0 || id > waits.summaries.length || id >(program.machine_count as u64) -> 4,
+                _ -> body_mask(program, graph, waits, at + 1, remaining - 1, mask | waits.summaries[id - 1])
+            }
+        }
+    }
+}

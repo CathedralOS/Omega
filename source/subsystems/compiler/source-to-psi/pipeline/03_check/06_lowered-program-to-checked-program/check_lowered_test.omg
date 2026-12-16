@@ -2375,7 +2375,7 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         |cverdict|::init_checked_verdict(@mutable verdict);
         verdict.exact_arithmetic_proved[2] = proved;
         |progress|::record(@mutable graph, program, typed, 1, 1, 1, call, @mutable verdict);
-        |progress|::check(@mutable graph, 1, @mutable verdict);
+        |progress|::check(@mutable graph, 1, false, @mutable verdict);
         |cverdict|::is_ok(@verdict)
     }
 }

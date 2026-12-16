@@ -342,7 +342,12 @@ machine source_check_error(
         |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> "omega: source name resolution failed",
         |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> "omega: source type checking failed",
         |frontend|::ParseThroughCheckResult::PrepareRefused { .. } -> "omega: source preparation failed",
-        |frontend|::ParseThroughCheckResult::LowerRefused { .. } -> "omega: source lowering failed",
+        |frontend|::ParseThroughCheckResult::LowerRefused { refusal } ->
+            match refusal.kind {
+                |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
+                    "omega: a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
+                _ -> "omega: source lowering failed"
+            },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
             match refusal.kind {
                 |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "omega: CHECK_REFUSAL_MISSING_TERMINATOR",
@@ -866,6 +871,8 @@ machine build_input_error(
                         |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
                         |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
                         |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
+                        |ir|::LOWER_REFUSAL_SUSPENSION_POSITION ->
+                            "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression",
                         _ -> "could not lower the selected Build program"
                     },
                 |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
