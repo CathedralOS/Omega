@@ -1,0 +1,466 @@
+// Trait applications use syntax handles into one page and symbols into the
+// whole module. Compare the selected conformance to the formal trait, then
+// apply each refined ceiling to the implementation of its base operation.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg as refs;
+use {syntax_trees_text}/declarations.omg as decl;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+machine symbol(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    let id: u64 = handle.arena_index as u64;
+    match id > 0 && id <= table.type_syms.length {
+        true -> table.type_syms[id - 1],
+        false -> 0
+    }
+}
+
+machine local_root(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    selected: u32,
+    kind: u8
+) -> u64 {
+    let id: u64 = selected as u64;
+    transition {
+        id == 0 || id > table.symbol_count as u64 || id > |symbols|::MAX_SYMBOLS -> |parser|::ROOT_ITEM_CAPACITY,
+        table.symbol_parent[id - 1] != table.active_module || table.symbol_kind[id - 1] != kind -> |parser|::ROOT_ITEM_CAPACITY,
+        _ -> {
+            // A shared namespace can include multiple syntax pages. Only a
+            // single-file check omits the binding from root index to symbol.
+            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            match root_syms.length == 0 || (index < root_syms.length && root_syms[index] == selected) {
+                true -> index,
+                false -> |parser|::ROOT_ITEM_CAPACITY
+            }
+        }
+    }
+}
+
+machine mismatch(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    site: |ids|::Identifier
+) {
+    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, site.source_span.span.start, site.source_span.span.end, 0, 0)
+}
+
+public machine check(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    application: |machines|::ConformanceItem,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let handle: |rel|::PageHandle = application.trait_reference;
+    let id: u64 = handle.arena_index as u64;
+    let owner: u64 = local_root(table, root_syms, symbol(table, handle), |symbols|::KIND_TRAIT);
+    transition {
+        owner >= roots.count || owner >= roots.items.length || id == 0 || id > roots.tables.type_references.nodes.length -> {},
+        _ -> {
+            let node: |refs|::TypeReferenceNode = roots.tables.type_references.nodes[id - 1];
+            match node {
+                |refs|::TypeReferenceNode::Generic { arguments,.. } -> {
+                    let trait_root: |parser|::Root = roots.items[owner];
+                    match trait_root {
+                        |parser|::Root::Trait { declaration } ->
+                            arguments_match(source, roots, table, root_syms, declaration.generics.type_parameters, arguments, arguments.count, typed),
+                        _ -> mismatch(typed, application.alias)
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+// One-based handles reserve zero for a missing slot. Widen the two
+// page coordinates before adding so a malformed span cannot wrap.
+machine handle_at(
+    span: |rel|::PageHandleSpan,
+    index: u32
+) -> u64 {
+    match span.start.arena_index > 0 && index < span.count {
+        true -> (span.start.arena_index as u64) + (index as u64),
+        false -> 0
+    }
+}
+
+machine arguments_match(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    formals: |rel|::PageHandleSpan,
+    arguments: |rel|::PageHandleSpan,
+    remaining: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let index: u32 = arguments.count -| remaining;
+    let a: u64 = handle_at(arguments, index);
+    let p: u64 = handle_at(formals, index);
+    transition {
+        remaining == 0 || !|types|::is_ok(typed) -> {},
+        a == 0 || a > roots.tables.type_references.arguments.length || p == 0 || p > roots.tables.generics.types.length ->
+            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let actual: u32 = symbol(table, roots.tables.type_references.arguments[a -| 1]);
+            let id: u64 = actual as u64;
+            match id > 0 && id <= table.symbol_kind.length && table.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE {
+                true -> {
+                    let formal: |decl|::TypeParameter = roots.tables.generics.types[p -| 1];
+                    let implementation: u64 = local_root(table, root_syms, actual, |symbols|::KIND_CONFORMANCE);
+                    transition {
+                        implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),
+                        _ ->
+                            match formal.kind {
+                                |decl|::TypeParameterKind::Const { type_reference } ->
+                                    select_provider(
+                                        source,
+                                        roots,
+                                        table,
+                                        root_syms,
+                                        formal.name,
+                                        symbol(table, type_reference),
+                                        roots.items[implementation],
+                                        typed
+                                    ),
+                                _ -> mismatch(typed, formal.name)
+                            }
+                    }
+                },
+                false -> {}
+            };
+            arguments_match(source, roots, table, root_syms, formals, arguments, remaining - 1, typed)
+        }
+    }
+}
+
+machine select_provider(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    name: |ids|::Identifier,
+    schema: u32,
+    selected: |parser|::Root,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let required: u64 = local_root(table, root_syms, schema, |symbols|::KIND_TRAIT);
+    transition {
+        required >= roots.count || required >= roots.items.length -> mismatch(typed, name),
+        _ -> {
+            let schema_root: |parser|::Root = roots.items[required];
+            match schema_root {
+                |parser|::Root::Trait { declaration as bound } ->
+                    match selected {
+                        |parser|::Root::Conformance { declaration as provider } -> {
+                            let base: u32 = match bound.refines.arena_index != 0 {
+                                true -> symbol(table, bound.refines),
+                                false -> schema
+                            };
+                            let root: u64 = local_root(table, root_syms, base, |symbols|::KIND_TRAIT);
+                            transition {
+                                root >= roots.count || root >= roots.items.length || symbol(table, provider.trait_reference) != base || provider.generics.type_parameters.count != 0 ->
+                                    mismatch(typed, provider.alias),
+                                _ -> {
+                                    let parent: |parser|::Root = roots.items[root];
+                                    match parent {
+                                        |parser|::Root::Trait { declaration } ->
+                                            match {
+                                                declaration.generics.type_parameters.count != 0 || declaration.refines.arena_index != 0 || declaration.parents.count != 0 || declaration.machines.count != provider.members.count ->
+                                                    mismatch(typed, provider.alias),
+                                                _ ->
+                                                    requirements(
+                                                        source,
+                                                        roots,
+                                                        table,
+                                                        base,
+                                                        declaration.machines,
+                                                        bound.refinement_clauses,
+                                                        provider.members,
+                                                        declaration.machines.count,
+                                                        typed
+                                                    )
+                                            },
+                                        _ -> mismatch(typed, provider.alias)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> mismatch(typed, name)
+                    },
+                _ -> mismatch(typed, name)
+            }
+        }
+    }
+}
+
+machine name_id(
+    source: @[u8],
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    name: |ids|::Identifier
+) -> u32 {
+    let start: u64 = name.source_span.span.start;
+    let end: u64 = name.source_span.span.end;
+    match start < end && end <= source.length {
+        true -> |symbols|::lookup_name_id(@table.names, @source[start..end]),
+        false -> 0
+    }
+}
+
+// Waiting clauses survive on the typed signature. Reject obligations
+// that cannot yet be represented by a boundary application.
+public machine supported_clauses(
+    page: @|machines|::ClausePage,
+    span: |rel|::PageHandleSpan,
+    generation: u32
+) -> bool {
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    let used: u64 = page.used as u64;
+    transition {
+        count == 0 -> true,
+        generation == 0 || span.start.generation != generation -> false,
+        used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+        _ -> clauses(@page.items[..used], first - 1, count)
+    }
+}
+
+machine clauses(
+    items: @[|machines|::OperationalClause],
+    index: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        index >= items.length || items[index].facts.count != 0 -> false,
+        _ -> {
+            let kind: |machines|::ClauseKind = items[index].kind;
+            transition kind in |machines|::ClauseKind::ReachesNone || kind in |machines|::ClauseKind::Reaches || kind in |machines|::ClauseKind::Suspends
+                    || kind in |machines|::ClauseKind::Blocks {
+                false -> false,
+                true -> clauses(items, index + 1, count - 1)
+            }
+        }
+    }
+}
+
+// Until inline signatures have typed slots, a parameter, result or
+// service row needs evidence unavailable to this comparison.
+machine closed_signature(
+    roots: @|parser|::ParsedRootItems,
+    signature: |machines|::Machine
+) -> bool {
+    signature.parameters.count == 0 && signature.native_callback_parameters.count == 0 && signature.return_type.arena_index == 0 && signature.generics.type_parameters.count == 0
+        && signature.service_reaches.count == 0 && !signature.service_reach_is_installation_bound && signature.invokes.count == 0 && supported_clauses(
+        @roots.clauses,
+        signature.clauses,
+        roots.tables.text.sources[0].generation
+    )
+}
+
+machine requirements(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    base_symbol: u32,
+    signatures: |rel|::PageHandleSpan,
+    refinements: |rel|::PageHandleSpan,
+    members: |rel|::PageHandleSpan,
+    remaining: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let index: u32 = signatures.count -| remaining;
+    let id: u64 = handle_at(signatures, index);
+    transition {
+        remaining == 0 || !|types|::is_ok(typed) -> {},
+        id == 0 || id > roots.signatures.items.length || id >(roots.signatures.used as u64) ->
+            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let base: |machines|::Machine = roots.signatures.items[id - 1];
+            let at: u64 = base.path.start.arena_index as u64;
+            transition {
+                at == 0 || at > roots.members.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let name: |ids|::Identifier = roots.members[at - 1];
+                    let operation: u32 = |symbols|::find_child_by_decl_and_kind(table, base_symbol, (id - 1) as u32, |symbols|::KIND_STATE);
+                    let key: u32 = match operation > 0 && (operation as u64) <= table.symbol_name.length {
+                        true -> table.symbol_name[(operation - 1) as u64],
+                        false -> 0
+                    };
+                    let selected: u64 = member(source, @roots.conformances, table, members, key, members.count, 0);
+                    match selected > 0 && selected <= roots.conformances.items.length {
+                        false -> mismatch(typed, name),
+                        true -> {
+                            let item: |machines|::ConformanceMember = roots.conformances.items[selected - 1];
+                            match item {
+                                |machines|::ConformanceMember::Machine { declaration,.. } -> {
+                                    let actual: Effects = Effects {
+                                        blocks: declaration.block_modality,
+                                        suspends: declaration.suspend_modality
+                                    };
+                                    match closed_signature(roots, base) && closed_signature(roots, declaration) && |semantics|::modality_satisfies(
+                                            actual.blocks,
+                                            base.block_modality
+                                        ) && |semantics|::modality_satisfies(actual.suspends, base.suspend_modality) {
+                                        false -> mismatch(typed, name),
+                                        true ->
+                                            ceilings(
+                                                source,
+                                                roots,
+                                                table,
+                                                refinements,
+                                                Operation { owner: base_symbol, symbol: operation, name: name, key: key },
+                                                actual,
+                                                refinements.count,
+                                                typed
+                                            )
+                                    }
+                                },
+                                _ -> mismatch(typed, name)
+                            }
+                        }
+                    };
+                    requirements(source, roots, table, base_symbol, signatures, refinements, members, remaining - 1, typed)
+                }
+            }
+        }
+    }
+}
+
+// Refuse an ambiguous member instead of relying on declaration order.
+machine member(
+    source: @[u8],
+    page: @|machines|::ConformancePage,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    members: |rel|::PageHandleSpan,
+    key: u32,
+    remaining: u32,
+    found: u64
+) -> u64
+    terminates by remaining
+{
+    let index: u32 = members.count -| remaining;
+    let id: u64 = handle_at(members, index);
+    transition {
+        remaining == 0 -> found,
+        key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
+        _ -> {
+            let item: |machines|::ConformanceMember = page.items[id - 1];
+            let matches: bool = match item {
+                |machines|::ConformanceMember::Machine { entry,.. } -> name_id(source, table, entry) == key,
+                _ -> false
+            };
+            transition {
+                matches && found != 0 -> 0,
+                matches -> member(source, page, table, members, key, remaining - 1, id),
+                _ -> member(source, page, table, members, key, remaining - 1, found)
+            }
+        }
+    }
+}
+
+data Operation [copy] {
+    owner: u32;
+    symbol: u32;
+    name: |ids|::Identifier;
+    key: u32;
+}
+
+data Effects [copy] {
+    blocks: u8;
+    suspends: u8;
+}
+
+// The clause page distinguishes an omitted axis from an explicit false.
+machine ceilings(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    refinements: |rel|::PageHandleSpan,
+    operation: Operation,
+    actual: Effects,
+    remaining: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let index: u32 = refinements.count -| remaining;
+    let at: u64 = handle_at(refinements, index);
+    transition {
+        remaining == 0 || !|types|::is_ok(typed) -> {},
+        at == 0 || at > roots.signatures.items.length || at >(roots.signatures.used as u64) -> mismatch(typed, operation.name),
+        _ -> {
+            let clause: |machines|::Machine = roots.signatures.items[at - 1];
+            let path: u64 = clause.path.start.arena_index as u64;
+            let key: u32 = match clause.path.count == 1 && path > 0 && path <= roots.members.length {
+                true -> name_id(source, table, roots.members[path - 1]),
+                false -> 0
+            };
+            match {
+                clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0 ->
+                    mismatch(typed, operation.name),
+                clause.path.count == 0 || operation.key == key -> {
+                    let limit: Effects = Effects {
+                        blocks: clause.block_modality,
+                        suspends: clause.suspend_modality
+                    };
+                    check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
+                },
+                _ -> {}
+            };
+            ceilings(source, roots, table, refinements, operation, actual, remaining - 1, typed)
+        }
+    }
+}
+
+machine check_axes(
+    page: @|machines|::ClausePage,
+    clauses: |rel|::PageHandleSpan,
+    operation: Operation,
+    actual: Effects,
+    limit: Effects,
+    remaining: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let index: u32 = clauses.count -| remaining;
+    let id: u64 = handle_at(clauses, index);
+    transition {
+        remaining == 0 || !|types|::is_ok(typed) -> {},
+        id == 0 || id > page.items.length || id >(page.used as u64) -> mismatch(typed, operation.name),
+        _ -> {
+            let kind: |machines|::ClauseKind = page.items[id - 1].kind;
+            let violation: u8 = match {
+                kind in |machines|::ClauseKind::Blocks && !|semantics|::modality_satisfies(actual.blocks, limit.blocks) ->
+                    |types|::TYPE_REFUSAL_REFINED_BLOCKING,
+                kind in |machines|::ClauseKind::Suspends && !|semantics|::modality_satisfies(actual.suspends, limit.suspends) ->
+                    |types|::TYPE_REFUSAL_REFINED_SUSPENSION,
+                kind in |machines|::ClauseKind::Blocks || kind in |machines|::ClauseKind::Suspends -> |types|::TYPE_REFUSAL_NONE,
+                _ -> |types|::TYPE_REFUSAL_CONTRACT_MISMATCH
+            };
+            transition violation == |types|::TYPE_REFUSAL_NONE {
+                true -> check_axes(page, clauses, operation, actual, limit, remaining - 1, typed),
+                false -> {
+                    |types|::record_refusal(typed, violation, operation.name.source_span.span.start, operation.name.source_span.span.end, 0, 0);
+                    typed.refusal.requirement_symbol = operation.symbol;
+                }
+            }
+        }
+    }
+}

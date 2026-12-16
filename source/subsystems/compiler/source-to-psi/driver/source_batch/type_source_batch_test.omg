@@ -1409,3 +1409,111 @@ public machine test_unread_payload_types_follow_each_stored_application()
         result
     }
 }
+
+public machine test_local_trait_arguments_check_operation_refinements()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_REFINED_BLOCKING,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none suspends?; } trait LocalLogger = Logger { machine * suspends false; } Selected satisfies Logger { machine flush() reaches none suspends? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_REFINED_SUSPENSION,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks? suspends?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none suspends? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } trait Other { machine flush() reaches none; } Selected satisfies Other { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks; } trait LocalLogger = Logger { machine * suspends false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() -> u32 reaches none { 1 } } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine other blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} machine read() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+
+    machine verify_selection(
+        source: @[u8],
+        kind: u8,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let outcome: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition kind == |types|::TYPE_REFUSAL_NONE {
+            true -> check(outcome in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(outcome in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == kind);
+                match kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING || kind == |types|::TYPE_REFUSAL_REFINED_SUSPENSION {
+                    true -> check(workspace.typed.refusal.span_start == 23 && workspace.typed.refusal.span_end == 28),
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
+public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    // Neighbor and Selected occupy root 2 on different pages of one module.
+    let bytes: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Neighbor satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}data A = u32; data B = u32; Selected satisfies Logger { machine flush() reaches none blocks? {} }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 288), file(1, 288, 97)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |type_batch|::type_with_entry(
+            @bytes[..288],
+            @pages[0].parsed.roots,
+            @bindings[0],
+            bytes,
+            @pages[1..],
+            @bindings[1..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output[..]
+        ) {
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

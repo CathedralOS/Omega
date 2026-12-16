@@ -128,6 +128,14 @@ public machine position(
                 false -> {}
             }
         },
+        |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+            match refusal.requirement_symbol != 0 && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
+                true -> {
+                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                },
+                false -> {}
+            }
+        },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
             let id: u64 = refusal.inst_index as u64;
             match id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length {
@@ -280,6 +288,36 @@ machine carrier(
         |types|::TYPE_I32 -> "i32",
         |types|::TYPE_I64 -> "i64",
         _ -> ""
+    }
+}
+
+public machine report_refinement(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    refusal: |types|::TypeRefusal,
+    path: @[u8],
+    package_name: @[u8],
+    position: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
+    let blocking: bool = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
+    transition {
+        !blocking && refusal.kind != |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> false,
+        name.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
+        _ -> {
+            mutable message: [u8; 10240];
+            let prefix: @[u8] = match blocking {
+                true -> "call may block but its caller's blocks ceiling is false in machine `",
+                false -> "call may suspend but its caller's suspends ceiling is false in machine `"
+            };
+            let suffix: @[u8] = match blocking {
+                true -> "` (blocking)",
+                false -> "` (suspension)"
+            };
+            let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
+            report_named(@mutable message[..], count, name, suffix, path, package_name, @position.bytes[..position.length])
+        }
     }
 }
 
