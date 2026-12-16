@@ -444,3 +444,172 @@ machine test_aggregate_view_region_translation_and_bit_overlap()
     assert_true(overlap.overlaps && overlap.overlap_start_bit == 32u64 && overlap.overlap_bit_length == 32u64);
     assert_true(!disjoint.overlaps);
 }
+
+machine mk_idx_place(
+    id: u64,
+    has_idx: bool,
+    idx_val: u64
+) -> |rr|::RuntimePlace {
+    let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
+    match has_idx {
+        true -> |rr|::RuntimePlace {
+                opaque_identity: id,
+                len: 1u64,
+                segments: [mk_rr_seg(|rr|::SEG_FIXED_INDEX, idx_val), z, z, z, z, z, z, z]
+            },
+        false -> |rr|::RuntimePlace {
+                opaque_identity: id,
+                len: 0u64,
+                segments: [z, z, z, z, z, z, z, z]
+            }
+    }
+}
+
+machine mk_subtree_region(
+    place: |rr|::RuntimePlace
+) -> |rr|::RetainedRegion {
+    let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
+    |rr|::RetainedRegion {
+        kind: |rr|::REGION_SUBTREE,
+        root: place,
+        window_start: 0u64,
+        window_end: 0u64,
+        proj_len: 0u64,
+        proj: [pz, pz, pz, pz, pz, pz, pz, pz]
+    }
+}
+
+machine test_retained_index_subsumption_and_deduplication()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+{
+    let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
+    let empty_region: |rr|::RetainedRegion = mk_subtree_region(mk_idx_place(0u64, false, 0u64));
+    let empty_bucket: |rr|::IdentityBucket = |rr|::IdentityBucket {
+        opaque_identity: 0u64,
+        whole_identity: false,
+        head_region: |rr|::NO_REGION_LINK
+    };
+    mutable regions: [|rr|::RetainedRegion; 32];
+    mutable next_in_bucket: [u64; 32];
+    mutable buckets: [|rr|::IdentityBucket; 8] = [
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket,
+        empty_bucket
+    ];
+    let st0: |rr|::RetainedIndexState = |rr|::retained_index_empty();
+
+    // Insert subpath [0] and projection Exact(FixedIndex(1)) on identity 7, plus duplicate of [0].
+    let r_sub0: |rr|::RetainedRegion = mk_subtree_region(mk_idx_place(7u64, true, 0u64));
+    let i1: |rr|::RetainedInsertResult = |rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], st0, r_sub0);
+    assert_true(i1.status == |rr|::RETAINED_INSERTED && i1.state.region_count == 1u64 && i1.state.bucket_count == 1u64);
+    let i1_dup: |rr|::RetainedInsertResult = |rr|::retained_index_insert(
+        @mutable regions[..],
+        @mutable next_in_bucket[..],
+        @mutable buckets[..],
+        i1.state,
+        r_sub0
+    );
+    assert_true(i1_dup.status == |rr|::RETAINED_DUPLICATE && i1_dup.state.region_count == 1u64);
+
+    let r_proj1: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_PROJECTION,
+        root: mk_idx_place(7u64, false, 0u64),
+        window_start: 0u64,
+        window_end: 0u64,
+        proj_len: 1u64,
+        proj: [
+            mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIXED_INDEX, 1u64),
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz
+        ]
+    };
+    let i2: |rr|::RetainedInsertResult = |rr|::retained_index_insert(
+        @mutable regions[..],
+        @mutable next_in_bucket[..],
+        @mutable buckets[..],
+        i1_dup.state,
+        r_proj1
+    );
+    assert_true(i2.status == |rr|::RETAINED_INSERTED && i2.state.region_count == 2u64 && i2.state.bucket_count == 1u64);
+
+    assert_true(|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i2.state, mk_idx_place(7u64, true, 0u64)));
+    assert_true(|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i2.state, mk_idx_place(7u64, true, 1u64)));
+    assert_true(!|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i2.state, mk_idx_place(7u64, true, 2u64)));
+    assert_true(!|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i2.state, mk_idx_place(8u64, true, 0u64)));
+    assert_true(!|rr|::retained_index_should_skip_queued(@buckets[..], i2.state, r_sub0));
+
+    // Insert whole identity 7 -> subsumes future subpaths/elements and marks queued subpaths skippable.
+    let r_whole7: |rr|::RetainedRegion = mk_subtree_region(mk_idx_place(7u64, false, 0u64));
+    let i3: |rr|::RetainedInsertResult = |rr|::retained_index_insert(
+        @mutable regions[..],
+        @mutable next_in_bucket[..],
+        @mutable buckets[..],
+        i2.state,
+        r_whole7
+    );
+    assert_true(i3.status == |rr|::RETAINED_INSERTED && i3.state.region_count == 3u64);
+    assert_true(|rr|::retained_index_should_skip_queued(@buckets[..], i3.state, r_sub0));
+    assert_true(!|rr|::retained_index_should_skip_queued(@buckets[..], i3.state, r_whole7));
+
+    let r_sub3: |rr|::RetainedRegion = mk_subtree_region(mk_idx_place(7u64, true, 3u64));
+    let i4: |rr|::RetainedInsertResult = |rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], i3.state, r_sub3);
+    assert_true(i4.status == |rr|::RETAINED_SUBSUMED && i4.state.region_count == 3u64);
+    let r_elems: |rr|::RetainedRegion = |rr|::RetainedRegion {
+        kind: |rr|::REGION_ELEMENTS,
+        root: mk_idx_place(7u64, false, 0u64),
+        window_start: 0u64,
+        window_end: 4u64,
+        proj_len: 1u64,
+        proj: [
+            mk_rr_proj(|rr|::PROJ_ELEMENT, |rr|::SEG_FIELD, 0u64),
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz,
+            pz
+        ]
+    };
+    let i5: |rr|::RetainedInsertResult = |rr|::retained_index_insert(@mutable regions[..], @mutable next_in_bucket[..], @mutable buckets[..], i4.state, r_elems);
+    assert_true(i5.status == |rr|::RETAINED_SUBSUMED && i5.state.region_count == 3u64);
+
+    assert_true(|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i5.state, mk_idx_place(7u64, true, 2u64)));
+    assert_true(|rr|::retained_index_view_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i5.state, mk_idx_place(7u64, true, 99u64)));
+    assert_true(|rr|::retained_index_retains_identity(@buckets[..], i5.state, 7u64));
+    assert_true(!|rr|::retained_index_retains_identity(@buckets[..], i5.state, 8u64));
+
+    // Insert unsorted identities (2, then 42) to verify sorted bucket maintenance & binary search.
+    let i6: |rr|::RetainedInsertResult = |rr|::retained_index_insert(
+        @mutable regions[..],
+        @mutable next_in_bucket[..],
+        @mutable buckets[..],
+        i5.state,
+        mk_subtree_region(mk_idx_place(2u64, true, 5u64))
+    );
+    let i7: |rr|::RetainedInsertResult = |rr|::retained_index_insert(
+        @mutable regions[..],
+        @mutable next_in_bucket[..],
+        @mutable buckets[..],
+        i6.state,
+        mk_subtree_region(mk_idx_place(42u64, true, 9u64))
+    );
+    assert_true(i7.status == |rr|::RETAINED_INSERTED && i7.state.bucket_count == 3u64);
+    assert_true(buckets[0u64].opaque_identity == 2u64 && buckets[1u64].opaque_identity == 7u64 && buckets[2u64].opaque_identity == 42u64);
+    assert_true(|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i7.state, mk_idx_place(2u64, true, 5u64)));
+    assert_true(!|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i7.state, mk_idx_place(2u64, true, 6u64)));
+    assert_true(|rr|::retained_index_reference_is_retained(@regions[..], @next_in_bucket[..], @buckets[..], i7.state, mk_idx_place(42u64, true, 9u64)));
+    assert_true(!|rr|::retained_index_retains_identity(@buckets[..], i7.state, 43u64));
+    let _keep: |rr|::RetainedRegion = empty_region;
+}
