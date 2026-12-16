@@ -1,0 +1,208 @@
+use product/query_identities.omg as identities;
+use product/query_answers.omg as answers;
+use {build_evaluation_host_product_queries}/description_contents.omg as contents;
+use {build_inputs}/package_construction.omg as bytes;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+public trait QueryIdentityTests {
+    machine run(
+        product: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine equal(
+    buffer: @[u8],
+    part: |records|::ByteSpan,
+    expected: @[u8]
+) -> bool {
+    part.start <= buffer.length && part.len <= buffer.length - part.start && |bytes|::bytes_equal(@buffer[part.start..part.start + part.len], expected)
+}
+
+machine name(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(7, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start, end: end } })
+}
+
+machine insert(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    label: @[u8],
+    parent: u32,
+    kind: u8,
+    slot: u32,
+    start: u64
+) -> u32 {
+    let id: u32 = |symbols|::intern_name(@mutable product.names, label);
+    |symbols|::insert_symbol_raw(product, kind, parent, id, true, slot, start, start +| label.length)
+}
+
+// The first syntax row belongs to a different owner. Its successor's
+// position is zero within Services, regardless of insertion order.
+public machine test_typed_data_answers_use_the_declaring_package_and_file(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryIdentityTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/tables.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::field(|t|::Services::allocate_pages); }public data Result { case Ok; } public data Services { allocate_pages: address; }";
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 106, len: 81 };
+    file.path = |custody|::TextSpan { start: 0, len: 13 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 81);
+    let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    mutable definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(44, 52), members: first, .. };
+    definition.members.start.arena_index = 2;
+    tables.data_member_count = 2;
+    tables.data_members[0] = |decl|::DataMember::Variant {
+        name: name(26, 28),
+        identity: |numbers|::OptU64 { .. },
+        payload: |syntax|::PageHandleSpan { .. },
+        retired: |syntax|::PageHandleSpan { .. }
+    };
+    tables.type_references.names[0] = name(71, 78);
+    tables.type_references.used = 1;
+    let reference: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
+    );
+    tables.data_members[1] = |decl|::DataMember::Field {
+        value: |decl|::DataField { name: name(55, 69), type_reference: reference, .. }
+    };
+
+    let sum: u32 = insert(product, "Result", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 12);
+    let variant: u32 = insert(product, "Ok", sum, |symbols|::KIND_VARIANT, 0, 26);
+    let owner: u32 = insert(product, "Services", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 44);
+    let field: u32 = insert(product, "allocate_pages", owner, |symbols|::KIND_FIELD, 1, 55);
+    let builtin: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "address"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    mutable typed: |typing|::TypedSyntaxSideTable;
+    |typing|::init_typed_side_table(@mutable typed);
+    check(builtin > 0 && (builtin as u64) <= typed.sym_types.length && reference.arena_index == 1);
+    check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
+    product.type_syms[0] = builtin;
+    typed.sym_types[(builtin - 1) as u64] = |typing|::TYPE_ADDRESS;
+    typed.sym_types[(owner - 1) as u64] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
+    typed.sym_types[(field - 1) as u64] = |typing|::TYPE_ADDRESS;
+    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+
+    mutable build: |custody|::SourceFile = file;
+    build.source_id.index = 3;
+    build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    build.source = |custody|::TextSpan { start: 13, len: 93 };
+    mutable query: |queries|::Query;
+    mutable names: |symbols|::NamePool;
+    query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    query.occurrence = 1;
+    query.result_type = 77;
+    query.selecting_machine = |syntax|::SyntaxSourceSpan {
+        source_id: 3,
+        span: |syntax|::SyntaxSpan { start: 8, end: 13 }
+    };
+    query.operand.source_span = |syntax|::SyntaxSourceSpan {
+        source_id: 3,
+        span: |syntax|::SyntaxSpan { start: 54, end: 59 }
+    };
+    query.operand.subject.written = |syntax|::SyntaxSpan { start: 60, end: 89 };
+    query.operand.subject.name = |symbols|::intern_name(@mutable names, "|t|::Services::allocate_pages");
+    let selected: u32 = |answers|::selected(@query, @names, "t", product);
+    check(selected == field);
+    mutable rows: [|answers|::Declaration; 2];
+    mutable arena: [u8; 512];
+    mutable payload: [u8; 1024];
+    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, selected, @mutable rows, @mutable arena[..]));
+    match |answers|::describe(@query, @names, @build, "t", @file, product, @rows[..], @arena[..], pool, @mutable payload[..]) {
+        |answers|::Answer::Described { record, written } ->
+            match record {
+                |contents|::Description::Field { record as item } -> {
+                    check(written > 0 && written <= payload.length && item.declaration_position == 0 && item.source_revision.len > 32);
+                    check(equal(
+                        @payload[..written],
+                        item.owner_identity,
+                        "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Services"
+                    ));
+                    check(equal(
+                        @payload[..written],
+                        item.member_identity,
+                        "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Services::allocate_pages"
+                    ));
+                    check(equal(
+                        @payload[..written],
+                        item.owner_application,
+                        "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(tables.omg::Services\\)\\)))"
+                    ));
+                    check(equal(@payload[..written], item.qualified_type, "named(name(compiler-type\\(atom\\(address\\)\\)))"));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..20]));
+    check(rows[0].symbol == 0 && rows[1].symbol == 0);
+    typed.type_ref_types[0] = |typing|::TYPE_U64;
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..]));
+    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+    definition.members.start.generation = 8;
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..]));
+
+    definition.members = first;
+    definition.name = name(12, 18);
+    check(sum > 0 && (sum as u64) <= typed.sym_types.length && variant > 0 && (variant as u64) <= typed.sym_types.length && (variant as u64) <= typed.variant_owner.length);
+    let sum_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, sum, 0, 0);
+    typed.sym_types[(sum - 1) as u64] = sum_type;
+    typed.sym_types[(variant - 1) as u64] = sum_type;
+    typed.variant_owner[(variant - 1) as u64] = sum;
+    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows, @mutable arena[..]));
+    check(equal(@arena[..], rows[1].identity, "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Result::Ok"));
+    typed.variant_owner[(variant - 1) as u64] = owner;
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows, @mutable arena[..]));
+}

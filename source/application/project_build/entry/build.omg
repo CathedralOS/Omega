@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/query_answers_test.omg as query_answers;
 use product/product_imports_test.omg as deferred;
+use product/query_identities_test.omg as identities;
 use build_entry_test.omg as test;
 use host/group_requests_test.omg as groups;
 use host/installed_requests_test.omg as installed;
@@ -79,6 +80,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/activation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/requests" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/bundled-build-store" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/identities/applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(
@@ -107,6 +109,7 @@ machine build(
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
+    _ = builder.tests.group::<|identities|::QueryIdentityTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|native|::NativeRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
