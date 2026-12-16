@@ -1,4 +1,5 @@
 use activation_handles.omg as ah;
+use registrations.omg;
 use workspace_catalogs.omg as wc;
 use dependency_options.omg as opts;
 
@@ -11,6 +12,75 @@ machine fail()
     crashes? Trap
 {
     crash Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> fail()
+    }
+}
+
+public machine test_registration_markers_follow_the_issued_dependency()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap
+{
+    let owner: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 7 };
+    mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
+    mutable issued: [|registrations|::Registration; 3];
+    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    let invalid: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 0);
+    require_true(invalid.status != |ah|::HANDLE_OK && state.count == 0);
+    let first: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
+    let second: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11);
+    let third: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
+    require_true(first.status == |ah|::HANDLE_OK && second.status == |ah|::HANDLE_OK && third.status == |ah|::HANDLE_OK);
+    let full: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11);
+    require_true(full.status == |ah|::HANDLE_ERR_CAPACITY && state.count == 3 && state.product_count == 2);
+    match |registrations|::lookup(@state, @issued[..], second.opaque_identity, 11) {
+        |registrations|::Lookup::Registered { dependency, prepared,.. } ->
+            require_true(!prepared && dependency.purpose in |registrations|::Purpose::Build && dependency.request_ordinal == 0),
+        _ -> fail()
+    };
+    let parked: |registrations|::Readiness = |registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11);
+    match parked {
+        |registrations|::Readiness::Awaiting { dependency } ->
+            require_true(dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == 1),
+        _ -> fail()
+    };
+    require_true(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11) in |registrations|::Readiness::Awaiting);
+    require_true(|registrations|::prepare(@mutable state, @issued[..], second.opaque_identity, 11) in |registrations|::Readiness::Invalid);
+    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..2]));
+    require_true(|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    require_true(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11) in |registrations|::Readiness::Ready);
+    require_true(|registrations|::prepare(@mutable state, @issued[..], first.opaque_identity, 11) in |registrations|::Readiness::Awaiting);
+}
+
+public machine test_registration_requires_this_activation_and_exact_marker()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap
+{
+    let owner: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 8 };
+    let prior: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 7 };
+    mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
+    mutable issued: [|registrations|::Registration; 2];
+    let marker: |ah|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
+    let expired: |ah|::MintedMarker = |ah|::mint_activation_handle(prior, |ah|::HANDLE_KIND_REGISTRATION, 0, 11);
+    let binding: |ah|::MintedMarker = |ah|::mint_activation_handle(owner, |ah|::HANDLE_KIND_INPUT_BINDING, 0, 11);
+    let unissued: |ah|::MintedMarker = |ah|::mint_activation_handle(owner, |ah|::HANDLE_KIND_REGISTRATION, 1, 11);
+    require_true(|registrations|::lookup(@state, @issued[..], 0, 11) in |registrations|::Lookup::Unknown);
+    require_true(|registrations|::lookup(@state, @issued[..], expired.opaque_identity, 11) in |registrations|::Lookup::Unknown);
+    require_true(|registrations|::lookup(@state, @issued[..], binding.opaque_identity, 11) in |registrations|::Lookup::Unknown);
+    require_true(|registrations|::lookup(@state, @issued[..], unissued.opaque_identity, 11) in |registrations|::Lookup::Unknown);
+    require_true(|registrations|::lookup(@state, @issued[..], marker.opaque_identity, 12) in |registrations|::Lookup::Unknown);
+    issued[0].marker = expired;
+    require_true(|registrations|::prepare(@mutable state, @issued[..], marker.opaque_identity, 11) in |registrations|::Readiness::Invalid);
+    require_true(!state.awaiting.found);
 }
 
 public machine test_activation_handles_and_log()
@@ -53,6 +123,8 @@ public machine test_activation_handles_and_log()
         false -> fail()
     };
 
+    let truncated: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], 9, m0.opaque_identity, 13);
+    require_true(truncated.status == |ah|::HANDLE_ERR_FOREIGN_MARKER);
     let foreign: |ah|::MintedMarker = |ah|::mint_activation_handle(act1, |ah|::HANDLE_KIND_INPUT_BINDING, 0u64, 13u64);
     let rej_foreign: |ah|::InputBindingResult = |ah|::require_input_binding(act2, @issued[..], issued_len, foreign.opaque_identity, 13u64);
     match rej_foreign.status == |ah|::HANDLE_ERR_FOREIGN_MARKER {

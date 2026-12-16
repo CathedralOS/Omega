@@ -71,7 +71,7 @@ public machine mint_activation_handle(
     slot: u64,
     structural_type: u64
 ) -> MintedMarker {
-    match kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING {
+    match structural_type == 0 || (kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING) {
         true -> MintedMarker {
                 status: HANDLE_ERR_FOREIGN_MARKER,
                 opaque_identity: 0u64,
@@ -204,7 +204,7 @@ public machine select_input_binding(
                                                 true -> {
                                                     let row: IssuedInputBinding = issued[existing.slot];
                                                     let owned: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, row.opaque_identity);
-                                                    match owned.found && owned.slot == existing.slot && row.structural_type == structural_type {
+                                                    match owned.found && owned.slot == existing.slot && structural_type != 0 && row.structural_type == structural_type {
                                                         true ->
                                                             MintedMarker {
                                                                 status: HANDLE_OK,
@@ -269,27 +269,16 @@ public machine require_input_binding(
     structural_type: u64
 ) -> InputBindingResult {
     let decoded: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, opaque_identity);
-    match decoded.found {
-        true ->
-            match decoded.slot < issued_len {
-                true ->
-                    match decoded.slot < issued.length {
-                        true -> {
-                            let row: IssuedInputBinding = issued[decoded.slot];
-                            match row.opaque_identity == opaque_identity {
-                                true ->
-                                    match row.structural_type == structural_type {
-                                        true -> InputBindingResult { status: HANDLE_OK, ordinal: row.ordinal },
-                                        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
-                                    },
-                                false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
-                            }
-                        },
-                        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
-                    },
-                false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
-            },
-        false -> InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0u64 }
+    let refused: InputBindingResult = InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0 };
+    transition {
+        !decoded.found || structural_type == 0 || issued_len > issued.length || decoded.slot >= issued_len -> refused,
+        _ -> {
+            let row: IssuedInputBinding = issued[decoded.slot];
+            match row.opaque_identity == opaque_identity && row.structural_type == structural_type {
+                true -> InputBindingResult { status: HANDLE_OK, ordinal: row.ordinal },
+                false -> refused
+            }
+        }
     }
 }
 
