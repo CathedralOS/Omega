@@ -238,8 +238,8 @@ its enclosing stage in place.
 Self-hosting `source/` is ~10 MB across ~400 `.omg` files (~25 KB/file average).
 At that scale, a single file's working set fits in L1/L2 cache and the whole
 self-hosting frontend fits inside L3 cache (~20–30 MB) **if** the data layout
-stays compact. Lock these seven invariants in from the start rather than
-retrofitting them after porting:
+stays compact. Lock these ten invariants across both `source-rust/` and
+`source/` from the start rather than retrofitting them after porting:
 
 1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, byte_length: u32)`
    in a separate cold parallel array (`expr_spans`, `stmt_spans`), never inline
@@ -286,6 +286,41 @@ retrofitting them after porting:
    per-machine `ScratchArena` (`BodyAst` + additive tables), retaining a body's
    `Ast` across machines only when cross-body comptime evaluation or generic
    specialization demands it.
+8. **Fast path + growable spill (zero hard caps):** Treat Mark 3's fixed
+   constants (`MAX_DECLS`, `MAX_BLOCKS`, `MAX_PLACES`, `MAX_LOANS`,
+   `MAX_VARIANTS`, 16-limb `BigInt`) strictly as $O(1)$ inline fast paths,
+   never as hard compile-time rejections. Inline `u64` loan, tag, and
+   initialization bitmasks spill to a growable `Vec<u64>` (or caller-owned
+   slice) above 64 entries; 16-limb 1024-bit `[copy]` `BigInt`/`BigRational`
+   values spill to heap storage above 1024 bits; dynamic CFG pools and
+   open-addressed FNV-1a tables grow automatically above 70% load.
+9. **Hot/cold tiered `ScratchArena` and `O(dirty)` resets:** Pack hot
+   inner-loop state (`Zone` 2 KiB, `PlaceState`, `u64` masks, `TokenCursor`)
+   into the front `<16 KB` of `ScratchArena` so it stays L1d-resident. Keep
+   the active machine body (`BodyAst`, dense `u32` side-tables, and
+   `LoweredPsi`, typically ~64–256 KB) in private L2. Push cold parallel arrays
+   (spans, diagnostics, `DeadlockGraph` gated by `has_sync_ops`, and
+   `MathKernelState` kept at 0 B in `CfgStates`) out of hot cache lines.
+   Between machines, clear only touched slots (`dirty_buckets`, `m17_dirty`,
+   `dirty_end`, `pos = 0`) instead of zeroing full capacities.
+10. **1 trillion LOC scaling axes:** Scale beyond single-package self-hosting
+    without whole-program memory or $O(N^2)$ rescans along four axes:
+    - **Modular `.psi` Section 6 interface summaries:** Emit naturally aligned
+      64-byte `MachineSummary` records carrying `abi_hash` and `content_sha256`
+      for zero-copy `mmap` loading under [stage_trust.md](stage_trust.md)
+      admission checks, compiling downstream packages in $O(|P|)$ without
+      re-lexing or re-checking upstream bodies.
+    - **Per-machine body streaming:** Hold only declarations, headers, and body
+      byte spans in `ProgramArena` while streaming each body through a reused
+      L2-resident `ScratchArena`.
+    - **Bounded sliding I/O windows:** Bound source reads to `ProjectPool`'s
+      224 KiB window and object emission to `stream_code`/`stream_elf`'s 64 KiB
+      positional relocation patching window, paired with the zero-page SHA-256
+      Mach-O fast path, `dirty`-gated unwind/line tables, and an $O(N)$
+      `LineCursor`.
+    - **Scoped handle widths:** Use `u32` local IDs per machine or package to
+      halve memory bandwidth, and `(PackageId: u32, LocalId: u32)` pairs plus
+      `u64` byte offsets globally so nothing wraps at 4 GiB.
 
 ---
 
@@ -305,11 +340,18 @@ architecture rather than evolving as separate designs:
    automated differential oracle (`LoweredPsi`, `PublishedPsi`, and native/Psi
    execution agreement) and keeping self-hosting green on every PR.
 3. **Ideas from MARK III fit inside this pipeline:** The notes under
-   [mark3/](mark3/README.md) remain an idea and design reference (flat arenas,
-   zero-initialized `u32` handles, per-machine scratch reuse, avoiding
-   per-node heap churn). Any idea adopted from `mark3/` must fit inside the
-   `NN_x-to-y` / `NN_x-to-x` stage boundaries above rather than collapsing
-   stages into a monolith.
+   [mark3/](mark3/README.md) remain an idea and design reference. Any idea
+   adopted from `mark3/` must fit inside the `NN_x-to-y` / `NN_x-to-x` stage
+   boundaries above rather than collapsing stages or weakening soundness:
+
+   | Kept Mark 3 win (inside `NN_x-to-y` / `NN_x-to-x` stages) | Retired Mark 3 shortcut (forbidden) |
+   | --- | --- |
+   | Flat arenas, fixed-size `Ast` nodes, dense `u32` side-tables, and zero-copy moves across `00_ingest`..`02_lower` | **1.** Fusing frontend Stages 01–05 into monolithic `lower.omg` |
+   | Streaming emission (`stream_code`/`stream_elf` 64 KiB relocation patching), zero-page Mach-O SHA-256, `dirty`-gated unwind/line tables, and caller-owned `RegAllocPlan` across `01_select`..`03_emit` | **2.** Fusing backend Stages 01–03 into monolithic `emit.omg` |
+   | L1d/L2 hot-cold `ScratchArena` layout, `u64` inline bitmasks, `O(dirty)` resets (`dirty_buckets`, `m17_dirty`, `dirty_end`), `has_sync_ops`-gated `DeadlockGraph`, and 0 B `MathKernelState` in `CfgStates` | **3.** Inferring body-derived `ret_lo`/`ret_hi` and call-site bounds on private helpers instead of checking written contracts ([check_on_lowered_form.md](check_on_lowered_form.md)) |
+   | Modular `.psi` Section 6 (`MachineSummary` 64 B `mmap` with `abi_hash` + `content_sha256`), `ProjectPool` 224 KiB source window, and $O(N)$ `LineCursor` | **4.** Re-parsing raw source spans downstream instead of trusting predecessor stage outputs ([stage_trust.md](stage_trust.md)) |
+   | Inline fast paths (`u64` masks, 16-limb `BigInt`/`BigRational`, open-addressed FNV-1a tables, dynamic CFG pools) paired with automatic growable spill | **5.** Fixed hard compile-time caps (`MAX_DECLS`, `MAX_BLOCKS`, `MAX_PLACES`, `MAX_LOANS`, `MAX_VARIANTS`) without growable spill |
+   | Per-machine body streaming (`ProgramArena` headers + reused `ScratchArena`) and scoped `(PackageId: u32, LocalId: u32)` / `u64` byte offsets | **6.** Checking only instantiated generic call sites instead of universal generic declaration checking |
 4. **Measured backport to `source-rust/` when it pays back (owner-gated for
    large Rust rewrites):** Backport proven wins from `source/` into
    `source-rust/` with benchmark or memory evidence whenever they pay back
