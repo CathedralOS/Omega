@@ -846,6 +846,33 @@ impl<'a> SideTableContext<'a> {
                 _ => {}
             }
         }
+        if !target_name.is_empty() && target_name.contains("::") {
+            let has_explicit_prepared_machine = self
+                .dense_index
+                .expression_slot(call_expression)
+                .and_then(|slot| {
+                    let spec_id = active_spec?;
+                    let local_index = self.prepared.local_expression_index(spec_id, slot)?;
+                    self.prepared.closed_call_target(spec_id, local_index)
+                })
+                .is_some_and(|target| {
+                    matches!(
+                        target,
+                        PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
+                    )
+                });
+            if !has_explicit_prepared_machine {
+                if let Some(boundary_id) = self.boundary_for_name(target_name) {
+                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                }
+                if let Some(stripped) = target_name.strip_prefix('|')
+                    && let Some((_, rest)) = stripped.split_once("|::")
+                    && let Some(boundary_id) = self.boundary_for_name(rest)
+                {
+                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                }
+            }
+        }
         if let Some(machine_id) = self.resolve_call_machine(
             current_source,
             active_spec,
@@ -1113,6 +1140,18 @@ impl<'a> SideTableContext<'a> {
                 .find(|(existing_scalar, _)| *existing_scalar == scalar_type)
         {
             return existing_id;
+        }
+        if !qualification.is_none() {
+            for (existing_id, rec) in self.records.iter() {
+                if rec.shape
+                    == (StorageShape::PrimitiveScalar {
+                        scalar_type,
+                        qualification,
+                    })
+                {
+                    return existing_id;
+                }
+            }
         }
         let record_id = self.records.push(RecordType {
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -2181,8 +2220,14 @@ impl<'a> SideTableContext<'a> {
                 access,
             }
         };
+        let multiplicity = match access {
+            Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow) => {
+                StructuralMultiplicity::Affine
+            }
+            _ => StructuralMultiplicity::Unrestricted,
+        };
         let record_id = self.records.push(RecordType {
-            multiplicity: StructuralMultiplicity::Unrestricted,
+            multiplicity,
             cleanup: None,
             identity: format!("slice#{}", cache_type_id.raw()),
             shape,

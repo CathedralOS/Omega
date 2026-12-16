@@ -472,10 +472,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.context.syntax.expressions.expression(handle),
             target_ty,
         ) {
-            (ExpressionNode::Integer(literal), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+            (
+                ExpressionNode::Integer(literal),
+                ValueType::Scalar(scalar @ ScalarType::Integer(_), qual),
+            ) => {
                 if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
-                    expr.kind = ExpressionKind::Integer(coerced);
-                    expr.result = Some(target_ty);
+                    if qual.is_none() {
+                        expr.kind = ExpressionKind::Integer(coerced);
+                        expr.result = Some(target_ty);
+                    } else {
+                        let source = expr.source;
+                        expr.kind = ExpressionKind::Requalify(Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(coerced),
+                            result: Some(ValueType::plain(scalar)),
+                            source,
+                        }));
+                        expr.result = Some(target_ty);
+                    }
                 }
             }
             (ExpressionNode::Float(spelling), ValueType::Scalar(ScalarType::IeeeFloat(fmt), _)) => {
@@ -1563,15 +1577,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let result_type = self.expression_value_type(handle)?;
 
         // Stage 04 folded constants take priority: zero re-evaluation on the lowering cliff.
-        if let Some(const_value) = self
-            .context
-            .effective_expression_const(self.active_spec, handle)
+        // Skip short-circuiting on `ExpressionNode::Cast` so arithmetic-policy and domain
+        // casts (`0i32 as +Wrapping`, `4u64 as +BelowIndex<4>`) always emit their `Requalify`
+        // or `Establish` obligation instead of losing qualification to a bare folded literal.
+        let node = self.context.syntax.expressions.expression(handle).clone();
+        if !matches!(node, ExpressionNode::Cast(_))
+            && let Some(const_value) = self
+                .context
+                .effective_expression_const(self.active_spec, handle)
             && let Some(folded) = self.lower_prepared_const(const_value, result_type, source)?
         {
             return Ok(folded);
         }
-
-        let node = self.context.syntax.expressions.expression(handle).clone();
         match node {
             ExpressionNode::Boolean(value) => Ok(Expression {
                 call_context: None,
@@ -1592,6 +1609,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Expression("integer literal exceeds i128/u128 carrier"),
                         )
                     })?;
+                if let ValueType::Scalar(scalar, qual) = effective_type
+                    && !qual.is_none()
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Requalify(Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(integer_value),
+                            result: Some(ValueType::plain(scalar)),
+                            source,
+                        })),
+                        result: Some(effective_type),
+                        source,
+                    });
+                }
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Integer(integer_value),
@@ -2273,25 +2305,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
                 if let (
                     ExpressionNode::Integer(literal),
-                    Some(peer_ty @ ValueType::Scalar(ScalarType::Integer(_), _)),
+                    Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual)),
                 ) = (
                     self.context.syntax.expressions.expression(binary.right),
                     left.result,
                 ) && right.result != Some(peer_ty)
                     && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                 {
-                    right.kind = ExpressionKind::Integer(coerced);
+                    if qual.is_none() {
+                        right.kind = ExpressionKind::Integer(coerced);
+                    } else {
+                        let right_source = right.source;
+                        right.kind = ExpressionKind::Requalify(Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(coerced),
+                            result: Some(ValueType::plain(peer_scalar)),
+                            source: right_source,
+                        }));
+                    }
                     right.result = Some(peer_ty);
                 } else if let (
                     ExpressionNode::Integer(literal),
-                    Some(peer_ty @ ValueType::Scalar(ScalarType::Integer(_), _)),
+                    Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), qual)),
                 ) = (
                     self.context.syntax.expressions.expression(binary.left),
                     right.result,
                 ) && left.result != Some(peer_ty)
                     && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                 {
-                    left.kind = ExpressionKind::Integer(coerced);
+                    if qual.is_none() {
+                        left.kind = ExpressionKind::Integer(coerced);
+                    } else {
+                        let left_source = left.source;
+                        left.kind = ExpressionKind::Requalify(Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(coerced),
+                            result: Some(ValueType::plain(peer_scalar)),
+                            source: left_source,
+                        }));
+                    }
                     left.result = Some(peer_ty);
                 } else if let (
                     ExpressionNode::Float(spelling),
@@ -2360,6 +2412,46 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     }),
                     other => {
+                        // Custom operator machine overload (e.g. `machine == f64::Marked::same`).
+                        if let Some(resolved_target) = self.context.resolve_call_target(
+                            self.source,
+                            self.active_spec,
+                            handle,
+                            ExpressionHandle::default(),
+                            "",
+                        ) {
+                            let callee = match resolved_target {
+                                ResolvedSideTableCall::Machine(machine_id) => {
+                                    CallTarget::Machine(machine_id)
+                                }
+                                ResolvedSideTableCall::Boundary(boundary_id) => {
+                                    CallTarget::Boundary {
+                                        boundary: boundary_id,
+                                        installed_interrupt: None,
+                                    }
+                                }
+                            };
+                            let call_result = if lower_binary_operator(other).is_comparison() {
+                                Some(ValueType::plain(ScalarType::Boolean))
+                            } else {
+                                result_type.or(left.result)
+                            };
+                            return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Call {
+                                    callee,
+                                    required_contract: None,
+                                    static_reach_binding: None,
+                                    static_reach_arguments: Vec::new(),
+                                    forwarded_binders: Vec::new(),
+                                    proof_arguments: Vec::new(),
+                                    arguments: vec![left, right],
+                                    designated: None,
+                                },
+                                result: call_result,
+                                source,
+                            });
+                        }
                         if let (
                             Some(ValueType::Scalar(ScalarType::IeeeFloat(left_fmt), _)),
                             Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)),
@@ -2383,34 +2475,46 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             };
                             if let Some((op_name, is_comparison)) = float_op_name {
                                 let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
-                                let boundary_id = self.context.intern_float_binary_boundary(
-                                    op_name,
-                                    left_fmt,
-                                    is_comparison,
-                                );
-                                let call_result = if is_comparison {
-                                    Some(ValueType::plain(ScalarType::Boolean))
+                                let boundary_opt = if matches!(
+                                    other,
+                                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                                ) {
+                                    self.context.boundary_for_name_and_arg_types(
+                                        op_name,
+                                        &[float_ty, float_ty],
+                                    )
                                 } else {
-                                    Some(float_ty)
+                                    Some(self.context.intern_float_binary_boundary(
+                                        op_name,
+                                        left_fmt,
+                                        is_comparison,
+                                    ))
                                 };
-                                return Ok(Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Call {
-                                        callee: CallTarget::Boundary {
-                                            boundary: boundary_id,
-                                            installed_interrupt: None,
+                                if let Some(boundary_id) = boundary_opt {
+                                    let call_result = if is_comparison {
+                                        Some(ValueType::plain(ScalarType::Boolean))
+                                    } else {
+                                        Some(float_ty)
+                                    };
+                                    return Ok(Expression {
+                                        call_context: None,
+                                        kind: ExpressionKind::Call {
+                                            callee: CallTarget::Boundary {
+                                                boundary: boundary_id,
+                                                installed_interrupt: None,
+                                            },
+                                            required_contract: None,
+                                            static_reach_binding: None,
+                                            static_reach_arguments: Vec::new(),
+                                            forwarded_binders: Vec::new(),
+                                            proof_arguments: Vec::new(),
+                                            arguments: vec![left, right],
+                                            designated: None,
                                         },
-                                        required_contract: None,
-                                        static_reach_binding: None,
-                                        static_reach_arguments: Vec::new(),
-                                        forwarded_binders: Vec::new(),
-                                        proof_arguments: Vec::new(),
-                                        arguments: vec![left, right],
-                                        designated: None,
-                                    },
-                                    result: call_result,
-                                    source,
-                                });
+                                        result: call_result,
+                                        source,
+                                    });
+                                }
                             }
                         }
                         let strict_op = lower_binary_operator(other);
@@ -2660,6 +2764,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
                     // carrier cast preserves the carrier value.
                     return Ok(operand);
+                } else if let (Some(from_scalar), Some(to_scalar)) = (
+                    operand.result.and_then(ValueType::scalar),
+                    target_type.and_then(ValueType::scalar),
+                ) && from_scalar == to_scalar
+                {
+                    // Same scalar carrier with different qualification (e.g. `x as u64` where
+                    // `x: u64 in Wrapping`) requalifies without an integer width conversion.
+                    (ExpressionKind::Requalify(Box::new(operand)), target_type)
                 } else if let (Some(from_scalar), Some(to_scalar)) = (
                     operand.result.and_then(ValueType::scalar),
                     target_type.and_then(ValueType::scalar),
@@ -3164,6 +3276,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             ExpressionNode::Member(member) => {
+                if let Some(folded_query) =
+                    self.try_fold_integer_query_member(&member, result_type, source)?
+                {
+                    return Ok(folded_query);
+                }
                 let raw_base = self.lower_expression(member.receiver)?;
                 let base = match raw_base.kind {
                     ExpressionKind::Borrow { place, .. } => *place,
@@ -4636,6 +4753,142 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             "ReceivePublish" => Some(terminal_psi::FenceOrdering::ReceivePublish),
             _ => None,
         }
+    }
+
+    fn try_fold_integer_query_member(
+        &mut self,
+        member: &syntax_trees::expression::TableMemberExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let ExpressionNode::Call(call) =
+            self.context.syntax.expressions.expression(member.receiver)
+        else {
+            return Ok(None);
+        };
+        let target_name = call.target.as_str(self.context.syntax);
+        let query_kind = match target_name.rsplit("::").next().unwrap_or(target_name) {
+            "bounds" => "bounds",
+            "carrier" => "carrier",
+            _ => return Ok(None),
+        };
+        let first_static_arg = call.machine_arguments.first().or_else(|| {
+            if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = self.context.syntax.expressions.expression(call.callee)
+            {
+                app.arguments.first()
+            } else {
+                None
+            }
+        });
+        let (type_arg_ref, concrete_type_id) = if let Some(first_arg) = first_static_arg
+            && first_arg.type_reference.is_valid()
+            && let Some(raw_type_id) = self.context.type_reference_type(first_arg.type_reference)
+        {
+            (
+                first_arg.type_reference,
+                substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args),
+            )
+        } else if let Some(spec_ty) = self.spec_type_args.first().copied().and_then(TypeId::new) {
+            (syntax_trees::types::TypeReferenceHandle::default(), spec_ty)
+        } else {
+            return Ok(None);
+        };
+        let Some(lowered_ty) = self.context.lower_type_for_reference(
+            self.machine_id,
+            type_arg_ref,
+            concrete_type_id,
+            self.spec_type_args,
+        )?
+        else {
+            return Ok(None);
+        };
+        let field_name = member.member.as_str(self.context.syntax);
+        if query_kind == "bounds" {
+            let ValueType::Scalar(ScalarType::Integer(int_ty), qual) = lowered_ty else {
+                return Ok(None);
+            };
+            if !qual.is_none() {
+                return Ok(None);
+            }
+            let Some(bits) = int_ty.bits() else {
+                return Ok(None);
+            };
+            let val = match (field_name, int_ty.sign(), bits) {
+                ("minimum", IntegerSign::Unsigned, _) => IntegerValue::Unsigned(0),
+                ("maximum", IntegerSign::Unsigned, 128) => IntegerValue::Unsigned(u128::MAX),
+                ("maximum", IntegerSign::Unsigned, b) if b < 128 => {
+                    IntegerValue::Unsigned((1u128 << b) - 1)
+                }
+                ("minimum", IntegerSign::Signed, 128) => IntegerValue::Signed(i128::MIN),
+                ("minimum", IntegerSign::Signed, b) if b < 128 => {
+                    IntegerValue::Signed(-(1i128 << (b - 1)))
+                }
+                ("maximum", IntegerSign::Signed, 128) => IntegerValue::Signed(i128::MAX),
+                ("maximum", IntegerSign::Signed, b) if b < 128 => {
+                    IntegerValue::Signed((1i128 << (b - 1)) - 1)
+                }
+                _ => return Ok(None),
+            };
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(val),
+                result: Some(result_type.unwrap_or(lowered_ty)),
+                source,
+            }));
+        }
+        // `carrier::<T>()`
+        let u64_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+        ));
+        let bool_ty = ValueType::plain(ScalarType::Boolean);
+        let (is_int, is_signed, is_fixed, is_qual, width_bits) = match lowered_ty {
+            ValueType::Scalar(ScalarType::Integer(int_ty), qual) if !int_ty.is_address() => (
+                true,
+                int_ty.sign() == IntegerSign::Signed,
+                int_ty.bits().is_some(),
+                !qual.is_none(),
+                u64::from(int_ty.bits().unwrap_or(0)),
+            ),
+            _ => (false, false, false, false, 0u64),
+        };
+        let expr = match field_name {
+            "integer" => Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(is_int),
+                result: Some(bool_ty),
+                source,
+            },
+            "signed" => Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(is_signed),
+                result: Some(bool_ty),
+                source,
+            },
+            "fixed_width" => Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(is_fixed),
+                result: Some(bool_ty),
+                source,
+            },
+            "qualified" => Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(is_qual),
+                result: Some(bool_ty),
+                source,
+            },
+            "width_bits" => Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(width_bits))),
+                result: Some(u64_ty),
+                source,
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(expr))
     }
 
     fn resolve_case_index(
