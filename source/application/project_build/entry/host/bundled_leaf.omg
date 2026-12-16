@@ -1,0 +1,208 @@
+// Preserve the evidence for a closed package before a sibling recycles
+// the checked module and the interpreter. Only a checked parent batch can
+// turn the retained member back into an incoming library.
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_plan.omg as returned;
+use host/bundled_entry.omg as entered;
+use host/bundled_consumption.omg as consumed;
+use host/installed_requests.omg as installed;
+use host/staged_children.omg as children;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {backend_target}/target_profile.omg as profiles;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_inputs}/dependency_graph.omg as graph;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {wire}/record_views.omg as views;
+
+public data Record [copy] {
+    slot: u64;
+    marker: |handles|::MintedMarker;
+    directory: u64;
+    key: [u8; 32];
+    content: [u8; 32];
+    entry: |entries|::PackageBuildEntryRow;
+    consumption: [u8; 32];
+    units: u64;
+    profile: u8;
+}
+
+public data Result [copy] {
+    case Pending;
+    case Invalid;
+    case Retained(record: Record);
+}
+
+// A Build with its own free main uses the entry as its Product. The
+// sibling rule only applies to a separate Build with no free main.
+public machine separate(
+    roots: |planner|::EntryDeclarations
+) -> bool {
+    !roots.malformed && roots.free_build_machine_count == 1 && roots.free_main_machine_count == 0
+}
+
+// An entry-only leaf has no provider folds or application reads to
+// recheck. The caller must additionally establish that the authored
+// entry is the only declaration and the sibling has no declarations.
+public machine closed(
+    session: @|installed|::Session
+) -> bool {
+    session.call_count == 0 && session.host.site_count == 0 && session.query_serial == 0 && |installed|::pending(session) == 0 && session.host.roots.issued == 0
+        && session.host.roots.consumed == 0 && session.host.roots.committed == 0 && session.host.roots.service_count == 0 && session.host.roots.provider_count == 0
+        && session.host.roots.group_count == 0 && session.host.roots.deferred_count == 0 && session.host.roots.option_count == 0 && session.host.roots.enabled_unsafe_atoms.bits == 0
+        && session.groups.count == 0 && session.providers.count == 0 && session.native.count == 0
+}
+
+machine closure(
+    key: [u8; 32]
+) -> bool {
+    let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
+    let root: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key };
+    let packages: [|graph|::PackageKeyDigest; 1] = [root];
+    mutable edges: [|graph|::PackageDependencyEdge; 1];
+    mutable offsets: [u64; 2];
+    mutable targets: [u64; 1];
+    mutable inbound: [u64; 1];
+    mutable visited: [bool; 1];
+    mutable stack: [u64; 1];
+    |provenance|::package_key_is_valid(owner) && |graph|::validate_canonical_closure(
+        @root,
+        |graph|::DECL_PACKAGE,
+        @packages[..],
+        @edges[..0],
+        "",
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |graph|::CLOSURE_OK
+}
+
+// The child is evaluated for its host. Replan the actual returned
+// package before the same manifest storage is borrowed by the parent.
+public machine retain(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    member: |children|::Member,
+    entry: |entered|::Evidence,
+    seed: |consumed|::Seed,
+    roots: |planner|::EntryDeclarations,
+    result: |receiver|::Invocation,
+    session: @|installed|::Session,
+    text: @[u8],
+    profile: u8,
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Result {
+    transition {
+        marker.status != |handles|::HANDLE_OK || marker.opaque_identity == 0 || marker.structural_type == 0 -> Result::Invalid,
+        profile == |profiles|::PROFILE_NONE || entry in |entered|::Evidence::Refused || seed in |consumed|::Seed::Invalid -> Result::Invalid,
+        !separate(roots) || !closed(session) || seed in |consumed|::Seed::Pending -> Result::Pending,
+        _ -> {
+            |planner|::manifest_init(manifest);
+            manifest.free_build_machine_count = roots.free_build_machine_count;
+            manifest.free_main_machine_count = roots.free_main_machine_count;
+            manifest.declares_build_plan = roots.declares_build_plan;
+            manifest.authored_entry = roots.authored_entry;
+            transition |returned|::apply(result, text, manifest) {
+                false -> Result::Invalid,
+                true -> {
+                    |planner|::plan_build_manifest(manifest, "build.omg", |profiles|::profile_target_name(profile), |planner|::default_plan_request(), plan);
+                    transition {
+                        plan.status != |planner|::PLAN_OK || plan.selected_target_profile != profile -> Result::Invalid,
+                        plan.product_kind != |planner|::PRODUCT_KIND_PACKAGE || plan.product_name.length == 0 -> Result::Invalid,
+                        plan.binding_count != 0 || plan.service_count != 0 || plan.test_group_count != 0 || plan.dependency_count != 0 -> Result::Pending,
+                        !|returned|::uses_default_proof_limit(plan) -> Result::Pending,
+                        _ -> bind(slot, marker, member, entry, seed, profile)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    member: |children|::Member,
+    entry: |entered|::Evidence,
+    seed: |consumed|::Seed,
+    profile: u8
+) -> Result {
+    transition member {
+        |children|::Member::Installed { directory, package_key, content } -> {
+            transition entry {
+                |entered|::Evidence::Entered { row } -> {
+                    transition seed {
+                        |consumed|::Seed::Captured { key, digest, count } -> {
+                            transition count == |prelude|::LOCAL_BASE + 1 && same(key, package_key) && closure(package_key) {
+                                true ->
+                                    Result::Retained {
+                                        record: Record {
+                                            slot: slot,
+                                            marker: marker,
+                                            directory: directory,
+                                            key: package_key,
+                                            content: content,
+                                            entry: row,
+                                            consumption: digest,
+                                            units: count,
+                                            profile: profile
+                                        }
+                                    },
+                                false -> Result::Invalid
+                            }
+                        },
+                        _ -> Result::Invalid
+                    }
+                },
+                _ -> Result::Invalid
+            }
+        },
+        _ -> Result::Invalid
+    }
+}
+
+machine same(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |views|::view_bytes_equal(@a[..], |views|::FieldSpan { offset: 0, length: 32 }, @b[..])
+}
+
+// A stale row after reset, a replacement capture, or a marker from
+// another receiver cannot supply this batch, even with the same alias.
+public machine current(
+    record: Record,
+    slot: u64,
+    batch: @|children|::Workspace,
+    profile: u8,
+    entry: |entered|::Evidence,
+    seed: |consumed|::Seed
+) -> bool {
+    transition {
+        record.slot != slot || slot >= batch.markers.length || record.profile != profile -> false,
+        batch.markers[slot].status != |handles|::HANDLE_OK || batch.markers[slot].opaque_identity != record.marker.opaque_identity || batch.markers[slot].structural_type != record.marker.structural_type ->
+            false,
+        _ -> {
+            let source: bool = match |children|::installed(batch, slot) {
+                |children|::Member::Installed { directory, package_key, content } ->
+                    record.directory == directory && same(record.key, package_key) && same(record.content, content),
+                _ -> false
+            };
+            let selected: bool = match entry {
+                |entered|::Evidence::Entered { row } ->
+                    row.name_start == record.entry.name_start && row.name_length == record.entry.name_length && row.span_start == record.entry.span_start
+                        && row.span_end == record.entry.span_end && same(row.content_digest, record.entry.content_digest),
+                _ -> false
+            };
+            let captured: bool = match seed {
+                |consumed|::Seed::Captured { key, digest, count } -> record.units == count && same(record.key, key) && same(record.consumption, digest),
+                _ -> false
+            };
+            source && selected && captured
+        }
+    }
+}

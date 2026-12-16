@@ -1,0 +1,224 @@
+use host/leaf_application.omg as graph;
+use host/supplied_leaf.omg as supplied;
+use host/successor_plan.omg as successor;
+use {pm_bundled_build_store}/member.omg;
+use {pm_dependency_declarations_edit}/identity.omg as keys;
+use {omega}/language/core/cryptography/blake3.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use host/bundled_leaf.omg as leaf;
+use host/bundled_entry.omg as entered;
+use host/bundled_consumption.omg as consumed;
+use host/staged_children.omg as children;
+use host/staged_children_test.omg as staged;
+use host/installed_requests.omg as installed;
+use host/dependency_requests.omg as requests;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use {backend_target}/target_profile.omg as profiles;
+use {build_host_requests}/registrations.omg;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as codec;
+
+public trait BundledLeafTests {
+    machine run(
+        buffers: @mutable |staged|::Buffers
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bundled_leaf_requires_the_original_marker_member_and_profile(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies BundledLeafTests::run
+    crashes? Trap
+{
+    buffers.host.receiver_type = 8;
+    buffers.host.registrations.owner.activation_id = 7;
+    _ = |registrations|::issue(@mutable buffers.host.registrations, @mutable buffers.host.issued[..], |registrations|::Purpose::Product, 8);
+    check(buffers.host.registrations.count == 1);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "system"));
+    buffers.host.used = 6;
+    buffers.host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        locator: |views|::FieldSpan { offset: 0, length: 6 },
+        ..
+    };
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    mutable session: |installed|::Session;
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
+    mutable hasher: |blake3|::Hasher;
+    mutable library_digest: [u8; 32];
+    library_digest[31] = 11;
+    let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, "system", library_digest, "lib");
+    let inventory: [|member|::Entry; 1] = [|member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true,.. }];
+    mutable digest: [u8; 32];
+    mutable content: [u8; 32];
+    digest[23] = 37;
+    content[17] = 61;
+    let source: |children|::Member = |children|::Member::Installed { directory: 0, package_key: key, content: content };
+    let entry: |entered|::Evidence = |entered|::Evidence::Entered {
+        row: |entries|::PackageBuildEntryRow {
+            name_start: 7,
+            name_length: 9,
+            span_start: 8,
+            span_end: 13,
+            content_digest: content
+        }
+    };
+    let seed: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 1 };
+    let profile: u8 = |profiles|::PROFILE_LINUX_X64;
+    let retained: |leaf|::Result = |leaf|::retain(
+        0,
+        buffers.host.issued[0].marker,
+        source,
+        entry,
+        seed,
+        roots,
+        result,
+        @session,
+        "system",
+        profile,
+        @mutable manifest,
+        @mutable plan
+    );
+    check(|children|::retain_bundled(0, buffers.host.issued[0].marker, source, result, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    transition retained {
+        |leaf|::Result::Retained { record } -> {
+            check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
+            let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
+                root_id: 3,
+                receiver_type: 8,
+                tests_disabled: false,
+                proof: |receiver|::ProofLimit::Absent,
+                destination: |product|::Destination::Successor { length: 11 }
+            };
+            check(|successor|::prepare(
+                roots,
+                "build.omg",
+                "linux_x86_64",
+                |planner|::default_plan_request(),
+                parent,
+                "product.omg",
+                @buffers.host,
+                @mutable buffers.work,
+                @mutable manifest,
+                @mutable plan
+            ) in |successor|::Result::Ready);
+            let selected: |supplied|::Selection = |supplied|::select(
+                record,
+                0,
+                @buffers.host,
+                @buffers.work,
+                @plan,
+                profile,
+                entry,
+                seed,
+                library_digest,
+                "lib",
+                @inventory[..]
+            );
+            match selected {
+                |supplied|::Selection::Supplied { value } -> {
+                    check(!value.custody.build.has_base_commitment && value.custody.build.base_commitment_digest == 0);
+                    check(value.handoff.purpose == |declarations|::PURPOSE_BUILD);
+                    check(|supplied|::current(value, 7, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]));
+                    check(!|supplied|::current(value, 8, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]));
+                    check(|graph|::validate("/project", "standalone", profile, profile, @plan, @value));
+                    check(!|graph|::validate("project", "standalone", profile, profile, @plan, @value));
+                    check(!|graph|::validate("/project", "standalone", profile, |profiles|::PROFILE_LINUX_ARM64, @plan, @value));
+                    mutable stale: |supplied|::Library = value;
+                    stale.alias_digest[31] = stale.alias_digest[31] ^ 1u8;
+                    check(!|supplied|::current(stale, 7, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]));
+                    stale = value;
+                    stale.handoff.consumption_commitment_digest = 0;
+                    check(!|graph|::validate("/project", "standalone", profile, profile, @plan, @stale));
+                    check(value.handoff.target_profile == profile as u64 && value.handoff.build_execution_profile == profile as u64);
+                    check(value.record.consumption[23] == 37 && value.record.content[17] == 61 && value.alias.length == 6);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            library_digest[0] = 1;
+            check(|supplied|::select(record, 0, @buffers.host, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]) in |supplied|::Selection::Refused);
+            library_digest[0] = 0;
+            plan.resolved_dependencies[0].service_count = 1;
+            check(|supplied|::select(record, 0, @buffers.host, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]) in |supplied|::Selection::Pending);
+            plan.resolved_dependencies[0].service_count = 0;
+            plan.resolved_dependencies[0].alias.length = 5;
+            check(|supplied|::select(record, 0, @buffers.host, @buffers.work, @plan, profile, entry, seed, library_digest, "lib", @inventory[..]) in |supplied|::Selection::Refused);
+            check(|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
+            check(!|leaf|::current(record, 1, @buffers.work, profile, entry, seed));
+            check(!|leaf|::current(record, 0, @buffers.work, |profiles|::PROFILE_LINUX_ARM64, entry, seed));
+            digest[31] = 1;
+            let changed: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 1 };
+            check(!|leaf|::current(record, 0, @buffers.work, profile, entry, changed));
+            content[31] = 1;
+            buffers.work.sources[0] = |children|::Captured::Bundled {
+                member: |children|::Member::Installed { directory: 0, package_key: key, content: content }
+            };
+            check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
+            buffers.work.sources[0] = |children|::Captured::Bundled { member: source };
+            buffers.work.markers[0].opaque_identity = 0;
+            check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
+            buffers.work.markers[0] = buffers.host.issued[0].marker;
+            |children|::reset(@mutable buffers.work);
+            check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies BundledLeafTests::run
+    crashes? Trap
+{
+    mutable roots: |planner|::EntryDeclarations;
+    check(!|leaf|::separate(roots));
+    roots.free_build_machine_count = 1;
+    check(|leaf|::separate(roots));
+    roots.free_main_machine_count = 1;
+    check(!|leaf|::separate(roots));
+    mutable session: |installed|::Session;
+    check(|leaf|::closed(@session));
+    session.query_serial = 1;
+    check(!|leaf|::closed(@session));
+    session.query_serial = 0;
+    session.providers.count = 1;
+    check(!|leaf|::closed(@session));
+    session.providers.count = 0;
+    session.native.count = 1;
+    check(!|leaf|::closed(@session));
+    session.native.count = 0;
+    session.host.registrations.count = 1;
+    check(!|leaf|::closed(@session));
+}

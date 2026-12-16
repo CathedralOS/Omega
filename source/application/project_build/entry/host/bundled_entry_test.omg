@@ -1,0 +1,164 @@
+use host/bundled_entry.omg as entered;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+use {wire}/record_views.omg as views;
+
+public trait BundledEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine entry(
+) -> |member|::EntryPath {
+    |member|::EntryPath::Build {
+        file: |member|::Entry { start: 7, end: 16, body: 16, limit: 34, .. }
+    }
+}
+
+machine selected(
+) -> |execution|::BuildMachineSelectResult {
+    |execution|::BuildMachineSelectResult { status: |execution|::ADMIT_OK, symbol_id: 3 }
+}
+
+machine candidate(
+) -> |execution|::TypedMachineCandidate {
+    |execution|::TypedMachineCandidate {
+        source_is_selected: true,
+        has_source_span: true,
+        symbol_id: 3,
+        span_start: 8,
+        span_end: 13,
+        ..
+    }
+}
+
+machine page(
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source: |custody|::TextSpan { start: 0, len: 18 },
+        path: |custody|::TextSpan { start: 18, len: 9 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    }
+}
+
+public machine test_entered_build_belongs_to_the_captured_member()
+    satisfies BundledEntryTests::run
+    crashes? Trap
+{
+    let snapshot: @[u8] = "system/build.omgmachine build() {}";
+    let pool: @[u8] = "machine build() {}build.omg";
+    let stage: |entered|::Evidence = |entered|::local("build.omg", selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool);
+    check(|entered|::matches(stage, "build.omg", pool, "machine build() {}"));
+    check(!|entered|::matches(stage, "other.omg", pool, "machine build() {}"));
+    check(!|entered|::matches(stage, "build.omg", pool, "machine build() []"));
+    check(|entered|::local("other.omg", selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+    let result: |entered|::Evidence = |entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool);
+    transition result {
+        |entered|::Evidence::Entered { row } -> {
+            check(row.name_start == 7 && row.name_length == 9);
+            check(row.span_start == 8 && row.span_end == 13);
+            let expected: [u8; 32] = [
+                182u8,
+                35u8,
+                246u8,
+                44u8,
+                200u8,
+                210u8,
+                66u8,
+                26u8,
+                79u8,
+                97u8,
+                215u8,
+                34u8,
+                195u8,
+                91u8,
+                130u8,
+                253u8,
+                96u8,
+                176u8,
+                146u8,
+                108u8,
+                34u8,
+                166u8,
+                41u8,
+                141u8,
+                12u8,
+                180u8,
+                167u8,
+                22u8,
+                246u8,
+                72u8,
+                217u8,
+                27u8
+            ];
+            check(|views|::view_bytes_equal(@row.content_digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entered_build_rejects_changed_capture()
+    satisfies BundledEntryTests::run
+    crashes? Trap
+{
+    let snapshot: @[u8] = "system/build.omgmachine build() {}";
+    let pool: @[u8] = "machine build() {}build.omg";
+    check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), "machine build() []build.omg") in |entered|::Evidence::Refused);
+    check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), "machine build() {}other.omg") in |entered|::Evidence::Refused);
+    check(|entered|::retain(
+        "system/other.omgmachine build() {}",
+        entry(),
+        selected(),
+        candidate(),
+        |symbols|::KIND_MACHINE,
+        page(),
+        "machine build() {}other.omg"
+    ) in |entered|::Evidence::Refused);
+    check(|entered|::retain("system/build.omgmachine build() {", entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+    check(|entered|::retain(snapshot, |member|::EntryPath::Missing, selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+}
+
+public machine test_entered_build_rejects_another_declaration()
+    satisfies BundledEntryTests::run
+    crashes? Trap
+{
+    let snapshot: @[u8] = "system/build.omgmachine build() {}";
+    let pool: @[u8] = "machine build() {}build.omg";
+    check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_CONSTANT, page(), pool) in |entered|::Evidence::Refused);
+    mutable row: |execution|::TypedMachineCandidate = candidate();
+    row.span_start = 7;
+    check(|entered|::retain(snapshot, entry(), selected(), row, |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+    row = candidate();
+    row.source_is_selected = false;
+    check(|entered|::retain(snapshot, entry(), selected(), row, |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+    row = candidate();
+    row.symbol_id = 4;
+    check(|entered|::retain(snapshot, entry(), selected(), row, |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
+    mutable file: |custody|::SourceFile = page();
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, file, pool) in |entered|::Evidence::Refused);
+    file = page();
+    file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, file, pool) in |entered|::Evidence::Refused);
+}

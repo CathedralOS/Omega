@@ -1,0 +1,162 @@
+use host/bundled_consumption.omg as consumed;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {symbol_table}/source_selection.omg as sources;
+use host/bundled_entry.omg as entered;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+
+public trait BundledConsumptionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine selected(
+) -> |execution|::BuildMachineSelectResult {
+    |execution|::BuildMachineSelectResult { status: |execution|::ADMIT_OK, symbol_id: 3 }
+}
+
+machine candidate(
+) -> |execution|::TypedMachineCandidate {
+    |execution|::TypedMachineCandidate {
+        source_is_selected: true,
+        has_source_span: true,
+        symbol_id: 3,
+        span_start: 8,
+        span_end: 13,
+        ..
+    }
+}
+
+machine page(
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source: |custody|::TextSpan { start: 0, len: 107 },
+        path: |custody|::TextSpan { start: 107, len: 9 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    }
+}
+
+machine key(
+) -> [u8; 32] {
+    [
+        138u8,
+        113u8,
+        60u8,
+        164u8,
+        91u8,
+        145u8,
+        50u8,
+        8u8,
+        206u8,
+        31u8,
+        240u8,
+        90u8,
+        81u8,
+        92u8,
+        148u8,
+        183u8,
+        223u8,
+        0u8,
+        175u8,
+        95u8,
+        47u8,
+        253u8,
+        226u8,
+        113u8,
+        27u8,
+        193u8,
+        227u8,
+        116u8,
+        111u8,
+        250u8,
+        170u8,
+        151u8
+    ]
+}
+
+machine members(
+) -> [|member|::Entry; 2] {
+    [
+        |member|::Entry { start: 7, end: 16, body: 16, limit: 123, .. },
+        |member|::Entry { start: 130, end: 138, body: 138, limit: 294, .. }
+    ]
+}
+
+machine snapshot(
+) -> @[u8] {
+    "system/build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"system\" }; }\nsystem/main.omg// Ordinary package review entry for the portable standard-library surface.\n// Its declarations share the package-root logical module with sibling sources.\n"
+}
+
+machine page_bytes(
+) -> @[u8] {
+    "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"system\" }; }\nbuild.omg"
+}
+
+machine retain(
+) -> |entered|::Evidence {
+    let files: [|member|::Entry; 2] = members();
+    let entry: |member|::EntryPath = |member|::EntryPath::Build { file: files[0] };
+    |entered|::retain(snapshot(), entry, selected(), candidate(), |symbols|::KIND_MACHINE, page(), page_bytes())
+}
+
+public machine test_child_commitment_requires_selected_pages()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    mutable selection: |sources|::SourceSelection;
+    mutable units: |prelude|::PreludeSources;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
+    files[0] = page();
+    let rows: [|member|::Entry; 2] = members();
+    let evidence: |entered|::Evidence = retain();
+    check(evidence in |entered|::Evidence::Entered);
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = files.length;
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    selection.flags[0] = true;
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..1], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Pending);
+}
+
+public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    mutable selection: |sources|::SourceSelection;
+    selection.kind = |sources|::SEL_ALL;
+    mutable units: |prelude|::PreludeSources;
+    units.count = |prelude|::PRELUDE_UNIT_COUNT;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
+    files[0] = page();
+    let rows: [|member|::Entry; 2] = members();
+    let evidence: |entered|::Evidence = retain();
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], snapshot(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(work.count == 0);
+    check(|consumed|::capture(snapshot(), @rows[..1], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Pending);
+    check(work.count == 1);
+    // The first installed ID aliases source zero. Reject it after both
+    // authored files are joined and before a digest can be issued.
+    check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
+    check(work.count == 2 && work.length == 2 && work.used == 17);
+}

@@ -1,0 +1,163 @@
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+// A child reuses its source page for each registration. Keep offsets into
+// the pinned snapshot, never into that page or the temporary member list.
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+
+public data Evidence [copy] {
+    case Refused;
+    case Entered(row: |entries|::PackageBuildEntryRow);
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+}
+
+public machine retain(
+    snapshot: @[u8],
+    entry: |member|::EntryPath,
+    selected: |execution|::BuildMachineSelectResult,
+    machine_row: |execution|::TypedMachineCandidate,
+    kind: u8,
+    page: |custody|::SourceFile,
+    pool: @[u8]
+) -> Evidence {
+    let expected: @[u8] = match entry {
+        |member|::EntryPath::Build { .. } -> "build.omg",
+        |member|::EntryPath::Main { .. } -> "main.omg",
+        _ -> ""
+    };
+    let file: |member|::Entry = match entry {
+        |member|::EntryPath::Build { file as root } -> root,
+        |member|::EntryPath::Main { file as root } -> root,
+        _ -> |member|::Entry { .. }
+    };
+    check_entry(snapshot, file, expected, selected, machine_row, kind, page, pool)
+}
+
+// The command owns these bytes. The selected file must agree with its
+// prepared source-zero page and the exact path accepted by the planner.
+public machine local(
+    path: @[u8],
+    selected: |execution|::BuildMachineSelectResult,
+    machine_row: |execution|::TypedMachineCandidate,
+    kind: u8,
+    page: |custody|::SourceFile,
+    pool: @[u8]
+) -> Evidence {
+    let name: |custody|::TextSpan = page.path;
+    let body: |custody|::TextSpan = page.source;
+    transition {
+        !|declarations|::build_entry_is_valid(path) || name.start > pool.length || name.len > pool.length - name.start -> Evidence::Refused,
+        body.start > pool.length || body.len > pool.length - body.start -> Evidence::Refused,
+        _ -> {
+            let captured: |member|::Entry = |member|::Entry {
+                start: name.start,
+                end: name.start + name.len,
+                body: body.start,
+                limit: body.start + body.len,
+                ..
+            };
+            check_entry(pool, captured, path, selected, machine_row, kind, page, pool)
+        }
+    }
+}
+
+public machine matches(
+    entry: Evidence,
+    path: @[u8],
+    pool: @[u8],
+    body: @[u8]
+) -> bool {
+    transition entry {
+        Evidence::Entered { row } -> {
+            let offset: u64 = row.name_start as u64;
+            let start: u64 = row.span_start as u64;
+            let end: u64 = row.span_end as u64;
+            let content: [u8; 32] = |digest|::content_identity(body);
+            transition {
+                offset > pool.length || path.length > pool.length - offset -> false,
+                (row.name_length as u64) != path.length || start >= end || end > body.length -> false,
+                _ -> equal(@pool[offset..offset + path.length], path) && equal(@body[start..end], "build") && equal(@row.content_digest[..], @content[..])
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_entry(
+    snapshot: @[u8],
+    file: |member|::Entry,
+    expected: @[u8],
+    selected: |execution|::BuildMachineSelectResult,
+    machine_row: |execution|::TypedMachineCandidate,
+    kind: u8,
+    page: |custody|::SourceFile,
+    pool: @[u8]
+) -> Evidence {
+    let path: |custody|::TextSpan = page.path;
+    let source: |custody|::TextSpan = page.source;
+    let start: u64 = machine_row.span_start;
+    let end: u64 = machine_row.span_end;
+    transition {
+        selected.status != |execution|::ADMIT_OK || selected.symbol_id == 0 || selected.symbol_id != machine_row.symbol_id -> Evidence::Refused,
+        !machine_row.source_is_selected || !machine_row.has_source_span || machine_row.source_id != 0 || page.source_id.index != machine_row.source_id ->
+            Evidence::Refused,
+        page.resolution_stratum != |custody|::STRATUM_BASE || page.has_package_identity -> Evidence::Refused,
+        expected.length == 0 || file.directory || file.start >= file.end || file.end > snapshot.length || file.end > 4294967295 -> Evidence::Refused,
+        file.body >= file.limit || file.limit > snapshot.length || file.limit - file.body != source.len -> Evidence::Refused,
+        path.start < source.len || path.start > pool.length || path.len > pool.length - path.start || source.start != 0 || source.len > pool.length ->
+            Evidence::Refused,
+        start >= end || end > source.len || end > 4294967295 -> Evidence::Refused,
+        _ -> {
+            let name: @[u8] = @snapshot[file.start..file.end];
+            let body: @[u8] = @snapshot[file.body..file.limit];
+            transition {
+                !equal(name, @pool[path.start..path.start + path.len]) || end > body.length -> Evidence::Refused,
+                _ -> {
+                    let checked: |entries|::SelectedBuildDeclarationRow = |entries|::SelectedBuildDeclarationRow {
+                        is_machine_kind: kind == |symbols|::KIND_MACHINE,
+                        is_user_origin: page.origin == |custody|::SOURCE_ORIGIN_USER,
+                        is_build_scope: page.dependency_scope == |provenance|::DEP_SCOPE_BUILD,
+                        matches_package_root: page.package_root.len == 0,
+                        name_start: file.start as u32,
+                        name_length: (file.end - file.start) as u32,
+                        content_digest: |digest|::content_identity(@pool[..source.len]),
+                        span_start: start as u32,
+                        span_end: end as u32,
+                        ..
+                    };
+                    let declaration: [|entries|::SelectedBuildDeclarationRow; 1] = [checked];
+                    let acquired: |entries|::CapturedBuildFileRow = |entries|::CapturedBuildFileRow {
+                        name_start: file.start as u32,
+                        name_length: (file.end - file.start) as u32,
+                        content_digest: |digest|::content_identity(body),
+                        is_canonical_path: equal(name, expected),
+                        span_text_is_build: equal(@body[start..end], "build")
+                    };
+                    let captured: [|entries|::CapturedBuildFileRow; 1] = [acquired];
+                    mutable rows: [|entries|::PackageBuildEntryRow; 1];
+                    let result: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+                        snapshot,
+                        @declaration[..],
+                        @captured[..],
+                        @mutable rows[..]
+                    );
+                    transition result.status == |entries|::BUILD_ENTRIES_OK && result.entry_count == 1 {
+                        true -> Evidence::Entered { row: rows[0] },
+                        false -> Evidence::Refused
+                    }
+                }
+            }
+        }
+    }
+}
