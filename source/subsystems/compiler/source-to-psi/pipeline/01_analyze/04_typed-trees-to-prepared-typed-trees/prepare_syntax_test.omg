@@ -2562,3 +2562,149 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
+
+public machine test_kind_state_trait_requirement_and_aliased_open_callable_param()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    // Non-boundary trait `Sum` with `KIND_STATE` requirement `combine` + conformance `Selected::combine`.
+    let sum_name: u32 = |rside|::intern_name(@mutable resolved.names, "Sum");
+    let combine_name: u32 = |rside|::intern_name(@mutable resolved.names, "combine");
+    let selected_name: u32 = |rside|::intern_name(@mutable resolved.names, "Selected");
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let ops_name: u32 = |rside|::intern_name(@mutable resolved.names, "Operations");
+    let fwd_name: u32 = |rside|::intern_name(@mutable resolved.names, "forward");
+    let cb_name: u32 = |rside|::intern_name(@mutable resolved.names, "Callback");
+    let helper_name: u32 = |rside|::intern_name(@mutable resolved.names, "helper");
+    let step_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "StepFn");
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Plain");
+
+    let sum_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, sum_name, true, 0u32, 0u64, 3u64);
+    let req_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, sum_sym, combine_name, true, 1u32, 4u64, 11u64);
+    let conf_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, selected_name, true, 2u32, 12u64, 20u64);
+    let impl_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, conf_sym, combine_name, true, 3u32, 21u64, 28u64);
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 4u32, 29u64, 34u64);
+    let ops_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, ops_name, false, 0u32, 35u64, 45u64);
+
+    let fwd_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fwd_name, true, 5u32, 46u64, 53u64);
+    let cb_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fwd_sym, cb_name, false, 1u32, 54u64, 62u64);
+    let helper_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, helper_name, true, 6u32, 63u64, 69u64);
+    let step_fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, step_fn_name, true, 7u32, 70u64, 76u64);
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, plain_name, true, 8u32, 77u64, 82u64);
+
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    let step_inst_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, step_fn_sym, 0u32, 0u32);
+    let plain_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, plain_sym, 0u32, 0u32);
+    let plain_inst_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, plain_sym, 0u32, 0u32);
+
+    set_sym(@mutable typed, req_sym, fn_ty);
+    set_sym(@mutable typed, impl_sym, fn_ty);
+    set_sym(@mutable typed, apply_sym, fn_ty);
+    set_sym(@mutable typed, fwd_sym, fn_ty);
+    set_sym(@mutable typed, helper_sym, fn_ty);
+    set_sym(@mutable typed, step_fn_sym, fn_ty);
+    set_sym(@mutable typed, plain_sym, plain_data_ty);
+    set_sym(@mutable typed, cb_sym, step_inst_ty);
+
+    match apply_sym > 0u32 && (apply_sym as u64) <= resolved.type_parameters.length && fwd_sym > 0u32 && (fwd_sym as u64) <= resolved.type_parameters.length {
+        true -> {
+            resolved.type_parameters[(apply_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.type_parameters[(fwd_sym - 1u32) as u64] = make_span(1u64, 1u64);
+        },
+        false -> require_ok(false)
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Expr 0: receiver `Operations`, Expr 1: `Operations::combine()`
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { receiver: make_handle(0u64), target_is_static: true, .. }
+    };
+    // Expr 2: `Callback`, Expr 3: `Callback()`
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(2u64), .. }
+    };
+    tables.expressions.count = 4u64;
+    resolved.expr_syms[0] = ops_sym;
+    resolved.expr_syms[1] = req_sym;
+    resolved.expr_syms[2] = cb_sym;
+    resolved.expr_syms[3] = cb_sym;
+    typed.call_targets[1] = req_sym;
+    typed.call_targets[3] = cb_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.used = 0u32;
+    let empty_decl: |machines|::Machine = |machines|::Machine { .. };
+    let apply_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+    let fwd_decl: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        statements: make_span(1u64, 1u64),
+        ..
+    };
+
+    // Positive twins A & B: KIND_STATE trait requirement closes to Selected::combine and aliased StepFn<S> callback closes to helper.
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, empty_decl, impl_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, empty_decl, helper_sym, 6u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 4u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 5u32, @mutable prepared);
+    let impl_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, impl_sym);
+    let helper_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper_sym);
+    let conf_args: [u32; 1] = [conf_sym];
+    let apply_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 4u32, false, 101u64, @conf_args[..]);
+    let helper_args: [u32; 1] = [helper_sym];
+    let fwd_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, fwd_sym, 5u32, false, 102u64, @helper_args[..]);
+    require_ok(impl_spec != |pside|::SPEC_NONE && helper_spec != |pside|::SPEC_NONE && apply_spec != |pside|::SPEC_NONE && fwd_spec != |pside|::SPEC_NONE);
+
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_decl, fwd_sym, @mutable prepared);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    match |pside|::closed_call_target(@prepared, apply_spec, 1u64) {
+        |pside|::CallTarget::Machine { spec } -> require_ok(spec == impl_spec),
+        _ -> require_ok(false)
+    };
+    match |pside|::closed_call_target(@prepared, fwd_spec, 3u64) {
+        |pside|::CallTarget::Machine { spec } -> require_ok(spec == helper_spec),
+        _ -> require_ok(false)
+    };
+
+    // Negative twin: non-callable generic instance (`Plain<u64>`) callback param refuses fail-closed.
+    set_sym(@mutable typed, cb_sym, plain_inst_ty);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 5u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_decl, fwd_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    machine set_sym(
+        t: @mutable |tside|::TypedSyntaxSideTable,
+        sym: u32,
+        ty: u32
+    ) {
+        match sym > 0u32 && (sym as u64) <= t.sym_types.length {
+            true -> {
+                t.sym_types[(sym - 1u32) as u64] = ty;
+            },
+            false -> {}
+        }
+    }
+}
