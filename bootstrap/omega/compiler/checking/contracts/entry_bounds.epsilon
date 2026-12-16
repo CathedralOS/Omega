@@ -1021,6 +1021,44 @@ machine OmegaScalarCompiler::immutable_record_place(@mutable self, state: i32, e
     }
 }
 
+machine OmegaScalarCompiler::stable_call_bound_argument(@mutable self, state: i32, expression: i32, depth: i32) -> i32 {
+    transition (depth > 0) && (expression >= 0) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> syntax(self.parser.expressions[expression])
+            _ -> return 0
+        }
+    }
+    machine syntax(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Call -> check_call(self.parser.call_expressions[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine check_call(call: OmegaCallExpressionSyntax) {
+        transition call.has_receiver == 0 {
+            true -> scan(call, 0)
+            _ -> return 0
+        }
+    }
+    machine scan(call: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < call.argument_count {
+            true -> arg(call, offset, self.parser.call_arguments[call.first_argument + offset])
+            _ -> return 1
+        }
+    }
+    machine arg(call: OmegaCallExpressionSyntax, offset: i32, item: i32) {
+        transition (self.stable_bound_argument(state, item) == 1) ||
+            (self.stable_call_bound_argument(state, item, depth - 1) == 1) {
+            true -> scan(call, offset + 1)
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::prove_call_bounds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32, site: i32
@@ -1052,7 +1090,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine argument(index: i32, bound: OmegaEntryBound, argument: i32) {
-        transition (stable_only == 0) || (self.stable_bound_argument(state_index, argument) == 1) {
+        transition (stable_only == 0) || (self.stable_bound_argument(state_index, argument) == 1) ||
+            (self.stable_call_bound_argument(state_index, argument, 4) == 1) {
             true -> prove(index, bound, argument)
             _ -> unsupported()
         }

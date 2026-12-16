@@ -16097,6 +16097,395 @@ def zero_value_modus_tollens_and_bool_entry_cases():
     )
 
 
+def subrange_exit_stable_call_and_affine_slice_borrow_cases():
+    """PR #97:
+    1. Slice-subrange and descriptor exit-bound forwarding in
+       prove_result_param_upper, prove_result_field_param_upper, and
+       prove_result_nested_field_param_upper.
+    2. Stable-call arguments under stable_only == 1 in prove_call_bounds
+       (all inner call arguments must themselves be stable_bound_argument).
+    3. Shared borrows of affine record slice elements (@facts[i]) without
+       weakening copy/mutable-borrow/value-read/OOB checks.
+    """
+    from compiler_cases import application_packet
+    pos_src = b"""machine main() -> u8 {
+    mutable nums: [u64; 4] = [3u64, 5u64, 7u64, 9u64];
+    let r1: CountRec = scan_mut_subrange(@mutable nums[0..4], 3u64);
+    let r1t: CountRec = scan_mut_subrange_transfer(@mutable nums[0..4], 3u64);
+    let r2: u64 = count_subrange(@nums[0..4], 3u64);
+    let r3: u64 = count_mid(@nums[0..4], 1u64, 3u64);
+    let r4: u64 = count_strict(@nums[0..4], 3u64);
+    let r5: u64 = count_desc_order(@nums[0..4], 5u64);
+
+    let kinds: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let p1: bool = check_pattern(@kinds[0..4], 0u64);
+    let p2: bool = check_nested_pattern(@kinds[0..4], 0u64);
+
+    let facts: [AffineFact; 2] = zero_value::<[AffineFact; 2]>();
+    let pair_sum: u64 = lookup_pair(@facts[0..2], 0u64, 1u64);
+
+    let ok: bool = r1.count == 3u64 && r1t.count == 3u64 && r2 == 3u64 && r3 == 2u64 &&
+        r4 == 2u64 && r5 == 4u64 && p1 && p2 && pair_sum == 0u64;
+    match ok {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+data CountRec [copy] {
+    count: u64;
+}
+
+data AffineFact {
+    tag: u64;
+    value: u64;
+}
+
+machine scan_slice(rows: @mutable [u64]) -> CountRec
+    ensures result.count <= rows.length
+{
+    CountRec { count: rows.length }
+}
+
+machine scan_mut_subrange(rows: @mutable [u64], len: u64) -> CountRec
+    requires len <= rows.length
+    ensures result.count <= len
+{
+    scan_slice(@mutable rows[0..len])
+}
+
+machine scan_mut_subrange_transfer(rows: @mutable [u64], len: u64) -> CountRec
+    requires len <= rows.length
+    ensures result.count <= len
+{
+    transition len == 0u64 {
+        true -> CountRec { count: 0u64 },
+        false -> inner(@mutable rows[0..len])
+    }
+
+    machine inner(sub: @mutable [u64]) -> CountRec
+        ensures result.count <= sub.length
+    {
+        CountRec { count: sub.length }
+    }
+}
+
+machine count_slice(rows: @[u64]) -> u64
+    ensures result <= rows.length
+{
+    rows.length
+}
+
+machine count_subrange(rows: @[u64], len: u64) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    count_slice(@rows[0..len])
+}
+
+machine count_mid(rows: @[u64], start: u64, end: u64) -> u64
+    requires start <= end, end <= rows.length
+    ensures result <= end, result <= rows.length
+{
+    count_slice(@rows[start..end])
+}
+
+machine count_strict_slice(rows: @[u64]) -> u64
+    requires rows.length > 0u64
+    ensures result < rows.length
+{
+    rows.length - 1u64
+}
+
+machine count_strict(rows: @[u64], cap: u64) -> u64
+    requires rows.length >= 3u64, cap >= 3u64
+    ensures result < cap
+{
+    count_strict_slice(@rows[0..3u64])
+}
+
+machine count_desc_order(rows: @[u64], cap: u64) -> u64
+    requires rows.length <= cap
+    ensures result <= cap
+{
+    count_slice(rows)
+}
+
+machine following(kinds: @[u8], index: u64) -> u64
+    ensures result <= kinds.length
+{
+    match index < kinds.length {
+        true -> index + 1u64,
+        false -> kinds.length
+    }
+}
+
+machine code_is(kinds: @[u8], index: u64, expected: u8) -> bool {
+    match index < kinds.length {
+        true -> kinds[index] == expected,
+        false -> false
+    }
+}
+
+machine scan_tail(kinds: @[u8], index: u64, flag: bool) -> bool
+    requires index <= kinds.length
+{
+    flag && index <= kinds.length
+}
+
+machine check_pattern(kinds: @[u8], start: u64) -> bool
+    requires start <= kinds.length
+{
+    let sep: u64 = following(kinds, start);
+    code_is(kinds, start, 1u8) && scan_tail(kinds, following(kinds, sep), true)
+}
+
+machine check_nested_pattern(kinds: @[u8], start: u64) -> bool
+    requires start <= kinds.length
+{
+    code_is(kinds, start, 1u8) && scan_tail(kinds, following(kinds, following(kinds, start)), true)
+}
+
+machine read_fact_sum(a: @AffineFact, b: @AffineFact) -> u64 {
+    a.tag ^ b.value
+}
+
+machine lookup_pair(facts: @[AffineFact], i: u64, j: u64) -> u64
+    requires i < facts.length, j < facts.length
+{
+    read_fact_sum(@facts[i], @facts[j])
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "subrange-exit-end-exceeds-param",
+            b"""machine main() -> u8 { 42u8 }
+data CountRec [copy] { count: u64; }
+machine scan_slice(rows: @mutable [u64]) -> CountRec
+    ensures result.count <= rows.length
+{
+    CountRec { count: rows.length }
+}
+machine bad(rows: @mutable [u64], len: u64, cap: u64) -> CountRec
+    requires len <= rows.length
+    ensures result.count <= cap
+{
+    scan_slice(@mutable rows[0..len])
+}
+""",
+            2,
+            b"ensures result.count <= cap",
+        ),
+        neg_case(
+            "subrange-transfer-end-exceeds-param",
+            b"""machine main() -> u8 { 42u8 }
+data CountRec [copy] { count: u64; }
+machine bad(rows: @mutable [u64], len: u64, cap: u64) -> CountRec
+    requires len <= rows.length
+    ensures result.count <= cap
+{
+    transition len == 0u64 {
+        true -> CountRec { count: 0u64 },
+        false -> inner(@mutable rows[0..len])
+    }
+    machine inner(sub: @mutable [u64]) -> CountRec
+        ensures result.count <= sub.length
+    {
+        CountRec { count: sub.length }
+    }
+}
+""",
+            2,
+            b"ensures result.count <= cap",
+        ),
+        neg_case(
+            "subrange-exit-strict-from-inclusive",
+            b"""machine main() -> u8 { 42u8 }
+data CountRec [copy] { count: u64; }
+machine scan_slice(rows: @mutable [u64]) -> CountRec
+    ensures result.count <= rows.length
+{
+    CountRec { count: rows.length }
+}
+machine bad(rows: @mutable [u64], len: u64) -> CountRec
+    requires len <= rows.length, len > 0u64
+    ensures result.count < len
+{
+    scan_slice(@mutable rows[0..len])
+}
+""",
+            2,
+            b"ensures result.count < len",
+        ),
+        neg_case(
+            "subrange-bare-exit-unproved",
+            b"""machine main() -> u8 { 42u8 }
+machine count_slice(rows: @[u64]) -> u64
+    ensures result <= rows.length
+{
+    rows.length
+}
+machine bad(rows: @[u64], len: u64, cap: u64) -> u64
+    requires len <= rows.length
+    ensures result <= cap
+{
+    count_slice(@rows[0..len])
+}
+""",
+            2,
+            b"ensures result <= cap",
+        ),
+        neg_case(
+            "stable-call-missing-ensures",
+            b"""machine main() -> u8 { 42u8 }
+machine bad_step(kinds: @[u8], index: u64) -> u64 {
+    index
+}
+machine scan_tail(kinds: @[u8], index: u64) -> bool
+    requires index <= kinds.length
+{
+    index <= kinds.length
+}
+machine bad(kinds: @[u8], start: u64) -> bool
+    requires start <= kinds.length
+{
+    start <= kinds.length && scan_tail(kinds, bad_step(kinds, start))
+}
+""",
+            2,
+            b"scan_tail(kinds, bad_step",
+        ),
+        neg_case(
+            "stable-call-mutable-inner-arg",
+            b"""machine main() -> u8 { 42u8 }
+machine bump(x: @mutable u64) -> u64 {
+    $x = 100u64;
+    0u64
+}
+machine id_upper(n: u64) -> u64
+    ensures result <= n
+{
+    n
+}
+machine target(a: u64, b: u64, limit: u64) -> u64
+    requires b <= limit
+{
+    b
+}
+machine bad(limit: u64) -> u64
+    requires limit >= 1u64
+{
+    mutable x: u64 = 1u64;
+    target(bump(@mutable x), id_upper(x), limit)
+}
+""",
+            2,
+            b"target(bump(@mutable x)",
+        ),
+        neg_case(
+            "stable-call-unsatisfied-strict",
+            b"""machine main() -> u8 { 42u8 }
+machine following(kinds: @[u8], index: u64) -> u64
+    ensures result <= kinds.length
+{
+    match index < kinds.length {
+        true -> index + 1u64,
+        false -> kinds.length
+    }
+}
+machine scan_strict(kinds: @[u8], index: u64) -> bool
+    requires index < kinds.length
+{
+    kinds[index] == 0u8
+}
+machine bad(kinds: @[u8], start: u64) -> bool
+    requires start <= kinds.length
+{
+    start <= kinds.length && scan_strict(kinds, following(kinds, start))
+}
+""",
+            2,
+            b"scan_strict(kinds, following",
+        ),
+        neg_case(
+            "affine-slice-value-copy-refused",
+            b"""machine main() -> u8 { 42u8 }
+data AffineFact { tag: u64; }
+machine bad(facts: @[AffineFact], i: u64) -> u64
+    requires i < facts.length
+{
+    let copied: AffineFact = facts[i];
+    copied.tag
+}
+""",
+            2,
+            b"facts[i]",
+        ),
+        neg_case(
+            "affine-slice-element-write-refused",
+            b"""machine main() -> u8 { 42u8 }
+data AffineFact { tag: u64; }
+machine bad(facts: @mutable [AffineFact], i: u64) -> u64
+    requires i < facts.length
+{
+    facts[i] = zero_value::<AffineFact>();
+    0u64
+}
+""",
+            2,
+            b"facts[i]",
+        ),
+        neg_case(
+            "affine-slice-mut-borrow-refused",
+            b"""machine main() -> u8 { 42u8 }
+data AffineFact { tag: u64; }
+machine touch(a: @mutable AffineFact) -> u64 {
+    a.tag
+}
+machine bad(facts: @mutable [AffineFact], i: u64) -> u64
+    requires i < facts.length
+{
+    touch(@mutable facts[i])
+}
+""",
+            2,
+            b"facts[i]",
+        ),
+        neg_case(
+            "affine-slice-oob-shared-borrow-refused",
+            b"""machine main() -> u8 { 42u8 }
+data AffineFact { tag: u64; }
+machine read_tag(a: @AffineFact) -> u64 {
+    a.tag
+}
+machine bad(facts: @[AffineFact], i: u64) -> u64
+    requires i <= facts.length
+{
+    read_tag(@facts[i])
+}
+""",
+            2,
+            b"facts[i]",
+        ),
+    ]
+
+    return (
+        [
+            ("subrange-exit-stable-call-and-affine-slice-borrow",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -16388,6 +16777,9 @@ if __name__ == "__main__":
     zv_pr96_pos, zv_pr96_neg = zero_value_modus_tollens_and_bool_entry_cases()
     programs.extend(zv_pr96_pos)
     refusals.extend(zv_pr96_neg)
+    se_pr97_pos, se_pr97_neg = subrange_exit_stable_call_and_affine_slice_borrow_cases()
+    programs.extend(se_pr97_pos)
+    refusals.extend(se_pr97_neg)
     run_cases(__doc__, programs, refusals)
 
 
