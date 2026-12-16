@@ -1,0 +1,250 @@
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/wire.omg;
+use engine.omg;
+use engine_test.omg as fixtures;
+use memory/aggregate_results.omg as results;
+use memory/storage.omg;
+use record_requests.omg as requests;
+use record_requests_test.omg as tests;
+
+public trait AggregateResultTests {
+    machine run(
+        bufs: @mutable |fixtures|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine declaration(
+    writer: @mutable |wire|::WireWriter,
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    crashes? Trap
+{
+    let offset: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 3);
+    mutable field: |fields|::FieldDeclaration = |fields|::FieldDeclaration {
+        header: |fields|::StructuralFieldHeader {
+            field_id: 1,
+            identity: 11,
+            relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: true,
+            inline_carrier: 16,
+            ..
+        },
+        field_type: |fields|::FieldType::ByteSequence {
+            carrier: |fields|::ByteSequenceCarrierRecord {
+                tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+                access: |fields|::TAG_ACCESS_SHARED_BORROW,
+                ..
+            }
+        },
+        ..
+    };
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
+    field.header = |fields|::StructuralFieldHeader {
+        field_id: 2,
+        identity: 7,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    field.field_type = |fields|::FieldType::Scalar {
+        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+    };
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
+    field.header.field_id = 3;
+    field.header.identity = 5;
+    field.field_type = |fields|::FieldType::Scalar {
+        value: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 64,
+            ..
+        }
+    };
+    |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
+    bufs.tables.structural_types[0] = |records|::StructuralRow {
+        header: |types|::DeclarationHeader {
+            type_id: 22,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape: |types|::ShapeHeaderDecoded { shape_tag: |types|::TAG_RECORD_PACKED, offset: offset, .. },
+            ..
+        },
+        payload_end: writer.offset,
+        field_count: 3,
+        ..
+    };
+}
+
+machine call(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation: u64,
+    result_place: u64
+) {
+    |fixtures|::write_structural_result(writer, bytes, operation, result_place, 22, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(writer, bytes, 35);
+    _ = |wire|::write_id(writer, bytes, 13);
+    _ = |wire|::write_u32(writer, bytes, 0);
+    _ = |wire|::write_u32(writer, bytes, 0);
+    _ = |wire|::write_u32(writer, bytes, 0);
+    _ = |wire|::write_u32(writer, bytes, 0);
+    |fixtures|::write_op_trailer(writer, bytes);
+}
+
+machine begin(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site]
+) -> |requests|::Pending
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    declaration(@mutable writer, bufs);
+    let result: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 22);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+        start: result,
+        result_start: result,
+        end: writer.offset,
+        boundary_id: 13,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        has_owning_service: true,
+        owning_service: 1,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        ..
+    };
+    // Synchronization scans the whole body, including the header.
+    let start: u64 = writer.offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10);
+    let blocks: u64 = writer.offset;
+    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
+    call(@mutable writer, @mutable bufs.semantic[..], 202, 9);
+    call(@mutable writer, @mutable bufs.semantic[..], 203, 10);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].body.start = start;
+    |fixtures|::require_ok(|tests|::launch(bufs, calls));
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 12);
+    summary.counts.structural_type_count = 1;
+    summary.sections.semantic_len = writer.offset;
+    bufs.vm.next_root_id = 41;
+    mutable pending: |requests|::Pending;
+    let event: |engine|::RunEvent = |engine|::step_until_event(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, calls, @mutable pending);
+    bufs.vm.waiting.summary = summary;
+    |tests|::require_request(|engine|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+}
+
+machine reply(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site],
+    serial: u64,
+    cells: @[|results|::Field],
+    bytes: @[u8]
+) -> |engine|::RecordStart
+    terminates?
+{
+    |engine|::resume_record_with_fields(@bufs.semantic[..], calls, serial, 22, cells, bytes, @bufs.tables, @mutable bufs.vm)
+}
+
+machine fields_for_reply(
+) -> [|results|::Field; 3] {
+    [
+        |results|::Field {
+            id: 1,
+            value: |results|::Value::Bytes { offset: 1, length: 2 }
+        },
+        |results|::Field { id: 2, value: |results|::Value::Boolean { value: true } },
+        |results|::Field {
+            id: 3,
+            value: |results|::Value::Word { value: 18446744073709551615 }
+        }
+    ]
+}
+
+machine path(
+    identity: u64
+) -> |storage|::PathKey {
+    |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, identity)
+}
+
+public machine test_record_values_resume_at_the_next_selected_call(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies AggregateResultTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [|tests|::site(), |tests|::site()];
+    calls[1].operation_id = 203;
+    let cells: [|results|::Field; 3] = fields_for_reply();
+    let first: |requests|::Pending = begin(bufs, @calls[..]);
+    let cost: u64 = bufs.vm.work.usage.total_units;
+    let second: |requests|::Pending = |tests|::require_request(reply(bufs, @calls[..], first.serial, @cells[..], "abc"));
+    |fixtures|::require_ok(first.site.operation_id == 202 && second.site.operation_id == 203 && first.serial != second.serial);
+    |fixtures|::require_ok(bufs.vm.work.usage.total_units > cost && second.receiver_root == 41);
+    let home: |storage|::PlaceLookupResult = |storage|::frame_get_place(@bufs.vm, 9);
+    |fixtures|::require_ok(home.found && home.binding.root_id == 42 && home.binding.type_id == 22);
+    |fixtures|::require_ok(|storage|::opaque_identity(@bufs.vm, home.binding) == 0);
+    let flag: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, 42, path(7));
+    let word: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, 42, path(5));
+    |fixtures|::require_ok(flag.found && flag.val.lo == 1 && word.found && word.val.lo == 18446744073709551615);
+    let text: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, 42, path(11));
+    |fixtures|::require_ok(text.found && text.binding.kind == |storage|::PLACE_BYTES_ARENA && text.binding.len == 2);
+    |fixtures|::require_ok(bufs.vm.byte_arena[0] == 98 && bufs.vm.byte_arena[1] == 99);
+    match reply(bufs, @calls[..], second.serial, @cells[..], "def") {
+        |engine|::RecordStart::Finished { invocation } ->
+            |fixtures|::require_ok(invocation.event in |engine|::RunEvent::CompleteUnit && invocation.root_id == 41),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_wrong_reply_cannot_materialize_a_partial_record(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies AggregateResultTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [|tests|::site(), |tests|::site()];
+    calls[1].operation_id = 203;
+    mutable cells: [|results|::Field; 3] = fields_for_reply();
+    let first: |requests|::Pending = begin(bufs, @calls[..]);
+    |fixtures|::require_ok(|tests|::refused(|tests|::answer(bufs, @calls[..], first.serial, 8)));
+    |fixtures|::require_ok(|tests|::refused(reply(bufs, @calls[..], first.serial, @cells[..], "abc")));
+    let next: |requests|::Pending = begin(bufs, @calls[..]);
+    |fixtures|::require_ok(|tests|::refused(reply(bufs, @calls[..], first.serial, @cells[..], "abc")));
+    |fixtures|::require_ok(next.serial != first.serial);
+    let last: |requests|::Pending = begin(bufs, @calls[..]);
+    cells[2].value = |results|::Value::Boolean { value: false };
+    let failed: |engine|::RecordStart = reply(bufs, @calls[..], last.serial, @cells[..], "abc");
+    |fixtures|::require_ok(failed in |engine|::RecordStart::Finished && !bufs.vm.waiting.call.available && bufs.vm.next_root_id == 41);
+    |fixtures|::require_ok(!|storage|::frame_get_place(@bufs.vm, 9).found && bufs.vm.cell_count == 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+}

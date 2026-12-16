@@ -110,6 +110,7 @@ public data Pending [copy] {
     scalar_count: u64;
     structural_count: u64;
     result_tag: u8;
+    aggregate: bool;
     result_scalar: u64;
     result_place: u64;
     result_type: u64;
@@ -137,6 +138,7 @@ public data Reply [copy] {
 // and a unit acknowledgement never creates a destination.
 public data Response [copy] {
     case Opaque(reply: Reply);
+    case Fields(serial: u64, result_type: u64);
     case Unsigned(serial: u64, value: u64);
     case Unit(serial: u64);
 }
@@ -146,8 +148,11 @@ machine answers(
     response: Response
 ) -> bool {
     match response {
+        Response::Fields { serial, result_type } ->
+            call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0 && result_type == call.result_type,
         Response::Opaque { reply } ->
-            call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0 && call.result_type != 0 && reply.result_type == call.result_type,
+            !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0 && call.result_type != 0
+                && reply.result_type == call.result_type,
         Response::Unsigned { serial, value as _ } -> call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
         Response::Unit { serial } -> call.result_tag == |tags|::CALL_RESULT_UNIT && serial == call.serial
     }
@@ -233,14 +238,29 @@ machine is_unsigned_word(
 }
 
 // Match the service declaration to the operation before exposing arguments.
-// Only plain u64, unit and unrestricted markers can be answered by this host.
+// Non-aggregate answers are plain u64, unit and unrestricted markers.
 machine accepts_result(
     semantic: @[u8],
     row: |calling|::BoundaryMachineRow,
     result_tag: u8,
     type_id: u64
 ) -> bool {
+    result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED)
+}
+
+// The only supported affine result is a plain, nullary record. The
+// interpreter checks its storage declaration before yielding the call.
+machine result_matches(
+    semantic: @[u8],
+    row: |calling|::BoundaryMachineRow,
+    result_tag: u8,
+    type_id: u64,
+    multiplicity: u8
+) -> bool {
     transition {
+        multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
+        multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.parameter_count != 0 || row.scalar_parameter_count != 0 || row.structural_parameter_count != 0) ->
+            false,
         row.has_declaration || row.has_numeric_intrinsic || row.has_attachment || row.has_result_lifetimes -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> false,
         row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination -> false,
@@ -261,8 +281,10 @@ machine accepts_result(
                 result_tag == |tags|::CALL_RESULT_STRUCTURAL -> {
                     let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
                     let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-                    ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK && mult.value == |tags|::MULTIPLICITY_UNRESTRICTED
-                        && zero_count(@mutable reader, semantic) && zero_count(@mutable reader, semantic) && reader.offset <= row.end
+                    ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK && mult.value == multiplicity && zero_count(
+                        @mutable reader,
+                        semantic
+                    ) && zero_count(@mutable reader, semantic) && reader.offset <= row.end
                 },
                 _ -> false
             }
