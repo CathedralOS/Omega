@@ -131,7 +131,7 @@ public machine bind_policy(
 ) -> bool {
     let machine_id: u64 = program.selected;
     transition {
-        machine_id == 0 || !valid_program(interfaces, index, program, 128) -> false,
+        machine_id == 0 || machine_id > 128 || !valid_program(interfaces, index, program, 128) -> false,
         interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count -> false,
         interfaces.entries[index].schema_index != index || interfaces.entries[index].machine_id != entry -> false,
