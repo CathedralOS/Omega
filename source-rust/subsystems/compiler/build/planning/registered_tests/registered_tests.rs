@@ -11,7 +11,10 @@ use super::super::ProductStage;
 use compiler::{Artifact, CompileRequest, Program, TestSelection};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use source_compiler::registered_tests::{RegisteredTests, TestExpectations, TestInvocationInputs};
+use source_compiler::registered_tests::{
+    RegisteredTests, SideTableDiscoveredTest, TestExpectations, TestInvocationInputs,
+    discover_stage_tests_via_side_tables, publish_discovered_test_via_side_tables,
+};
 use std::time::{Duration, Instant};
 use target::TargetProfile;
 
@@ -403,9 +406,88 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
     })
 }
 
+/// One standalone registered test discovered and sealed into portable Psi
+/// directly through the additive side-table pipeline (`Stages 02 -> 07`, zero
+/// legacy `TypedTrees`).
+#[allow(dead_code)]
+#[derive(Clone)]
+pub struct SideTableRegisteredTest {
+    pub discovered: SideTableDiscoveredTest,
+    pub artifact: source_compiler::PublishedPsi,
+}
+
+/// Discovers concrete zero-parameter top-level test machines from `source` via
+/// [`discover_stage_tests_via_side_tables`] and seals each discovered test into
+/// a portable `PublishedPsi` artifact via [`publish_discovered_test_via_side_tables`]
+/// without constructing legacy `TypedTrees`.
+#[allow(dead_code)]
+pub fn discover_and_publish_side_table_tests(
+    source: &compiler::StageSource<'_>,
+    name_prefix: Option<&str>,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<Vec<SideTableRegisteredTest>, Vec<Diagnostic>> {
+    let discovered = discover_stage_tests_via_side_tables(source, name_prefix, timings)?;
+    let mut published = Vec::with_capacity(discovered.len());
+    for entry in discovered {
+        let request =
+            source_compiler::SideTablePipelineRequest::from_stage_source(source, None, timings)?;
+        let artifact = publish_discovered_test_via_side_tables(
+            request.resolution.syntax,
+            request.resolution.sources,
+            &entry.name,
+            timings,
+        )?;
+        published.push(SideTableRegisteredTest {
+            discovered: entry,
+            artifact,
+        });
+    }
+    Ok(published)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::cohort_worker_count;
+    use super::{
+        TargetProfile, cohort_worker_count, discover_and_publish_side_table_tests, observation, psi,
+    };
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn standalone_stage_source(source_text: &str) -> compiler::StageSource<'static> {
+        let mut files = source_compiler::representations::source_inputs::SourceMap::default();
+        let root_id = files
+            .add_with_metadata(
+                PathBuf::from("tests.omg"),
+                source_text.to_owned(),
+                PathBuf::from("."),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let parsed =
+            source_compiler::ParsedStageSources::parse(Arc::new(files), vec![root_id], Vec::new())
+                .expect("parse standalone test fixture");
+        compiler::StageSource {
+            parsed: Box::new(parsed),
+            product: source_compiler::compile_product::ProductSourceInputs {
+                reach_policy: Default::default(),
+                build_accounting: None,
+                declaration_scope: None,
+                build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+                targets: &[],
+                realization_targets: &[],
+                calling_targets: &[],
+                subject: None,
+                root_binding_requests: &[],
+                policy: Default::default(),
+                default_provider_selections: &[],
+                native_bindings: Default::default(),
+                optimizations: Default::default(),
+                proof_index_expansion_terms: 0,
+                automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            },
+        }
+    }
 
     #[test]
     fn cohort_worker_count_respects_active_worker_budget() {
@@ -413,5 +495,81 @@ mod tests {
         let (many, one) = budget.run(|| (cohort_worker_count(259), cohort_worker_count(1)));
         assert_eq!(many, 2);
         assert_eq!(one, 1);
+    }
+
+    #[test]
+    fn side_table_registered_test_discovery_and_psi_publication_runs_without_typed_trees() {
+        let source_text = "\
+machine helper(value: u64) -> u64 reaches none {
+    value +% 1
+}
+
+machine test_alpha() reaches none {
+    let answer: u64 = helper(41);
+    let _check: bool = answer == 42;
+}
+
+machine test_beta() reaches none {
+    let answer: u64 = helper(99);
+    let _check: bool = answer == 100;
+}
+
+machine test_parameterized(input: u64) -> u64 reaches none {
+    helper(input)
+}
+";
+        let source = standalone_stage_source(source_text);
+        let mut timings = source_compiler::CompileTimings::default();
+        let published = discover_and_publish_side_table_tests(&source, Some("test_"), &mut timings)
+            .expect("discover and publish registered tests via side tables");
+        let names: Vec<&str> = published
+            .iter()
+            .map(|item| item.discovered.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["test_alpha", "test_beta"]);
+
+        let profile = TargetProfile::host_if_supported().unwrap_or(TargetProfile::LinuxX64);
+        for item in published {
+            assert!(item.artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+            let module = item.artifact.view().module();
+            assert!(module.entry.is_some());
+            assert!(module.interfaces.boundary_machines.is_empty());
+            assert!(module.interfaces.provider_selections.is_empty());
+            assert!(module.interfaces.external_providers.is_empty());
+
+            let run = psi::execute_side_table_artifact(
+                &item.artifact,
+                profile,
+                super::TEST_PSI_WORK_ALLOWANCE,
+            )
+            .expect("execute side-table registered test in Psi interpreter");
+            assert!(matches!(
+                run.termination,
+                observation::TestTermination::Psi(observation::PsiTermination::Returned)
+            ));
+            assert!(run.stdout.is_empty());
+            assert!(run.stderr.is_empty());
+        }
+
+        // Negative twin: an unproved test postcondition must fail closed during side-table publication.
+        let bad_source = standalone_stage_source(
+            "\
+machine test_unproved() -> u64
+    ensures result == 100
+    reaches none
+{
+    42
+}
+",
+        );
+        let refusal = discover_and_publish_side_table_tests(
+            &bad_source,
+            Some("test_"),
+            &mut source_compiler::CompileTimings::default(),
+        );
+        assert!(
+            refusal.is_err(),
+            "unproved test postcondition must fail closed via side tables"
+        );
     }
 }
