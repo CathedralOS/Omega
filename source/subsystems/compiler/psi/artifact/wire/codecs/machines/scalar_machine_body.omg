@@ -2243,7 +2243,7 @@ machine branch_fact(
     terminates by remaining
 {
     let unknown: BooleanGuard = BooleanGuard { .. };
-    let source: u64 = predecessor(table, body, target, body.block_count, MAX_BLOCKS);
+    let source: u64 = unique_predecessor(table, body, target, body.block_count, MAX_BLOCKS);
     transition {
         remaining == 0 || target == body.entry_block || source >= MAX_BLOCKS -> unknown,
         _ -> {
@@ -2259,32 +2259,32 @@ machine branch_fact(
             }
         }
     }
+}
 
-    machine predecessor(
-        table: @ScalarBlocks,
-        body: @ScalarBodyResult,
-        target: u64,
-        count: u64,
-        found: u64
-    ) -> u64
-        terminates by count
-    {
-        transition {
-            count == 0 -> found,
-            body.first_block >= MAX_BLOCKS || count > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
-            _ -> {
-                let index: u64 = body.first_block + count - 1;
-                let row: ScalarBlock = table.rows[index];
-                let incoming: bool = match row.exit {
-                    ScalarExit::Jump { successor } -> successor.target == target,
-                    ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
-                    _ -> false
-                };
-                transition {
-                    incoming && found != MAX_BLOCKS -> MAX_BLOCKS,
-                    incoming -> predecessor(table, body, target, count - 1, index),
-                    _ -> predecessor(table, body, target, count - 1, found)
-                }
+machine unique_predecessor(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    target: u64,
+    count: u64,
+    found: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 -> found,
+        body.first_block >= MAX_BLOCKS || count > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
+        _ -> {
+            let index: u64 = body.first_block + count - 1;
+            let row: ScalarBlock = table.rows[index];
+            let incoming: bool = match row.exit {
+                ScalarExit::Jump { successor } -> successor.target == target,
+                ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
+                _ -> false
+            };
+            transition {
+                incoming && found != MAX_BLOCKS -> MAX_BLOCKS,
+                incoming -> unique_predecessor(table, body, target, count - 1, index),
+                _ -> unique_predecessor(table, body, target, count - 1, found)
             }
         }
     }
@@ -2382,6 +2382,108 @@ public machine declared_crash(
     cause: u8
 ) -> bool {
     (cause == 1 && (mask & CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & CRASH_MASK_ABORT) != 0)
+}
+
+// A final Boolean dispatch test is passed to a new block as its only
+// argument. Rust records an ArrivalInvariant for that jump. Check the
+// actual predicate against the branch reaching the jump, independently
+// of the proof plan's owner bit. The catalog indexes a single header.
+public machine proves_dispatch_arrival(
+    bytes: @[u8],
+    offsets: @[u64],
+    owner: u64,
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    arguments: @[u64]
+) -> bool {
+    transition {
+        owner == 0 || owner > offsets.length || offsets[owner - 1] == 0 || offsets[owner - 1] >= bytes.length -> false,
+        !supports_scalar_output(body) || body.cyclic || body.has_crash_exit || body.tail_count != 0 || body.operation_count > ops.length -> false,
+        _ -> {
+            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offsets[owner - 1] };
+            let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+            let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+            let guard: BooleanGuard = read_boolean_guard(bytes, @mutable pos);
+            transition {
+                !machine_id.ok || machine_id.value != owner || !header.ok || header.value == 0 || header.value == body.entry_block -> false,
+                guard.value == 0 || !guard.expected || !count_is(bytes, @mutable pos, 1) -> false,
+                _ -> {
+                    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+                    let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+                    // Only this arrival may require proof in the admitted body.
+                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == 1 && block_index(table, body, header.value, body.block_count) < MAX_BLOCKS
+                        && only_parameter(table, body, header.value, guard.value, body.block_count) && proven_jump(
+                        table,
+                        body,
+                        ops,
+                        arguments,
+                        header.value,
+                        edge.value
+                    )
+                }
+            }
+        }
+    }
+
+    machine proven_jump(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        ops: @[ScalarOperation],
+        arguments: @[u64],
+        header: u64,
+        edge: u64
+    ) -> bool {
+        let source: u64 = unique_edge_source(table, body, edge, 0, MAX_BLOCKS);
+        transition source < MAX_BLOCKS && source == unique_predecessor(table, body, header, body.block_count, MAX_BLOCKS) {
+            false -> false,
+            true -> {
+                let row: ScalarBlock = table.rows[source];
+                match row.exit {
+                    ScalarExit::Jump { successor } ->
+                        match successor.target == header && successor.argument_count == 1 && successor.argument_start < arguments.length && successor.argument_start < body.argument_end {
+                            false -> false,
+                            true -> {
+                                let branch: BooleanGuard = branch_fact(table, body, row.id, body.block_count);
+                                let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+                                let actual: BooleanGuard = BooleanGuard { value: arguments[successor.argument_start], expected: true };
+                                let claim: BooleanGuard = normalize_guard(ops, body.operation_count, actual);
+                                fact.value != 0 && fact.value == claim.value && fact.expected == claim.expected
+                            }
+                        },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine only_parameter(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        header: u64,
+        formal: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            body.first_block >= MAX_BLOCKS || remaining > MAX_BLOCKS - body.first_block -> false,
+            _ -> {
+                let row: ScalarBlock = table.rows[body.first_block + remaining - 1];
+                let start: u64 = row.first_param;
+                let valid: bool = match row.id == header {
+                    true ->
+                        row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal && is_boolean(table.params[start].scalar_type),
+                    false -> row.param_count == 0
+                };
+                transition valid {
+                    true -> only_parameter(table, body, header, formal, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
 }
 
 machine valid_guards(
@@ -2926,7 +3028,7 @@ machine validate_tails(
         tails.count == 0 -> true,
         !body.cyclic || body.termination_guaranteed || tails.owner_edge == 0 -> false,
         _ -> {
-            let source: u64 = jump(table, body, tails.owner_edge, 0, MAX_BLOCKS);
+            let source: u64 = unique_edge_source(table, body, tails.owner_edge, 0, MAX_BLOCKS);
             let root: u64 = destination(table, body, source);
             transition {
                 root >= MAX_BLOCKS || !signature_matches(table, table.rows[root], params, body.parameter_count, 0) -> false,
@@ -2966,7 +3068,7 @@ machine validate_tails(
             index == tails.count -> true,
             index >= MAX_BLOCKS -> false,
             _ -> {
-                let source: u64 = jump(table, body, tails.edges[index], 0, MAX_BLOCKS);
+                let source: u64 = unique_edge_source(table, body, tails.edges[index], 0, MAX_BLOCKS);
                 let target: u64 = destination(table, body, source);
                 let callee: u64 = tails.callees[index];
                 transition {
@@ -2978,38 +3080,6 @@ machine validate_tails(
                         heads[target] = callee;
                         bind(table, body, tails, owner, heads, root, index + 1)
                     }
-                }
-            }
-        }
-    }
-
-    machine jump(
-        table: @ScalarBlocks,
-        body: @ScalarBodyResult,
-        edge: u64,
-        i: u64,
-        found: u64
-    ) -> u64
-        requires i <= MAX_BLOCKS
-        terminates by MAX_BLOCKS - i
-    {
-        transition {
-            i == body.block_count -> found,
-            i >= MAX_BLOCKS || body.first_block >= MAX_BLOCKS - i -> MAX_BLOCKS,
-            _ -> {
-                let slot: u64 = body.first_block + i;
-                let exit: ScalarExit = table.rows[slot].exit;
-                let matches: bool = match exit {
-                    ScalarExit::Jump { successor } -> successor.edge == edge,
-                    ScalarExit::Return { edge as id, value as _ } -> id == edge,
-                    ScalarExit::ReturnUnit { edge as id } -> id == edge,
-                    ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
-                    ScalarExit::Crash { edge as id, cause as _ } -> id == edge
-                };
-                transition {
-                    !matches -> jump(table, body, edge, i + 1, found),
-                    found != MAX_BLOCKS -> MAX_BLOCKS,
-                    _ -> jump(table, body, edge, i + 1, slot)
                 }
             }
         }
@@ -3027,6 +3097,38 @@ machine validate_tails(
             remaining == 0 || slot >= MAX_BLOCKS -> false,
             slot == head -> true,
             _ -> dominates(table, head, table.parents[slot], remaining - 1)
+        }
+    }
+}
+
+machine unique_edge_source(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    edge: u64,
+    i: u64,
+    found: u64
+) -> u64
+    requires i <= MAX_BLOCKS
+    terminates by MAX_BLOCKS - i
+{
+    transition {
+        i == body.block_count -> found,
+        i >= MAX_BLOCKS || body.first_block >= MAX_BLOCKS - i -> MAX_BLOCKS,
+        _ -> {
+            let slot: u64 = body.first_block + i;
+            let exit: ScalarExit = table.rows[slot].exit;
+            let matches: bool = match exit {
+                ScalarExit::Jump { successor } -> successor.edge == edge,
+                ScalarExit::Return { edge as id, value as _ } -> id == edge,
+                ScalarExit::ReturnUnit { edge as id } -> id == edge,
+                ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
+                ScalarExit::Crash { edge as id, cause as _ } -> id == edge
+            };
+            transition {
+                !matches -> unique_edge_source(table, body, edge, i + 1, found),
+                found != MAX_BLOCKS -> MAX_BLOCKS,
+                _ -> unique_edge_source(table, body, edge, i + 1, slot)
+            }
         }
     }
 }

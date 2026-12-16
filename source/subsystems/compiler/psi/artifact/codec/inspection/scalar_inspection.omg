@@ -232,7 +232,7 @@ machine close_scalar(
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> Inspection::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
                 !|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,
-                !bodies(bytes, native_admission, @tables.structural_types[..record_count], @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, native_admission, @tables.structural_types[..record_count], @tables.scalar_invariant_offsets[..], @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
                     Inspection::UnsupportedShape,
@@ -398,6 +398,7 @@ machine bodies(
     bytes: @[u8],
     native_admission: bool,
     storage: @[|record_types|::StructuralRow],
+    invariant_offsets: @[u64],
     graph: @|scope|::ScalarGraph,
     scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
@@ -420,10 +421,12 @@ machine bodies(
         machine_index >= graph.rows.length || machine_index >= summary.machines.length || first_parameter > pc || first_operation > oc -> false,
         _ -> {
             let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
+            let owner: u64 = (machine_row.decl.machine);
             let first: u64 = machine_row.first_call;
             let count: u64 = machine_row.call_count;
             transition {
                 first > graph.sites.length || count > graph.sites.length - first -> false,
+                owner == 0 || owner > invariant_offsets.length || (invariant_offsets[owner - 1] != 0 && !machine_row.owns_obligations) -> false,
                 _ -> {
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
@@ -450,10 +453,11 @@ machine bodies(
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
                         (body.tail_count != 0 || crashing_call) && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call -> false,
+                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                            false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
-                                id: machine_row.decl.machine,
+                                id: owner,
                                 body: body,
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
@@ -462,6 +466,7 @@ machine bodies(
                                 bytes,
                                 native_admission,
                                 storage,
+                                invariant_offsets,
                                 graph,
                                 scalar_types,
                                 parameters,
