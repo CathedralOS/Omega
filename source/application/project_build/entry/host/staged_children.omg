@@ -88,6 +88,102 @@ public machine retain_path(
             ),
         _ -> false
     };
+    retain_selected(host, slot, marker, alias, valid, child, dependencies, text, work)
+}
+
+// The source host already checked the authored walk for links and retained
+// the canonical directory. Rejoin it without reopening any live path or
+// imposing workspace boundaries on an external local package.
+public machine retain_external(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    requester: @[u8],
+    member: @[u8],
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    mutable candidate: [u8; 4096];
+    let selected: |paths|::Resolution = |paths|::external_candidate(host, marker.opaque_identity, marker.structural_type, requester, @mutable candidate[..]);
+    let valid: bool = match selected {
+        |paths|::Resolution::Selected { slot as index, alias as name, length } ->
+            index == slot && name.offset == alias.offset && name.length == alias.length && length > 1 && length <= candidate.length && member.length > 1
+                && member[0] == 47 && !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: 0, length: member.length }, requester) && same_directory(
+                @candidate[..length],
+                length,
+                member,
+                member.length,
+                0
+            ),
+        _ -> false
+    };
+    retain_selected(host, slot, marker, alias, valid, child, dependencies, text, work)
+}
+
+// Read the issued absolute spelling backwards. Each ".." cancels one
+// preceding ordinary component. Every remaining component must match
+// the captured path, including its position and exact bytes.
+machine same_directory(
+    spelling: @[u8],
+    end: u64,
+    member: @[u8],
+    limit: u64,
+    parents: u64
+) -> bool
+    requires end <= spelling.length && limit <= member.length
+    terminates by end
+{
+    transition {
+        end == 0 -> limit == 0,
+        spelling[end - 1] == 47 -> same_directory(spelling, end - 1, member, limit, parents),
+        _ -> {
+            let first: u64 = component(spelling, end);
+            transition {
+                first == 0 || first >= end -> false,
+                end - first == 1 && spelling[first] == 46 -> same_directory(spelling, first - 1, member, limit, parents),
+                end - first == 2 && spelling[first] == 46 && spelling[end - 1] == 46 -> same_directory(spelling, first - 1, member, limit, parents +| 1),
+                parents > 0 -> same_directory(spelling, first - 1, member, limit, parents - 1),
+                end - first >= limit -> false,
+                _ -> {
+                    let offset: u64 = limit - (end - first);
+                    transition {
+                        offset == 0 || offset > member.length || member[offset - 1] != 47 -> false,
+                        !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: offset, length: end - first }, @spelling[first..end]) -> false,
+                        _ -> same_directory(spelling, first - 1, member, offset - 1, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    machine component(
+        path: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= path.length
+        terminates by position
+    {
+        transition {
+            position == 0 || path[position - 1] == 47 -> position,
+            _ -> component(path, position - 1)
+        }
+    }
+}
+
+machine retain_selected(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    valid: bool,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
     transition !valid || slot >= host.dependencies.length {
         true -> {
             reset(work);
