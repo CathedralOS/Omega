@@ -122,7 +122,14 @@ const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::compare_production_traces",
     "aegraph::byte_replay::generated_scalar_matrix",
 ];
+const CROSS_CALL_FOLD: &str =
+    "tests::selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate";
+const LITERAL_CATALOG: &str =
+    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::";
 const REQUIRED: &[&str] = &[
+    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_add_preserves_both_literal_positions_and_proofs",
+    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_subtract_preserves_right_literal_and_proofs",
+    CROSS_CALL_FOLD,
     "aegraph::byte_matrix::qualification_covers_each_pair_of_matrix_settings",
     "aegraph::byte_matrix::supplement_covers_all_triples_without_repeating_cases",
     "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation - should panic",
@@ -430,7 +437,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                     .args(POSITIVE)
                     .arg("--nocapture");
             } else {
-                command.arg("aegraph::byte_");
+                command.args(["aegraph::byte_", LITERAL_CATALOG, CROSS_CALL_FOLD]);
             }
         }
         command.args([
