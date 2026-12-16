@@ -722,7 +722,7 @@ fn expected_size(
             }
             StorePacked => resolved(32, 83),
             Store => resolved(2, 9),
-            AddressOffset => resolved(3, 8),
+            AddressOffset => resolved(3, 21),
             Load32 | Load64 => resolved(2, 8),
             Load8 | Load16 => resolved(3, 9),
             // Optional REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
