@@ -678,10 +678,12 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 return (strict >= strictness) &&
                     (((stable_only == 0) && (self.same_index_read(subject, left) == 1)) ||
                      ((self.stable_predicate(state, left) == 1) && (self.stable_predicate(state, subject) == 1) &&
-                      ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)))) &&
+                      ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1) ||
+                       (self.same_index_read(subject, left) == 1)))) &&
                     (((stable_only == 0) && (self.same_index_read(other, right) == 1)) ||
                      ((self.stable_predicate(state, right) == 1) && (self.stable_predicate(state, other) == 1) &&
-                      ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))))
+                      ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1) ||
+                       (self.same_index_read(other, right) == 1))))
             OmegaGuardGoal::WeightedPairStrict{state, weight, next_a, next_b, caller_a, caller_b} ->
                 return (strict == 1) &&
                     (self.guard_weighted_pair_expr(state, weight, next_a, next_b, 0, subject) == 1) &&
@@ -2610,7 +2612,7 @@ machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, oth
             OmegaCheckedValueKind::IndexedRead -> return self.same_index_read(a, b)
             OmegaCheckedValueKind::SliceRead -> return self.same_index_read(a, b)
             OmegaCheckedValueKind::Literal -> literal(a, b)
-            _ -> return 0
+            _ -> return self.same_unsigned_value(a, b)
         }
     }
     machine literal(a: i32, b: i32) {
