@@ -101,6 +101,7 @@ public data CanonicalPsiClosedVerification [copy] {
 }
 
 public data CanonicalPsiPublishWorkspace {
+    reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
     storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
@@ -1586,13 +1587,14 @@ machine publish_selected(
                                                                 vocabulary_marker: VOCABULARY_MARKER_V4,
                                                                 program_fingerprint: published.fingerprint
                                                             };
-                                                            match |report|::reopen_publication(
+                                                            match |report|::reopen_publication_in(
                                                                     @output[..published.written],
                                                                     @expected,
                                                                     entry_id,
                                                                     machine_count,
                                                                     workspace.input.service_count,
-                                                                    workspace.input.boundary_machine_count
+                                                                    workspace.input.boundary_machine_count,
+                                                                    @mutable workspace.reopen
                                                                 ) {
                                                                 |report|::ReopenedPublication::Refused ->
                                                                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),

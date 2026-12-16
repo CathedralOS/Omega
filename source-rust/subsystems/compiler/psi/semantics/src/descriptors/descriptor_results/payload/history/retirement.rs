@@ -404,6 +404,29 @@ pub(super) fn retain_private_grants(
     state: &mut PayloadContracts,
     unexposed: impl Fn(PlaceId) -> bool,
 ) {
+    filter_private_grants(
+        types,
+        machine,
+        content_independent,
+        state,
+        unexposed,
+        GrantSource::Store,
+    );
+}
+
+pub(super) enum GrantSource {
+    Store,
+    UnknownCall,
+}
+
+pub(super) fn filter_private_grants(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+    unexposed: impl Fn(PlaceId) -> bool,
+    source: GrantSource,
+) {
     let mut type_index = None;
     for (root, contract) in &mut state.0 {
         if contract.scalar_observations.is_empty()
@@ -412,11 +435,25 @@ pub(super) fn retain_private_grants(
         {
             continue;
         }
-        let private = !content_independent.is_empty()
-            && unexposed(*root)
-            && machine
-                .place_definition(*root)
-                .is_some_and(DescriptorDefinition::has_independent_storage);
+        let independent = machine
+            .place_definition(*root)
+            .is_some_and(DescriptorDefinition::has_independent_storage);
+        // An unknown call can change external storage, including referents
+        // of a private descriptor. Only a wholly owned, unexposed image
+        // has no such dependencies. Never use this for an actual store.
+        let storage = &machine.private_storage;
+        let owned = matches!(source, GrantSource::UnknownCall)
+            && independent
+            && storage.typed_memory
+            && storage.no_native_write_reach
+            && storage.unexposed_locals.binary_search(root).is_ok()
+            && crate::descriptor_results::plain_owned_shape_indexed(
+                type_index.get_or_insert_with(|| {
+                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types)
+                }),
+                contract.carrier,
+            );
+        let private = owned || (independent && !content_independent.is_empty() && unexposed(*root));
         if !private {
             let contract = Arc::make_mut(contract);
             contract.scalar_observations.clear();
@@ -425,7 +462,7 @@ pub(super) fn retain_private_grants(
             continue;
         }
         let keep = |domain: &semantic_vocabulary::StructuralDomainId| {
-            content_independent.binary_search(domain).is_ok()
+            owned || content_independent.binary_search(domain).is_ok()
         };
         let carrier = contract.carrier;
         if contract.projected_qualifications.is_empty() {

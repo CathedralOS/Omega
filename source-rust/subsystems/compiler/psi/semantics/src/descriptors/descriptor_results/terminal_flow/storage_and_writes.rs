@@ -411,6 +411,15 @@ impl FlowAdapter<'_> {
                 {
                     true
                 }
+                // Copying an inline owned leaf (such as an error case)
+                // exports no address into the source or its other cases.
+                OperationKind::StructuralLeafCopy { source, path } => {
+                    *source == root
+                        && inline(path, None)
+                        && operation.result.as_structural().is_some_and(|result| {
+                            plain_owned_shape_indexed(types, result.structural_type)
+                        })
+                }
                 OperationKind::PrimitiveScalarRead { .. } => true,
                 // An inline scalar store exports no address. Its precise
                 // payload write still invalidates overlapping observations.

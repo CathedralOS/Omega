@@ -5971,11 +5971,36 @@ public machine reopen_publication(
     services: u64,
     requirements: u64
 ) -> ReopenedPublication {
-    mutable identities: [|prefix|::IdentitySlot; 8192];
-    mutable declarations: [u8; 65536];
-    mutable metadata: |publication|::PublishedEntryMetadata;
-    mutable tables: |catalog|::ModuleCatalogTables;
-    match |mi|::read(bytes, |closed|::default_load_limits(), @mutable identities[..], @mutable declarations[..], @mutable metadata, @mutable tables) {
+    mutable scratch: ReopenWorkspace;
+    reopen_publication_in(bytes, expected, entry, machines, services, requirements, @mutable scratch)
+}
+
+// Publication owns the catalog until the just-written prefix is checked.
+// A subsequent publication can reuse the same storage, including after refusal.
+public data ReopenWorkspace {
+    identities: [|prefix|::IdentitySlot; 8192];
+    declarations: [u8; 65536];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+}
+
+public machine reopen_publication_in(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64,
+    scratch: @mutable ReopenWorkspace
+) -> ReopenedPublication {
+    match |mi|::read(
+            bytes,
+            |closed|::default_load_limits(),
+            @mutable scratch.identities[..],
+            @mutable scratch.declarations[..],
+            @mutable scratch.metadata,
+            @mutable scratch.tables
+        ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let len: u64 = summary.sections.semantic_len;
@@ -6002,7 +6027,7 @@ public machine reopen_publication(
                         module: |closed|::closed_received(identity, scope, start, len, work, false)
                     }
                 },
-                !synchronization_free(@bytes[start..start + len], @summary, @tables) -> ReopenedPublication::Refused,
+                !synchronization_free(@bytes[start..start + len], @summary, @scratch.tables) -> ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
                     ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }

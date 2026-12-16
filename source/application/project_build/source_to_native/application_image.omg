@@ -6,6 +6,7 @@ use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_nativ
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
@@ -88,6 +89,7 @@ public machine emit_default_application(
                         published.entry_machine_id,
                         published.fingerprint,
                         @mutable workspace.backend_workspace,
+                        @mutable workspace.verification.inspection,
                         image
                     )
             }
@@ -167,7 +169,15 @@ public machine emit_saved_application(
                 _ -> Outcome::PublicationFailed
             },
         |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            emit_image(artifact, target, summary.entry_machine_id, summary.program_fingerprint, @mutable workspace.backend_workspace, image)
+            emit_image(
+                artifact,
+                target,
+                summary.entry_machine_id,
+                summary.program_fingerprint,
+                @mutable workspace.backend_workspace,
+                @mutable workspace.verification.inspection,
+                image
+            )
     }
 }
 
@@ -177,14 +187,16 @@ machine emit_image(
     entry: u64,
     fingerprint: [u8; 32],
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
-    let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
+    let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_with_inspection(
         artifact,
         |closed|::default_load_limits(),
         target,
         workspace,
-        image
+        image,
+        scratch
     );
     native_outcome(emitted, target, entry, fingerprint, image.length)
 }
