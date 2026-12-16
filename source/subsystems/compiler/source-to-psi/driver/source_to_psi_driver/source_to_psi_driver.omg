@@ -1,3 +1,4 @@
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -630,9 +631,7 @@ machine run_minimal_compile_handoff_phase(
         advisory_alias_id: 1u64,
         advisory_flag_satisfied: true,
         test_group_index: 0,
-        test_machine_is_public: false,
-        test_machine_is_direct_root: false,
-        test_machine_in_closure: false
+        test_subject_index: 0
     };
 
     let calling_targets: [u64; 1] = [1u64];
@@ -657,6 +656,12 @@ machine run_minimal_compile_handoff_phase(
     let selectors: [|roster|::Selector; 0] = [];
     let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
 
+    let subjects: [|demands|::SubjectDeclarationMetadata; 0] = [];
+    let closure: [|demands|::SymbolKey; 0] = [];
+    let selection: |demands|::DeclarationSelectionOutcome = |demands|::DeclarationSelectionOutcome {
+        refusal: |demands|::DemandRefusal::None,
+        selected_count: 0
+    };
     |compile_phase|::orchestrate_compile_judge_and_handoff(
         summary,
         @calling_targets[..],
@@ -690,6 +695,9 @@ machine run_minimal_compile_handoff_phase(
         @groups[..],
         @tags[..],
         @selectors[..],
+        @subjects[..],
+        selection,
+        @closure[..],
         @empty_handoff[..],
         @empty_handoff[..],
         @empty_u64[..]

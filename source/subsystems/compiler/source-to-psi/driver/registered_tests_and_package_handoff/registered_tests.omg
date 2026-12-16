@@ -1,3 +1,4 @@
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 
 // The low nibble of the source handoff detail identifies the first
@@ -37,12 +38,31 @@ machine unknown_operand(
     }
 }
 
-public machine machine_is_deferred_test_subject(
-    is_public: bool,
-    is_direct_test_root: bool,
-    in_test_computation_closure: bool
-) -> bool
-    reaches none
-{
-    (!is_public || is_direct_test_root) && in_test_computation_closure
+// Consume the same sorted computation closure as product demand selection.
+// Refusals and truncated output are not equivalent to an empty test graph.
+public data TestSubject [copy] {
+    case Invalid;
+    case Active;
+    case Deferred;
+}
+
+public machine test_subject(
+    subjects: @[|demands|::SubjectDeclarationMetadata],
+    index: u64,
+    selection: |demands|::DeclarationSelectionOutcome,
+    symbols: @[|demands|::SymbolKey]
+) -> TestSubject {
+    transition {
+        !|demands|::demand_refusal_is_none(selection.refusal) || selection.selected_count > symbols.length -> TestSubject::Invalid,
+        subjects.length == 0 && index == 0 && selection.selected_count == 0 -> TestSubject::Active,
+        index < subjects.length && selection.selected_count <= symbols.length -> {
+            let row: |demands|::SubjectDeclarationMetadata = subjects[index];
+            match {
+                !row.is_valid || !|demands|::symbol_key_is_valid(row.symbol) -> TestSubject::Invalid,
+                |demands|::subject_is_deferred(row, @symbols[..selection.selected_count]) -> TestSubject::Deferred,
+                _ -> TestSubject::Active
+            }
+        },
+        _ -> TestSubject::Invalid
+    }
 }

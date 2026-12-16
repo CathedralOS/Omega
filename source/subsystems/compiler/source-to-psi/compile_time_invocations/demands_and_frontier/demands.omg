@@ -134,8 +134,7 @@ machine shift_symbols_right(
     terminates by write_index - insert_position
 {
     transition write_index > insert_position {
-        false -> {
-        },
+        false -> {},
         true -> {
             symbols[write_index] = symbols[write_index - 1u64];
             shift_symbols_right(symbols, insert_position, write_index - 1u64)
@@ -241,8 +240,7 @@ public machine sort_symbols_in_place(
     requires symbol_count <= symbols.length
 {
     match symbol_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> sort_step(symbols, symbol_count, 1u64)
     }
 
@@ -257,8 +255,7 @@ public machine sort_symbols_in_place(
         terminates by symbol_count - sorted_prefix_count
     {
         transition sorted_prefix_count < symbol_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let candidate: SymbolKey = symbols[sorted_prefix_count];
                 insert_symbol_into_prefix(symbols, candidate, sorted_prefix_count);
@@ -747,7 +744,15 @@ public data SourceOriginKind [copy] {
     case ToolchainContract;
 }
 
+public data SubjectRole [copy] {
+    case Ordinary;
+    case PrivateMachine;
+    case TestSatisfier;
+    case FixtureAdapter;
+}
+
 public data SubjectDeclarationMetadata [copy] {
+    role: SubjectRole;
     symbol: SymbolKey;
     is_valid: bool;
     has_source_file: bool;
@@ -1346,8 +1351,7 @@ machine clear_bool_slice(
         terminates by flag_count - flag_index
     {
         transition flag_index < flag_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 flags[flag_index] = false;
                 walk(flags, flag_count, flag_index + 1u64)
@@ -2355,7 +2359,118 @@ data ScopeGatherOutcome [copy] {
     supply_count: u64;
 }
 
-// 1:1 port of `demands::demanded_declarations`.
+// A registration is a computation root regardless of visibility. Other
+// public declarations stay eligible as ordinary product subjects.
+machine registered_root(
+    role: SubjectRole
+) -> bool {
+    (role in SubjectRole::TestSatisfier) || (role in SubjectRole::FixtureAdapter)
+}
+
+public machine subject_is_deferred(
+    metadata: SubjectDeclarationMetadata,
+    test_closure: @[SymbolKey]
+) -> bool {
+    (registered_root(metadata.role) || (metadata.role in SubjectRole::PrivateMachine)) && sorted_symbol_contains(
+        test_closure,
+        test_closure.length,
+        metadata.symbol
+    )
+}
+
+// Use the same owner, specialization and description-only edge handling as
+// normal demand. Scratch can be reused once we have the sorted closure.
+public machine registered_test_closure(
+    declarations: @[SubjectDeclarationMetadata],
+    specializations: @[MachineSpecializationReceipt],
+    slots: @[DependencySlotRow],
+    edges: @[SymbolKey],
+    described: @[SymbolKey],
+    owners: @[RefusalOwnerRow],
+    roots: @mutable [SymbolKey],
+    worklist: @mutable [SymbolKey],
+    visited: @mutable [bool],
+    visited_specializations: @mutable [bool],
+    output: @mutable [SymbolKey]
+) -> DeclarationSelectionOutcome
+    requires slots.length <= visited.length
+    requires specializations.length <= visited_specializations.length
+    ensures result.selected_count <= output.length
+{
+    let seeds: WorklistPushOutcome = gather(declarations, 0, roots, 0);
+    transition {
+        !demand_refusal_is_none(seeds.refusal) || seeds.worklist_count == 0 -> DeclarationSelectionOutcome { refusal: seeds.refusal, selected_count: 0 },
+        _ -> {
+            let supplies: [SupplyRecord; 0] = [];
+            let headers: [ConformanceHeaderRow; 0] = [];
+            let traits: [TraitRequirementRow; 0] = [];
+            let symbols: [SymbolKey; 0] = [];
+            let realizations: [SupplyRealizationRow; 0] = [];
+            mutable unused_headers: [SymbolKey; 0] = [];
+            mutable unused_methods: [SuppliedMethodPair; 0] = [];
+            resolve_supplied_roots(
+                roots,
+                seeds.worklist_count,
+                @supplies[..],
+                0,
+                @headers[..],
+                @symbols[..],
+                @traits[..],
+                @symbols[..],
+                @realizations[..],
+                specializations,
+                slots,
+                edges,
+                described,
+                owners,
+                worklist,
+                @mutable unused_headers[..],
+                @mutable unused_methods[..],
+                visited,
+                visited_specializations,
+                output
+            )
+        }
+    }
+
+    machine gather(
+        rows: @[SubjectDeclarationMetadata],
+        index: u64,
+        symbols: @mutable [SymbolKey],
+        count: u64
+    ) -> WorklistPushOutcome
+        requires index <= rows.length
+        requires count <= symbols.length
+        ensures result.worklist_count <= symbols.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: count },
+            true -> {
+                let row: SubjectDeclarationMetadata = rows[index];
+                transition {
+                    !registered_root(row.role) -> gather(rows, index + 1, symbols, count),
+                    !row.is_valid || !symbol_key_is_valid(row.symbol) ->
+                        WorklistPushOutcome {
+                            refusal: DemandRefusal::InvalidSubjectDeclaration,
+                            worklist_count: count
+                        },
+                    count >= symbols.length -> WorklistPushOutcome {
+                            refusal: DemandRefusal::CapacityExceeded,
+                            worklist_count: count
+                        },
+                    _ -> {
+                        symbols[count] = row.symbol;
+                        gather(rows, index + 1, symbols, count + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exclude test bodies only when seeding implicit product subjects.
+// The product walk below can still demand any of them through an ordinary call.
 public machine demanded_declarations(
     request_entries: @[SymbolKey],
     request_selected: @[SymbolKey],
@@ -2368,8 +2483,6 @@ public machine demanded_declarations(
     has_build_entry: bool,
     build_entry_source_id: u64,
     program_declarations: @[SubjectDeclarationMetadata],
-    has_deferred_subject_machines: bool,
-    deferred_subject_machines: @[SymbolKey],
     scopes: @[TargetLayoutScopeRecord],
     scope_entry_declarations: @[SymbolKey],
     scope_provider_selections: @[ProviderSelectionRecord],
@@ -2398,7 +2511,27 @@ public machine demanded_declarations(
     requires machine_specializations.length <= visited_specialization_scratch.length
     ensures result.selected_count <= selected_output.length
 {
-    let after_entries: WorklistPushOutcome = append_symbol_slice(request_entries, 0u64, root_scratch, 0u64);
+    let tests: DeclarationSelectionOutcome = match has_subjects && (purpose in DependencyScopeKind::Product) {
+        true ->
+            registered_test_closure(
+                program_declarations,
+                machine_specializations,
+                dependency_slots,
+                dependency_edges,
+                only_described_edges,
+                refusal_owners,
+                root_scratch,
+                worklist_scratch,
+                visited_slot_scratch,
+                visited_specialization_scratch,
+                selected_output
+            ),
+        false -> DeclarationSelectionOutcome { refusal: DemandRefusal::None, selected_count: 0 }
+    };
+    let after_entries: WorklistPushOutcome = match demand_refusal_is_none(tests.refusal) {
+        false -> WorklistPushOutcome { refusal: tests.refusal, worklist_count: 0 },
+        true -> append_symbol_slice(request_entries, 0u64, root_scratch, 0u64)
+    };
     match demand_refusal_is_none(after_entries.refusal) {
         false -> DeclarationSelectionOutcome { refusal: after_entries.refusal, selected_count: 0u64 },
         true -> {
@@ -2421,8 +2554,7 @@ public machine demanded_declarations(
                                         purpose,
                                         has_build_entry,
                                         build_entry_source_id,
-                                        has_deferred_subject_machines,
-                                        deferred_subject_machines,
+                                        @selected_output[..tests.selected_count],
                                         root_scratch,
                                         after_bindings.worklist_count
                                     )
@@ -2596,8 +2728,7 @@ public machine demanded_declarations(
         purpose: DependencyScopeKind,
         has_build_entry: bool,
         build_entry_source_id: u64,
-        has_deferred_subject_machines: bool,
-        deferred_subject_machines: @[SymbolKey],
+        test_closure: @[SymbolKey],
         root_scratch: @mutable [SymbolKey],
         root_count: u64
     ) -> WorklistPushOutcome
@@ -2611,76 +2742,34 @@ public machine demanded_declarations(
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
             true -> {
                 let metadata: SubjectDeclarationMetadata = program_declarations[declaration_index];
-                let is_deferred: bool = has_deferred_subject_machines && sorted_symbol_contains(
-                    deferred_subject_machines,
-                    deferred_subject_machines.length,
-                    metadata.symbol
+                let membership: SubjectMembershipOutcome = source_subject_contains(
+                    metadata,
+                    subjects_include_standalone,
+                    subject_packages,
+                    purpose,
+                    has_build_entry,
+                    build_entry_source_id
                 );
-                match is_deferred {
+                let next: WorklistPushOutcome = match {
+                    !demand_refusal_is_none(membership.refusal) || !membership.included || subject_is_deferred(metadata, test_closure) ->
+                        WorklistPushOutcome { refusal: membership.refusal, worklist_count: root_count },
+                    _ -> push_symbol_to_buffer(root_scratch, root_count, metadata.symbol)
+                };
+                match demand_refusal_is_none(next.refusal) {
+                    false -> next,
                     true ->
                         append_subjects(
                             program_declarations,
-                            declaration_index + 1u64,
+                            declaration_index + 1,
                             subjects_include_standalone,
                             subject_packages,
                             purpose,
                             has_build_entry,
                             build_entry_source_id,
-                            has_deferred_subject_machines,
-                            deferred_subject_machines,
+                            test_closure,
                             root_scratch,
-                            root_count
-                        ),
-                    false -> {
-                        let membership: SubjectMembershipOutcome = source_subject_contains(
-                            metadata,
-                            subjects_include_standalone,
-                            subject_packages,
-                            purpose,
-                            has_build_entry,
-                            build_entry_source_id
-                        );
-                        match demand_refusal_is_none(membership.refusal) {
-                            false -> WorklistPushOutcome { refusal: membership.refusal, worklist_count: root_count },
-                            true ->
-                                match membership.included {
-                                    false ->
-                                        append_subjects(
-                                            program_declarations,
-                                            declaration_index + 1u64,
-                                            subjects_include_standalone,
-                                            subject_packages,
-                                            purpose,
-                                            has_build_entry,
-                                            build_entry_source_id,
-                                            has_deferred_subject_machines,
-                                            deferred_subject_machines,
-                                            root_scratch,
-                                            root_count
-                                        ),
-                                    true -> {
-                                        let pushed: WorklistPushOutcome = push_symbol_to_buffer(root_scratch, root_count, metadata.symbol);
-                                        match demand_refusal_is_none(pushed.refusal) {
-                                            false -> pushed,
-                                            true ->
-                                                append_subjects(
-                                                    program_declarations,
-                                                    declaration_index + 1u64,
-                                                    subjects_include_standalone,
-                                                    subject_packages,
-                                                    purpose,
-                                                    has_build_entry,
-                                                    build_entry_source_id,
-                                                    has_deferred_subject_machines,
-                                                    deferred_subject_machines,
-                                                    root_scratch,
-                                                    pushed.worklist_count
-                                                )
-                                        }
-                                    }
-                                }
-                        }
-                    }
+                            next.worklist_count
+                        )
                 }
             }
         }

@@ -724,6 +724,9 @@ public machine evaluate_specialized_const_arguments(
     request_selected: @[|demand_types|::SymbolKey],
     request_bindings: @[|demand_types|::BoundCallableShapeRecord],
     request_supplies: @[|demand_types|::SupplyRecord],
+    product_subjects: @[|demand_types|::SubjectDeclarationMetadata],
+    subject_packages: @[u64],
+    include_standalone: bool,
     conformance_headers: @[|demand_types|::ConformanceHeaderRow],
     conformance_header_dependencies: @[|demand_types|::SymbolKey],
     trait_requirements: @[|demand_types|::TraitRequirementRow],
@@ -764,9 +767,6 @@ public machine evaluate_specialized_const_arguments(
                 rounds_executed: 0u64
             },
         true -> {
-            let empty_packages: [u64; 0] = [];
-            let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-            let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
             mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
             match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 && expanded_scopes.scope_count <= SPECIALIZED_MAX_SCOPES {
                 false ->
@@ -782,15 +782,13 @@ public machine evaluate_specialized_const_arguments(
                         request_selected,
                         request_bindings,
                         request_supplies,
-                        false,
-                        false,
-                        @empty_packages[..],
+                        product_subjects.length > 0,
+                        include_standalone,
+                        subject_packages,
                         |demand_types|::DependencyScopeKind::Product,
                         false,
                         0u64,
-                        @empty_subjects[..],
-                        false,
-                        @empty_deferred[..],
+                        product_subjects,
                         @expanded_scopes.scopes[0u64..expanded_scopes.scope_count],
                         @expanded_scopes.entries[..],
                         provider_selections,
@@ -884,6 +882,9 @@ public machine evaluate_specialized_layouts(
     request_selected: @[|demand_types|::SymbolKey],
     request_bindings: @[|demand_types|::BoundCallableShapeRecord],
     request_supplies: @[|demand_types|::SupplyRecord],
+    product_subjects: @[|demand_types|::SubjectDeclarationMetadata],
+    subject_packages: @[u64],
+    include_standalone: bool,
     conformance_headers: @[|demand_types|::ConformanceHeaderRow],
     conformance_header_dependencies: @[|demand_types|::SymbolKey],
     trait_requirements: @[|demand_types|::TraitRequirementRow],
@@ -935,9 +936,6 @@ public machine evaluate_specialized_layouts(
                         rounds_executed: 0u64
                     },
                 true -> {
-                    let empty_packages: [u64; 0] = [];
-                    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-                    let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
                     mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
                     match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 && expanded_scopes.scope_count <= SPECIALIZED_MAX_SCOPES {
                         false ->
@@ -953,15 +951,13 @@ public machine evaluate_specialized_layouts(
                                 request_selected,
                                 request_bindings,
                                 request_supplies,
-                                false,
-                                false,
-                                @empty_packages[..],
+                                product_subjects.length > 0,
+                                include_standalone,
+                                subject_packages,
                                 |demand_types|::DependencyScopeKind::Product,
                                 false,
                                 0u64,
-                                @empty_subjects[..],
-                                false,
-                                @empty_deferred[..],
+                                product_subjects,
                                 @expanded_scopes.scopes[0u64..expanded_scopes.scope_count],
                                 @expanded_scopes.entries[..],
                                 provider_selections,
@@ -1147,6 +1143,9 @@ public machine evaluate_demanded_values_with_timings(
     request_selected: @[|demand_types|::SymbolKey],
     request_bindings: @[|demand_types|::BoundCallableShapeRecord],
     request_supplies: @[|demand_types|::SupplyRecord],
+    product_subjects: @[|demand_types|::SubjectDeclarationMetadata],
+    subject_packages: @[u64],
+    include_standalone: bool,
     scopes: @[|demand_types|::TargetLayoutScopeRecord],
     scope_entry_declarations: @[|demand_types|::SymbolKey],
     scope_provider_selections: @[|demand_types|::ProviderSelectionRecord],
@@ -1181,9 +1180,6 @@ public machine evaluate_demanded_values_with_timings(
 ) -> EvaluationOrchestrationSummary
     reaches none
 {
-    let empty_packages: [u64; 0] = [];
-    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
-    let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
     mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
     match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 {
         false -> EvaluationOrchestrationSummary { refusal: DriverRefusalTag::CompileTimeInvocationFailed, .. },
@@ -1193,15 +1189,13 @@ public machine evaluate_demanded_values_with_timings(
                 request_selected,
                 request_bindings,
                 request_supplies,
-                false,
-                false,
-                @empty_packages[..],
+                product_subjects.length > 0,
+                include_standalone,
+                subject_packages,
                 |demand_types|::DependencyScopeKind::Product,
                 false,
                 0u64,
-                @empty_subjects[..],
-                false,
-                @empty_deferred[..],
+                product_subjects,
                 scopes,
                 scope_entry_declarations,
                 scope_provider_selections,

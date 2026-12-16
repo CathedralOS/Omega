@@ -68,8 +68,7 @@ machine assert_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -704,6 +703,8 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
     let empty_captures: [|invocation_driver|::CapturedMachineApplicationRecord; 0] = [];
     let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
     let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+    let packages: [u64; 0] = [];
     let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
     let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
     let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
@@ -732,6 +733,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -768,6 +772,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -806,6 +813,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -845,6 +855,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -885,6 +898,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -924,6 +940,9 @@ public machine test_specialized_dispatch_fast_paths_and_refusal_kinds()
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_headers[..],
         @empty_symbols[..],
         @empty_traits[..],
@@ -1264,6 +1283,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
     // Subject membership positive + negative twins (`source_subjects::contains`).
     let subject_packages: [u64; 1] = [500u64];
     let user_in_package: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        role: |demand_types|::SubjectRole::Ordinary,
         symbol: make_symbol(70u32, 1u32),
         is_valid: true,
         has_source_file: true,
@@ -1286,6 +1306,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
     assert_true(positive_subject.included);
 
     let toolchain_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        role: |demand_types|::SubjectRole::Ordinary,
         symbol: make_symbol(71u32, 1u32),
         is_valid: true,
         has_source_file: true,
@@ -1307,6 +1328,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
     assert_true(!excluded_toolchain.included);
 
     let invalid_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        role: |demand_types|::SubjectRole::Ordinary,
         symbol: |demand_types|::NO_SYMBOL_KEY,
         is_valid: false,
         has_source_file: true,
@@ -1327,6 +1349,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
     ).refusal));
 
     let missing_file_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
+        role: |demand_types|::SubjectRole::Ordinary,
         symbol: make_symbol(72u32, 1u32),
         is_valid: true,
         has_source_file: false,
@@ -2879,6 +2902,8 @@ machine check_orchestration_capacity(
     let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
     let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
     let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+    let packages: [u64; 0] = [];
     let empty_scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
     let empty_selections: [|demand_types|::ProviderSelectionRecord; 0] = [];
     let empty_headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
@@ -2954,6 +2979,9 @@ machine check_orchestration_capacity(
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_scopes[..],
         @empty_symbols[..],
         @empty_selections[..],
@@ -3017,6 +3045,9 @@ machine check_orchestration_capacity(
         @empty_symbols[..],
         @empty_bindings[..],
         @empty_supplies[..],
+        @subjects[..],
+        @packages[..],
+        false,
         @empty_scopes[..],
         @empty_symbols[..],
         @empty_selections[..],
@@ -3050,4 +3081,170 @@ machine check_orchestration_capacity(
         @mutable settlement_log
     );
     assert_true(driver_refusal_is_domain_plan_invalid(bad_plan_summary.refusal));
+}
+
+machine product_subject(
+    index: u32,
+    role: |demand_types|::SubjectRole
+) -> |demand_types|::SubjectDeclarationMetadata {
+    |demand_types|::SubjectDeclarationMetadata {
+        symbol: make_symbol(index, 1),
+        role: role,
+        is_valid: true,
+        has_source_file: true,
+        source_is_selected: true,
+        origin: |demand_types|::SourceOriginKind::User,
+        dependency_scope: |demand_types|::DependencyScopeKind::Product,
+        source_id: 1,
+        ..
+    }
+}
+
+machine select_product(
+    subjects: @[|demand_types|::SubjectDeclarationMetadata],
+    explicit: @[|demand_types|::SymbolKey],
+    slots: @[|demand_types|::DependencySlotRow],
+    edges: @[|demand_types|::SymbolKey],
+    output: @mutable [|demand_types|::SymbolKey]
+) -> |demand_types|::DeclarationSelectionOutcome
+    requires slots.length <= 8
+    ensures result.selected_count <= output.length
+{
+    let symbols: [|demand_types|::SymbolKey; 0] = [];
+    let packages: [u64; 0] = [];
+    let bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
+    let supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let scopes: [|demand_types|::TargetLayoutScopeRecord; 0] = [];
+    let providers: [|demand_types|::ProviderSelectionRecord; 0] = [];
+    let headers: [|demand_types|::ConformanceHeaderRow; 0] = [];
+    let traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
+    let specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
+    let owners: [|demand_types|::RefusalOwnerRow; 0] = [];
+    mutable roots: TestClosureScratch = TestClosureScratch { .. };
+    mutable scratch: TestClosureScratch = TestClosureScratch { .. };
+    |demand_types|::demanded_declarations(
+        @symbols[..],
+        explicit,
+        @bindings[..],
+        @supplies[..],
+        true,
+        true,
+        @packages[..],
+        |demand_types|::DependencyScopeKind::Product,
+        false,
+        0,
+        subjects,
+        @scopes[..],
+        @symbols[..],
+        @providers[..],
+        @symbols[..],
+        @headers[..],
+        @symbols[..],
+        @traits[..],
+        @symbols[..],
+        @realizations[..],
+        @specs[..],
+        slots,
+        edges,
+        @symbols[..],
+        @owners[..],
+        @mutable roots.header_scratch[..],
+        @mutable scratch.expanded_supplies[..],
+        @mutable scratch.worklist_scratch[..],
+        @mutable scratch.header_scratch[..],
+        @mutable scratch.supplied_methods[..],
+        @mutable scratch.visited_slots[..],
+        @mutable scratch.visited_specializations[..],
+        output
+    )
+}
+
+public machine test_registered_subjects_defer_only_implicit_test_demands()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    mutable subjects: [|demand_types|::SubjectDeclarationMetadata; 8] = [
+        product_subject(1, |demand_types|::SubjectRole::Ordinary),
+        product_subject(2, |demand_types|::SubjectRole::TestSatisfier),
+        product_subject(3, |demand_types|::SubjectRole::PrivateMachine),
+        product_subject(4, |demand_types|::SubjectRole::Ordinary),
+        product_subject(5, |demand_types|::SubjectRole::PrivateMachine),
+        product_subject(6, |demand_types|::SubjectRole::FixtureAdapter),
+        product_subject(7, |demand_types|::SubjectRole::PrivateMachine),
+        product_subject(8, |demand_types|::SubjectRole::PrivateMachine)
+    ];
+    // Product 1 and test 2 share 5. The cycle 2 -> 3 -> 2 and adapter
+    // chain 6 -> 7 belong to tests. Public helper 4 stays an implicit root.
+    let slots: [|demand_types|::DependencySlotRow; 4] = [
+        |demand_types|::DependencySlotRow {
+            owner_symbol: subjects[0].symbol,
+            edge_start: 0,
+            edge_count: 1,
+            ..
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: subjects[1].symbol,
+            edge_start: 1,
+            edge_count: 3,
+            ..
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: subjects[2].symbol,
+            edge_start: 4,
+            edge_count: 1,
+            ..
+        },
+        |demand_types|::DependencySlotRow {
+            owner_symbol: subjects[5].symbol,
+            edge_start: 5,
+            edge_count: 1,
+            ..
+        }
+    ];
+    let edges: [|demand_types|::SymbolKey; 6] = [
+        subjects[4].symbol,
+        subjects[2].symbol,
+        subjects[3].symbol,
+        subjects[4].symbol,
+        subjects[1].symbol,
+        subjects[6].symbol
+    ];
+    mutable out: TestClosureScratch = TestClosureScratch { .. };
+    let normal: |demand_types|::DeclarationSelectionOutcome = select_product(
+        @subjects[..],
+        @edges[..0],
+        @slots[..],
+        @edges[..],
+        @mutable out.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(normal.refusal) && normal.selected_count == 4);
+    assert_true(out.selected_output[0].arena_index == 1 && out.selected_output[1].arena_index == 4);
+    assert_true(out.selected_output[2].arena_index == 5 && out.selected_output[3].arena_index == 8);
+    let selected: |demand_types|::DeclarationSelectionOutcome = select_product(
+        @subjects[..],
+        @edges[4..5],
+        @slots[..],
+        @edges[..],
+        @mutable out.selected_output[..]
+    );
+    assert_true(|demand_types|::demand_refusal_is_none(selected.refusal) && selected.selected_count == 6);
+    assert_true(out.selected_output[1].arena_index == 2 && out.selected_output[2].arena_index == 3);
+    let short: |demand_types|::DeclarationSelectionOutcome = select_product(
+        @subjects[..],
+        @edges[..0],
+        @slots[..],
+        @edges[..],
+        @mutable out.selected_output[..2]
+    );
+    assert_true(short.refusal in |demand_types|::DemandRefusal::CapacityExceeded);
+    subjects[1].is_valid = false;
+    let invalid: |demand_types|::DeclarationSelectionOutcome = select_product(
+        @subjects[..],
+        @edges[..0],
+        @slots[..],
+        @edges[..],
+        @mutable out.selected_output[..]
+    );
+    assert_true(invalid.refusal in |demand_types|::DemandRefusal::InvalidSubjectDeclaration);
 }

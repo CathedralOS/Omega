@@ -1,3 +1,4 @@
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
@@ -842,9 +843,7 @@ machine run_compile_phase_fixture(
         advisory_alias_id: 1u64,
         advisory_flag_satisfied: true,
         test_group_index: 0,
-        test_machine_is_public: false,
-        test_machine_is_direct_root: false,
-        test_machine_in_closure: false
+        test_subject_index: 1
     };
 
     let calling_targets: [u64; 1] = [1u64];
@@ -920,6 +919,44 @@ machine run_compile_phase_fixture(
     let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
     let build_paths: [u64; 2] = [10u64, 11u64];
 
+    let root: |demands|::SymbolKey = |demands|::SymbolKey { arena_index: 1, generation: 1 };
+    let helper: |demands|::SymbolKey = |demands|::SymbolKey { arena_index: 2, generation: 1 };
+    let subjects: [|demands|::SubjectDeclarationMetadata; 2] = [
+        |demands|::SubjectDeclarationMetadata {
+            symbol: root,
+            role: |demands|::SubjectRole::TestSatisfier,
+            is_valid: true,
+            ..
+        },
+        |demands|::SubjectDeclarationMetadata {
+            symbol: helper,
+            role: |demands|::SubjectRole::PrivateMachine,
+            is_valid: true,
+            ..
+        }
+    ];
+    let slots: [|demands|::DependencySlotRow; 1] = [|demands|::DependencySlotRow { owner_symbol: root, edge_count: 1,.. }];
+    let edges: [|demands|::SymbolKey; 1] = [helper];
+    let specs: [|demands|::MachineSpecializationReceipt; 0] = [];
+    let owners: [|demands|::RefusalOwnerRow; 0] = [];
+    mutable roots: [|demands|::SymbolKey; 2];
+    mutable work: [|demands|::SymbolKey; 2];
+    mutable visited: [bool; 1];
+    mutable visited_specs: [bool; 0] = [];
+    mutable closure: [|demands|::SymbolKey; 2];
+    let selection: |demands|::DeclarationSelectionOutcome = |demands|::registered_test_closure(
+        @subjects[..],
+        @specs[..],
+        @slots[..],
+        @edges[..],
+        @edges[..0],
+        @owners[..],
+        @mutable roots[..],
+        @mutable work[..],
+        @mutable visited[..],
+        @mutable visited_specs[..],
+        @mutable closure[..]
+    );
     |compile_phase|::orchestrate_compile_judge_and_handoff(
         summary,
         @calling_targets[..],
@@ -953,6 +990,9 @@ machine run_compile_phase_fixture(
         @available_groups[..],
         @available_tags[..],
         @filters[..],
+        @subjects[..],
+        selection,
+        @closure[..],
         @empty_handoff[..],
         @handoff_defaults[..],
         @build_paths[..]
@@ -1257,7 +1297,7 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
     require_ok(ok_outcome.advisory_entry_count == 2u64);
     require_ok(ok_outcome.advisory_unsatisfied_warnings == 1u64);
     require_ok(ok_outcome.remaining_deferred_span_count == 1u64);
-    require_ok(ok_outcome.test_group_included);
+    require_ok(ok_outcome.test_group_included && ok_outcome.test_machine_deferred);
     let other: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10, 4, true);
     require_ok(other.status == |compile_phase|::COMPILE_HANDOFF_OK && !other.test_group_included);
     require_ok(ok_outcome.handoff_default_count == 1u64);
