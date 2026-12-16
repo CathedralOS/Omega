@@ -9,6 +9,7 @@ use {wire}/hashes/blake3.omg;
 // review only after completing any already recorded publication, regardless
 // of which command created that intent.
 public data Request [copy] {
+    case Begin;
     case ResumeInstall;
     case ResumeUpdate;
     case Discard;
@@ -79,6 +80,7 @@ public machine next_action(
 ) -> Action {
     let view: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(intent, file_limit, journal_limit);
     let matching: bool = match request {
+        Request::Begin -> false,
         Request::ResumeInstall -> view.command_kind == |journal|::COMMAND_INSTALL,
         Request::ResumeUpdate -> view.command_kind == |journal|::COMMAND_UPDATE,
         Request::Discard -> view.command_kind == |journal|::COMMAND_INSTALL || view.command_kind == |journal|::COMMAND_UPDATE

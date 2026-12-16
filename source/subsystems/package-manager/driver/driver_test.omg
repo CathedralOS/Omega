@@ -1,4 +1,5 @@
 use driver/publication_recovery.omg as recovery;
+use driver/review_admission.omg as admission;
 use driver/cache_policy.omg;
 use driver/driver.omg as pm_driver;
 use driver/publication_lifecycle.omg;
@@ -1485,6 +1486,30 @@ public trait PublicationRecoveryTests {
         crashes? Trap;
 }
 
+public machine test_review_state_distinguishes_new_and_pending_commands()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    let lock: @[u8] = valid_single_target_lock_text();
+    require_condition(|admission|::inspect(false, true, "build", false, "", false, "") in |admission|::ReviewState::NeedsPlanning);
+    require_condition(|admission|::inspect(false, true, "build", true, lock, true, "") in |admission|::ReviewState::PendingReview);
+    require_condition(|admission|::inspect(true, true, "build", false, "", false, "") in |admission|::ReviewState::NoPendingReview);
+    require_condition(|admission|::inspect(true, true, "build", true, lock, true, "text") in |admission|::ReviewState::NeedsProposalValidation);
+}
+
+public machine test_review_state_checks_pair_before_selection()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    let invalid: [u8; 1] = [255u8];
+    require_condition(|admission|::inspect(false, false, "", false, "", false, "") in |admission|::ReviewState::MissingBuild);
+    require_condition(|admission|::inspect(true, false, "", true, "lock", false, "") in |admission|::ReviewState::MissingBuildForLock);
+    require_condition(|admission|::inspect(false, true, @invalid[..], false, "", true, "proposal") in |admission|::ReviewState::InvalidBuildText);
+    require_condition(|admission|::inspect(true, true, "build", true, @invalid[..], false, "") in |admission|::ReviewState::InvalidLockText);
+    require_condition(|admission|::inspect(true, true, "build", true, "", false, "") in |admission|::ReviewState::InvalidLock);
+    require_condition(|admission|::inspect(true, true, "build", false, "", true, @invalid[..]) in |admission|::ReviewState::InvalidProposalText);
+}
+
 // Independent BLAKE3("abc") reference, as recorded by the Rust publisher.
 machine recovery_journal(
     command: u8,
@@ -1562,6 +1587,7 @@ public machine test_recovery_rejects_unrelated_edits_before_either_write()
     require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, false, "", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::MissingProposal);
     require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, "changed", true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
     require_condition(|recovery|::next_action(|recovery|::Request::ResumeInstall, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::DifferentCommand);
+    require_condition(|recovery|::next_action(|recovery|::Request::Begin, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::DifferentCommand);
     require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 80) in |recovery|::Action::InvalidJournal);
 }
 

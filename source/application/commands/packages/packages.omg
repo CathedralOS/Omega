@@ -20,6 +20,7 @@ use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
+use {omega_package_manager}/driver/review_admission.omg as admission;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
@@ -1185,10 +1186,13 @@ public machine run_package_command(
         true -> project_path,
         false -> "."
     };
-    transition discard_review {
-        true -> blocks? complete_transaction(effective_path, |recovery|::Request::Discard),
-        false -> blocks? run_mutation(update, resume, effective_path)
-    }
+    let request: |recovery|::Request = match {
+        discard_review -> |recovery|::Request::Discard,
+        !resume -> |recovery|::Request::Begin,
+        update -> |recovery|::Request::ResumeUpdate,
+        _ -> |recovery|::Request::ResumeInstall
+    };
+    blocks? complete_transaction(effective_path, request);
 }
 
 machine complete_transaction(
@@ -1209,12 +1213,15 @@ machine complete_transaction(
         |publication|::Outcome::Recovered ->
             match request {
                 |recovery|::Request::Discard -> |console|::Console::write_line("No pending package review to discard."),
-                _ -> |err|::ErrorConsole::write_line("omega packages: recovered pending publication")
+                _ -> |console|::Console::write_line("Recovered the reviewed build.omg and omega.lock.")
             },
         _ -> {
             |err|::ErrorConsole::write_line(
                 match result {
-                    |publication|::Outcome::Busy -> "omega packages: another package operation holds the project lock",
+                    |publication|::Outcome::Busy -> "another package operation holds the project lock",
+                    |publication|::Outcome::PendingPublication ->
+                        "omega packages: pending publication recovery required, use --resume with the original command",
+                    |publication|::Outcome::Review { state } -> review_error(state),
                     |publication|::Outcome::DifferentCommand -> "omega packages: --resume must match the pending install or update",
                     |publication|::Outcome::InvalidIntent -> "omega packages: invalid publication journal",
                     |publication|::Outcome::Conflict -> "omega packages: cannot confirm the reviewed files, publication remains pending",
@@ -1226,80 +1233,21 @@ machine complete_transaction(
     }
 }
 
-machine run_mutation(
-    update: bool,
-    resume: bool,
-    effective_path: @[u8]
-)
-    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    mutable build_path_buf: [u8; 4096];
-    mutable lock_path_buf: [u8; 4096];
-    mutable state_dir_buf: [u8; 4096];
-    mutable journal_path_buf: [u8; 4096];
-    let build_path_len: u64 = join_child_path(effective_path, "build.omg", @mutable build_path_buf[..]);
-    let lock_path_len: u64 = join_child_path(effective_path, "omega.lock", @mutable lock_path_buf[..]);
-    let state_dir_len: u64 = join_child_path(effective_path, "build/package-manager", @mutable state_dir_buf[..]);
-    let journal_path_len: u64 = join_child_path(effective_path, "build/package-manager/pending", @mutable journal_path_buf[..]);
-    transition build_path_len == 0u64 || lock_path_len == 0u64 || state_dir_len == 0u64 || journal_path_len == 0u64 {
-        true -> {
-            |err|::ErrorConsole::write_line("omega packages: project path exceeds hosted buffer");
-            |process_exit|::ProcessExit::exit_process(1);
-        },
-        false -> {
-            let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
-            let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
-            let state_dir_presence: PathPresence = blocks? probe_path_presence(@state_dir_buf[0u64..state_dir_len]);
-            let has_state_dir: bool = match state_dir_presence {
-                PathPresence::Directory -> true,
-                _ -> false
-            };
-            let locked_inspection: bool = |pm_driver|::is_locked_project_inspection_mode(has_state_dir);
-            let journal_presence: PathPresence = match locked_inspection {
-                true -> blocks? probe_path_presence(@journal_path_buf[0u64..journal_path_len]),
-                false -> PathPresence::Missing
-            };
-            let has_pending_journal: bool = match journal_presence {
-                PathPresence::Missing -> false,
-                _ -> true
-            };
-            let has_build: bool = match build_presence {
-                PathPresence::File -> true,
-                _ -> false
-            };
-            let has_lock: bool = match lock_presence {
-                PathPresence::File -> true,
-                _ -> false
-            };
-            match |pm_driver|::check_project_files_state(has_pending_journal, has_lock, has_build) {
-                |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
-                    |err|::ErrorConsole::write_line("omega packages: omega.lock is present without build.omg");
-                    |process_exit|::ProcessExit::exit_process(1);
-                },
-                |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
-                    transition resume {
-                        false -> {
-                            |err|::ErrorConsole::write_line("omega packages: pending publication recovery required, use --resume with the original command");
-                            |process_exit|::ProcessExit::exit_process(1);
-                        },
-                        true -> {
-                            let request: |recovery|::Request = match update {
-                                true -> |recovery|::Request::ResumeUpdate,
-                                false -> |recovery|::Request::ResumeInstall
-                            };
-                            blocks? complete_transaction(effective_path, request);
-                        }
-                    }
-                },
-                |pm_driver|::ProjectFilesVerdict::Valid -> {
-                    |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler");
-                    |process_exit|::ProcessExit::exit_process(1);
-                }
-            };
-        }
+machine review_error(
+    state: |admission|::ReviewState
+) -> @[u8] {
+    match state {
+        |admission|::ReviewState::MissingBuild -> "omega packages: missing build.omg in project directory",
+        |admission|::ReviewState::MissingBuildForLock -> "omega packages: omega.lock is present without build.omg",
+        |admission|::ReviewState::InvalidBuildText -> "build.omg is not UTF-8 Omega source",
+        |admission|::ReviewState::InvalidLockText -> "omega.lock is not UTF-8; restore a supported lock or explicitly remove it for fresh graph review",
+        |admission|::ReviewState::InvalidLock ->
+            "cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed",
+        |admission|::ReviewState::PendingReview ->
+            "a package review is pending; use --resume, or --discard-review to abandon that proposal before starting another command",
+        |admission|::ReviewState::NoPendingReview -> "no pending package review; start an install or update first",
+        |admission|::ReviewState::InvalidProposalText -> "package command state is not UTF-8",
+        |admission|::ReviewState::NeedsProposalValidation -> "omega packages: pending proposal validation is not yet available in the hosted compiler",
+        |admission|::ReviewState::NeedsPlanning -> "omega packages: install/update transaction execution is not yet available in the hosted compiler"
     }
 }
