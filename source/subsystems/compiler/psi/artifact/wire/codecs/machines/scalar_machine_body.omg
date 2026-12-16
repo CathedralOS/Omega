@@ -60,7 +60,8 @@ public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || case_constructor(kind) || local_move(kind) || kind == |structural|::OP_ESTABLISH_RECORD || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        || case_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_RECORD
+        || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
 }
 
 public machine direct_call(
@@ -946,7 +947,7 @@ machine read_operations(
                         right: 0
                     };
                     transition {
-                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || op.kind == |structural|::OP_ESTABLISH_RECORD) || (!unit && !storage && result.id == 0) ->
+                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || op.kind == |structural|::OP_ESTABLISH_RECORD) || (!unit && !storage && result.id == 0) ->
                             false,
                         (direct_call(op.kind) && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != direct_call(op.kind) || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, @body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
@@ -1071,6 +1072,23 @@ machine read_operands(
                         @mutable arguments[base..base + row.count],
                         0
                     )
+                }
+            }
+        },
+        op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            mutable path: |places|::StructuralPathList;
+            let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
+            transition {
+                !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 0 -> false,
+                _ -> {
+                    let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+                    pos.offset = reader.offset;
+                    op.left = produced.prefix.slot_id;
+                    op.right = source.value;
+                    op.constant = home.count;
+                    |local_records|::can_copy_record(locals, source.value, produced.prefix.slot_id, home)
                 }
             }
         },
