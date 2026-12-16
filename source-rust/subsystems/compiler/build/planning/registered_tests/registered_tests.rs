@@ -429,14 +429,34 @@ pub fn discover_and_publish_side_table_tests(
     let discovered = discover_stage_tests_via_side_tables(source, name_prefix, timings)?;
     let mut published = Vec::with_capacity(discovered.len());
     for entry in discovered {
-        let request =
-            source_compiler::SideTablePipelineRequest::from_stage_source(source, None, timings)?;
-        let artifact = publish_discovered_test_via_side_tables(
-            request.resolution.syntax,
-            request.resolution.sources,
-            &entry.name,
+        let request = source_compiler::SideTablePipelineRequest::from_stage_source(
+            source,
+            Some(&entry.name),
             timings,
         )?;
+        let artifact = if request.resolution.top_level_bindings.is_empty() {
+            publish_discovered_test_via_side_tables(
+                request.resolution.syntax,
+                request.resolution.sources,
+                &entry.name,
+                timings,
+            )?
+        } else {
+            let produced = source_compiler::publish_syntax_via_side_tables_with_timings(
+                request,
+                terminal_codec::TerminalPublication::Portable,
+                timings,
+            )?;
+            let sealed = produced.into_portable_publication().map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "side-table multi-file test publication seal failed: {error:?}"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
+            std::sync::Arc::new(sealed)
+        };
         published.push(SideTableRegisteredTest {
             discovered: entry,
             artifact,
@@ -448,7 +468,8 @@ pub fn discover_and_publish_side_table_tests(
 #[cfg(test)]
 mod tests {
     use super::{
-        TargetProfile, cohort_worker_count, discover_and_publish_side_table_tests, observation, psi,
+        TargetProfile, cohort_worker_count, discover_and_publish_side_table_tests, observation,
+        plan, psi,
     };
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -571,5 +592,125 @@ machine test_unproved() -> u64
             refusal.is_err(),
             "unproved test postcondition must fail closed via side tables"
         );
+    }
+
+    #[test]
+    fn side_table_multifile_and_bundled_library_registered_tests_compile_and_execute() {
+        let mut files = source_compiler::representations::source_inputs::SourceMap::default();
+        let helper_id = files
+            .add_with_metadata(
+                PathBuf::from("helper.omg"),
+                "public machine add_one(value: u64) -> u64 reaches none {\n    value +% 1\n}\n"
+                    .to_owned(),
+                PathBuf::from("."),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let bundled_id = files
+            .add_with_metadata(
+                PathBuf::from("math/double.omg"),
+                "public machine double_u64(value: u64) -> u64 reaches none {\n    value +% value\n}\n"
+                    .to_owned(),
+                PathBuf::from("math"),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+            )
+            .source_id;
+        let root_id = files
+            .add_with_metadata(
+                PathBuf::from("tests.omg"),
+                "\
+use helper.omg;
+use {omega}/math/double.omg;
+
+machine test_multifile_and_library() reaches none {
+    let stepped: u64 = |helper|::add_one(20);
+    let doubled: u64 = |double|::double_u64(stepped);
+    let _check: bool = doubled == 42;
+}
+"
+                .to_owned(),
+                PathBuf::from("."),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+        let parsed = source_compiler::ParsedStageSources::parse(
+            Arc::new(files),
+            vec![root_id, helper_id, bundled_id],
+            vec![
+                source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    root_id, helper_id, "helper",
+                ),
+                source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    root_id, bundled_id, "double",
+                ),
+            ],
+        )
+        .expect("parse multi-file and bundled-library test fixture");
+        let source = compiler::StageSource {
+            parsed: Box::new(parsed),
+            product: source_compiler::compile_product::ProductSourceInputs {
+                reach_policy: Default::default(),
+                build_accounting: None,
+                declaration_scope: None,
+                build_host: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+                targets: &[],
+                realization_targets: &[],
+                calling_targets: &[],
+                subject: None,
+                root_binding_requests: &[],
+                policy: Default::default(),
+                default_provider_selections: &[],
+                native_bindings: Default::default(),
+                optimizations: Default::default(),
+                proof_index_expansion_terms: 0,
+                automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+            },
+        };
+        assert!(
+            source_compiler::SideTablePipelineRequest::is_product_stage_source_eligible(&source)
+        );
+
+        let mut timings = source_compiler::CompileTimings::default();
+        let published = discover_and_publish_side_table_tests(&source, Some("test_"), &mut timings)
+            .expect("discover and publish multi-file + bundled-library tests via side tables");
+        let names: Vec<&str> = published
+            .iter()
+            .map(|item| item.discovered.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["test_multifile_and_library"]);
+
+        let profile = TargetProfile::host_if_supported().unwrap_or(TargetProfile::LinuxX64);
+        let run = psi::execute_side_table_artifact(
+            &published[0].artifact,
+            profile,
+            super::TEST_PSI_WORK_ALLOWANCE,
+        )
+        .expect("execute multi-file + bundled-library side-table test in Psi");
+        assert!(matches!(
+            run.termination,
+            observation::TestTermination::Psi(observation::PsiTermination::Returned)
+        ));
+
+        let compiled = source_compiler::SideTablePipelineRequest::compile_stage_product(
+            &source,
+            None,
+            None,
+            &mut source_compiler::CompileTimings::default(),
+        )
+        .expect("compile multi-file + bundled-library test via compile_stage_product");
+        assert!(compiled.psi.semantic_bytes().starts_with(b"PSITERM\0"));
+        assert!(
+            compiled
+                .psi
+                .view()
+                .module()
+                .interfaces
+                .external_providers
+                .is_empty()
+        );
+        assert!(!plan::side_table_test_product_ready(&compiled, profile));
     }
 }
