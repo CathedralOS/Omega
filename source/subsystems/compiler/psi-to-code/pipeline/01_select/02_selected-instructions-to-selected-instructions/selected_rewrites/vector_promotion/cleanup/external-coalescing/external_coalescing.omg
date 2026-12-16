@@ -444,6 +444,36 @@ public machine copy_quad_non_overlapping(
     }
 }
 
+// Mirrors `external_coalescing.rs::coalesce_16byte_vector_copies` (`#19232`):
+// loaded virtual registers must have a single use and must not be referenced
+// by `VirtualRegisterOrigin::SpillAddress`, `LocalStorageSlotId::Spill`, or
+// spill `SelectedMemoryAccess` roles.
+public machine can_coalesce_copy_half_vreg(
+    loaded_vreg: u32,
+    non_spill_use_count: u32,
+    spill_ref_vregs: @[u32]
+) -> bool {
+    non_spill_use_count == 1u32 && !contains_u32(spill_ref_vregs, loaded_vreg, 0u64)
+
+    machine contains_u32(
+        vregs: @[u32],
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= vregs.length
+        terminates by vregs.length - idx
+    {
+        transition idx < vregs.length {
+            false -> false,
+            true ->
+                match vregs[idx] == target {
+                    true -> true,
+                    false -> contains_u32(vregs, target, idx + 1u64)
+                }
+        }
+    }
+}
+
 // Mirrors pairing of two 8-byte Load64+Store(8) halves into a 16-byte CopyQuad.
 public machine match_16byte_copy_quad(
     ha: CopyHalf,

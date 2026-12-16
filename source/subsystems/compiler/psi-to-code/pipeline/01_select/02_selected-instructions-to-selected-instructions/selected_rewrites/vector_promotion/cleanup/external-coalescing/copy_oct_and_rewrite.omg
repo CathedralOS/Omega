@@ -624,10 +624,14 @@ machine copy_block_insts_loop(
     }
 }
 
-public machine plan_and_rewrite_copy_block_into(
+// Mirrors `external_coalescing.rs::coalesce_16byte_vector_copies` (`#19232`):
+// skips blocks with `boundary_settlements` so compacting 8-byte load/store quads
+// into packed loads/stores cannot shift settlement instruction indices.
+public machine plan_and_rewrite_copy_block_into_guarded(
     input_insts: @[CopyBlockInst],
     quads: @[CopyQuad],
     is_arm64: bool,
+    block_has_settlement: bool,
     next_instruction_id: u32,
     next_vreg_id: u32,
     working_insts: @mutable [CopyBlockInst],
@@ -651,48 +655,92 @@ public machine plan_and_rewrite_copy_block_into(
                 next_instruction_id: next_instruction_id,
                 next_vreg_id: next_vreg_id
             },
-        true -> {
-            clear_bool_prefix(quad_used, 0u64, quads.length);
-            clear_bool_prefix(inst_removed, 0u64, inst_count);
-            clear_bool_prefix(inst_touched, 0u64, inst_count);
-            copy_block_insts_loop(input_insts, 0u64, working_insts);
-            let oct_count: u64 = pair_vec256_octs_loop(quads, 0u64, quad_used, input_insts, is_arm64, octs_scratch, 0u64);
-            let after_octs: ApplyOctsOutcome = apply_octs_loop(
-                octs_scratch,
-                oct_count,
-                0u64,
-                working_insts,
-                inst_count,
-                inst_removed,
-                inst_touched,
-                0u64,
-                RewriteIdsState {
-                    next_instruction_id: next_instruction_id,
-                    next_vreg_id: next_vreg_id
+        true ->
+            match block_has_settlement {
+                true -> {
+                    copy_block_insts_loop(input_insts, 0u64, out_insts);
+                    CopyBlockSliceRewriteResult {
+                        changed: false,
+                        overflow: false,
+                        oct_count: 0u64,
+                        quad128_count: 0u64,
+                        instruction_count: inst_count,
+                        next_instruction_id: next_instruction_id,
+                        next_vreg_id: next_vreg_id
+                    }
+                },
+                false -> {
+                    clear_bool_prefix(quad_used, 0u64, quads.length);
+                    clear_bool_prefix(inst_removed, 0u64, inst_count);
+                    clear_bool_prefix(inst_touched, 0u64, inst_count);
+                    copy_block_insts_loop(input_insts, 0u64, working_insts);
+                    let oct_count: u64 = pair_vec256_octs_loop(quads, 0u64, quad_used, input_insts, is_arm64, octs_scratch, 0u64);
+                    let after_octs: ApplyOctsOutcome = apply_octs_loop(
+                        octs_scratch,
+                        oct_count,
+                        0u64,
+                        working_insts,
+                        inst_count,
+                        inst_removed,
+                        inst_touched,
+                        0u64,
+                        RewriteIdsState {
+                            next_instruction_id: next_instruction_id,
+                            next_vreg_id: next_vreg_id
+                        }
+                    );
+                    let after_128: ApplyQuads128Outcome = apply_quads128_loop(
+                        quads,
+                        0u64,
+                        working_insts,
+                        inst_count,
+                        inst_removed,
+                        inst_touched,
+                        0u64,
+                        after_octs.state
+                    );
+                    let out_len: u64 = compact_copy_insts_loop(working_insts, inst_count, 0u64, inst_removed, out_insts, 0u64);
+                    CopyBlockSliceRewriteResult {
+                        changed: after_octs.oct_count > 0u64 || after_128.quad128_count > 0u64,
+                        overflow: false,
+                        oct_count: after_octs.oct_count,
+                        quad128_count: after_128.quad128_count,
+                        instruction_count: out_len,
+                        next_instruction_id: after_128.state.next_instruction_id,
+                        next_vreg_id: after_128.state.next_vreg_id
+                    }
                 }
-            );
-            let after_128: ApplyQuads128Outcome = apply_quads128_loop(
-                quads,
-                0u64,
-                working_insts,
-                inst_count,
-                inst_removed,
-                inst_touched,
-                0u64,
-                after_octs.state
-            );
-            let out_len: u64 = compact_copy_insts_loop(working_insts, inst_count, 0u64, inst_removed, out_insts, 0u64);
-            CopyBlockSliceRewriteResult {
-                changed: after_octs.oct_count > 0u64 || after_128.quad128_count > 0u64,
-                overflow: false,
-                oct_count: after_octs.oct_count,
-                quad128_count: after_128.quad128_count,
-                instruction_count: out_len,
-                next_instruction_id: after_128.state.next_instruction_id,
-                next_vreg_id: after_128.state.next_vreg_id
             }
-        }
     }
+}
+
+public machine plan_and_rewrite_copy_block_into(
+    input_insts: @[CopyBlockInst],
+    quads: @[CopyQuad],
+    is_arm64: bool,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    working_insts: @mutable [CopyBlockInst],
+    octs_scratch: @mutable [CopyOct],
+    quad_used: @mutable [bool],
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
+    out_insts: @mutable [CopyBlockInst]
+) -> CopyBlockSliceRewriteResult {
+    plan_and_rewrite_copy_block_into_guarded(
+        input_insts,
+        quads,
+        is_arm64,
+        false,
+        next_instruction_id,
+        next_vreg_id,
+        working_insts,
+        octs_scratch,
+        quad_used,
+        inst_removed,
+        inst_touched,
+        out_insts
+    )
 }
 
 public machine plan_and_rewrite_copy_block(

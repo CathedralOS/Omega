@@ -1043,3 +1043,108 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     );
     assert_eq_u64(mask, |ec|::bit_u64(1u64) | |ec|::bit_u64(2u64) | |ec|::bit_u64(5u64));
 }
+
+// Mirrors Rust `#19232`: spill-referenced loaded vregs cannot be coalesced,
+// and settled blocks skip copy-block coalescing while preserving instructions verbatim.
+public machine test_external_coalescing_settlement_and_spill_guards()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // 1. Spill-referenced vreg eligibility (positive + negative twins).
+    let spill_vregs: [u32; 2] = [20u32, 99u32];
+    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(21u32, 1u32, @spill_vregs[..]), true);
+    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(20u32, 1u32, @spill_vregs[..]), false);
+    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(21u32, 2u32, @spill_vregs[..]), false);
+
+    // 2. Settled block skip vs unsettled rewrite for a 16-byte copy quad.
+    mutable insts: [|co|::CopyBlockInst; 4];
+    insts[0u64] = |co|::CopyBlockInst {
+        instruction_id: 1u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 0u32,
+        ptr_vreg: 10u32,
+        val_vreg: 0u32,
+        has_def: true,
+        def_vreg: 20u32,
+        provenance_mask: 1u64,
+        mem_access_bytes: 8u32
+    };
+    insts[1u64] = |co|::CopyBlockInst {
+        instruction_id: 2u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 8u32,
+        ptr_vreg: 10u32,
+        val_vreg: 0u32,
+        has_def: true,
+        def_vreg: 21u32,
+        provenance_mask: 2u64,
+        mem_access_bytes: 8u32
+    };
+    insts[2u64] = |co|::CopyBlockInst {
+        instruction_id: 3u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 0u32,
+        ptr_vreg: 11u32,
+        val_vreg: 20u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 4u64,
+        mem_access_bytes: 8u32
+    };
+    insts[3u64] = |co|::CopyBlockInst {
+        instruction_id: 4u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 8u32,
+        ptr_vreg: 11u32,
+        val_vreg: 21u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 8u64,
+        mem_access_bytes: 8u32
+    };
+    let quads: [|co|::CopyQuad; 1] = [|co|::CopyQuad { lo: |ec|::CopyHalf { load_idx: 0u64, store_idx: 2u64, src: make_copy_addr(1u32, 0u32), dst: make_copy_addr(2u32, 0u32), load_off: 0u32, store_off: 0u32 }, hi: |ec|::CopyHalf { load_idx: 1u64, store_idx: 3u64, src: make_copy_addr(1u32, 8u32), dst: make_copy_addr(2u32, 8u32), load_off: 8u32, store_off: 8u32 }, load_ptr: 10u32, store_ptr: 11u32, is_vec256: false }];
+    mutable working: [|co|::CopyBlockInst; 4];
+    mutable octs: [|co|::CopyOct; 1];
+    mutable quad_used: [bool; 1];
+    mutable inst_removed: [bool; 4];
+    mutable inst_touched: [bool; 4];
+    mutable out_insts: [|co|::CopyBlockInst; 4];
+
+    let neg: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
+        @insts[..],
+        @quads[..],
+        false,
+        true,
+        100u32,
+        50u32,
+        @mutable working[..],
+        @mutable octs[..],
+        @mutable quad_used[..],
+        @mutable inst_removed[..],
+        @mutable inst_touched[..],
+        @mutable out_insts[..]
+    );
+    assert_eq_bool(neg.overflow, false);
+    assert_eq_bool(neg.changed, false);
+    assert_eq_u64(neg.instruction_count, 4u64);
+    require_true(out_insts[0u64].kind_tag == |co|::INST_LOAD64 && out_insts[3u64].kind_tag == |co|::INST_STORE64);
+
+    let pos: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
+        @insts[..],
+        @quads[..],
+        false,
+        false,
+        100u32,
+        50u32,
+        @mutable working[..],
+        @mutable octs[..],
+        @mutable quad_used[..],
+        @mutable inst_removed[..],
+        @mutable inst_touched[..],
+        @mutable out_insts[..]
+    );
+    assert_eq_bool(pos.overflow, false);
+    assert_eq_bool(pos.changed, true);
+    assert_eq_u64(pos.quad128_count, 1u64);
+    assert_eq_u64(pos.instruction_count, 2u64);
+}
