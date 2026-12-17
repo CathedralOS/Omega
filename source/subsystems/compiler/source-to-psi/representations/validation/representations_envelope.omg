@@ -1,4 +1,4 @@
-use {typed_trees}/callables/calling_vocabulary.omg as stp_rep_00;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side_table;
 
 public const STP_REP_ENVELOPE_OK: u64 = 0u64;
 
@@ -7,9 +7,9 @@ public data SourceToPsiRepresentationsEnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
-machine touch_u8(
-    value: u8
-) -> u8 {
+machine touch_type_index(
+    value: u32
+) -> u32 {
     value
 }
 
@@ -21,7 +21,7 @@ public machine validate_source_to_psi_representations_envelope(
             SourceToPsiRepresentationsEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
         },
         false -> {
-            _ = touch_u8(|stp_rep_00|::CV_NAME_OTHER);
+            _ = touch_type_index(|typed_side_table|::TYPE_NONE);
             SourceToPsiRepresentationsEnvelopeResult { status: STP_REP_ENVELOPE_OK, checked_subpackages: 1u64 }
         }
     }
