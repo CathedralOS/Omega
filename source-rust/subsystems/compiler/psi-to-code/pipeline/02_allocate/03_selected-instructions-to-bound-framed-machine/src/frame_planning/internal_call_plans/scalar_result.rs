@@ -1,6 +1,11 @@
 use super::PlanningSource;
 use super::{Error, source};
-use selected_instructions::SelectedFunction;
+use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
+use selected_instructions::{
+    LocalStorageSlotId, SelectedCallTarget, SelectedFunction, SelectedInstruction,
+    SelectedInstructionKind, VirtualRegisterOrigin,
+};
+use semantic_vocabulary::{IntegerSign, ScalarType};
 
 pub(super) fn result<'a>(
     source: &PlanningSource<'_>,
@@ -75,6 +80,14 @@ pub(super) fn result<'a>(
     {
         return Ok(Some(result));
     }
+    if let SelectedInstructionKind::CallAggregate { target } = instruction.kind {
+        if target != SelectedCallTarget::Machine(callee_machine)
+            || !wide_definition_is_exact(selected, instruction, contract.owner, result, placement)
+        {
+            return Err(invalid());
+        }
+        return Ok(Some(result));
+    }
     let output = instruction
         .operands
         .last()
@@ -91,6 +104,90 @@ pub(super) fn result<'a>(
         return Err(invalid());
     }
     Ok(Some(result))
+}
+
+// Wide scalar calls define a value in a WideScalar slot. The register
+// outputs, when present, are individual limbs. Selection records the
+// result last in the call provenance after the scalar inputs.
+fn wide_definition_is_exact(
+    selected: &SelectedFunction,
+    instruction: &SelectedInstruction,
+    owner: target_vocabulary::CallSiteOwner,
+    result: operation_operands::values::AbstractResult,
+    placement: &ValuePlacement,
+) -> bool {
+    let target_vocabulary::CallSiteOwner::Operation(operation) = owner else {
+        return false;
+    };
+    let slot = LocalStorageSlotId::WideScalar {
+        value: result.value,
+    };
+    if instruction.provenance.operations.as_slice() != [operation]
+        || instruction.provenance.values.last() != Some(&result.value)
+        || !wide_slot_matches(&selected.local_storage_slots, result, placement.shape)
+    {
+        return false;
+    }
+
+    let mut outputs = instruction.vreg_defs();
+    if let [ValueLocation::Indirect { .. }] = placement.locations.as_slice() {
+        let Some(pointer) = instruction.vreg_uses().last() else {
+            return false;
+        };
+        return outputs.next().is_none()
+            && selected.instructions_and_terminators().any(|address| {
+                address.kind
+                    == (SelectedInstructionKind::FrameAddress {
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    })
+                    && address.vreg_defs().eq([pointer])
+            });
+    }
+
+    placement.locations.len() == (placement.shape.byte_size / 8) as usize
+        && placement
+            .locations
+            .iter()
+            .enumerate()
+            .all(|(index, location)| {
+                matches!(location, ValueLocation::Register { value_byte_offset, byte_size: 8, .. }
+                if *value_byte_offset == index as u32 * 8)
+                    && outputs
+                        .next()
+                        .and_then(|id| selected.virtual_register(id))
+                        .is_some_and(|limb| limb_is_exact(limb, instruction.id, index))
+            })
+        && outputs.next().is_none()
+}
+
+fn wide_slot_matches(
+    slots: &[selected_instructions::SelectedLocalStorageSlot],
+    result: operation_operands::values::AbstractResult,
+    shape: ValueShape,
+) -> bool {
+    matches!(result.scalar_type, ScalarType::Integer(integer) if integer.bits().is_some_and(|bits| bits > 64))
+        && ValueShape::for_internal_scalar(result.scalar_type) == Some(shape)
+        && slots.iter().any(|slot| {
+            slot.id
+                == (LocalStorageSlotId::WideScalar {
+                    value: result.value,
+                })
+                && slot.byte_size == shape.byte_size
+                && slot.alignment == shape.alignment
+        })
+}
+
+fn limb_is_exact(
+    register: &selected_instructions::VirtualRegister,
+    instruction: selected_instructions::SelectedInstructionId,
+    index: usize,
+) -> bool {
+    matches!(register.scalar_type, ScalarType::Integer(integer)
+        if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64))
+        && matches!(register.origin,
+            VirtualRegisterOrigin::InstructionScratch { instruction: defining, operand }
+                if defining == instruction && usize::from(operand) == index + 1)
 }
 
 fn definition_is_exact(
