@@ -8,8 +8,8 @@ argument registers.
 
 use super::{call_signature, integer_signature};
 use crate::plans::{
-    CallingPolicy, EntryControl, MachineRegister, RegisterSet, ValueLocation, ValueShape,
-    evaluate_call_plan, validate_call_plan,
+    CallingPolicy, EntryControl, IndirectPointerLocation, MachineRegister, RegisterSet,
+    ValueLocation, ValueShape, evaluate_call_plan, validate_call_plan,
 };
 use target::Architecture;
 
@@ -439,6 +439,67 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
     assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(9)).is_err());
     let wide = call_signature(vec![ValueShape::integer(16, 8)], None);
     assert!(evaluate_call_plan(CallingPolicy::Alpha, &wide).is_err());
+
+    let borrowed = call_signature(
+        vec![
+            ValueShape::borrowed_reference(24, 8),
+            ValueShape::integer(4, 4),
+            ValueShape::borrowed_scalar_reference(),
+            ValueShape::borrowed_reference(0, 1),
+        ],
+        Some(ValueShape::integer(8, 8)),
+    );
+    let borrowed_plan = evaluate_call_plan(CallingPolicy::Alpha, &borrowed).unwrap();
+    assert_eq!(
+        borrowed_plan.parameters[0].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(16)),
+            copy_stack_byte_offset: None,
+            byte_size: 24,
+            alignment: 8,
+        }]
+    );
+    assert_eq!(
+        borrowed_plan.parameters[1].locations,
+        [ValueLocation::register(MachineRegister::Alpha(17), 0, 4)]
+    );
+    assert_eq!(
+        borrowed_plan.parameters[2].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(18)),
+            copy_stack_byte_offset: None,
+            byte_size: 16,
+            alignment: 8,
+        }]
+    );
+    assert_eq!(
+        borrowed_plan.parameters[3].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(19)),
+            copy_stack_byte_offset: None,
+            byte_size: 0,
+            alignment: 1,
+        }]
+    );
+    let mut wrong_ptr_reg = borrowed_plan.clone();
+    wrong_ptr_reg.parameters[0].locations[0] = ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(24)),
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    };
+    assert!(validate_call_plan(&wrong_ptr_reg, &borrowed).is_err());
+    let mut stack_ptr = borrowed_plan;
+    stack_ptr.parameters[0].locations[0] = ValueLocation::Indirect {
+        pointer: IndirectPointerLocation::Stack {
+            stack_byte_offset: 0,
+            alignment: 8,
+        },
+        copy_stack_byte_offset: None,
+        byte_size: 24,
+        alignment: 8,
+    };
+    assert!(validate_call_plan(&stack_ptr, &borrowed).is_err());
 }
 
 #[test]

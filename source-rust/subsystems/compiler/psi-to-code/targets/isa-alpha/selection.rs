@@ -6,7 +6,8 @@ mod operands;
 
 use abstract_operations::StructuralCopyPath;
 use calling_conventions::{
-    CallingPolicy, ConventionalSumLayout, MachineRegister, SumDiscriminantEncoding, ValuePlacement,
+    CallingPolicy, ConventionalSumLayout, IndirectPointerLocation, MachineRegister,
+    SumDiscriminantEncoding, ValueClass, ValueLocation, ValuePlacement,
     terminal_layout::{ScalarArrayStorage, StructuralLayoutResolver, StructuralLayouts},
 };
 use legalized_operations::{
@@ -76,8 +77,8 @@ enum LocalByteSequence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LocalElementView {
     stride: u32,
-    element_width: u8,
-    element_scalar: ClosedScalarType,
+    element_width: Option<u8>,
+    element_scalar: Option<ClosedScalarType>,
     writable: bool,
 }
 
@@ -100,6 +101,10 @@ struct Selector<'a> {
     machine: MachineId,
     resolver: Option<StructuralLayoutResolver<'a>>,
     locals: Vec<(PlaceId, usize)>,
+    param_pointers: Vec<PlaceId>,
+    readonly_param_places: Vec<PlaceId>,
+    call_descriptor_base: usize,
+    call_descriptor_count: usize,
     place_types: Vec<(PlaceId, StructuralTypeId)>,
     array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
     structural_arrays: Vec<(PlaceId, StructuralArrayLayout)>,
@@ -211,6 +216,21 @@ fn argument(placement: &ValuePlacement) -> Result<Register, String> {
         return Ok(register);
     }
     Err("Alpha argument outside the ABI register bank".into())
+}
+
+fn borrowed_argument(placement: &ValuePlacement) -> Result<Register, String> {
+    if let [
+        ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
+            copy_stack_byte_offset: None,
+            ..
+        },
+    ] = placement.locations.as_slice()
+        && ALPHA_ARGUMENT_REGISTERS.contains(number)
+    {
+        return Ok(Fixed(*number));
+    }
+    Err("Alpha borrowed argument requires a single ABI pointer register".into())
 }
 
 fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarType> {
@@ -610,28 +630,29 @@ fn resolve_local_element_view(
     let elem_decl = resolver
         .declaration(element)
         .map_err(|err| format!("unknown Alpha element view element {element:?}: {err:?}"))?;
-    let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
-        return Err(format!(
-            "unsupported Alpha non-scalar element view element {element:?}"
-        ));
-    };
-    let closed = ClosedScalarType::try_from(scalar)
-        .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
-    let supported = match closed {
-        ClosedScalarType::Boolean => true,
-        ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
-        _ => false,
-    };
-    if !supported {
-        return Err(format!("unsupported Alpha element view scalar {closed:?}"));
-    }
     let elem_shape = resolver
         .shape(element)
         .map_err(|err| format!("invalid Alpha element view element shape: {err:?}"))?;
-    let element_width = u8::try_from(elem_shape.byte_size)
-        .ok()
-        .filter(|w| matches!(w, 1 | 2 | 4 | 8))
-        .ok_or("unsupported Alpha element view width")?;
+    let (element_width, element_scalar) =
+        if let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape {
+            let closed = ClosedScalarType::try_from(scalar)
+                .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
+            let supported = match closed {
+                ClosedScalarType::Boolean => true,
+                ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
+                _ => false,
+            };
+            if !supported {
+                return Err(format!("unsupported Alpha element view scalar {closed:?}"));
+            }
+            let width = u8::try_from(elem_shape.byte_size)
+                .ok()
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .ok_or("unsupported Alpha element view width")?;
+            (Some(width), Some(closed))
+        } else {
+            (None, None)
+        };
     let stride = calling_conventions::terminal_layout::checked_align_up_u32(
         elem_shape.byte_size,
         u32::from(elem_shape.alignment),
@@ -641,7 +662,7 @@ fn resolve_local_element_view(
     Ok(LocalElementView {
         stride,
         element_width,
-        element_scalar: closed,
+        element_scalar,
         writable: access == StructuralAccess::MutableBorrow,
     })
 }
@@ -681,9 +702,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         || function
             .structural
             .as_ref()
-            .is_some_and(|contract| !contract.parameters.is_empty() || contract.result.is_some())
+            .is_some_and(|contract| contract.result.is_some())
     {
-        return Err("Alpha does not support structural parameters or results".into());
+        return Err("Alpha does not support structural block parameters or results".into());
     }
     if function.call_plan.policy != CallingPolicy::Alpha
         || function
@@ -740,6 +761,9 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         .transpose()?;
 
     let mut locals: Vec<(PlaceId, usize)> = Vec::new();
+    let mut param_pointers: Vec<PlaceId> = Vec::new();
+    let mut readonly_param_places: Vec<PlaceId> = Vec::new();
+    let mut structural_param_moves: Vec<(PlaceId, Register)> = Vec::new();
     let mut place_types: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
     let mut structural_arrays: Vec<(PlaceId, StructuralArrayLayout)> = Vec::new();
@@ -756,6 +780,40 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             .ok_or("Alpha local frame slot count overflow")?;
         Ok(())
     };
+    if let Some(contract) = &function.structural {
+        for parameter in &contract.parameters {
+            if !matches!(
+                parameter.target.access,
+                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+            ) || parameter.target.shape.class != ValueClass::BorrowedReference
+            {
+                return Err(format!(
+                    "Alpha does not support {:?} structural parameter {:?}",
+                    parameter.target.shape.class, parameter.target.place
+                ));
+            }
+            let reg = borrowed_argument(&parameter.target.placement)?;
+            reserve_words(parameter.target.place, WORD_BYTES as usize)?;
+            param_pointers.push(parameter.target.place);
+            if parameter.target.access == StructuralAccess::SharedBorrow {
+                readonly_param_places.push(parameter.target.place);
+            }
+            place_types.push((parameter.target.place, parameter.target.structural_type));
+            register_local_structural_metadata(
+                parameter.target.place,
+                parameter.target.structural_type,
+                structural_geometry.as_ref(),
+                &mut array_locals,
+                &mut structural_arrays,
+                &mut element_views,
+                &mut record_fields,
+                &mut sum_cases,
+                &mut byte_locals,
+            )?;
+            structural_param_moves.push((parameter.target.place, reg));
+        }
+    }
+    let mut max_call_descriptors = 0usize;
     for instruction in function.instructions() {
         match &instruction.kind {
             Operation::EstablishPrimitiveLocal { result, .. } => {
@@ -941,13 +999,36 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 reserve_words(result.place, WORD_BYTES as usize)?;
                 place_types.push((result.place, result.structural_type));
             }
+            Operation::Call(call) => {
+                let descriptors = call
+                    .arguments
+                    .iter()
+                    .filter(|arg| {
+                        matches!(
+                            arg,
+                            Argument::Structural { target, .. }
+                                if target.fixed_array_length.is_some()
+                        )
+                    })
+                    .count();
+                max_call_descriptors = max_call_descriptors.max(descriptors);
+            }
             _ => {}
         }
     }
+    let call_descriptor_base = next_local_word;
+    let descriptor_words = max_call_descriptors
+        .checked_mul(2)
+        .ok_or("Alpha call descriptor slot count overflow")?;
+    next_local_word = next_local_word
+        .checked_add(descriptor_words)
+        .ok_or("Alpha local frame slot count overflow")?;
     locals.sort_unstable_by_key(|&(place, _)| place);
     if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("duplicate Alpha local place establishment".into());
     }
+    param_pointers.sort_unstable();
+    readonly_param_places.sort_unstable();
     place_types.sort_unstable_by_key(|&(place, _)| place);
     array_locals.sort_unstable_by_key(|&(place, _)| place);
     structural_arrays.sort_unstable_by_key(|&(place, _)| place);
@@ -959,6 +1040,10 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         machine: function.machine,
         resolver: structural_geometry.map(|(resolver, _)| resolver),
         locals,
+        param_pointers,
+        readonly_param_places,
+        call_descriptor_base,
+        call_descriptor_count: max_call_descriptors,
         place_types,
         array_locals,
         structural_arrays,
@@ -973,6 +1058,10 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         ],
         next_label: 0,
     };
+    for (place, reg) in structural_param_moves {
+        selector.raw_local_slot_address(place)?;
+        selector.code.push(Instruction::Store(SCRATCH, reg));
+    }
     selector.parallel_copy(
         function
             .parameters
@@ -1471,9 +1560,20 @@ impl<'a> Selector<'a> {
                 path,
                 indices,
                 ..
-            } if source.path.is_empty() && path.is_empty() && indices.is_empty() => {
+            } if source.path.is_empty() => {
                 let scalar_type = definition()?.scalar_type;
-                self.element_view_read(source.place, *index, scalar_type, result()?)?;
+                if path.is_empty() && indices.is_empty() {
+                    self.element_view_read(source.place, *index, scalar_type, result()?)?;
+                } else {
+                    self.element_view_projected_read(
+                        source.place,
+                        *index,
+                        path,
+                        indices,
+                        scalar_type,
+                        result()?,
+                    )?;
+                }
             }
             Operation::ElementViewWrite {
                 path,
@@ -1482,8 +1582,18 @@ impl<'a> Selector<'a> {
                 index,
                 value,
                 ..
-            } if destination.path.is_empty() && path.is_empty() && indices.is_empty() => {
-                self.element_view_write(destination.place, *index, *value)?;
+            } if destination.path.is_empty() => {
+                if path.is_empty() && indices.is_empty() {
+                    self.element_view_write(destination.place, *index, *value)?;
+                } else {
+                    self.element_view_projected_write(
+                        destination.place,
+                        *index,
+                        path,
+                        indices,
+                        *value,
+                    )?;
+                }
             }
             Operation::EstablishReference {
                 result,
@@ -1690,13 +1800,21 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
-    fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
+    fn raw_local_slot_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
             .locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
             .map(|pos| self.locals[pos].1)
             .map_err(|_| format!("unknown Alpha primitive local {place:?}"))?;
         self.code.push(Instruction::LocalAddress(index));
+        Ok(())
+    }
+
+    fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
+        self.raw_local_slot_address(place)?;
+        if self.param_pointers.binary_search(&place).is_ok() {
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+        }
         Ok(())
     }
 
@@ -1715,6 +1833,15 @@ impl<'a> Selector<'a> {
     ) -> Result<ProjectedPath, String> {
         let root_type = self.place_type(place)?;
         self.local_address(place)?;
+        self.resolve_path_from_address(root_type, path, indices)
+    }
+
+    fn resolve_path_from_address(
+        &mut self,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<ProjectedPath, String> {
         let Some(resolver) = self.resolver.as_ref() else {
             return Err("missing structural contract for Alpha local path projection".into());
         };
@@ -1772,15 +1899,21 @@ impl<'a> Selector<'a> {
                     let decl = resolver
                         .declaration(ty)
                         .map_err(|err| format!("unknown Alpha array type {ty:?}: {err:?}"))?;
-                    let StructuralTypeShape::FixedArray { element, length } = decl.shape else {
-                        return Err(format!("Alpha FixedIndex on non-array type {ty:?}"));
+                    let (element, is_view) = match decl.shape {
+                        StructuralTypeShape::FixedArray { element, length } => {
+                            let extent = length
+                                .literal()
+                                .ok_or("unclosed Alpha fixed array extent in path")?;
+                            if *ordinal >= extent {
+                                return Err("Alpha FixedIndex out of bounds".into());
+                            }
+                            (element, false)
+                        }
+                        StructuralTypeShape::ElementView { element, .. } => (element, true),
+                        _ => {
+                            return Err(format!("Alpha FixedIndex on non-array type {ty:?}"));
+                        }
                     };
-                    let extent = length
-                        .literal()
-                        .ok_or("unclosed Alpha fixed array extent in path")?;
-                    if *ordinal >= extent {
-                        return Err("Alpha FixedIndex out of bounds".into());
-                    }
                     let elem_shape = resolver
                         .shape(element)
                         .map_err(|err| format!("invalid Alpha array element shape: {err:?}"))?;
@@ -1793,14 +1926,31 @@ impl<'a> Selector<'a> {
                         .ok()
                         .and_then(|idx| idx.checked_mul(stride))
                         .ok_or("Alpha FixedIndex byte offset overflow")?;
-                    pending_static = pending_static
-                        .checked_add(delta)
-                        .ok_or("Alpha projected path static offset overflow")?;
-                    total_static = total_static
-                        .checked_add(delta)
-                        .ok_or("Alpha projected path total offset overflow")?;
+                    if is_view {
+                        if pending_static != 0 {
+                            self.code.extend([
+                                Instruction::Imm(RIGHT_SCRATCH, u64::from(pending_static)),
+                                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                            ]);
+                        }
+                        self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                        has_dynamic = true;
+                        pending_static = delta;
+                    } else {
+                        pending_static = pending_static
+                            .checked_add(delta)
+                            .ok_or("Alpha projected path static offset overflow")?;
+                        total_static = total_static
+                            .checked_add(delta)
+                            .ok_or("Alpha projected path total offset overflow")?;
+                    }
                     current_type = Some(element);
-                    leaf_scalar = None;
+                    leaf_scalar = resolver.declaration(element).ok().and_then(|elem_decl| {
+                        let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
+                            return None;
+                        };
+                        ClosedScalarType::try_from(scalar).ok()
+                    });
                     leaf_byte_size = elem_shape.byte_size;
                 }
                 StructuralPathSegment::RuntimeIndex { index, .. } => {
@@ -1817,8 +1967,12 @@ impl<'a> Selector<'a> {
                     let decl = resolver
                         .declaration(ty)
                         .map_err(|err| format!("unknown Alpha array type {ty:?}: {err:?}"))?;
-                    let StructuralTypeShape::FixedArray { element, .. } = decl.shape else {
-                        return Err(format!("Alpha RuntimeIndex on non-array type {ty:?}"));
+                    let (element, is_view) = match decl.shape {
+                        StructuralTypeShape::FixedArray { element, .. } => (element, false),
+                        StructuralTypeShape::ElementView { element, .. } => (element, true),
+                        _ => {
+                            return Err(format!("Alpha RuntimeIndex on non-array type {ty:?}"));
+                        }
                     };
                     let elem_shape = resolver
                         .shape(element)
@@ -1838,6 +1992,9 @@ impl<'a> Selector<'a> {
                         ]);
                         pending_static = 0;
                     }
+                    if is_view {
+                        self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                    }
                     self.code
                         .push(Instruction::Mov(RIGHT_SCRATCH, Value(*index)));
                     if runtime.stride != 1 {
@@ -1849,7 +2006,12 @@ impl<'a> Selector<'a> {
                     self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
                     has_dynamic = true;
                     current_type = Some(element);
-                    leaf_scalar = None;
+                    leaf_scalar = resolver.declaration(element).ok().and_then(|elem_decl| {
+                        let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
+                            return None;
+                        };
+                        ClosedScalarType::try_from(scalar).ok()
+                    });
                     leaf_byte_size = elem_shape.byte_size;
                 }
                 StructuralPathSegment::Referent => {
@@ -3329,19 +3491,30 @@ impl<'a> Selector<'a> {
         length: ValueId,
     ) -> Result<(), String> {
         let view = self.element_view_layout(destination)?;
-        let array = self.array_storage(source)?;
-        if array.element() != view.element_scalar {
-            return Err("Alpha element view scalar type mismatch".into());
+        if view.writable && self.readonly_param_places.binary_search(&source).is_ok() {
+            return Err(
+                "Alpha cannot derive a mutable element view from a shared parameter".into(),
+            );
         }
-        if let Some((_, elem_width)) = array.element_offset(0)
-            && elem_width != view.element_width
-        {
-            return Err("Alpha element view element width mismatch".into());
-        }
-        if let Some(array_stride) = array.element_byte_offset(1)
-            && array_stride != view.stride
-        {
-            return Err("Alpha element view stride mismatch".into());
+        if let Ok(array) = self.array_storage(source) {
+            if view.element_scalar != Some(array.element()) {
+                return Err("Alpha element view scalar type mismatch".into());
+            }
+            if let Some((_, elem_width)) = array.element_offset(0)
+                && view.element_width != Some(elem_width)
+            {
+                return Err("Alpha element view element width mismatch".into());
+            }
+            if let Some(array_stride) = array.element_byte_offset(1)
+                && array_stride != view.stride
+            {
+                return Err("Alpha element view stride mismatch".into());
+            }
+        } else {
+            let layout = self.structural_array_layout(source)?;
+            if layout.stride != view.stride {
+                return Err("Alpha structural element view stride mismatch".into());
+            }
         }
         self.local_address(source)?;
         self.code.push(Instruction::Mov(TEMP1, SCRATCH));
@@ -3405,6 +3578,15 @@ impl<'a> Selector<'a> {
                 }
             }
         };
+        if dst_writable
+            && (source.access == StructuralAccess::SharedBorrow
+                || self
+                    .readonly_param_places
+                    .binary_search(&source.place)
+                    .is_ok())
+        {
+            return Err("Alpha cannot derive a mutable view from a shared borrow".into());
+        }
         let projected = self.resolve_local_path(source.place, &source.path, indices)?;
         let src_type = projected
             .leaf_type
@@ -3667,11 +3849,15 @@ impl<'a> Selector<'a> {
         destination: ValueId,
     ) -> Result<(), String> {
         let view = self.element_view_layout(place)?;
-        if scalar_type != view.element_scalar {
+        let (Some(element_width), Some(element_scalar)) = (view.element_width, view.element_scalar)
+        else {
+            return Err("Alpha scalar element view read on non-scalar view".into());
+        };
+        if scalar_type != element_scalar {
             return Err("Alpha element view read scalar mismatch".into());
         }
         self.element_view_element_address(place, view.stride, index)?;
-        self.load_le_bytes(destination, view.element_width, view.element_scalar)
+        self.load_le_bytes(destination, element_width, element_scalar)
     }
 
     fn element_view_write(
@@ -3684,16 +3870,88 @@ impl<'a> Selector<'a> {
         if !view.writable {
             return Err("Alpha cannot write to a shared element view".into());
         }
+        let (Some(element_width), Some(element_scalar)) = (view.element_width, view.element_scalar)
+        else {
+            return Err("Alpha scalar element view write on non-scalar view".into());
+        };
         let value_type = self
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
             .map(|pos| self.value_types[pos].1);
-        if value_type != Some(view.element_scalar) {
+        if value_type != Some(element_scalar) {
             return Err("Alpha element view write scalar mismatch".into());
         }
         self.element_view_element_address(place, view.stride, index)?;
-        self.store_le_bytes(Value(value), view.element_width)
+        self.store_le_bytes(Value(value), element_width)
+    }
+
+    fn element_view_element_type(&self, place: PlaceId) -> Result<StructuralTypeId, String> {
+        let view_type = self.place_type(place)?;
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha projected element view")?;
+        let decl = resolver
+            .declaration(view_type)
+            .map_err(|err| format!("unknown Alpha element view type {view_type:?}: {err:?}"))?;
+        let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
+            return Err(format!("expected Alpha element view type for {place:?}"));
+        };
+        Ok(element)
+    }
+
+    fn element_view_projected_read(
+        &mut self,
+        place: PlaceId,
+        index: ValueId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        scalar_type: ClosedScalarType,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(place)?;
+        let elem_type = self.element_view_element_type(place)?;
+        self.element_view_element_address(place, view.stride, index)?;
+        let projected = self.resolve_path_from_address(elem_type, path, indices)?;
+        if projected.leaf_scalar != Some(scalar_type) {
+            return Err("Alpha projected element view read scalar mismatch".into());
+        }
+        let width = u8::try_from(projected.leaf_byte_size)
+            .ok()
+            .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+            .ok_or("unsupported Alpha projected element view read width")?;
+        self.load_le_bytes(destination, width, scalar_type)
+    }
+
+    fn element_view_projected_write(
+        &mut self,
+        place: PlaceId,
+        index: ValueId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        value: ValueId,
+    ) -> Result<(), String> {
+        let view = self.element_view_layout(place)?;
+        if !view.writable {
+            return Err("Alpha cannot write to a shared element view".into());
+        }
+        let elem_type = self.element_view_element_type(place)?;
+        self.element_view_element_address(place, view.stride, index)?;
+        let projected = self.resolve_path_from_address(elem_type, path, indices)?;
+        let value_type = self
+            .value_types
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if value_type != projected.leaf_scalar {
+            return Err("Alpha projected element view write scalar mismatch".into());
+        }
+        let width = u8::try_from(projected.leaf_byte_size)
+            .ok()
+            .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+            .ok_or("unsupported Alpha projected element view write width")?;
+        self.store_le_bytes(Value(value), width)
     }
 
     fn establish_reference(
@@ -3886,20 +4144,115 @@ impl<'a> Selector<'a> {
         {
             return Err("unsupported Alpha call contract".into());
         }
-        self.parallel_copy(call.arguments.iter().map(|operand| match operand {
-            Argument::Scalar { source, placement } => {
-                Ok((argument(placement)?, Value(source.value)))
+        if call.arguments.len() > 256 - usize::from(FIRST_STAGING) {
+            return Err("Alpha staging register bank exhausted".into());
+        }
+        let mut writes = Vec::with_capacity(call.arguments.len());
+        let mut has_structural_args = false;
+        let mut descriptor_cursor = 0usize;
+        for (index, operand) in call.arguments.iter().enumerate() {
+            let staging = Fixed(FIRST_STAGING + index as u8);
+            match operand {
+                Argument::Scalar { source, placement } => {
+                    let destination = argument(placement)?;
+                    self.code
+                        .push(Instruction::Mov(staging, Value(source.value)));
+                    writes.push(Instruction::Mov(destination, staging));
+                }
+                Argument::Structural {
+                    semantic,
+                    target,
+                    indices,
+                } => {
+                    has_structural_args = true;
+                    if !matches!(
+                        target.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    ) || target.shape.class != ValueClass::BorrowedReference
+                        || target.opened_referent.is_some()
+                    {
+                        return Err(format!(
+                            "Alpha cannot pass {:?} structural argument {:?}",
+                            target.shape.class, semantic.place
+                        ));
+                    }
+                    if target.access == StructuralAccess::MutableBorrow
+                        && self
+                            .readonly_param_places
+                            .binary_search(&semantic.place)
+                            .is_ok()
+                    {
+                        return Err(
+                            "Alpha cannot pass a shared parameter as a mutable borrow".into()
+                        );
+                    }
+                    let destination = borrowed_argument(&target.destination)?;
+                    if !semantic.path.is_empty() || !indices.is_empty() {
+                        self.resolve_local_path(semantic.place, &semantic.path, indices)?;
+                    } else {
+                        self.local_address(semantic.place)?;
+                        let deref_reference =
+                            self.place_type(semantic.place)
+                                .ok()
+                                .is_some_and(|root_type| {
+                                    root_type != target.structural_type
+                                        && self.resolver.as_ref().is_some_and(|resolver| {
+                                            resolver.declaration(root_type).ok().is_some_and(
+                                                |decl| {
+                                                    matches!(
+                                                        decl.shape,
+                                                        StructuralTypeShape::Reference { .. }
+                                                    )
+                                                },
+                                            )
+                                        })
+                                });
+                        if deref_reference {
+                            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                        }
+                        if target.source_byte_offset != 0 {
+                            self.code.extend([
+                                Instruction::Imm(
+                                    RIGHT_SCRATCH,
+                                    u64::from(target.source_byte_offset),
+                                ),
+                                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                            ]);
+                        }
+                    }
+                    if let Some(length) = target.fixed_array_length {
+                        if descriptor_cursor >= self.call_descriptor_count {
+                            return Err("Alpha call descriptor scratch bank exhausted".into());
+                        }
+                        let slot_word = self.call_descriptor_base + descriptor_cursor * 2;
+                        descriptor_cursor += 1;
+                        self.code.extend([
+                            Instruction::Mov(TEMP1, SCRATCH),
+                            Instruction::LocalAddress(slot_word),
+                            Instruction::Store(SCRATCH, TEMP1),
+                            Instruction::Mov(TEMP2, SCRATCH),
+                            Instruction::Add(TEMP2, STRIDE),
+                            Instruction::Imm(AUXILIARY, length),
+                            Instruction::Store(TEMP2, AUXILIARY),
+                        ]);
+                    }
+                    self.code.push(Instruction::Mov(staging, SCRATCH));
+                    writes.push(Instruction::Mov(destination, staging));
+                }
             }
-            _ => Err("Alpha cannot pass structural arguments".into()),
-        }))?;
-        let tail = match next {
-            Some(Terminator::Return(returned)) => match returned.value {
-                Returned::Value { value, .. } => result == Some(value),
-                Returned::Unit => result.is_none(),
+        }
+        self.code.extend(writes);
+        // Never tear down the caller frame before a call carrying borrowed
+        // pointers into caller-owned locals or materialized view descriptors.
+        let tail = !has_structural_args
+            && match next {
+                Some(Terminator::Return(returned)) => match returned.value {
+                    Returned::Value { value, .. } => result == Some(value),
+                    Returned::Unit => result.is_none(),
+                    _ => false,
+                },
                 _ => false,
-            },
-            _ => false,
-        };
+            };
         if tail {
             self.code.extend([
                 Instruction::LeaveFrame,

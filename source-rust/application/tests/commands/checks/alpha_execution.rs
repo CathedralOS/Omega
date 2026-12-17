@@ -121,6 +121,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
         ("alpha-control-flow", CONTROL_FLOW, false),
         ("alpha-spill-across-calls", PRESSURE, false),
         ("alpha-structural-locals", STRUCTURAL_LOCALS, false),
+        ("alpha-borrowed-parameters", BORROWED_PARAMETERS, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -404,5 +405,170 @@ machine main() crashes? Trap {
 
     // Bitwise and wrapping shifts: (0x0230 | 0x00AA) == 0x02BA.
     expect(bit_mix(0x1234u32, 0x00A5u32) == (0x2BA0u32 ^ 0x002Bu32));
+}
+"#;
+
+const BORROWED_PARAMETERS: &str = r#"
+data Point [copy] {
+    x: u32;
+    y: u16;
+    tag: u8;
+}
+
+data Segment {
+    start: Point;
+    finish: Point;
+}
+
+data Shape {
+    case Circle(radius: u32);
+    case Rect(w: u16, h: u16);
+}
+
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine score_point(p: @Point, scale: u32) -> u32 {
+    (p.x +% (p.y as u32) +% (p.tag as u32)) *% scale
+}
+
+machine bump_point(p: @mutable Point, dx: u32, dy: u16) {
+    p.x = p.x +% dx;
+    p.y = p.y +% dy;
+}
+
+// Exercises tail-position call carrying a borrowed pointer to a local.
+machine forward_local_point(x: u32, y: u16) -> u32 {
+    let local: Point = Point { x: x, y: y, tag: 2u8 };
+    score_point(@local, 3u32)
+}
+
+machine score_segment_finish(seg: @Segment, scale: u32) -> u32 {
+    score_point(@seg.finish, scale)
+}
+
+machine sum_u16_view(v: @[u16], idx: u64, acc: u32) -> u32
+    requires idx <= v.length
+    terminates by v.length - idx
+{
+    transition idx == v.length {
+        true -> acc,
+        false -> sum_u16_view(v, idx + 1, acc +% (v[idx] as u32))
+    }
+}
+
+machine add_u16_array(a: @mutable [u16; 4], idx: u64, delta: u16)
+    requires idx <= 4
+    terminates by 4 - idx
+{
+    transition idx == 4 {
+        true -> {},
+        false -> {
+            a[idx] = a[idx] +% delta;
+            add_u16_array(a, idx + 1, delta)
+        }
+    }
+}
+
+machine sum_points(pts: @[Point], idx: u64, acc: u32) -> u32
+    requires idx <= pts.length
+    terminates by pts.length - idx
+{
+    transition idx == pts.length {
+        true -> acc,
+        false -> sum_points(pts, idx + 1, acc +% pts[idx].x +% (pts[idx].y as u32))
+    }
+}
+
+machine bump_points_array(pts: @mutable [Point; 2], idx: u64, dy: u16)
+    requires idx <= 2
+    terminates by 2 - idx
+{
+    transition idx == 2 {
+        true -> {},
+        false -> {
+            pts[idx].y = pts[idx].y +% dy;
+            bump_points_array(pts, idx + 1, dy)
+        }
+    }
+}
+
+machine count_byte(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx == s.length {
+        true -> acc,
+        false -> {
+            let hit: u32 = match s[idx] == target {
+                true -> 1u32,
+                false -> 0u32
+            };
+            count_byte(s, target, idx + 1, acc +% hit)
+        }
+    }
+}
+
+machine shape_score(s: @Shape) -> u32 {
+    let bonus: u32 = match s in Shape::Rect {
+        true -> 10u32,
+        false -> 1u32
+    };
+    let area: u32 = match s {
+        Shape::Circle { radius } -> radius *% radius,
+        Shape::Rect { w, h } -> (w as u32) *% (h as u32)
+    };
+    area +% bonus
+}
+
+machine main() crashes? Trap {
+    // Borrowed record read, mutable record update, local reference forward, and tail-position local borrow.
+    mutable p: Point = Point { x: 10u32, y: 20u16, tag: 5u8 };
+    expect(score_point(@p, 2u32) == 70u32);
+    bump_point(@mutable p, 4u32, 6u16);
+    expect(p.x == 14u32 && p.y == 26u16);
+    let r: @Point = @p;
+    expect(score_point(r, 1u32) == 45u32);
+    expect(forward_local_point(7u32, 3u16) == 36u32);
+
+    // Projected nested field borrow forwarding.
+    let seg: Segment = Segment {
+        start: p,
+        finish: Point { x: 100u32, y: 20u16, tag: 3u8 }
+    };
+    expect(score_segment_finish(@seg, 2u32) == 246u32);
+
+    // Scalar element views (@[u16]) and mutable borrowed fixed scalar array (@mutable [u16; 4]).
+    mutable arr: [u16; 4] = [10u16, 20u16, 30u16, 40u16];
+    expect(sum_u16_view(@arr[..], 0, 0u32) == 100u32);
+    expect(sum_u16_view(@arr[1..3], 0, 0u32) == 50u32);
+    add_u16_array(@mutable arr, 1, 5u16);
+    expect(arr[0] == 10u16 && arr[1] == 25u16 && arr[2] == 35u16 && arr[3] == 45u16);
+
+    // Structural element view (@[Point]) with projected field reads and mutable borrowed [Point; 2].
+    mutable pts: [Point; 2] = [
+        Point { x: 10u32, y: 2u16, tag: 0u8 },
+        Point { x: 30u32, y: 4u16, tag: 0u8 }
+    ];
+    expect(sum_points(@pts[..], 0, 0u32) == 46u32);
+    bump_points_array(@mutable pts, 0, 10u16);
+    expect(pts[0].y == 12u16 && pts[1].y == 14u16);
+    expect(sum_points(@pts[..], 0, 0u32) == 66u32);
+
+    // Borrowed byte views from string literals and byte-array subslices.
+    expect(count_byte("bananas", 97u8, 0, 0u32) == 3u32);
+    let buf: [u8; 7] = [98u8, 97u8, 110u8, 97u8, 110u8, 97u8, 115u8];
+    let sub: @[u8] = @buf[1..6];
+    expect(count_byte(sub, 97u8, 0, 0u32) == 3u32);
+
+    // Borrowed sum parameter with case membership and match dispatch.
+    let c: Shape = Shape::Circle { radius: 4u32 };
+    let rect: Shape = Shape::Rect { w: 3u16, h: 5u16 };
+    expect(shape_score(@c) == 17u32);
+    expect(shape_score(@rect) == 25u32);
 }
 "#;

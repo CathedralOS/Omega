@@ -973,7 +973,9 @@ public machine validate_call_plan_structure(
         transition {
             index >= locs.length -> true,
             locs[index].kind == |voc|::LOC_REGISTER && !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) -> false,
-            locs[index].kind != |voc|::LOC_REGISTER && !allow_stack -> false,
+            locs[index].kind == |voc|::LOC_INDIRECT && (!allow_stack || locs[index].pointer_kind != |voc|::INDIR_PTR_REGISTER || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected))) ->
+                false,
+            locs[index].kind != |voc|::LOC_REGISTER && locs[index].kind != |voc|::LOC_INDIRECT && !allow_stack -> false,
             _ -> alpha_locations_match(locs, expected, allow_stack, index + 1)
         }
     }
@@ -3098,6 +3100,12 @@ machine eval_alpha(
         shape.class_kind == |voc|::VAL_CLASS_INTEGER && shape.byte_size <= 8
     }
 
+    machine is_argument(
+        shape: |voc|::ValueShape
+    ) -> bool {
+        is_word(shape) || borrowed_class(shape.class_kind)
+    }
+
     machine put_arguments(
         shapes: @[|voc|::ValueShape],
         refs: @mutable [|pi|::PlacementRef],
@@ -3110,10 +3118,13 @@ machine eval_alpha(
     {
         transition {
             index >= shapes.length -> true,
-            !is_word(shapes[index]) -> false,
+            !is_argument(shapes[index]) -> false,
             _ -> {
                 let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
-                locs[index] = |voc|::loc_register(reg, 0, shapes[index].byte_size);
+                locs[index] = match borrowed_class(shapes[index].class_kind) {
+                    true -> |voc|::loc_indirect_register(reg, false, 0u32, shapes[index].byte_size, shapes[index].alignment),
+                    false -> |voc|::loc_register(reg, 0, shapes[index].byte_size)
+                };
                 refs[index] = |pi|::PlacementRef {
                     shape: shapes[index],
                     locations: |pi|::SliceRange { start: index, end: index + 1 }

@@ -339,12 +339,25 @@ pub(crate) fn validate_call_plan_structure(
                 ));
             };
             for location in &placement.locations {
-                if let ValueLocation::Register { register, .. } = location
-                    && *register != MachineRegister::Alpha(number)
-                {
-                    return Err(PlanDiagnostic(
-                        "Alpha argument uses the wrong register".into(),
-                    ));
+                match location {
+                    ValueLocation::Register { register, .. }
+                    | ValueLocation::Indirect {
+                        pointer: IndirectPointerLocation::Register(register),
+                        ..
+                    } if *register != MachineRegister::Alpha(number) => {
+                        return Err(PlanDiagnostic(
+                            "Alpha argument uses the wrong register".into(),
+                        ));
+                    }
+                    ValueLocation::Indirect {
+                        pointer: IndirectPointerLocation::Stack { .. },
+                        ..
+                    } => {
+                        return Err(PlanDiagnostic(
+                            "Alpha argument uses the wrong register".into(),
+                        ));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1154,6 +1167,21 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
         })
     }
 
+    fn argument(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
+        if borrowed_class(shape.class) {
+            return Ok(ValuePlacement {
+                shape,
+                locations: vec![ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
+                    copy_stack_byte_offset: None,
+                    byte_size: shape.byte_size,
+                    alignment: shape.alignment,
+                }],
+            });
+        }
+        word(shape, number)
+    }
+
     if signature.parameters.len() > crate::ALPHA_ARGUMENT_REGISTERS.len() {
         return Err(PlanDiagnostic(
             "Alpha call exceeds the argument register bank".into(),
@@ -1164,7 +1192,7 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
         .iter()
         .copied()
         .zip(crate::ALPHA_ARGUMENT_REGISTERS)
-        .map(|(shape, number)| word(shape, number))
+        .map(|(shape, number)| argument(shape, number))
         .collect::<Result<_, _>>()?;
     Ok(CallPlan {
         policy: CallingPolicy::Alpha,
