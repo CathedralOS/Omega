@@ -8,6 +8,42 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
+// An unrepresented owner predicate has no field path to compare with a
+// projected write. Keep its identity across intervening index operations
+// and require proof before a writable projection can escape into a view.
+public machine opaque_owner(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    receiver: u32
+) -> u32 {
+    let carrier: u32 = |types|::reference_carrier(pool, receiver);
+    let kind: u8 = |types|::type_kind(pool, carrier);
+    transition {
+        program.field_bound_count == 0 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> 0,
+        _ -> scan(program, |types|::type_data_a(pool, carrier), program.field_bound_count)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> 0,
+            remaining > program.field_bounds.length -> owner,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                transition bound.owner == owner && (bound.depth == 0 || bound.depth > bound.offsets.length) {
+                    true -> owner,
+                    false -> scan(program, owner, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 public data Pending {
     stores: [u32; |ir|::MAX_LOWERED_INSTS];
     count: u64;
