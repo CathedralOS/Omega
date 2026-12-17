@@ -1,4 +1,10 @@
 use typed_trees_to_prepared_typed_trees.omg as stage;
+use {stage04_preparation_passes}/active_cases.omg as pass_ac;
+use {stage04_preparation_passes}/conformance_specialization.omg as pass_cspec;
+use {stage04_preparation_passes}/domain_applications.omg as pass_dom;
+use {stage04_preparation_passes}/installed_interrupts.omg as pass_irq;
+use {stage04_preparation_passes}/integer_families.omg as pass_ifam;
+use {stage04_preparation_passes}/reflected_fields_rewrite.omg as pass_rfr;
 
 public trait TypedTreesToPreparedTypedTreesTests {
     machine run()
@@ -71,4 +77,56 @@ public machine test_stage04_preparation_closure_phases()
     let p4: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(p4_spec);
     require_ok(p4.status == |stage|::STAGE_ERR_INDEX_AND_TYPE_SITES);
     require_ok(p4.checked_subpackages == 14u64);
+}
+
+public machine test_stage04_wired_pass_entrypoints()
+    satisfies TypedTreesToPreparedTypedTreesTests::run
+    crashes? Trap
+{
+    // Integer family settlement positive and negative twins.
+    require_ok(|stage|::stage04_closed_integer_family_scalar(|pass_ifam|::INT_FAMILY_UNSIGNED, 32u64) == |pass_ifam|::SCALAR_U32);
+    require_ok(|stage|::stage04_closed_integer_family_scalar(|pass_ifam|::INT_FAMILY_UNSIGNED, 48u64) == |pass_ifam|::SCALAR_NONE);
+
+    // Domain apply work gating positive and negative twins.
+    let fast: |pass_dom|::DomainApplyWorkPlan = |stage|::stage04_classify_domain_apply_work(true, true, 1u32, true, 1u32, 0u32);
+    let full: |pass_dom|::DomainApplyWorkPlan = |stage|::stage04_classify_domain_apply_work(false, true, 1u32, true, 1u32, 0u32);
+    require_ok(!fast.needs_subject_generation && full.needs_subject_generation && full.needs_facts_substitution);
+
+    // Conformance preflight positive and negative twins.
+    let conf_ok: |pass_cspec|::ConformanceAppPreflight = |pass_cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 1u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 1u32
+    };
+    mutable conf_bad: |pass_cspec|::ConformanceAppPreflight = conf_ok;
+    conf_bad.app_has_lifetimes = true;
+    require_ok(|stage|::stage04_preflight_conformance_application(conf_ok) == |pass_cspec|::CONF_PREFLIGHT_CLOSE);
+    require_ok(|stage|::stage04_preflight_conformance_application(conf_bad) == |pass_cspec|::CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY);
+
+    // Installed interrupt target selection positive and negative twins.
+    let irq_ok: |pass_irq|::TargetSelectionResult = |stage|::stage04_select_prepared_interrupt_target(|pass_irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 3u32,
+        header_has_binders: false,
+        keeps_declared_signatures: true,
+        method_arg_count: 0u64,
+        has_closed: false,
+        closed_target: 0u32,
+        caller_is_open: false
+    });
+    require_ok(irq_ok.status == |pass_irq|::IRQ_STATUS_OK && irq_ok.selected_target == 3u32);
+
+    // Active cases schema resolution negative twin (short roster fails closed).
+    let short_fields: [|pass_ac|::CaseInfoFieldSlot; 1] = [|pass_ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 1u32 }];
+    require_ok(!|stage|::stage04_resolve_case_info_schema(@short_fields[..]).valid);
+
+    // Reflected fields record-close planning positive and negative twins.
+    let rfr_ok: |pass_rfr|::RecordClosePlan = |stage|::stage04_plan_record_close_emission(|pass_rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 2u64);
+    require_ok(rfr_ok.err_kind == |pass_rfr|::CLOSE_ERR_NONE && rfr_ok.total_statement_count == 5u64);
+    let rfr_bad: |pass_rfr|::RecordClosePlan = |stage|::stage04_plan_record_close_emission(|pass_rfr|::RECORD_OP_INSPECT, 2u64, 1u64, true, true, 2u64);
+    require_ok(rfr_bad.err_kind == |pass_rfr|::CLOSE_ERR_CALLBACK_HAS_ARGS);
 }

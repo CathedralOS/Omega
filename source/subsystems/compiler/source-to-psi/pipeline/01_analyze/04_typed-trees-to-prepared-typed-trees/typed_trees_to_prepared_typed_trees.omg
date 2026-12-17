@@ -8,7 +8,12 @@ use {stage04_domain_applications}/domain_applications.omg;
 use {stage04_finite_families_core}/dispatch_and_lowering.omg as family_dispatch;
 use {stage04_finite_families_core}/finite_families.omg;
 use {stage04_mathematical_definitions}/mathematical_definitions.omg;
+use {stage04_preparation_passes}/active_cases.omg as pass_ac;
+use {stage04_preparation_passes}/conformance_specialization.omg as pass_cspec;
 use {stage04_preparation_passes}/domain_applications.omg as preparation_passes;
+use {stage04_preparation_passes}/installed_interrupts.omg as pass_irq;
+use {stage04_preparation_passes}/passes_entrypoints.omg as pass_entry;
+use {stage04_preparation_passes}/reflected_fields_rewrite.omg as pass_rfr;
 use {stage04_provider_methods}/provider_methods.omg;
 use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as integer_families;
 use {stage04_reflection_targets}/reflection_targets.omg;
@@ -231,7 +236,7 @@ machine check_phase2_const_and_families(
 machine check_empty_domain_decl(
     expect_empty: bool
 ) -> bool {
-    let decl: |preparation_passes|::DomainDecl = |preparation_passes|::domain_decl_empty();
+    let decl: |preparation_passes|::DomainDecl = |pass_entry|::pass_domain_decl_empty();
     expect_empty && decl.symbol == 0u32 && !decl.has_direct_index_telescope
 }
 
@@ -369,4 +374,53 @@ public machine stage04_typed_trees_to_prepared_typed_trees_ready(
 ) -> bool {
     let envelope: StageEnvelopeResult = validate_stage_envelope(1u64, 0u64);
     envelope.status == STAGE_OK && envelope.gate_active && envelope.checked_subpackages == 18u64
+}
+
+public machine stage04_closed_integer_family_scalar(
+    sign: u8,
+    width: u64
+) -> u8 {
+    |pass_entry|::pass_closed_integer_family_scalar(sign, width)
+}
+
+public machine stage04_classify_domain_apply_work(
+    own_binders: bool,
+    has_subject: bool,
+    fact_count: u32,
+    has_cleanup: bool,
+    cleanup_arg_count: u32,
+    cleanup_lifetime_count: u32
+) -> |preparation_passes|::DomainApplyWorkPlan {
+    |pass_entry|::pass_classify_domain_apply_work(own_binders, has_subject, fact_count, has_cleanup, cleanup_arg_count, cleanup_lifetime_count)
+}
+
+public machine stage04_preflight_conformance_application(
+    spec: |pass_cspec|::ConformanceAppPreflight
+) -> u8 {
+    |pass_entry|::pass_preflight_conformance_application(spec)
+}
+
+public machine stage04_select_prepared_interrupt_target(
+    input: |pass_irq|::TargetSelectionInput
+) -> |pass_irq|::TargetSelectionResult {
+    |pass_entry|::pass_select_prepared_target(input)
+}
+
+public machine stage04_resolve_case_info_schema(
+    fields: @[|pass_ac|::CaseInfoFieldSlot]
+) -> |pass_ac|::CaseInfoSchemaResult {
+    |pass_entry|::pass_resolve_case_info_schema(fields)
+}
+
+public machine stage04_plan_record_close_emission(
+    operation: u8,
+    static_arg_count: u64,
+    value_arg_count: u64,
+    callback_has_own_args: bool,
+    has_lexical_owner: bool,
+    included_field_count: u64
+) -> |pass_rfr|::RecordClosePlan
+    requires included_field_count <= 1048576u64
+{
+    |pass_entry|::pass_plan_record_close_emission(operation, static_arg_count, value_arg_count, callback_has_own_args, has_lexical_owner, included_field_count)
 }

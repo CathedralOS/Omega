@@ -1,5 +1,6 @@
 // Stage 04 preparation passes entrypoints wiring all 17 nested applications/
-// and specialization/ subpackages into stage04_preparation_passes.
+// and specialization/ subpackages plus all 11 sibling pass modules into
+// `stage04_preparation_passes`.
 use {stage04_applied_conformances}/applied_conformances.omg;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as applied_impl_args;
 use {stage04_call_sites}/call_sites.omg;
@@ -17,6 +18,17 @@ use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg 
 use {stage04_reflection_targets}/reflection_targets.omg as refl_targets;
 use {stage04_specialization_index}/specialization_index.omg as spec_index;
 use {stage04_template_copy_validation}/template_copy_validation.omg as tpl_copy;
+use active_cases.omg as ac;
+use conformance_specialization.omg as cspec;
+use conformances_and_binders.omg as cb;
+use default_arguments.omg as darg;
+use domain_applications.omg as dom;
+use domains_and_math_defs.omg as dmd;
+use headers_sites_and_reflected_fields.omg as hsrf;
+use installed_interrupts.omg as irq;
+use integer_families.omg as ifam;
+use quotients_and_propositions.omg as qp;
+use reflected_fields_rewrite.omg as rfr;
 
 public machine applied_conformance_is_eligible(
     argument_lifetime_count: u64,
@@ -313,4 +325,119 @@ public machine template_copy_ranking_custody_valid(
         witness_has_rank_range: true,
         custody_has_rank_range: true
     })
+}
+
+public machine pass_resolve_case_info_schema(
+    fields: @[|ac|::CaseInfoFieldSlot]
+) -> |ac|::CaseInfoSchemaResult {
+    |ac|::resolve_case_info_schema(fields)
+}
+
+public machine pass_check_callback_binder(
+    binder: |cb|::CallbackBinderSpec,
+    callback_machine: |cb|::CallbackMachineSpec
+) -> u8 {
+    |cb|::check_callback_binder(binder, callback_machine)
+}
+
+public machine pass_preflight_conformance_application(
+    spec: |cspec|::ConformanceAppPreflight
+) -> u8 {
+    |cspec|::preflight_conformance_application(spec)
+}
+
+public machine pass_contains_sorted_sym(
+    syms: @[u32],
+    target: u32
+) -> bool
+    requires syms.length <= 1048576u64
+{
+    |darg|::contains_sorted_sym(syms, target)
+}
+
+public machine pass_domain_decl_empty(
+) -> |dom|::DomainDecl {
+    |dom|::domain_decl_empty()
+}
+
+public machine pass_domain_needs_self_schema(
+    declaration: |dom|::DomainDecl,
+    demanded_mask: u64,
+    has_demand_filter: bool
+) -> bool {
+    |dom|::domain_needs_self_schema(declaration, demanded_mask, has_demand_filter)
+}
+
+public machine pass_classify_domain_apply_work(
+    own_binders: bool,
+    has_subject: bool,
+    fact_count: u32,
+    has_cleanup: bool,
+    cleanup_arg_count: u32,
+    cleanup_lifetime_count: u32
+) -> |dom|::DomainApplyWorkPlan {
+    |dom|::classify_domain_apply_work(own_binders, has_subject, fact_count, has_cleanup, cleanup_arg_count, cleanup_lifetime_count)
+}
+
+public machine pass_classify_domain_application_apply(
+    has_direct_index_telescope: bool,
+    param_symbols: @[u32],
+    args: @[|dmd|::DomainArgBinding]
+) -> u8
+    requires param_symbols.length <= 4096u64
+    requires args.length <= 4096u64
+{
+    |dmd|::classify_domain_application_apply(has_direct_index_telescope, param_symbols, args)
+}
+
+public machine pass_is_finite_family_machine_value(
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
+    carrier: u32
+) -> bool {
+    |hsrf|::is_finite_family_machine_value(type_references, finite_contract_words, carrier)
+}
+
+public machine pass_select_prepared_target(
+    input: |irq|::TargetSelectionInput
+) -> |irq|::TargetSelectionResult {
+    |irq|::select_prepared_target(input)
+}
+
+public machine pass_closed_integer_family_scalar(
+    sign: u8,
+    width: u64
+) -> u8 {
+    |ifam|::closed_integer_family_scalar(sign, width)
+}
+
+public machine pass_select_specialization_instance(
+    templates: @[|qp|::GenericTemplate],
+    type_refs: @[|ifam|::TypeRefNode],
+    arg_pool: @[u32],
+    template_sym: u32,
+    arg_start: u32,
+    arg_len: u32,
+    defer_formula: bool,
+    table: @mutable [|qp|::GeneratedSpecEntry],
+    table_len: u64,
+    next_gen_sym: u32
+) -> |qp|::SelectSpecResult
+    requires table_len <= table.length
+    ensures result.next_table_len <= table.length
+{
+    |qp|::select_specialization_instance(templates, type_refs, arg_pool, template_sym, arg_start, arg_len, defer_formula, table, table_len, next_gen_sym)
+}
+
+public machine pass_plan_record_close_emission(
+    operation: u8,
+    static_arg_count: u64,
+    value_arg_count: u64,
+    callback_has_own_args: bool,
+    has_lexical_owner: bool,
+    included_field_count: u64
+) -> |rfr|::RecordClosePlan
+    requires included_field_count <= 1048576u64
+{
+    |rfr|::plan_record_close_emission(operation, static_arg_count, value_arg_count, callback_has_own_args, has_lexical_owner, included_field_count)
 }
