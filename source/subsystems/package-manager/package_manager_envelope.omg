@@ -165,7 +165,8 @@ public machine validate_package_manager_envelope(
             _ = touch_u64(|pm_sub_36|::ID_OK);
             _ = touch_u64(|pm_sub_37|::STATUS_OK);
             _ = touch_u64(|pm_sub_38|::RES_GIT);
-            _ = touch_u64(0u64);
+            let empty_url: [u8; 0] = [];
+            _ = |pm_sub_39|::is_network_source(@empty_url[..]);
             _ = touch_u64(|pm_sub_40|::JOURNAL_OK);
             _ = touch_u64(|pm_sub_41|::U64_MAX_VALUE);
             _ = touch_u64(|pm_sub_42|::STATUS_OK);
@@ -213,11 +214,61 @@ public machine validate_package_manager_envelope(
             _ = touch_u64(|pm_sub_84|::NO_DUPLICATE_FOUND);
             _ = touch_u64(|pm_sub_85|::MAX_INPUT);
             _ = touch_u8(|pm_sub_86|::CHECK_OK);
-            _ = touch_u64(0u64);
-            _ = touch_u64(0u64);
+            let empty_shapes: [|pm_sub_87|::BoundaryShape; 0] = [];
+            let empty_fields: [|pm_sub_87|::BoundaryField; 0] = [];
+            let empty_roots: [u64; 0] = [];
+            mutable empty_colors: [u8; 0] = [];
+            mutable empty_frames: [|pm_sub_87|::ShapeFrame; 0] = [];
+            mutable empty_occupied: [|pm_sub_87|::ByteRange; 0] = [];
+            _ = |pm_sub_87|::validate_boundary_shape_graph(
+                @empty_shapes[..],
+                @empty_fields[..],
+                @empty_roots[..],
+                @mutable empty_colors[..],
+                @mutable empty_frames[..],
+                @mutable empty_occupied[..]
+            );
+            let empty_plans: [|pm_sub_88|::ProviderPlanHeader; 0] = [];
+            let empty_rows: [|pm_sub_88|::ProviderRowKey; 0] = [];
+            let probe_entry: |pm_sub_88|::BoundaryRealizationEntry = |pm_sub_88|::BoundaryRealizationEntry {
+                operator_decl_id: 0u32,
+                operator_owner_id: 0u32,
+                requirement_path_id: 0u32,
+                selected_plan_index: 0u32,
+                app_kind: 0u8,
+                real_kind: 0u8,
+                decl_id: 0u32,
+                intrinsic_exec_id: 0u32
+            };
+            _ = |pm_sub_88|::validate_boundary_realization(@empty_plans[..], @empty_rows[..], probe_entry);
             _ = touch_u64(|pm_sub_89|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT);
             _ = |pm_sub_90|::hex_nibble(0u8);
             PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 91u64 }
         }
     }
+}
+
+public machine package_manager_is_network_source(
+    text: @[u8]
+) -> bool {
+    |pm_sub_39|::is_network_source(text)
+}
+
+public machine package_manager_validate_boundary_shape_graph(
+    shapes: @[|pm_sub_87|::BoundaryShape],
+    fields: @[|pm_sub_87|::BoundaryField],
+    roots: @[u64],
+    colors: @mutable [u8],
+    frames: @mutable [|pm_sub_87|::ShapeFrame],
+    occupied: @mutable [|pm_sub_87|::ByteRange]
+) -> u8 {
+    |pm_sub_87|::validate_boundary_shape_graph(shapes, fields, roots, colors, frames, occupied)
+}
+
+public machine package_manager_validate_boundary_realization(
+    plans: @[|pm_sub_88|::ProviderPlanHeader],
+    rows: @[|pm_sub_88|::ProviderRowKey],
+    entry: |pm_sub_88|::BoundaryRealizationEntry
+) -> u8 {
+    |pm_sub_88|::validate_boundary_realization(plans, rows, entry)
 }
