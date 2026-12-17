@@ -7532,6 +7532,54 @@ impl<'input> SideTableTyper<'input> {
         inferred_type
     }
 
+    /// A static value must match its instantiated carrier even if the body never reads it.
+    fn check_boolean_arguments(
+        &mut self,
+        owner: u32,
+        arguments: &[StaticMachineArgument],
+        bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) {
+        for (ordinal, argument) in arguments.iter().enumerate() {
+            let Some(parameter) = self.generic_params.iter().find(|parameter| {
+                parameter.owner_symbol == owner && parameter.param_index == ordinal as u32
+            }) else {
+                continue;
+            };
+            let expected = parameter
+                .const_type
+                .map(|carrier| substitute_type(&mut self.typed.type_pool, carrier, bindings));
+            if argument.type_reference.is_valid()
+                && let TypeReferenceNode::ConstExpression(expression) = self
+                    .ast
+                    .type_references
+                    .type_reference(argument.type_reference)
+                && matches!(
+                    self.ast.expressions.expression(*expression),
+                    ExpressionNode::Boolean(_)
+                )
+            {
+                if !parameter.is_const
+                    || expected.is_some_and(|carrier| {
+                        !self.types_compatible_with_generic_expected(carrier, TypeId::BOOL, 0)
+                    })
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::TypeMismatch,
+                        self.ast.expressions.source_span(*expression),
+                        expected,
+                        Some(TypeId::BOOL),
+                    );
+                }
+            } else if expected == Some(TypeId::BOOL)
+                && (argument.const_literal.is_some()
+                    || matches!(argument.path.as_ref(), [name] if builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast)).is_some()))
+            {
+                self.record_refusal(TypeRefusalKind::TypeMismatch, span, expected, None);
+            }
+        }
+    }
+
     fn lower_explicit_call_type_arguments(
         &mut self,
         handle: ExpressionHandle,
@@ -7606,9 +7654,16 @@ impl<'input> SideTableTyper<'input> {
                 .ast
                 .type_references
                 .type_reference(argument.type_reference)
-                && self.is_array_const_expression(*expr)
             {
-                return self.validate_const_array_expression(*expr, expected_const_type, span);
+                if matches!(
+                    self.ast.expressions.expression(*expr),
+                    ExpressionNode::Boolean(_)
+                ) {
+                    return self.type_expression(*expr, Some(TypeId::BOOL));
+                }
+                if self.is_array_const_expression(*expr) {
+                    return self.validate_const_array_expression(*expr, expected_const_type, span);
+                }
             }
             return self.lower_type_reference(argument.type_reference, span);
         }
@@ -8662,6 +8717,7 @@ impl<'input> SideTableTyper<'input> {
             if !static_args.is_empty() {
                 let call_bindings =
                     generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
+                self.check_boolean_arguments(owner, static_args, &call_bindings, span);
                 let callable_reqs: Vec<(u32, String, String, Vec<TypeId>)> = self
                     .const_param_callable_requirements
                     .iter()

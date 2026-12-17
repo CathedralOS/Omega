@@ -522,6 +522,11 @@ fn try_parse_static_argument<'tokens, 'source>(
             rest,
         )));
     }
+    // Keywords are also accepted in paths. A Boolean argument must retain
+    // its value, just like the same literal inside parentheses.
+    if input.at_keyword(KeywordKind::True) || input.at_keyword(KeywordKind::False) {
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
+    }
     if input.at_punctuation(PunctuationKind::At) {
         return parse_static_type_argument(syntax_trees, input).map(Some);
     }
