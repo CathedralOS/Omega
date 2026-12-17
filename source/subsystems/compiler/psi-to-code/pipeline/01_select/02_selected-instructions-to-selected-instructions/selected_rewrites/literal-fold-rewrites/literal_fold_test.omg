@@ -1,5 +1,6 @@
 use pair_predicates.omg as pp;
 use actions_and_rewrite.omg as ar;
+use pair_rules_and_catalog.omg as prc;
 
 public data TestBufs {
     blocks: [|pp|::CfgBlock; 3];
@@ -489,4 +490,109 @@ public machine test_entry_spill_disqualification_and_redensify_spill_vregs(
     let unsorted_victims: [u32; 2] = [4u32, 1u32];
     mutable spill_refs2: [u32; 2] = [0u32, 6u32];
     require_true(!|ar|::redensify_spill_vregs(@mutable spill_refs2[..], @unsorted_victims[..]));
+}
+
+public machine test_catalog_pair_rules_and_scalar_materialization(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+{
+    bufs.removed[0u64] = 0u32;
+
+    // 1. Catalog structure: 8 structural rows (0..7) + 23 pair-rule rows (8..30) = 31 rows, 86 total pair rules.
+    let r0: |prc|::CatalogRow = |prc|::catalog_row(0u64);
+    require_true(r0.is_structural && r0.structural_kind == |prc|::STRUCT_ACYCLIC_CALL_INLINING && r0.pair_rule_count == 0u8);
+    let r7: |prc|::CatalogRow = |prc|::catalog_row(7u64);
+    require_true(r7.is_structural && r7.structural_kind == |prc|::STRUCT_PRESSURE_AWARE_SCHEDULING);
+    let r8: |prc|::CatalogRow = |prc|::catalog_row(8u64);
+    require_true(!r8.is_structural && r8.policy_bit == |prc|::POLICY_EXACT_ADD && r8.pair_rule_count == 2u8);
+    let r30: |prc|::CatalogRow = |prc|::catalog_row(30u64);
+    require_true(!r30.is_structural && r30.policy_bit == |prc|::POLICY_SATURATING_SUBTRACT_UPPER_BOUND && r30.pair_rule_count == 4u8);
+
+    mutable all_rules: [|prc|::SelectedInstructionPairRule; 96];
+    let col_all: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_ALL, @mutable all_rules[..]);
+    require_true(col_all.ok && col_all.count == 86u64);
+
+    // Undersized output buffer fails closed.
+    mutable tiny_rules: [|prc|::SelectedInstructionPairRule; 10];
+    require_true(!|prc|::collect_enabled_pair_rules(|prc|::POLICY_ALL, @mutable tiny_rules[..]).ok);
+
+    // 2. Compare rules: 4 rules with EncodingNonZero(4095) and Exactly(0) bounds + swapped unit defs on left rules.
+    mutable cmp_rules: [|prc|::SelectedInstructionPairRule; 8];
+    let col_cmp: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_COMPARE, @mutable cmp_rules[..]);
+    require_true(col_cmp.ok && col_cmp.count == 4u64);
+    require_true(!|prc|::pair_admits_immediate(cmp_rules[0u64], 0u64));
+    require_true(|prc|::pair_admits_immediate(cmp_rules[0u64], 4095u64));
+    require_true(!|prc|::pair_admits_immediate(cmp_rules[0u64], 4096u64));
+    require_true(|prc|::pair_admits_immediate(cmp_rules[2u64], 0u64));
+    require_true(!|prc|::pair_admits_immediate(cmp_rules[2u64], 1u64));
+    require_true(cmp_rules[1u64].machine_effects.unit_defs == |prc|::UNIT_DEFS_OPERAND_SWAPPED);
+    require_true(|prc|::pair_victim_operand(cmp_rules[0u64]) == 1u16 && |prc|::pair_victim_operand(cmp_rules[1u64]) == 0u16);
+    let cmp_roles: |prc|::RowRoles = |prc|::pair_rewritten_row_roles(cmp_rules[0u64]);
+    require_true(cmp_roles.valid && cmp_roles.has_surviving_use && !cmp_roles.has_scalar_def);
+
+    // 3. Extension rules: zero-extend and sign-extend literal recomputation.
+    mutable ext_rules: [|prc|::SelectedInstructionPairRule; 8];
+    let col_ext: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_EXTENSION, @mutable ext_rules[..]);
+    require_true(col_ext.ok && col_ext.count == 6u64);
+    let z8: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[0u64], 0x1234u64);
+    require_true(z8.ok && z8.value == 0x34u64);
+    let s8_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[3u64], 0x80u64);
+    require_true(s8_neg.ok && s8_neg.value == 18446744073709551488u64); // -128i64 as u64
+    let s8_pos: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[3u64], 0x7fu64);
+    require_true(s8_pos.ok && s8_pos.value == 0x7fu64);
+    let s16_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[4u64], 0x8000u64);
+    require_true(s16_neg.ok && s16_neg.value == 18446744073709518848u64); // -32768i64 as u64
+    let s32_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[5u64], 0x80000000u64);
+    require_true(s32_neg.ok && s32_neg.value == 18446744071562067968u64); // -2147483648i64 as u64
+
+    // 4. Load8Indexed invariant: index_operand == victim_operand; SaturatingAdd upper-bound folds to carrier max.
+    mutable ld_rules: [|prc|::SelectedInstructionPairRule; 2];
+    let col_ld: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_LOAD8_INDEXED, @mutable ld_rules[..]);
+    require_true(col_ld.ok && col_ld.count == 1u64);
+    require_true(ld_rules[0u64].machine_effects.non_unit == |prc|::NON_UNIT_INDEXED_POINTER_READ);
+    require_true(ld_rules[0u64].machine_effects.index_operand == |prc|::pair_victim_operand(ld_rules[0u64]));
+
+    mutable sat_ub: [|prc|::SelectedInstructionPairRule; 8];
+    let col_ub: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_SATURATING_ADD_UPPER_BOUND, @mutable sat_ub[..]);
+    require_true(col_ub.ok && col_ub.count == 8u64);
+    // Index 2 is U16 right-literal -> folds to 65535.
+    let ub16: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(sat_ub[2u64], 65535u64);
+    require_true(ub16.ok && ub16.value == 65535u64 && |prc|::pair_admits_immediate(sat_ub[2u64], 65535u64));
+    require_true(!|prc|::pair_admits_immediate(sat_ub[2u64], 65534u64));
+
+    // 5. scalar_materialize_value_admits mirrors Rust's `scalar_materialization_requires_a_known_fitting_carrier`.
+    require_true(|prc|::scalar_materialize_value_admits(255u64, true, false, true, 8u16, false));
+    require_true(!|prc|::scalar_materialize_value_admits(256u64, true, false, true, 8u16, false));
+    require_true(|prc|::scalar_materialize_value_admits(8191u64, true, false, true, 13u16, false));
+    require_true(|prc|::scalar_materialize_value_admits(|prc|::MAX_U64, true, false, true, 32u16, true));
+    require_true(!|prc|::scalar_materialize_value_admits(128u64, true, false, true, 8u16, true));
+    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, false, true, 128u16, false));
+    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, true, true, 64u16, false));
+    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, false, false, 64u16, false));
+
+    // 6. Operand binding & obligation discharge gates.
+    let ops_fixed_early: [|prc|::RuleOperandMeta; 2] = [
+        |prc|::RuleOperandMeta {
+            has_fixed_view: true,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |prc|::RuleOperandMeta {
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: true
+        }
+    ];
+    require_true(!|prc|::pair_admits_consumer_operands(cmp_rules[0u64].unit_effects, @ops_fixed_early[..]));
+    require_true(|prc|::pair_admits_consumer_operands(sat_ub[0u64].unit_effects, @ops_fixed_early[..]));
+    require_true(!|prc|::pair_admits_producer_operands(true, true, true, @ops_fixed_early[..]));
+
+    mutable div_zero: [|prc|::SelectedInstructionPairRule; 2];
+    let col_dz: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_EXACT_DIVIDE_ZERO, @mutable div_zero[..]);
+    require_true(col_dz.ok && col_dz.count == 1u64);
+    require_true(|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, true));
+    require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, false));
+    require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_BITWISE_AND_I64, true));
 }
