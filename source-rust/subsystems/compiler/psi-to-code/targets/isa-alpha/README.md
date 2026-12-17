@@ -56,6 +56,9 @@ fixed-width integers up to 64 bits (including unsigned 64-bit division and
 remainder, saturating add/sub/mul/div/rem, trapping integer arithmetic,
 shifts and conversions, bitwise AND/OR/XOR/NOT, scalar bit operations
 CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
+IEEE 754 `f32`/`f64` scalar carriers (constants, locals, fields, views,
+references, `IeeeFloatCompare`, `IeeeFloatClassify`, and `FloatResultPolicy`
+`Trapping`/`Saturating`),
 primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
 `STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), local
 structural arrays (`EstablishStructuralArray`), local and borrowed scalar and
