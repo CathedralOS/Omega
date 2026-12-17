@@ -13,6 +13,13 @@ use {provider_admission_isolated_execution}/isolated_execution.omg as auth_iso;
 use {provider_admission_authority_review}/authority_review.omg as auth_review;
 use {provider_admission_review_context}/review_context.omg as auth_ctx;
 use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as auth_policy;
+use {provider_admission_policy_catalog}/policy_catalog.omg as b_pol;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as b_eval;
+use {provider_admission_source_imports}/source_imports.omg as b_imp;
+use {provider_admission_access_lifecycles}/access_lifecycles.omg as i_life;
+use {provider_admission_call_validation}/call_validation.omg as i_call;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as i_cand;
+use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as i_settle;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
@@ -878,4 +885,137 @@ public machine test_wired_authority_subpackages_admission_and_refusals(
     mutable bad_port_req: |ah|::AuthorityAdmissionRequest = base_req;
     bad_port_req.target_arch = |auth_review|::ARCH_AARCH64;
     require_ok(|ah|::admit_terminal_authority_closure(bad_port_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_POLICY);
+}
+
+public machine test_wired_bindings_and_installation_subpackages(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let _touch_handles: u64 = bufs.handles_out.length;
+    let base_req: |ib|::BindingInstallationAdmissionRequest = |ib|::BindingInstallationAdmissionRequest {
+        policy_mech_kind: |b_pol|::MECH_NORMALIZED_FOREIGN,
+        impl_contract_nonzero: true,
+        has_checked_arg_contract: true,
+        checked_arg_contract_nonzero: true,
+        is_linux_target: true,
+        disposition_classes: |b_pol|::CLASS_PROCESS_OUTPUT,
+        authored_same_stack_bytes: 0u64,
+        abi_id: 500u64,
+        abi_requirement_id: 100u64,
+        source_binding_kind: |i_settle|::BINDING_IMPORT,
+        in_selected_plans: false,
+        in_compiler_builtins: false,
+        in_execution_scope: true
+    };
+
+    mutable prep_in: |b_eval|::PrepareInput;
+    prep_in.demanded_count = 1u64;
+    prep_in.demanded[0] = 100u64;
+    prep_in.plan_row_count = 1u64;
+    prep_in.plan_rows[0] = |b_eval|::PlanRow {
+        plan_report_fingerprint: 77u64,
+        plan_commitment: 88u64,
+        requirement_id: 100u64,
+        binding_kind: |b_eval|::BIND_IMPORT,
+        locator_digest: 55u64,
+        syscall_number: 0u64,
+        admitted_same_stack_bytes: 0u64
+    };
+    prep_in.identity_count = 1u64;
+    prep_in.identities[0] = 100u64;
+    prep_in.same_stack_admission_ok = true;
+
+    mutable sel_plan: |b_imp|::SelectedPlanRow;
+    sel_plan.has_calling_signature = true;
+    sel_plan.calling_signature = 500u64;
+    sel_plan.declared_requirement_id = 100u64;
+
+    mutable inst_in: |i_cand|::InstallInput;
+    inst_in.plan_psi = 42u64;
+    inst_in.artifact_psi = 42u64;
+    inst_in.candidate_count = 1u64;
+    inst_in.candidates[0] = |i_cand|::CandidateRow {
+        boundary_id: 10u64,
+        requirement_id: 100u64,
+        provider_declaration: 700u64,
+        provider_identity: 800u64,
+        candidate_identity: 900u64,
+        candidate_machine: 33u64
+    };
+    inst_in.selected_count = 1u64;
+    inst_in.selected[0] = |i_cand|::SelectedAdapterRow {
+        requirement_id: 100u64,
+        provider_declaration: 700u64,
+        provider_identity: 800u64,
+        machine_identity: 900u64
+    };
+
+    mutable schemas: [|i_life|::StructuralSchemaRow; 1];
+    schemas[0].schema_type_id = 1u64;
+    schemas[0].shape_kind = |i_life|::SHAPE_SCALAR;
+
+    mutable life_plan: |i_life|::AccessLifecyclePlanRow;
+    life_plan.boundary_id = 10u64;
+    life_plan.execution_kind = |i_life|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    life_plan.operation_kind = |i_life|::LIFECYCLE_OPERATION_VIEW;
+    life_plan.schema_type_id = 1u64;
+    life_plan.view_content_valid = true;
+
+    mutable bnd_decl: |i_call|::BoundaryDecl;
+    bnd_decl.boundary_id = 10u64;
+    bnd_decl.external_result_erased = true;
+    bnd_decl.accepts_provider_result = true;
+
+    // Positive: all 7 bindings and installation subpackages admit cleanly.
+    let ok_verdict: |ib|::BindingInstallationAdmissionVerdict = |ib|::admit_binding_and_installation_settlement(
+        base_req,
+        @prep_in,
+        @sel_plan,
+        @inst_in,
+        @schemas[..],
+        1u64,
+        @life_plan,
+        @bnd_decl
+    );
+    require_ok(ok_verdict.status == |ib|::BIND_INST_ADMIT_OK && ok_verdict.policy_status == |b_pol|::POLICY_ROW_OK && ok_verdict.prepared_settlement_count == 1u64
+        && ok_verdict.resolved_same_stack_bytes == |b_eval|::SAME_STACK_BYTES && ok_verdict.import_abi_status == |b_imp|::SI_OK && ok_verdict.source_route == |i_settle|::SOURCE_ROUTE_IMPORT
+        && ok_verdict.native_exclusivity_status == |i_settle|::NATIVE_SETTLE_OK && ok_verdict.selected_candidate_count == 1u64 && ok_verdict.lifecycle_status == |i_life|::STATUS_OK
+        && ok_verdict.call_validation_status == |i_call|::VALIDATION_OK);
+
+    // Negative 1: reserved compiler-intrinsic policy row refused (`BIND_INST_ADMIT_ERR_POLICY_CATALOG`).
+    mutable bad_pol_req: |ib|::BindingInstallationAdmissionRequest = base_req;
+    bad_pol_req.policy_mech_kind = |b_pol|::MECH_COMPILER_INTRINSIC;
+    require_ok(|ib|::admit_binding_and_installation_settlement(bad_pol_req, @prep_in, @sel_plan, @inst_in, @schemas[..], 1u64, @life_plan, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_POLICY_CATALOG);
+
+    // Negative 2: refused same-stack admission in source-evaluated bindings (`BIND_INST_ADMIT_ERR_SOURCE_EVALUATED_BINDING`).
+    mutable bad_prep: |b_eval|::PrepareInput = prep_in;
+    bad_prep.same_stack_admission_ok = false;
+    require_ok(|ib|::admit_binding_and_installation_settlement(base_req, @bad_prep, @sel_plan, @inst_in, @schemas[..], 1u64, @life_plan, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_SOURCE_EVALUATED_BINDING);
+
+    // Negative 3: mismatched calling ABI signature on source import declaration (`BIND_INST_ADMIT_ERR_SOURCE_IMPORT_ABI`).
+    mutable bad_abi_req: |ib|::BindingInstallationAdmissionRequest = base_req;
+    bad_abi_req.abi_id = 501u64;
+    require_ok(|ib|::admit_binding_and_installation_settlement(bad_abi_req, @prep_in, @sel_plan, @inst_in, @schemas[..], 1u64, @life_plan, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_SOURCE_IMPORT_ABI);
+
+    // Negative 4: competing native binding settlement refused (`BIND_INST_ADMIT_ERR_SETTLEMENT_ROUTING`).
+    mutable bad_settle_req: |ib|::BindingInstallationAdmissionRequest = base_req;
+    bad_settle_req.in_compiler_builtins = true;
+    require_ok(|ib|::admit_binding_and_installation_settlement(bad_settle_req, @prep_in, @sel_plan, @inst_in, @schemas[..], 1u64, @life_plan, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_SETTLEMENT_ROUTING);
+
+    // Negative 5: mismatched Psi identity in provider candidate selection (`BIND_INST_ADMIT_ERR_PROVIDER_CANDIDATES`).
+    mutable bad_inst: |i_cand|::InstallInput = inst_in;
+    bad_inst.artifact_psi = 43u64;
+    require_ok(|ib|::admit_binding_and_installation_settlement(base_req, @prep_in, @sel_plan, @bad_inst, @schemas[..], 1u64, @life_plan, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_PROVIDER_CANDIDATES);
+
+    // Negative 6: invalid view content in access lifecycle image contract (`BIND_INST_ADMIT_ERR_ACCESS_LIFECYCLE`).
+    mutable bad_life: |i_life|::AccessLifecyclePlanRow = life_plan;
+    bad_life.view_content_valid = false;
+    require_ok(|ib|::admit_binding_and_installation_settlement(base_req, @prep_in, @sel_plan, @inst_in, @schemas[..], 1u64, @bad_life, @bnd_decl).status == |ib|::BIND_INST_ADMIT_ERR_ACCESS_LIFECYCLE);
+
+    // Negative 7: rejected external completion provider result in call validation (`BIND_INST_ADMIT_ERR_CALL_VALIDATION`).
+    mutable bad_decl: |i_call|::BoundaryDecl = bnd_decl;
+    bad_decl.accepts_provider_result = false;
+    require_ok(|ib|::admit_binding_and_installation_settlement(base_req, @prep_in, @sel_plan, @inst_in, @schemas[..], 1u64, @life_plan, @bad_decl).status == |ib|::BIND_INST_ADMIT_ERR_CALL_VALIDATION);
 }
