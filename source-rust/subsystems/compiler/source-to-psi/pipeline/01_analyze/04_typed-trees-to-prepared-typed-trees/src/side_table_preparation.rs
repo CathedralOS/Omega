@@ -38,9 +38,42 @@ use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable
 #[cfg(test)]
 mod tests;
 
-/// Upper bound on specialization worklist iterations to prevent runaway
-/// recursive generic instantiation (fail closed with `SpecializationDepthLimit`).
-const MAX_SPECIALIZATION_ITERATIONS: usize = 16_384;
+/// Bound recursive instantiation along a discovery path. Independent roots
+/// and siblings do not consume each other's depth budget.
+const MAX_SPECIALIZATION_DEPTH: usize = 16_384;
+
+struct SpecializationWorklist {
+    pending: Vec<(SpecId, usize)>,
+    child_depth: usize,
+}
+
+impl SpecializationWorklist {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            pending: Vec::with_capacity(capacity),
+            child_depth: 1,
+        }
+    }
+
+    fn push(&mut self, id: SpecId) {
+        self.pending.push((id, self.child_depth));
+    }
+
+    fn pop(&mut self) -> Option<Result<SpecId, PrepareRefusal>> {
+        let (id, depth) = self.pending.pop()?;
+        if depth > MAX_SPECIALIZATION_DEPTH {
+            return Some(Err(PrepareRefusal {
+                kind: PrepareRefusalKind::SpecializationDepthLimit,
+                span_start: 0,
+                span_end: 0,
+                related_symbol_id: NONE_SENTINEL,
+                specialization: Some(id),
+            }));
+        }
+        self.child_depth = depth + 1;
+        Some(Ok(id))
+    }
+}
 
 /// Explicit root specialization demand supplied to Stage 04 preparation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +228,7 @@ pub fn prepare_syntax_side_table_with_adapters(
 
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
-    let mut worklist: Vec<SpecId> = Vec::with_capacity(index.machines.len() + requests.len());
+    let mut worklist = SpecializationWorklist::with_capacity(index.machines.len() + requests.len());
     for item in syntax.root_items() {
         let Item::TypeAlias(alias) = item else {
             continue;
@@ -1581,7 +1614,7 @@ fn seed_reflection_visitor_specializations(
     subject_type: Option<u32>,
     explicit_static_args: &[StaticMachineArgument],
     prepared: &mut PreparedSideTable,
-    worklist: &mut Vec<SpecId>,
+    worklist: &mut SpecializationWorklist,
 ) {
     use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
     let (include_erased, active_case) = match resolved.intrinsic(callee_symbol) {
@@ -4189,28 +4222,23 @@ fn close_specializations(
     typed: &TypedSideTable,
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
-    worklist: &mut Vec<SpecId>,
+    worklist: &mut SpecializationWorklist,
     non_const_exprs: &mut [u64],
 ) {
-    let mut processed_iterations: usize = 0;
     let mut active_spec_args: Vec<u32> = Vec::new();
     let mut call_type_args: Vec<u32> = Vec::new();
     let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
     let mut effective_args: Vec<u32> = Vec::new();
     let mut machine_expressions: Vec<(ExpressionHandle, u32)> = Vec::new();
 
-    while let Some(caller_spec) = worklist.pop() {
-        processed_iterations += 1;
-        if processed_iterations > MAX_SPECIALIZATION_ITERATIONS {
-            prepared.record_refusal(PrepareRefusal {
-                kind: PrepareRefusalKind::SpecializationDepthLimit,
-                span_start: 0,
-                span_end: 0,
-                related_symbol_id: NONE_SENTINEL,
-                specialization: Some(caller_spec),
-            });
-            break;
-        }
+    while let Some(next) = worklist.pop() {
+        let caller_spec = match next {
+            Ok(id) => id,
+            Err(refusal) => {
+                prepared.record_refusal(refusal);
+                break;
+            }
+        };
 
         let Some(spec_header) = prepared.specialization(caller_spec).copied() else {
             continue;
