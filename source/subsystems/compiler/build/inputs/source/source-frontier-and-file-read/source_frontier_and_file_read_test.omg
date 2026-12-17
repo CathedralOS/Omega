@@ -75,7 +75,7 @@ public machine test_drift_checked_canonical_file_hash()
     // Single-shot reference BLAKE3 digest.
     |dde|::dde_init(@mutable enc, "");
     |dde|::dde_raw(@mutable enc, @payload[..]);
-    let expected: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let expected: [u8; 32] = |dde|::dde_finish(@enc);
 
     // 7-byte chunked streaming must match single-shot BLAKE3 byte-for-byte.
     let ok_res: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable enc, base, base, base, base, @payload[..], 7u64);
@@ -239,7 +239,7 @@ public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
     mutable ref_enc: |dde|::DomainDigestEncoder;
     |dde|::dde_init(@mutable ref_enc, "");
     |dde|::dde_raw(@mutable ref_enc, @seed[..]);
-    let expected_seed: [u8; 32] = |dde|::dde_finish(@mutable ref_enc);
+    let expected_seed: [u8; 32] = |dde|::dde_finish(@ref_enc);
 
     mutable live_enc: |dde|::DomainDigestEncoder;
     |dde|::dde_init(@mutable live_enc, "");
@@ -264,7 +264,7 @@ public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
     bad_final.permissions_mode = 493u32;
     let err_res: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable live_enc, base, base, base, bad_final, @payload[..], 2u64);
     require_true(err_res.status == |fr|::FILE_READ_ERR_CHANGED_FINAL_STAT && err_res.observed_bytes == 4u64);
-    let actual_seed: [u8; 32] = |dde|::dde_finish(@mutable live_enc);
+    let actual_seed: [u8; 32] = |dde|::dde_finish(@live_enc);
     require_true(digests_equal(@actual_seed, @expected_seed));
 }
 

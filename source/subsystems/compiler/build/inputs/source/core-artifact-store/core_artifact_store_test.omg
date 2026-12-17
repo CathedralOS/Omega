@@ -56,7 +56,7 @@ machine bytes_eq(
     }
 }
 
-machine test_blake3_domain_hash_separation_and_chunked_tamper()
+public machine test_blake3_domain_hash_separation_and_chunked_tamper()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap
 {
@@ -128,7 +128,7 @@ machine test_blake3_domain_hash_separation_and_chunked_tamper()
     require_true(hc_t2.ok && !bytes_eq(@hc_base.digest[..], @hc_t2.digest[..]));
 }
 
-machine test_entry_and_compiler_identity_formatting()
+public machine test_entry_and_compiler_identity_formatting()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap
 {
@@ -147,7 +147,7 @@ machine test_entry_and_compiler_identity_formatting()
     require_true(out[64u64] == 45u8 && out[70u64] == 45u8);
 }
 
-machine test_declaration_query_alias_and_profile_dedup()
+public machine test_declaration_query_alias_and_profile_dedup()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap
 {
@@ -203,7 +203,7 @@ machine test_declaration_query_alias_and_profile_dedup()
     require_true(dcount == 3u64 && deduped[0u64] == 3u8 && deduped[1u64] == 2u8 && deduped[2u64] == 4u8);
 }
 
-machine test_atomic_formatting_hashing_and_checked_queries()
+public machine test_atomic_formatting_hashing_and_checked_queries()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap
 {
@@ -221,7 +221,7 @@ machine test_atomic_formatting_hashing_and_checked_queries()
     // Out-of-bounds second segment fails without mutating encoder state.
     mutable enc: |dde|::DomainDigestEncoder;
     |dde|::dde_init(@mutable enc, "keep");
-    let before: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let before: [u8; 32] = |dde|::dde_finish(@enc);
     |dde|::dde_init(@mutable enc, "keep");
     let pool: @[u8] = "abc";
     let bad_segs: [|cas|::ByteSegment; 2] = [
@@ -229,7 +229,7 @@ machine test_atomic_formatting_hashing_and_checked_queries()
         |cas|::ByteSegment { start: 2u64, len: 5u64 }
     ];
     let bad_hash: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "dom", pool, @bad_segs[..], 8u64);
-    let after: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let after: [u8; 32] = |dde|::dde_finish(@enc);
     require_true(!bad_hash.ok && bytes_eq(@before[..], @after[..]));
 
     // OOB alias span rejected by both insert_unique_declaration_lookup and try_insert_unique_declaration_lookup.
@@ -275,7 +275,7 @@ machine test_atomic_formatting_hashing_and_checked_queries()
     require_true(ok_dedup.ok && ok_dedup.count == 3u64 && fit_out[0u64] == 3u8 && fit_out[1u64] == 2u8 && fit_out[2u64] == 4u8);
 }
 
-machine test_selected_declaration_source_key_v2_and_refusals()
+public machine test_selected_declaration_source_key_v2_and_refusals()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap
 {
@@ -340,11 +340,11 @@ machine test_selected_declaration_source_key_v2_and_refusals()
 
     // Negative twin: out-of-bounds span or tiny scratch fails closed without mutating encoder state.
     |dde|::dde_init(@mutable enc, "guard");
-    let before_guard: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let before_guard: [u8; 32] = |dde|::dde_finish(@enc);
     |dde|::dde_init(@mutable enc, "guard");
     let bad_loc: [|cas|::SelectedFileLocation; 1] = [|cas|::SelectedFileLocation { source_id: 7u64, path: |cas|::ByteSegment { start: 40u64, len: 10u64 }, package_root: |cas|::ByteSegment { start: 17u64, len: 4u64 } }];
     let k_oob: |cas|::DomainHashResult = |cas|::hash_declaration_source_key_v2(@mutable enc, d1, "subj", "owner", pool, @bad_loc[..], @mutable scratch[..]);
-    let after_oob: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let after_oob: [u8; 32] = |dde|::dde_finish(@enc);
     require_true(!k_oob.ok && bytes_eq(@before_guard[..], @after_oob[..]));
 
     |dde|::dde_init(@mutable enc, "guard");
@@ -358,6 +358,6 @@ machine test_selected_declaration_source_key_v2_and_refusals()
         @s_base[..],
         @mutable tiny_scratch[..]
     );
-    let after_short: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    let after_short: [u8; 32] = |dde|::dde_finish(@enc);
     require_true(!k_short.ok && bytes_eq(@before_guard[..], @after_short[..]));
 }
