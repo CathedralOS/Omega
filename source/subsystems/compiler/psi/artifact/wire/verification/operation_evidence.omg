@@ -665,3 +665,97 @@ machine charge(
     $work = charged.account;
     charged.status == |loading|::LOAD_OK
 }
+
+// Final attachment verdict for a decoded module's operation evidence seals.
+// Mirrors `semantic_module.rs::decode_closed_parts_within` mapping seal ownership
+// refusals (`UnownedSeal { machine, obligation }`, duplicate/ambiguous owners) to
+// `CodecError::InvalidOperationEvidence` while keeping work exhaustion distinct.
+public data SealAttachmentOutcome [copy] {
+    status: u8;
+    unowned_machine: u64;
+    unowned_obligation: u64;
+    ambiguous: bool;
+}
+
+public machine finish_site_matches(
+    keys: @[|prefix|::IdentitySlot],
+    sites: @SiteMatches,
+    expected_seals: u64
+) -> SealAttachmentOutcome {
+    transition {
+        sites.exhausted -> SealAttachmentOutcome {
+                status: |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+                unowned_machine: 0,
+                unowned_obligation: 0,
+                ambiguous: false
+            },
+        sites.ambiguous || sites.duplicate_value ->
+            SealAttachmentOutcome {
+                status: |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE,
+                unowned_machine: 0,
+                unowned_obligation: 0,
+                ambiguous: true
+            },
+        _ -> scan_unowned(keys, sites, expected_seals, 0)
+    }
+
+    machine scan_unowned(
+        keys: @[|prefix|::IdentitySlot],
+        sites: @SiteMatches,
+        expected_seals: u64,
+        idx: u64
+    ) -> SealAttachmentOutcome
+        requires idx <= keys.length
+        terminates by keys.length - idx
+    {
+        transition idx < keys.length {
+            false ->
+                match sites.matched == expected_seals {
+                    true -> SealAttachmentOutcome {
+                            status: |codec|::CODEC_OK,
+                            unowned_machine: 0,
+                            unowned_obligation: 0,
+                            ambiguous: false
+                        },
+                    false ->
+                        SealAttachmentOutcome {
+                            status: |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE,
+                            unowned_machine: 0,
+                            unowned_obligation: 0,
+                            ambiguous: false
+                        }
+                },
+            true -> {
+                let slot: |prefix|::IdentitySlot = keys[idx];
+                match slot.start == 0 {
+                    true -> scan_unowned(keys, sites, expected_seals, idx + 1),
+                    false -> {
+                        let word: u64 = idx / 64;
+                        transition word >= sites.seen.length {
+                            true ->
+                                SealAttachmentOutcome {
+                                    status: |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+                                    unowned_machine: 0,
+                                    unowned_obligation: 0,
+                                    ambiguous: false
+                                },
+                            false -> {
+                                let bit: u64 = 1u64 << (idx % 64);
+                                match (sites.seen[word] & bit) == 0 {
+                                    true ->
+                                        SealAttachmentOutcome {
+                                            status: |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE,
+                                            unowned_machine: slot.start,
+                                            unowned_obligation: slot.end,
+                                            ambiguous: false
+                                        },
+                                    false -> scan_unowned(keys, sites, expected_seals, idx + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

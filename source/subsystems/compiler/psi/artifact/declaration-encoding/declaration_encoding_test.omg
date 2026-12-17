@@ -32,6 +32,10 @@ public machine test_wire_primitives_and_bounds()
     require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
     require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_LOAD_WORK_EXHAUSTED));
     require_true(!|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_UNEXPECTED_END));
+    require_true(!|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INVALID_OPERATION_EVIDENCE));
+    require_true(|err|::codec_error_is_publication_refusal(|err|::CODEC_ERR_INVALID_OPERATION_EVIDENCE));
+    require_true(!|err|::codec_error_is_publication_refusal(|err|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    require_true(!|err|::codec_error_is_publication_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
 
     mutable buf: [u8; 128] = [
         0u8,
