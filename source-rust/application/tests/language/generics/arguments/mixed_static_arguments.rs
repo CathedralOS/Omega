@@ -10,6 +10,46 @@ fn fixture_path(tier: &str, sample: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn boolean_static_arguments_keep_their_values_through_forwarding() {
+    let source = r#"
+        machine choose<const Enabled: bool>() -> u8 {
+            let result: u8 = match Enabled { true -> 9u8, false -> 3u8 };
+            result
+        }
+        machine forward<const Flag: bool>() -> u8 { choose::<Flag>() }
+        machine read<Flag: bool>() -> bool { Flag }
+        machine main() crashes? Trap {
+            transition read::<true>() && forward::<true>() == 9u8 && forward::<false>() == 3u8
+                && choose::<true>() == choose::<(true)>() {
+                true -> done(), false -> bad()
+            }
+            machine done() {}
+            machine bad() crashes Trap { crash Trap; }
+        }
+    "#;
+    program::assert_silent_return(source);
+}
+
+#[test]
+fn boolean_static_arguments_require_a_matching_value_parameter() {
+    for (binder, argument) in [
+        ("const Count: u64", "false"),
+        ("Element", "true"),
+        ("const Flag: bool", "1u8"),
+        ("const Flag: bool", "bool"),
+        ("Element, const Flag: Element", "u64, true"),
+    ] {
+        let source =
+            format!("machine accept<{binder}>() {{}} machine main() {{ accept::<{argument}>(); }}");
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert!(
+            !output.status.success() && report.contains("TypeMismatch"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn mixed_static_arguments_run_when_interpreted_and_built() {
     program::assert_fixture_silent_return(&fixture_path("run", "mixed_static_arguments"));
 }

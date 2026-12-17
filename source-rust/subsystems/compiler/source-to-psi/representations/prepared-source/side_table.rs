@@ -583,6 +583,9 @@ pub struct PreparedSideTable {
     pub finite_callable_rows: Vec<(u32, u64, u32)>,
     /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
     pub const_values: Vec<PreparedConstValue>,
+    /// Specialization keys contain constant IDs. Repeated Boolean arguments,
+    /// including those folded inside another specialization, share one ID per value.
+    boolean_ids: [Option<ConstValueId>; 2],
     /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].
     pub evaluated_constants: Vec<EvaluatedConstant>,
     /// Open-addressed hash index deduplicating [`Self::evaluated_constants`] in O(1).
@@ -688,9 +691,18 @@ impl PreparedSideTable {
     /// Interns a compact [`PreparedConstValue`] into [`Self::const_values`] and
     /// returns its 1-based [`ConstValueId`].
     pub fn push_const_value(&mut self, value: PreparedConstValue) -> ConstValueId {
-        let slot_index = self.const_values.len();
+        if let PreparedConstValue::Bool(flag) = value
+            && let Some(existing) = self.boolean_ids[usize::from(flag)]
+            && self.const_value(existing) == Some(value)
+        {
+            return existing;
+        }
+        let id = ConstValueId::from_zero_based(self.const_values.len());
         self.const_values.push(value);
-        ConstValueId::from_zero_based(slot_index)
+        if let PreparedConstValue::Bool(flag) = value {
+            self.boolean_ids[usize::from(flag)] = Some(id);
+        }
+        id
     }
 
     /// Interns a rich [`EvaluatedConstant`] into [`Self::evaluated_constants`]
@@ -1686,6 +1698,24 @@ fn parse_encoded_prepared_const(token: &str) -> Option<PreparedConstValue> {
 #[cfg(test)]
 mod spec_lookup_index_tests {
     use super::*;
+
+    #[test]
+    fn boolean_specialization_keys_reuse_values_across_other_constants() {
+        let mut table = PreparedSideTable::new();
+        let enabled = table.push_const_value(PreparedConstValue::Bool(true));
+        table.push_const_value(PreparedConstValue::Uint(1));
+        let disabled = table.push_const_value(PreparedConstValue::Bool(false));
+        assert_ne!(enabled, disabled);
+        assert_eq!(
+            enabled,
+            table.push_const_value(PreparedConstValue::Bool(true))
+        );
+        assert_eq!(
+            disabled,
+            table.push_const_value(PreparedConstValue::Bool(false))
+        );
+        assert_eq!(table.const_values.len(), 3);
+    }
 
     #[test]
     fn const_sparse_indices_handle_rehashes_updates_and_external_mutation() {
