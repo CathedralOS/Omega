@@ -192,3 +192,11 @@ pub(super) fn field_identities(
         .into_bytes(),
     })
 }
+
+pub(super) fn review_type(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    reference: syntax_trees::types::TypeReferenceHandle,
+) -> Result<String, String> {
+    member_type(program, files, reference, Qualification::PackageQualified)
+}

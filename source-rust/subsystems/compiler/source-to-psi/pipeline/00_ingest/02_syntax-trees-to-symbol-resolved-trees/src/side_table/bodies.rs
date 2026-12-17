@@ -84,6 +84,22 @@ pub(crate) fn resolve_all_bodies(
                         && let Some(record) = symbols.record_mut(conf_symbol)
                     {
                         record.alias_target_symbol = Some(symbol);
+                        // Keep the declared implementation even if no caller instantiates it.
+                        if conformance.alias.is_some()
+                            && !sink.side_table.bind_static_descriptor(
+                                conformance.trait_name.source_span(),
+                                conf_symbol,
+                                Some(symbol),
+                            )
+                        {
+                            SideTableSymbolIndex::record_refusal(
+                                sink.side_table,
+                                ResolveRefusalKind::InvalidHandle,
+                                conformance.trait_name.source_span(),
+                                Some(conf_symbol),
+                                None,
+                            );
+                        }
                     }
                 }
             }
@@ -102,9 +118,14 @@ pub(crate) fn resolve_all_bodies(
         let source_id = definition.name.source_span().source_id;
         let module_scope = symbols.ensure_source_module(source_id);
         let name_id = symbols.intern_identifier(ast, &definition.name);
-        let scope = symbols
-            .find_direct_child_in_namespace(module_scope, name_id, NS_MATHEMATICAL)
-            .unwrap_or(module_scope);
+        let definition_symbol =
+            symbols.find_direct_child_in_namespace(module_scope, name_id, NS_MATHEMATICAL);
+        if let Some(symbol) = definition_symbol {
+            sink.side_table
+                .mathematical_definitions
+                .push((symbol, math_handle));
+        }
+        let scope = definition_symbol.unwrap_or(module_scope);
 
         resolve_type_parameter_types(
             ast,
@@ -405,14 +426,52 @@ pub(super) fn resolve_item_body(
                 resolve_type_reference(ast, sink, symbols, item_scope, source_id, refines);
             }
             for clause in &trait_def.refinement_clauses {
-                resolve_state_signature(
-                    ast,
-                    sink,
-                    symbols,
-                    item_scope,
-                    source_id,
-                    &clause.signature,
-                );
+                // A refinement can add predicates without repeating the
+                // inherited signature. Only the named requirement supplies
+                // the missing parameter names, scoped to this one clause.
+                let mut scope = item_scope;
+                if clause.signature.parameters.is_empty()
+                    && let Some(required) = clause.requirement.as_ref()
+                    && let Some(parent) = trait_def
+                        .refines
+                        .and_then(|reference| sink.type_symbol(reference))
+                    && let Some(Item::Trait(base)) = ast
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .find(|&handle| sink.item_symbol(handle) == Some(parent))
+                        .map(|handle| ast.root_item(handle))
+                {
+                    let mut declarations = ast
+                        .items
+                        .state_signatures(base.machines)
+                        .iter()
+                        .map(|&handle| ast.items.state_signature(handle))
+                        .filter(|signature| signature.name.as_str(ast) == required.as_str(ast));
+                    if let (Some(signature), None) = (declarations.next(), declarations.next()) {
+                        scope = symbols.insert_symbol(
+                            SideTableSymbolKind::BlockScope,
+                            Some(item_scope),
+                            0,
+                            source_id,
+                            false,
+                            None,
+                        );
+                        for &handle in ast.items.state_parameters(signature.parameters) {
+                            let name = symbols
+                                .intern_identifier(ast, &ast.items.state_parameter(handle).name);
+                            symbols.insert_symbol(
+                                SideTableSymbolKind::Parameter,
+                                Some(scope),
+                                name,
+                                source_id,
+                                false,
+                                None,
+                            );
+                        }
+                    }
+                }
+                resolve_state_signature(ast, sink, symbols, scope, source_id, &clause.signature);
             }
             for &parent_type in ast
                 .type_references
