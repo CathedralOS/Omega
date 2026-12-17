@@ -4264,3 +4264,75 @@ machine main() {
         "expected unqualified `[u8; 8]` subslice to fail closed on `Ascii` guarantee"
     );
 }
+
+#[test]
+fn stage03_alias_const_params_open_array_const_args_and_atomic_zero_omission_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    // Positive 1: open const-array generic arguments and unqualified AtomicCell `{ .. }`
+    // zero-omission publish cleanly through Stage 07.
+    for rel in [
+        "samples/spec/language/open_array_const_implementation/main.omg",
+        "samples/spec/language/open_array_const_implementation/local/main.omg",
+        "samples/spec/language/case_payload_atomic/main.omg",
+    ] {
+        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            outcome.is_ok(),
+            "expected {rel} to publish cleanly through Stage 07, got: {:?}",
+            outcome.err()
+        );
+    }
+
+    // Positive 2: `bounded_activation` (importing `activation.omg` + `task.omg` with
+    // cross-file `TypeAlias` const generic parameter `TaskWorker<Arguments, R>`) passes
+    // Stage 02 + Stage 03 with zero TypeMismatch refusals.
+    for rel in [
+        "samples/spec/language/bounded_activation/main.omg",
+        "samples/spec/language/bounded_activation/local/main.omg",
+    ] {
+        let entry_path = root.join(rel);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )
+        .unwrap_or_else(|err| panic!("failed to load {rel}: {err:?}"));
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(
+            resolved.is_ok(),
+            "expected {rel} to pass Stage 02: {:?}",
+            resolved.side_table.refusals()
+        );
+        let typed = symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram::from_resolved_program(
+            resolved,
+        );
+        assert!(
+            typed.typed.is_ok(),
+            "expected {rel} to pass Stage 03 without TypeMismatch: {:?}",
+            typed.typed.refusals()
+        );
+    }
+
+    // Negative twin 1: narrow-width integer literal overflow in const-array generic argument
+    // must still fail closed in Stage 03.
+    let neg_overflow =
+        "machine take<const A: [u7; 2]>() {} public machine main() { take::<([5u7, 128u7])>(); }";
+    assert!(
+        check_additive_pipeline(neg_overflow).is_err(),
+        "expected const array literal with out-of-range u7 element to fail closed"
+    );
+
+    // Negative twin 2: mismatched const-array length in generic argument must fail closed.
+    let neg_len = "machine take<const A: [u64; 2]>() {} public machine main() { take::<([1u64, 2u64, 3u64])>(); }";
+    assert!(
+        check_additive_pipeline(neg_len).is_err(),
+        "expected const array literal with wrong length to fail closed"
+    );
+}

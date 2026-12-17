@@ -946,6 +946,31 @@ impl<'input> SideTableTyper<'input> {
                 };
                 params_ok && ret_ok
             }
+            (TypeKind::GenericInstance, TypeKind::GenericInstance)
+                if exp_row.data_first == act_row.data_first
+                    && exp_row.data_third == act_row.data_third =>
+            {
+                let exp_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(exp_row.data_second, exp_row.data_third);
+                let act_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(act_row.data_second, act_row.data_third);
+                exp_args
+                    .iter()
+                    .zip(act_args.iter())
+                    .all(|(&e_raw, &a_raw)| {
+                        e_raw == a_raw
+                            || match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                                (Some(e), Some(a)) => {
+                                    self.types_compatible_with_generic_expected(e, a, depth + 1)
+                                }
+                                _ => false,
+                            }
+                    })
+            }
             _ => false,
         }
     }
@@ -1418,9 +1443,13 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 Some(TypeId::U64)
             };
-            if !self.generic_params.iter().any(|existing| {
+            if let Some(existing) = self.generic_params.iter_mut().find(|existing| {
                 existing.owner_symbol == owner_symbol && existing.param_index == param_index
             }) {
+                if existing.const_type.is_none() && const_type.is_some() {
+                    existing.const_type = const_type;
+                }
+            } else {
                 self.generic_params.push(GenericParamEntry {
                     owner_symbol,
                     param_index,
@@ -1706,6 +1735,37 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        // Refresh any const generic parameter types registered during Pass 1 that referenced
+        // a generic `Item::TypeAlias` before Pass 1.5 lowered its expansion (e.g. `TaskWorker<A, R>`).
+        let pending_alias_expansions: Vec<(usize, u32, Vec<u32>)> = self
+            .generic_params
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, entry)| {
+                let const_ty = entry.const_type?;
+                let row = self.typed.type_pool.row(const_ty)?;
+                if row.kind == TypeKind::GenericInstance
+                    && self.find_alias(row.data_first).is_some()
+                {
+                    let args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .to_vec();
+                    Some((idx, row.data_first, args))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (idx, alias_sym, args) in pending_alias_expansions {
+            if let Some(expanded) =
+                self.resolve_applied_alias_type(alias_sym, &args, SourceSpan::default())
+            {
+                self.generic_params[idx].const_type = Some(expanded);
+            }
+        }
+
         // Second pass: lower full signatures for data fields/variants, traits,
         // capabilities, domains, propositions, measures, constants, and machines.
         for &item_handle in &self.ast.roots.items {
@@ -1803,8 +1863,6 @@ impl<'input> SideTableTyper<'input> {
         lowered_args: &[u32],
         span: SourceSpan,
     ) -> Option<TypeId> {
-        let bindings =
-            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
         let const_bindings: Vec<(String, u64)> = self
             .generic_params
             .iter()
@@ -1821,9 +1879,13 @@ impl<'input> SideTableTyper<'input> {
                 std::mem::replace(&mut self.active_const_param_values, const_bindings);
             let expanded = self.lower_alias_expansion_uncached(owner_symbol_id, span);
             self.active_const_param_values = saved_const_params;
+            let bindings =
+                generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
             return expanded.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
         }
         let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
         let has_symbolic_const_arg = self
             .generic_params
             .iter()
@@ -2996,21 +3058,168 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn is_array_const_expression(&self, expr: ExpressionHandle) -> bool {
+    fn unwrap_array_const_elements(&self, expr: ExpressionHandle) -> Option<Vec<ExpressionHandle>> {
         if !expr.is_valid() {
-            return false;
+            return None;
         }
         match self.ast.expressions.expression(expr) {
-            ExpressionNode::ArrayLiteral(_) => true,
+            ExpressionNode::ArrayLiteral(array) => {
+                Some(self.ast.expressions.expression_handles(*array).to_vec())
+            }
+            ExpressionNode::Block(block) => {
+                if self
+                    .ast
+                    .statements
+                    .block_statements(block.statements)
+                    .is_empty()
+                {
+                    self.unwrap_array_const_elements(block.tail)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn is_array_const_expression(&self, expr: ExpressionHandle) -> bool {
+        self.unwrap_array_const_elements(expr).is_some()
+    }
+
+    fn const_array_element_is_valid(
+        &mut self,
+        expr: ExpressionHandle,
+        elem_ty: TypeId,
+        depth: u8,
+    ) -> bool {
+        if depth > 16 || !expr.is_valid() {
+            return false;
+        }
+        match self.ast.expressions.expression(expr).clone() {
+            ExpressionNode::Integer(literal) => {
+                let Some(elem_row) = self.typed.type_pool.row(elem_ty) else {
+                    return false;
+                };
+                if elem_row.kind != TypeKind::Int {
+                    return false;
+                }
+                let expected_signed = elem_row.data_first == 1;
+                let expected_width = elem_row.data_second;
+                if let Some(landing) = literal.landing() {
+                    let landed_ty =
+                        type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
+                    if landed_ty != elem_ty {
+                        return false;
+                    }
+                }
+                if let Some(val) = literal.value_u64() {
+                    if expected_signed {
+                        expected_width >= 64 || val < (1u64 << (expected_width - 1))
+                    } else {
+                        expected_width >= 64 || val < (1u64 << expected_width)
+                    }
+                } else {
+                    false
+                }
+            }
+            ExpressionNode::Name { .. } => true,
+            ExpressionNode::Unary(unary) => {
+                self.const_array_element_is_valid(unary.operand, elem_ty, depth + 1)
+            }
+            ExpressionNode::Binary(binary) => {
+                !matches!(
+                    binary.operator,
+                    BinaryOperator::Divide | BinaryOperator::Modulo
+                ) && self.const_array_element_is_valid(binary.left, elem_ty, depth + 1)
+                    && self.const_array_element_is_valid(binary.right, elem_ty, depth + 1)
+            }
             ExpressionNode::Block(block) => {
                 self.ast
                     .statements
                     .block_statements(block.statements)
                     .is_empty()
-                    && self.is_array_const_expression(block.tail)
+                    && self.const_array_element_is_valid(block.tail, elem_ty, depth + 1)
             }
             _ => false,
         }
+    }
+
+    fn validate_const_array_expression(
+        &mut self,
+        expr: ExpressionHandle,
+        expected_type: Option<TypeId>,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        let elements = self.unwrap_array_const_elements(expr)?;
+        let Some(expected) = expected_type else {
+            self.record_refusal(TypeRefusalKind::ContractMismatch, span, None, None);
+            return None;
+        };
+        let Some(exp_row) = self.typed.type_pool.row(expected) else {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        };
+        if exp_row.kind != TypeKind::Array {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        }
+        let Some(elem_ty) = TypeId::new(exp_row.data_first) else {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        };
+        if let FixedArrayExtent::Literal(expected_len) = self.typed.type_pool.array_extent(expected)
+            && elements.len() as u64 != expected_len
+        {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        }
+        let refusals_before = self.typed.refusals().len();
+        for elem in elements {
+            if !self.const_array_element_is_valid(elem, elem_ty, 0) {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
+            let elem_actual = self.type_expression(elem, Some(elem_ty));
+            if self.typed.refusals().len() > refusals_before
+                || elem_actual.is_none_or(|actual| {
+                    !self.types_compatible_with_generic_expected(elem_ty, actual, 0)
+                })
+            {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
+        }
+        Some(expected)
     }
 
     fn validate_const_generic_argument(
@@ -3027,13 +3236,9 @@ impl<'input> SideTableTyper<'input> {
                     return true;
                 }
                 if self.is_array_const_expression(expr) {
-                    self.record_refusal(
-                        TypeRefusalKind::ContractMismatch,
-                        span,
-                        expected_type,
-                        None,
-                    );
-                    return false;
+                    return self
+                        .validate_const_array_expression(expr, expected_type, span)
+                        .is_some();
                 }
                 match self.ast.expressions.expression(expr) {
                     ExpressionNode::Integer(literal) => {
@@ -3675,12 +3880,30 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let mut lowered_arguments = Vec::new();
                 self.type_argument_depth += 1;
-                for argument_ref in arg_handles {
-                    let Some(argument_type) =
-                        self.lower_type_reference(argument_ref, base_name.source_span())
-                    else {
-                        self.type_argument_depth -= 1;
-                        return None;
+                for (arg_index, argument_ref) in arg_handles.into_iter().enumerate() {
+                    let expected_const_ty = self
+                        .generic_params
+                        .iter()
+                        .find(|entry| {
+                            entry.owner_symbol == owner_symbol_id
+                                && entry.param_index == arg_index as u32
+                                && entry.is_const
+                        })
+                        .and_then(|entry| entry.const_type);
+                    let argument_type = if let Some(expected_ty) = expected_const_ty
+                        && let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(argument_ref)
+                        && self.is_array_const_expression(*expr)
+                    {
+                        expected_ty
+                    } else {
+                        let Some(ty) =
+                            self.lower_type_reference(argument_ref, base_name.source_span())
+                        else {
+                            self.type_argument_depth -= 1;
+                            return None;
+                        };
+                        ty
                     };
                     lowered_arguments.push(argument_type.raw());
                 }
@@ -6615,8 +6838,21 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         handle: ExpressionHandle,
         call: &TableCallExpression,
+        generic_owner: Option<u32>,
         span: SourceSpan,
     ) -> Vec<u32> {
+        let expected_const_for =
+            |params: &[GenericParamEntry], arg_index: usize| -> Option<TypeId> {
+                let owner = generic_owner?;
+                params
+                    .iter()
+                    .find(|entry| {
+                        entry.owner_symbol == owner
+                            && entry.param_index == arg_index as u32
+                            && entry.is_const
+                    })
+                    .and_then(|entry| entry.const_type)
+            };
         let arguments = if call.machine_arguments.is_empty()
             && call.callee.is_valid()
             && let ExpressionNode::Name {
@@ -6630,7 +6866,10 @@ impl<'input> SideTableTyper<'input> {
         };
         let mut explicit_args = Vec::with_capacity(arguments.len());
         for (ordinal, argument) in arguments.iter().enumerate() {
-            if let Some(argument_type) = self.lower_static_machine_argument(argument, span) {
+            let expected_const = expected_const_for(&self.generic_params, ordinal);
+            if let Some(argument_type) =
+                self.lower_static_machine_argument_with_expected(argument, expected_const, span)
+            {
                 if !argument.type_reference.is_valid()
                     && argument.application.is_some()
                     && self.typed.type_pool.kind(argument_type) == Some(TypeKind::GenericInstance)
@@ -6650,12 +6889,29 @@ impl<'input> SideTableTyper<'input> {
         argument: &StaticMachineArgument,
         span: SourceSpan,
     ) -> Option<TypeId> {
+        self.lower_static_machine_argument_with_expected(argument, None, span)
+    }
+
+    fn lower_static_machine_argument_with_expected(
+        &mut self,
+        argument: &StaticMachineArgument,
+        expected_const_type: Option<TypeId>,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
         if let Some(literal) = &argument.const_literal
             && let Some(value) = literal.value_u64()
         {
             return Some(self.typed.type_pool.intern_const_u64(value));
         }
         if argument.type_reference.is_valid() {
+            if let TypeReferenceNode::ConstExpression(expr) = self
+                .ast
+                .type_references
+                .type_reference(argument.type_reference)
+                && self.is_array_const_expression(*expr)
+            {
+                return self.validate_const_array_expression(*expr, expected_const_type, span);
+            }
             return self.lower_type_reference(argument.type_reference, span);
         }
         if let Some(ident) = argument.path.last() {
@@ -7013,7 +7269,12 @@ impl<'input> SideTableTyper<'input> {
                         &carrier_args,
                     ));
                 }
-                let explicit_args = self.lower_explicit_call_type_arguments(handle, call, span);
+                let explicit_args = self.lower_explicit_call_type_arguments(
+                    handle,
+                    call,
+                    method.generic_owner_symbol,
+                    span,
+                );
                 if let Some(gen_owner) = method.generic_owner_symbol
                     && !explicit_args.is_empty()
                 {
@@ -7611,8 +7872,9 @@ impl<'input> SideTableTyper<'input> {
             return TypeId::new(sig_row.data_third);
         }
 
-        let explicit_args = self.lower_explicit_call_type_arguments(handle, call, span);
         let generic_owner = trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
+        let explicit_args =
+            self.lower_explicit_call_type_arguments(handle, call, generic_owner, span);
         if let Some(owner) = generic_owner {
             let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
