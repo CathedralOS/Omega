@@ -200,6 +200,11 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     binding.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run");
     binding.source_span = span(38, 56);
     binding.subject.written = |rel|::SyntaxSpan { start: 59, end: 96 };
+    let path: @[u8] = |product|::requirement_path(applied, binding.subject, @names);
+    check(|bytes|::bytes_equal(|product|::member(path, "app"), "Ops::run"));
+    binding.subject.applied = false;
+    check(|product|::requirement_path(applied, binding.subject, @names).length == 0);
+    binding.subject.applied = true;
     let target: |product|::Selection = |product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output);
     check(
         match target {

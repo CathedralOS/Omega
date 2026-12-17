@@ -73,6 +73,7 @@ public machine resolve(
                     locate(
                         @local[..split],
                         @local[suffix..],
+                        row.declaration.operand.subject.applied,
                         @file,
                         @scratch.inputs.pool[..used],
                         binding,
@@ -119,14 +120,14 @@ machine requirement<'pool>(
     transition {
         selected.count != 1 || !issuer || !target || selected.local_count != 1 || selected.used > selected.paths.length -> empty,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, pool) -> empty,
-        declaration.occurrence == 0 || declaration.operand.provider.name != 0 || declaration.operand.subject.applied -> empty,
+        declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> empty,
         author.source_id != call.source_id || author.span.start >= author.span.end || author.span.end > call.span.start -> empty,
         call.span.start >= call.span.end || call.span.end >= written.start || written.start >= written.end || written.end > size -> empty,
         start > pool.length || size != pool.length - start -> empty,
         _ -> {
-            let path: @[u8] = @pool[start + written.start..start + written.end];
+            let path: @[u8] = |imports|::requirement_path(@pool[start..], declaration.operand.subject, names);
             transition {
-                path.length <= 1 || !|symbols|::name_equals(names, declaration.operand.subject.name, path) -> empty,
+                path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
                     transition {
@@ -158,6 +159,7 @@ machine delimiter(
 machine locate(
     service: @[u8],
     name: @[u8],
+    applied: bool,
     file: @|custody|::SourceFile,
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
@@ -184,6 +186,9 @@ machine locate(
                 root >= roots.count || roots.count > roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> missing,
                 |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
+                // Capture validates the binders against the frozen signature.
+                // A generic declaration cannot supply closed execution evidence.
+                applied && resolved.type_parameters[slot].count == 0 -> missing,
                 resolved.symbol_name[slot] != leaf || resolved.machine_overloads[slot].group != 0 || resolved.symbol_parent[slot] != owner -> missing,
                 |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE -> missing,
                 _ -> {
