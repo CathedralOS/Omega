@@ -212,10 +212,12 @@ fn hash_established_key(namespace: u64, allocation: u64, segments: &[Path]) -> u
     )
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct OriginalHomeTable {
     entries: Vec<((u64, u64), OriginalHome)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl OriginalHomeTable {
@@ -229,7 +231,11 @@ impl OriginalHomeTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_root_key(key) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             if self.entries[entry_index].0 == key {
                 return Some(entry_index);
             }
@@ -263,29 +269,31 @@ impl OriginalHomeTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+            let slot_value = u32::try_from(entry_index).expect("original home table exceeds u32");
             let mut slot_position = (hash_root_key(*entry_key) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = hash_root_key(self.entries[entry_index].0);
+        let slot_value = u32::try_from(entry_index).expect("original home table exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 
     fn iter(&self) -> impl Iterator<Item = &OriginalHome> {
@@ -299,7 +307,7 @@ impl OriginalHomeTable {
 
 struct CoordinateEntryTable<V> {
     entries: Vec<(u64, Vec<Path>, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<V> Default for CoordinateEntryTable<V> {
@@ -321,7 +329,11 @@ impl<V> CoordinateEntryTable<V> {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (entry_hash, existing, _) = &self.entries[entry_index];
             if *entry_hash == key_hash && existing.as_slice() == segments {
                 return Some(entry_index);
@@ -361,29 +373,32 @@ impl<V> CoordinateEntryTable<V> {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let slot_value =
+                u32::try_from(entry_index).expect("coordinate entry table exceeds u32");
             let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
+        let slot_value = u32::try_from(entry_index).expect("coordinate entry table exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 
     fn values(&self) -> impl Iterator<Item = &V> {
@@ -398,7 +413,7 @@ impl<V> CoordinateEntryTable<V> {
 #[derive(Default)]
 struct EstablishedScalarSet<'req> {
     entries: Vec<(u64, u64, u64, &'req [Path])>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'req> EstablishedScalarSet<'req> {
@@ -416,7 +431,8 @@ impl<'req> EstablishedScalarSet<'req> {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
+        while slots[slot_position] != EMPTY_SLOT {
+            let entry_index = slots[slot_position] as usize;
             let (entry_hash, ns, alloc, path) = self.entries[entry_index];
             if entry_hash == key_hash && ns == namespace && alloc == allocation && path == segments
             {
@@ -453,29 +469,32 @@ impl<'req> EstablishedScalarSet<'req> {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_hash, _, _, _)) in self.entries.iter().enumerate() {
+            let slot_value =
+                u32::try_from(entry_index).expect("established scalar set exceeds u32");
             let mut slot_position = (entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
+        let slot_value = u32::try_from(entry_index).expect("established scalar set exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 }
 

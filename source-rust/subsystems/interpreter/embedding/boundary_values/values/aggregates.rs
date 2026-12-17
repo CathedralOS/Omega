@@ -7,6 +7,7 @@ use terminal_psi::{
 };
 
 const IDENTITY_NODE_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, type_id)
@@ -15,7 +16,7 @@ fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
 #[derive(Default)]
 struct IdentityNodeTable {
     entries: Vec<(StructuralTypeId, usize)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl IdentityNodeTable {
@@ -30,7 +31,11 @@ impl IdentityNodeTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             if self.entries[entry_index].0 == type_id {
                 return Some(self.entries[entry_index].1);
             }
@@ -39,14 +44,15 @@ impl IdentityNodeTable {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (type_id, _)) in self.entries.iter().copied().enumerate() {
+            let slot_value = u32::try_from(entry_index).expect("identity node table exceeds u32");
             let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -59,12 +65,14 @@ impl IdentityNodeTable {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let slot_value =
+                    u32::try_from(entry_index).expect("identity node table exceeds u32");
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (structural_type_id_hash(type_id) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = slot_value;
             }
         } else if self.entries.len() > IDENTITY_NODE_INLINE_LIMIT {
             self.rebuild_slots(64);
