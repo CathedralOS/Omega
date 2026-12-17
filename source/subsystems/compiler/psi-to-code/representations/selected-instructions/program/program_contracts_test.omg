@@ -1,6 +1,10 @@
 // Unit & parity tests for `program_contracts.omg`.
 
 use program_contracts.omg as pc;
+use provenance.omg as prov;
+use selected_functions.omg as sf;
+use structural_case.omg as sc;
+use program_entrypoints.omg as prog_ep;
 
 public data ProgramContractsTestBufs {
     input: |pc|::ProgramContractInput;
@@ -282,4 +286,36 @@ public machine test_contracts_record_inlined_callees_sorted_and_deduped(
     ));
     // Publication metadata identity remains fixed across post-selection inlining records.
     require_true(|pc|::contracts_identity(@bufs.contracts) == baseline_identity);
+}
+
+public machine test_wired_all_selected_program_entrypoints(
+    bufs: @mutable ProgramContractsTestBufs
+)
+    satisfies ProgramContractsTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    require_true(_touch == _touch);
+
+    // 1. program_contracts
+    require_true(!|prog_ep|::prog_is_valid_scalar_storage_codec_word(0u64));
+
+    // 2. provenance
+    mutable p: |prov|::SelectedInstructionProvenance;
+    |prov|::prov_init(@mutable p);
+    require_true(|prog_ep|::prog_provenance_is_empty(@p));
+
+    // 3. selected_functions
+    mutable fn_sum: |sf|::SelectedFunctionSummary;
+    fn_sum.block_len = 0u64;
+    fn_sum.vreg_len = 0u64;
+    require_true(|prog_ep|::prog_fn_ids_are_positions(@fn_sum));
+
+    // 4. sparse_bitset
+    require_true(|prog_ep|::prog_popcount_u64(0u64) == 0u64);
+    require_true(|prog_ep|::prog_popcount_u64(0b101101u64) == 4u64);
+
+    // 5. structural_case
+    let ds: |sc|::SelectedCaseDispatchSource = |prog_ep|::prog_dispatch_source_local(3u32, true, 99u64);
+    require_true(ds.has_local_place && ds.place_id == 99u64);
 }

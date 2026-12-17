@@ -1,8 +1,11 @@
 // Unit & parity tests for `atomic.omg`, `instruction_forms.omg`, and `values.omg`.
 
 use atomic.omg as at;
+use call_slots.omg as cs;
+use ieee_float_arithmetic.omg as fp;
 use instruction_forms.omg as forms;
 use values.omg as vals;
+use operations_entrypoints.omg as ops_ep;
 
 public data OperationsTestBufs {
     dummy: u8;
@@ -220,4 +223,49 @@ public machine test_instruction_forms_and_origin_encoding(
     require_true(|vals|::origin_instruction(res).present && |vals|::origin_instruction(res).value == 258u32);
     let e_res: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(res);
     require_true(e_res.len == 13u64 && e_res.bytes[0] == 1u8 && e_res.bytes[1] == 2u8 && e_res.bytes[2] == 1u8 && e_res.bytes[5] == 5u8);
+}
+
+public machine test_wired_all_selected_operations_entrypoints(
+    bufs: @mutable OperationsTestBufs
+)
+    satisfies OperationsTests::run
+    crashes? Trap
+{
+    let _touch: u8 = bufs.dummy;
+    require_true(_touch == _touch);
+
+    // 1. aarch64_logical_immediate
+    require_true(|ops_ep|::ops_aarch64_logical_immediate_encoding(1u64).present);
+    require_true(!|ops_ep|::ops_aarch64_logical_immediate_encoding(0u64).present);
+
+    // 2. atomic
+    require_true(|ops_ep|::ops_atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|ops_ep|::ops_atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
+
+    // 3. call_slots
+    let slot_none: |cs|::LocalStorageSlotId = |cs|::LocalStorageSlotId {
+        tag: 255u8,
+        primary_u64: 0u64,
+        secondary_u64: 0u64,
+        aux_u32: 0u32
+    };
+    require_true(!|ops_ep|::ops_local_slot_operation(slot_none).present);
+
+    // 4. ieee_float_arithmetic
+    let bad_form: |fp|::IeeeFloatArithmeticForm = |fp|::IeeeFloatArithmeticForm { operation_ordinal: 255u8, format: 255u8 };
+    require_true(!|ops_ep|::ops_ieee_float_form_is_valid(bad_form));
+
+    // 5. instruction_forms
+    require_true(|ops_ep|::ops_float_policy_from_payload(0u8).present);
+    require_true(!|ops_ep|::ops_float_policy_from_payload(255u8).present);
+
+    // 6. values
+    let res: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+        tag: |vals|::ORIGIN_INSTRUCTION_RESULT,
+        inst_or_block: 42u32,
+        id_u64: 1u64,
+        extra_u64: 0u64
+    };
+    let hit: |vals|::OptionalU32 = |ops_ep|::ops_origin_instruction(res);
+    require_true(hit.present && hit.value == 42u32);
 }

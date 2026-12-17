@@ -7,6 +7,7 @@ use foreign_calls.omg as fc;
 use internal_call_publication.omg as icp;
 use internal_calls.omg as ic;
 use primitive_locals.omg as pl;
+use call_plans_entrypoints.omg as cp_ep;
 
 public trait CallPlansTests {
     machine run()
@@ -3064,4 +3065,43 @@ public machine test_internal_call_published_call_and_owned_span()
     assert_true(ext[0u64] == 11u32 && ext[1u64] == 12u32 && ext[2u64] == 13u32);
     assert_true(tr[0u64] == 12u32 && tr[1u64] == 13u32);
     assert_true(|icp|::collect_owned_argument_span(false, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]).status == |icp|::ICP_ERR_MISMATCH);
+}
+
+public machine test_wired_all_call_plans_entrypoints()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    // 1. descriptor_input
+    mutable spec: |di|::DescriptorGuardSpec;
+    spec.has_operation = false;
+    spec.has_guard = true;
+    let empty_u64: [u64; 0] = [];
+    let empty_insts: [|di|::DescriptorBlockInst; 0] = [];
+    let empty_vregs: [|di|::DescriptorVreg; 0] = [];
+    assert_true(|cp_ep|::cp_validate_descriptor_input_guard(spec, @empty_u64[..], @empty_insts[..], @empty_vregs[..]) == |di|::DI_ERR_NO_OPERATION);
+
+    // 2. foreign_call_results
+    mutable fcr_chk: |fcr|::StructuralResultLayoutCheck;
+    fcr_chk.has_scalar_ref_codec = false;
+    fcr_chk.has_declared_codec = true;
+    assert_true(!|cp_ep|::cp_verify_structural_result_layout(fcr_chk));
+
+    // 3. foreign_call_transport
+    let empty_obs: [|fct|::ObservationProducerRow; 0] = [];
+    let prod: u32 = |cp_ep|::cp_resolve_scalar_observation_producer(@empty_obs[..], 1u64, 2u64);
+    assert_true(prod == |fct|::NO_PRODUCER_INST);
+
+    // 4. foreign_calls
+    let emp_ob: |fc|::SpanObligationRecord = |cp_ep|::cp_empty_span_obligation();
+    assert_true(emp_ob.range_len == 0u64);
+
+    // 5. internal_call_publication
+    assert_true(!|cp_ep|::cp_indirect_pointer_supports_copy(255u8, 0u32, 8u16));
+
+    // 6. internal_calls
+    let empty_rows: [|ic|::MachineIndexRow; 0] = [];
+    assert_true(!|cp_ep|::cp_find_unique_machine(@empty_rows[..], 0u64, 7u64).found_unique);
+
+    // 7. primitive_locals
+    assert_true(|cp_ep|::cp_primitive_size(255u8, 64u16) == 0u8);
 }
