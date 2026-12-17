@@ -2,8 +2,11 @@
 // against the actual accepted invocation module. Host effects remain bounded
 // by structurally emitted compiler-owned Build protocol companions.
 
+use super::BuildMachineExecutionMode;
+#[cfg(feature = "legacy-typed-trees")]
+use super::BuildMachineFilesystemScope;
 use super::build_value::BuildValueAdmission;
-use super::{BuildMachineExecutionMode, BuildMachineFilesystemScope};
+#[cfg(feature = "legacy-typed-trees")]
 use build_consent::filesystem_authority::FilesystemMetadataLayout;
 use build_model::values::BuildTimeValue;
 use diagnostics::Diagnostic;
@@ -67,6 +70,7 @@ pub fn select_build_machine_from_side_table_interval(
     select_build_machine_from_entries(interval.machine_selection_entries(), entry)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn select_build_machine(
     typed: &source_compiler::representations::source_state::TypedTrees,
     entry: crate::source_assembly::BuildSourceSelection,
@@ -85,6 +89,7 @@ pub fn select_build_machine(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn admit_build_machine_with_timings(
     invocation: source_compiler::CheckedBuildInvocation,
     machine_symbol: SymbolHandle,

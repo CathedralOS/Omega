@@ -36,6 +36,7 @@ pub struct ExecutedBuildEntry {
 }
 
 impl ExecutedBuildEntry {
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn rejoin(
         &self,
         typed: &source_compiler::representations::source_state::TypedTrees,
@@ -128,6 +129,7 @@ pub struct ComputedBuildConfig {
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>,
     /// Authored Build declarations and their checked bodies in the final activation.
     /// Source acquisition may name the original capture after the Build has run.
+    #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
     pub(crate) accepted_build_bodies: std::sync::Arc<
         [(
             source_admission::RetainedDeclaration,
@@ -260,6 +262,7 @@ impl ComputedBuildConfig {
         self.executed_entry.as_ref().map(|entry| &entry.declaration)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn selected_machine_identity(
         &self,
         typed: &source_compiler::representations::source_state::TypedTrees,

@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// Self-contained recheck of a Build entry on its Product's sources so constants
 /// are verified in the compiled context while downstream work runs in parallel.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(super) struct BuildRecheck {
     stage: Result<package_compilation::source_assembly::BuildScopeStageInputs, Vec<Diagnostic>>,
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
@@ -186,29 +187,43 @@ impl BuildRecheck {
                     }
                 }
             }
-            let (typed, entry) = stage.rejoin_build_entry(
-                &self.frontends,
-                self.host,
-                authority,
-                subject,
-                declaration,
-                source_compiler::BuildSourceCheck {
-                    providers: &self.interpreter_providers,
-                    check_entry_file: self.subject_validation != BuildSubjectValidation::EntryOnly,
-                },
-                timings,
-            )?;
-            crate::build_execution::settle_rejoined_build_slice(
-                &self.constants,
-                &self.interpreter_providers,
-                &typed,
-                entry,
-                inputs,
-                self.anonymous_owner.as_ref(),
-                &self.libraries,
-                self.subject_validation,
-                timings,
-            )
+            #[cfg(feature = "legacy-typed-trees")]
+            {
+                let (typed, entry) = stage.rejoin_build_entry(
+                    &self.frontends,
+                    self.host,
+                    authority,
+                    subject,
+                    declaration,
+                    source_compiler::BuildSourceCheck {
+                        providers: &self.interpreter_providers,
+                        check_entry_file: self.subject_validation
+                            != BuildSubjectValidation::EntryOnly,
+                    },
+                    timings,
+                )?;
+                crate::build_execution::settle_rejoined_build_slice(
+                    &self.constants,
+                    &self.interpreter_providers,
+                    &typed,
+                    entry,
+                    inputs,
+                    self.anonymous_owner.as_ref(),
+                    &self.libraries,
+                    self.subject_validation,
+                    timings,
+                )
+            }
+            #[cfg(not(feature = "legacy-typed-trees"))]
+            {
+                let _ = (authority, subject, declaration);
+                Err(CompileFailure::Diagnostics(vec![
+                    diagnostics::Diagnostic::error(
+                        "side-table Build rejoin failed and legacy TypedTrees fallback is disabled",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]))
+            }
         })();
         checked.map_err(|failure| locate_failure(failure, &self.files, inputs))
     }

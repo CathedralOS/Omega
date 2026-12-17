@@ -3,19 +3,26 @@
 //! separately from the retained module, and an unhandled declaration form makes
 //! the review incomplete instead of vanishing from its inventory.
 
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::contracts::ContractScope;
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
+use review_evidence::record::PackageReviewNominalIdentity;
+#[cfg(feature = "legacy-typed-trees")]
 use review_evidence::record::{
     PackagePolicyDataShape, PackageReviewConstMeaning, PackageReviewDataField,
     PackageReviewDataKind, PackageReviewDataMember, PackageReviewDataProperties,
-    PackageReviewNominalIdentity, PackageReviewSemanticDependencyExposure,
-    PackageReviewTypeIdentity,
+    PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::data::{DataField, DataMember};
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::types::TypeReferenceHandle;
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
 pub(in crate::planning::package_review) fn unavailable(
@@ -81,6 +88,7 @@ pub(in crate::planning::package_review) fn nominal_identity_from_parts(
 /// Both accepted source owners prepare their exact toolchain roster once.
 /// Nominal projection keeps that owner with the declaration; a later source
 /// context may not substitute its source numbers or diagnostic spelling.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) fn nominal_identity(
     typed: &TypedTrees,
     toolchain_sources: &[(source_text::SourceId, [u8; 32])],
@@ -93,6 +101,7 @@ pub(in crate::planning::package_review) fn nominal_identity(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'a> PolicySource<'a> {
     pub(in crate::planning::package_review) fn owns(
         &self,

@@ -44,6 +44,7 @@ pub struct PreparedBuildExecution {
 }
 
 impl PreparedBuildExecution {
+    #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
     pub(crate) fn prepare(
         admitted: AdmittedBuildProgram,
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,

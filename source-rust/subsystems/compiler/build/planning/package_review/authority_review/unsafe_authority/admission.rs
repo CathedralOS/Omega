@@ -1,9 +1,13 @@
 //! Name the actual calls and incoming dependency registration established
 //! during Product admission in the matching checked module.
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::super::{declarations::unavailable, input::PolicySource};
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewNominalIdentity;
-use semantic_vocabulary::{PackageKeyIdentity, TargetMachineCallable as Callable};
+use semantic_vocabulary::PackageKeyIdentity;
+#[cfg(feature = "legacy-typed-trees")]
+use semantic_vocabulary::TargetMachineCallable as Callable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafePath {
@@ -21,6 +25,7 @@ pub enum ReviewedUnsafeAdmission {
     },
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn paths(
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
@@ -63,6 +68,7 @@ pub(super) fn paths(
     Ok(result)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn first_callable_path_index(
     paths: &[(Callable, ReviewedUnsafePath)],
     callable: Callable,
@@ -86,6 +92,7 @@ fn first_callable_path_index(
     1 + paths[1..last_index].partition_point(|(origin, _)| *origin < callable)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn for_callable(
     paths: &[(Callable, ReviewedUnsafePath)],
     callable: Callable,

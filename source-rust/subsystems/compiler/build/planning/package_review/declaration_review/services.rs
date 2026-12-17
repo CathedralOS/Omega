@@ -1,16 +1,22 @@
 //! Join each accepted service ID to its receiver application and checked source declaration.
-use super::super::declarations::{nominal_identity, unavailable};
+#[cfg(feature = "legacy-typed-trees")]
+use super::super::declarations::nominal_identity;
+use super::super::declarations::unavailable;
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
-use review_evidence::record::{
-    PackageReviewServiceIdentity, PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use review_evidence::record::PackageReviewSynchronousInvocation;
+use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
 use semantic_vocabulary::ServiceId;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::signature::StateSignature;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct ReviewedService {
     pub id: ServiceId,
     pub owner: symbols::SymbolHandle,
@@ -104,6 +110,7 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
 
 /// Every published service carries its receiver application and the exact owning
 /// declaration in the Terminal module. Join the latter to the checked source.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) fn identities(
     source: &source_compiler::representations::source_state::TypedTrees,
     module: &TerminalModule,
@@ -222,6 +229,7 @@ fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T>
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) fn reviewed_services(
     identities: &[ReviewedService],
     row: &[ServiceId],
@@ -237,6 +245,7 @@ pub(in crate::planning::package_review) fn reviewed_services(
     Ok(projected)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) fn reviewed_service(
     identities: &[ReviewedService],
     service: ServiceId,
@@ -246,6 +255,7 @@ pub(in crate::planning::package_review) fn reviewed_service(
     Ok(identities[index].identity.clone())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'a> PolicySource<'a> {
     pub(in crate::planning::package_review) fn signature_service_reach(
         &self,
@@ -372,6 +382,7 @@ impl<'a> PolicySource<'a> {
         source_compiler::representations::source_state::trait_definition::AppliedTraitScope<'a>,
         Vec<Diagnostic>,
     > {
+        #[cfg(feature = "legacy-typed-trees")]
         use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
         let source = self.typed();
         let declaration = source

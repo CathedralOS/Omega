@@ -6,14 +6,17 @@ mod configuration;
 mod cpu_features;
 mod initial;
 mod optimization;
+#[cfg(feature = "legacy-typed-trees")]
 mod vocabulary;
 
 pub use crate::normalized_build_settings::{EvaluatedBuildSettings, X86DeploymentClaim};
 pub use activation::{BuildActivationFieldSummary, BuildActivationSummary};
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) use vocabulary::is_exact_toolchain_build_prelude_data;
 
 use build_model::values::BuildTimeValue;
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::{TypedTrees, data::DataMember};
 
 #[derive(Debug, Clone, Copy)]
@@ -46,12 +49,14 @@ impl BuildValueAdmission {
 
     /// Admit a Build value from a [`source_compiler::TypedBuildInterval`] without
     /// requiring callers to reach into `interval.program`.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn admit_from_interval(
         interval: &source_compiler::TypedBuildInterval,
     ) -> Result<Self, Vec<Diagnostic>> {
         Self::admit(interval.program.as_ref())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn admit(typed: &TypedTrees) -> Result<Self, Vec<Diagnostic>> {
         let build = activation::admit_toolchain_build_activation(typed)?;
         let identifier = typed.data_members(build).iter().any(|member| {

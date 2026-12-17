@@ -144,10 +144,12 @@ fn overlap_key(path: &Path) -> PathBuf {
     key
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 fn resolved_write_fence(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| overlap_key(path))
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl BuildMachineFilesystemScope {
     pub(crate) fn establish_filesystem_access(
         &mut self,

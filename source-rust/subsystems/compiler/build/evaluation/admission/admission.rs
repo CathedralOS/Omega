@@ -12,18 +12,24 @@ separate authority; an old checked result cannot replace any of them.
 */
 
 use build_model::accounting::BuildEvaluationSponsor;
+#[cfg(feature = "legacy-typed-trees")]
 use declaration_scope::DeclarationSelectionAuthority;
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
 use package_compilation::BuildMachineFilesystemScope;
+#[cfg(feature = "legacy-typed-trees")]
 use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::build_execution::RestrictedBuildRequest;
-use package_compilation::build_execution::{
-    SelectedBuildMachine, admit_build_machine_with_timings,
-};
+use package_compilation::build_execution::SelectedBuildMachine;
+#[cfg(feature = "legacy-typed-trees")]
+use package_compilation::build_execution::admit_build_machine_with_timings;
+#[cfg(feature = "legacy-typed-trees")]
 use psi_authorization::selection_questions::SelectionAuthorities;
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
 #[must_use = "an admitted build program must prepare its execution"]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(crate) struct AdmittedBuildProgram {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs:
@@ -41,6 +47,7 @@ pub(crate) struct AdmittedBuildProgram {
         Option<std::sync::Arc<package_compilation::PackageCompilationSourceInputs>>,
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl AdmittedBuildProgram {
     pub fn restricted_build_requests(&self) -> Vec<RestrictedBuildRequest> {
         let mut requests = self.filesystem_scope.restricted_build_requests(
@@ -70,6 +77,7 @@ impl AdmittedBuildProgram {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn admit_build_program(
     invocation: source_compiler::CheckedBuildInvocation,
     diagnostic_output_bytes: Option<u64>,

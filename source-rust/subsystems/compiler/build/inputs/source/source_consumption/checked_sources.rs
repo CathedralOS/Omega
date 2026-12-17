@@ -9,13 +9,17 @@
 // activation's own generated sources (`own_generated_sources`) bound to the
 // compilation's `PackageSourceConsumptionCommitment`.
 
+#[cfg(feature = "legacy-typed-trees")]
+use super::derive_package_compilation_subject_from_map;
 use super::{
     PackageCompilationSubject, PackageSourceConsumptionCommitment,
-    derive_package_compilation_subject, derive_package_compilation_subject_from_map,
+    derive_package_compilation_subject,
 };
 use crate::{PackageBuildHandoff, PackageCompilationInputs};
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::{FrozenTypedTrees, ProductSourceIdentity};
+#[cfg(feature = "legacy-typed-trees")]
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,7 @@ pub struct BuildSourceCustody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CheckedSourceOwner {
+    #[cfg(feature = "legacy-typed-trees")]
     Legacy(ProductSourceIdentity),
     SourceFree([u8; 32]),
 }
@@ -74,6 +79,8 @@ impl BuildSourceCustody {
         ))
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn package_build_handoff(
         &self,
         program: &source_compiler::representations::source_state::TypedTrees,
@@ -139,6 +146,7 @@ impl BuildSourceCustody {
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn seal(
         self,
         program: &Arc<FrozenTypedTrees>,
@@ -195,6 +203,7 @@ impl CheckedSourceCustody {
 
     /// Source consumption records do not certify semantic acceptance. Their
     /// exact owner must still match the source the route independently judged.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn require_owner(&self, program: &Arc<FrozenTypedTrees>) -> Result<(), Diagnostic> {
         let matches = match &self.owner {
             CheckedSourceOwner::Legacy(identity) => identity.is_for(program),
@@ -223,6 +232,7 @@ impl CheckedSourceCustody {
         Ok(())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn source_identity(&self) -> Option<&ProductSourceIdentity> {
         match &self.owner {
             CheckedSourceOwner::Legacy(identity) => Some(identity),
@@ -312,6 +322,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     #[test]
     fn source_seal_binds_the_exact_frozen_owner_without_claiming_a_verdict() {
         let program = Arc::new(FrozenTypedTrees::from(
@@ -335,19 +346,23 @@ mod tests {
             .seal_source_free(std::iter::empty(), Vec::new(), token, None)
             .unwrap();
         assert!(seal.is_source_free());
+        #[cfg(feature = "legacy-typed-trees")]
         assert!(seal.source_identity().is_none());
         assert!(seal.require_source_free_owner(token).is_ok());
         assert!(seal.require_source_free_owner(other_token).is_err());
 
         // Cross-mode check against a legacy FrozenTypedTrees fails closed.
-        let program = Arc::new(FrozenTypedTrees::from(
-            source_compiler::representations::source_state::TypedTrees::default(),
-        ));
-        assert!(seal.require_owner(&program).is_err());
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            let program = Arc::new(FrozenTypedTrees::from(
+                source_compiler::representations::source_state::TypedTrees::default(),
+            ));
+            assert!(seal.require_owner(&program).is_err());
 
-        // Legacy seal fails closed against source-free owner checks.
-        let legacy_seal = build().seal(&program, None).unwrap();
-        assert!(!legacy_seal.is_source_free());
-        assert!(legacy_seal.require_source_free_owner(token).is_err());
+            // Legacy seal fails closed against source-free owner checks.
+            let legacy_seal = build().seal(&program, None).unwrap();
+            assert!(!legacy_seal.is_source_free());
+            assert!(legacy_seal.require_source_free_owner(token).is_err());
+        }
     }
 }

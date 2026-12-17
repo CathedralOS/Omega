@@ -64,6 +64,7 @@ impl AnonymousSourceCapture {
     }
 
     /// The unbound local acquisition whose source map this Build actually typed.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn acquired_for(
         &self,
         program: &source_compiler::representations::source_state::TypedTrees,

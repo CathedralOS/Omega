@@ -20,10 +20,12 @@ pub use activation::{
     BuildDependencySelection, BuildSourceResult, DependencyBacking, ReturnedBuild,
     TerminalBuildActivation, TerminalBuildHost, TerminalBuildStep,
 };
-pub use admission::checking::{
-    settle_rejoined_build_slice, settle_rejoined_build_slice_from_side_tables,
-};
-use admission::{AdmittedBuildProgram, admit_build_program};
+use admission::AdmittedBuildProgram;
+#[cfg(feature = "legacy-typed-trees")]
+use admission::admit_build_program;
+#[cfg(feature = "legacy-typed-trees")]
+pub use admission::checking::settle_rejoined_build_slice;
+pub use admission::checking::settle_rejoined_build_slice_from_side_tables;
 pub use build_consent::build_output::BuildStagedOutputEntryKind;
 pub use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 pub use package_compilation::build_execution::{
@@ -52,6 +54,7 @@ mod frontend_fixture;
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 pub use package_compilation::build_execution::RestrictedBuildGrants;
+#[cfg(feature = "legacy-typed-trees")]
 use package_compilation::build_execution::select_build_machine_from_interval;
 use package_compilation::{
     BuildExecutionInputs, PackageCompilationInputs, PackageSourceConsumptionCommitment,
@@ -321,207 +324,211 @@ pub fn prepare_build_evaluation(
             );
         }
     }
-    let typed = interval.program.as_ref();
-    let checks_whole_subject_first =
-        execution.checks_whole_subject_first(package_inputs, anonymous_source);
-    let BuildExecutionInputs {
-        diagnostic_output_bytes,
-        programs,
-        network,
-        interpreter_providers,
-        prepared_unsafe_atoms,
-        profile: execution_profile,
-        directory: build_directory,
-        filesystem_sponsor,
-        evaluation_sponsor,
-        snapshot,
-        restricted_grants: mut restricted_build_grants,
-        dependency_activation,
-    } = execution;
-    let build_directory = build_directory.as_deref();
-    let snapshot = snapshot.as_ref();
-    let build_source = build_source.ok_or_else(|| {
-        vec![
-            Diagnostic::error("Build execution requires its source-owned selection")
-                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
-        ]
-    })?;
-    let selected_machine = select_build_machine_from_interval(interval, build_source)?;
-    if build_source.is_default() && artifact_only {
-        return Err(vec![Diagnostic::error(
+    #[cfg(feature = "legacy-typed-trees")]
+    {
+        let typed = interval.program.as_ref();
+        let checks_whole_subject_first =
+            execution.checks_whole_subject_first(package_inputs, anonymous_source);
+        let BuildExecutionInputs {
+            diagnostic_output_bytes,
+            programs,
+            network,
+            interpreter_providers,
+            prepared_unsafe_atoms,
+            profile: execution_profile,
+            directory: build_directory,
+            filesystem_sponsor,
+            evaluation_sponsor,
+            snapshot,
+            restricted_grants: mut restricted_build_grants,
+            dependency_activation,
+        } = execution;
+        let build_directory = build_directory.as_deref();
+        let snapshot = snapshot.as_ref();
+        let build_source = build_source.ok_or_else(|| {
+            vec![
+                Diagnostic::error("Build execution requires its source-owned selection")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]
+        })?;
+        let selected_machine = select_build_machine_from_interval(interval, build_source)?;
+        if build_source.is_default() && artifact_only {
+            return Err(vec![Diagnostic::error(
             "an artifact-only application requires a build machine that completes at least one required output",
         ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)]
         .into());
-    } else if build_source.is_default()
-        && snapshot.is_some_and(|snapshot| !snapshot.required_outputs().is_empty())
-    {
-        return Err(vec![
+        } else if build_source.is_default()
+            && snapshot.is_some_and(|snapshot| !snapshot.required_outputs().is_empty())
+        {
+            return Err(vec![
             Diagnostic::error(
                 "a required-output request requires a build machine that completes those outputs",
             )
             .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
         ]
-        .into());
-    }
-    let base_source_consumption_commitment = package_inputs
-        .map(|packages| {
-            package_compilation::derive_package_compilation_subject(
-                interval.source_files(),
-                packages,
-                generated_source_custody,
-            )
-            .map(|subject| subject.source_consumption_commitment())
-        })
-        .transpose()?;
-    // A complete Build with no package owner yet is checked whole under a
-    // check-only owner before it runs, and again under its real owner after it
-    // returns.
-    let check_only = match (check_only_subject, anonymous_source) {
-        (Some(subject), Some(capture)) if checks_whole_subject_first => {
-            Some((subject.program.as_ref(), capture))
+            .into());
         }
-        _ => None,
-    };
-    let subject_validation = if dependency_activation {
-        BuildSubjectValidation::EntryOnly
-    } else if check_only.is_some() {
-        BuildSubjectValidation::NeedsOwnerCheck
-    } else {
-        BuildSubjectValidation::Checked
-    };
-    let interval_sources = interval.source_map();
-    let capture = anonymous_source
-        .filter(|owner| package_inputs.is_none() && std::ptr::eq(owner.sources().as_ref(), sources))
-        .and_then(|owner| {
-            interval_sources
-                .as_ref()
-                .and_then(|map| owner.acquired_for_sources(map))
-        });
-    let libraries = match source_acquisition {
-        Some(stage) => capture
-            .and_then(|capture| {
+        let base_source_consumption_commitment = package_inputs
+            .map(|packages| {
+                package_compilation::derive_package_compilation_subject(
+                    interval.source_files(),
+                    packages,
+                    generated_source_custody,
+                )
+                .map(|subject| subject.source_consumption_commitment())
+            })
+            .transpose()?;
+        // A complete Build with no package owner yet is checked whole under a
+        // check-only owner before it runs, and again under its real owner after it
+        // returns.
+        let check_only = match (check_only_subject, anonymous_source) {
+            (Some(subject), Some(capture)) if checks_whole_subject_first => {
+                Some((subject.program.as_ref(), capture))
+            }
+            _ => None,
+        };
+        let subject_validation = if dependency_activation {
+            BuildSubjectValidation::EntryOnly
+        } else if check_only.is_some() {
+            BuildSubjectValidation::NeedsOwnerCheck
+        } else {
+            BuildSubjectValidation::Checked
+        };
+        let interval_sources = interval.source_map();
+        let capture = anonymous_source
+            .filter(|owner| {
+                package_inputs.is_none() && std::ptr::eq(owner.sources().as_ref(), sources)
+            })
+            .and_then(|owner| {
                 interval_sources
                     .as_ref()
-                    .and_then(|map| stage.supplied_libraries_for_sources(capture, map))
-            })
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "the Build library inputs belong to another source activation",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
-                ]
-            })?,
-        None => Arc::default(),
-    };
-    let (
-        prepared,
-        mut providers,
-        entry_constants,
-        source_completion_accounting,
-        mut declaration_usage,
-    ) = crate::build_execution::admission::checking::prepare_admitted_build(
-        typed,
-        selected_machine,
-        package_inputs,
-        anonymous_source,
-        &libraries,
-        &interpreter_providers,
-        subject_validation == BuildSubjectValidation::Checked,
-        timings,
-    )?;
-    providers.admit_prepared_unsafe_atoms(prepared_unsafe_atoms);
-    let constants = match check_only {
-        Some((subject, capture)) => {
-            let (checked_constants, checked_usage) =
-                crate::build_execution::admission::checking::check_subject_before_execution(
-                    subject,
-                    typed,
-                    build_source,
-                    capture,
-                    &libraries,
-                    &interpreter_providers,
-                    timings,
-                )
-                .map_err(|failure| {
-                    failure.with_source_completion_accounting(source_completion_accounting.clone())
-                })?;
-            declaration_usage.extend(&checked_usage);
-            checked_constants
-        }
-        None => entry_constants,
-    };
-    let result = (|| {
-        let filesystem_scope = crate::build_execution::prepare_filesystem_scope(
-            root_path,
+                    .and_then(|map| owner.acquired_for_sources(map))
+            });
+        let libraries = match source_acquisition {
+            Some(stage) => capture
+                .and_then(|capture| {
+                    interval_sources
+                        .as_ref()
+                        .and_then(|map| stage.supplied_libraries_for_sources(capture, map))
+                })
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "the Build library inputs belong to another source activation",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                    ]
+                })?,
+            None => Arc::default(),
+        };
+        let (
+            prepared,
+            mut providers,
+            entry_constants,
+            source_completion_accounting,
+            mut declaration_usage,
+        ) = crate::build_execution::admission::checking::prepare_admitted_build(
+            typed,
+            selected_machine,
             package_inputs,
             anonymous_source,
-            sources,
-            execution_profile,
-            build_directory,
-            filesystem_sponsor,
-            snapshot,
-        )?;
-        let admitted = crate::build_execution::admit_build_program(
-            prepared,
-            diagnostic_output_bytes,
-            providers,
-            selected_machine,
-            &filesystem_scope,
-            evaluation_sponsor.as_ref(),
-            execution_profile,
-            artifact_only,
-            build_source,
-            package_inputs,
-            &programs,
-            network,
-            root_path,
+            &libraries,
+            &interpreter_providers,
+            subject_validation == BuildSubjectValidation::Checked,
             timings,
         )?;
-        let restricted_build_requests = admitted.restricted_build_requests();
-        if !restricted_build_requests.is_empty() {
-            let site = package_compilation::build_execution::RestrictedBuildSite {
-                subject: restricted_build_grants
-                    .as_ref()
-                    .and_then(|grants| grants.subject()),
-                entry: admitted.machine.normalized_callable_identity.clone(),
-                program: *admitted
-                    .produced
-                    .view()
-                    .identity()
-                    .program_fingerprint
-                    .as_bytes(),
-            };
-            let mut pending = Vec::new();
-            for request in &restricted_build_requests {
-                let accepted = match restricted_build_grants.as_mut() {
-                    Some(grants) => grants.admits(&site, request)?,
-                    None => false,
+        providers.admit_prepared_unsafe_atoms(prepared_unsafe_atoms);
+        let constants = match check_only {
+            Some((subject, capture)) => {
+                let (checked_constants, checked_usage) =
+                    crate::build_execution::admission::checking::check_subject_before_execution(
+                        subject,
+                        typed,
+                        build_source,
+                        capture,
+                        &libraries,
+                        &interpreter_providers,
+                        timings,
+                    )
+                    .map_err(|failure| {
+                        failure
+                            .with_source_completion_accounting(source_completion_accounting.clone())
+                    })?;
+                declaration_usage.extend(&checked_usage);
+                checked_constants
+            }
+            None => entry_constants,
+        };
+        let result = (|| {
+            let filesystem_scope = crate::build_execution::prepare_filesystem_scope(
+                root_path,
+                package_inputs,
+                anonymous_source,
+                sources,
+                execution_profile,
+                build_directory,
+                filesystem_sponsor,
+                snapshot,
+            )?;
+            let admitted = crate::build_execution::admit_build_program(
+                prepared,
+                diagnostic_output_bytes,
+                providers,
+                selected_machine,
+                &filesystem_scope,
+                evaluation_sponsor.as_ref(),
+                execution_profile,
+                artifact_only,
+                build_source,
+                package_inputs,
+                &programs,
+                network,
+                root_path,
+                timings,
+            )?;
+            let restricted_build_requests = admitted.restricted_build_requests();
+            if !restricted_build_requests.is_empty() {
+                let site = package_compilation::build_execution::RestrictedBuildSite {
+                    subject: restricted_build_grants
+                        .as_ref()
+                        .and_then(|grants| grants.subject()),
+                    entry: admitted.machine.normalized_callable_identity.clone(),
+                    program: *admitted
+                        .produced
+                        .view()
+                        .identity()
+                        .program_fingerprint
+                        .as_bytes(),
                 };
-                if !accepted {
-                    pending.push(request.clone());
+                let mut pending = Vec::new();
+                for request in &restricted_build_requests {
+                    let accepted = match restricted_build_grants.as_mut() {
+                        Some(grants) => grants.admits(&site, request)?,
+                        None => false,
+                    };
+                    if !accepted {
+                        pending.push(request.clone());
+                    }
+                }
+                if !pending.is_empty() {
+                    return Err(CompileFailure::BuildConsentRequired {
+                        site,
+                        requests: pending,
+                        accounting: source_completion_accounting.clone(),
+                    });
                 }
             }
-            if !pending.is_empty() {
-                return Err(CompileFailure::BuildConsentRequired {
-                    site,
-                    requests: pending,
-                    accounting: source_completion_accounting.clone(),
-                });
-            }
-        }
-        let original_sources = capture
-            .map(|capture| {
-                let declaration =
-                    interval
-                        .retain_declaration(selected_machine)
-                        .map_err(|reason| {
-                            vec![Diagnostic::error(reason).with_refusal_kind(
-                                diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
-                            )]
-                        })?;
-                let build_entries =
-                    package_compilation::PackageBuildEntries::from_selected(
+            let original_sources = capture
+                .map(|capture| {
+                    let declaration =
+                        interval
+                            .retain_declaration(selected_machine)
+                            .map_err(|reason| {
+                                vec![Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                                )]
+                            })?;
+                    let build_entries = package_compilation::PackageBuildEntries::from_selected(
                         capture.canonical_live_root(),
                         capture.tree(),
                         preceding_entries.into_iter().chain([&declaration]),
@@ -531,39 +538,62 @@ pub fn prepare_build_evaluation(
                             diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
                         )]
                     })?;
-                Ok::<_, Vec<Diagnostic>>(Arc::new(
-                    crate::build_execution::activation::OriginalBuildSources {
-                        capture: capture.clone(),
-                        libraries,
-                        build_entries,
-                    },
-                ))
+                    Ok::<_, Vec<Diagnostic>>(Arc::new(
+                        crate::build_execution::activation::OriginalBuildSources {
+                            capture: capture.clone(),
+                            libraries,
+                            build_entries,
+                        },
+                    ))
+                })
+                .transpose()?;
+            let arguments = snapshot
+                .map(|request| request.arguments())
+                .unwrap_or_default();
+            let execution = PreparedBuildExecution::prepare(
+                admitted,
+                execution_purpose,
+                original_sources,
+                arguments,
+            )?;
+            Ok(PreparedBuildEvaluation {
+                execution,
+                restricted_build_requests,
+                base_source_consumption_commitment,
+                constants,
+                interpreter_providers,
+                source_completion_accounting: source_completion_accounting.clone(),
+                restricted_build_grants,
+                subject_validation,
+                declaration_usage,
             })
-            .transpose()?;
-        let arguments = snapshot
-            .map(|request| request.arguments())
-            .unwrap_or_default();
-        let execution = PreparedBuildExecution::prepare(
-            admitted,
-            execution_purpose,
-            original_sources,
-            arguments,
-        )?;
-        Ok(PreparedBuildEvaluation {
-            execution,
-            restricted_build_requests,
-            base_source_consumption_commitment,
-            constants,
-            interpreter_providers,
-            source_completion_accounting: source_completion_accounting.clone(),
-            restricted_build_grants,
-            subject_validation,
-            declaration_usage,
+        })();
+        result.map_err(|failure: CompileFailure| {
+            failure.with_source_completion_accounting(source_completion_accounting)
         })
-    })();
-    result.map_err(|failure: CompileFailure| {
-        failure.with_source_completion_accounting(source_completion_accounting)
-    })
+    }
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    {
+        let _ = (
+            sources,
+            check_only_subject,
+            package_inputs,
+            anonymous_source,
+            generated_source_custody,
+            source_acquisition,
+            preceding_entries,
+            root_path,
+            interval,
+            execution_purpose,
+            execution,
+            artifact_only,
+            build_source,
+        );
+        Err(CompileFailure::Diagnostics(vec![
+            Diagnostic::error("side-table Build evaluation was ineligible and legacy TypedTrees fallback is disabled")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+        ]))
+    }
 }
 
 fn scratch_timings(timings: &CompileTimings) -> CompileTimings {

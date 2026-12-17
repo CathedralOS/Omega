@@ -2,16 +2,20 @@
 //! the exact nominal to that occurrence's source commitment. Public exposure
 //! subsumes package-private use in this coarse compatibility dependency.
 use super::super::declarations::unavailable;
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
+use review_evidence::record::PackagePolicySemanticDependency;
 use review_evidence::record::{
-    PackagePolicySemanticDependency, PackageReviewNominalIdentity, PackageReviewNominalOwner,
+    PackageReviewNominalIdentity, PackageReviewNominalOwner,
     PackageReviewSemanticDependencyExposure as Exposure,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::PackageSourceConsumptionCommitment;
 use std::cell::RefCell;
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct CarriedTypes {
     suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)>,
     // Only the emitted review reads this inventory. Checking and name resolution
@@ -25,6 +29,7 @@ pub(in crate::planning::package_review) struct CarriedTypes {
     >,
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl CarriedTypes {
     pub(in crate::planning::package_review) fn new(
         inputs: &package_compilation::PackageCompilationInputs,
@@ -86,10 +91,12 @@ impl CarriedTypes {
 
 /// Dense O(1) generation-stamped visited set for `(arena_index, generation)`
 /// handles, avoiding O(N^2) sorted `Vec::insert` shifts over type occurrences.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 struct ArenaHandleVisitedSet {
     generations: Vec<u64>,
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl ArenaHandleVisitedSet {
     fn new() -> Self {
         Self {
@@ -112,6 +119,7 @@ impl ArenaHandleVisitedSet {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn carried_dependencies(
         &self,
@@ -180,6 +188,7 @@ impl PolicySource<'_> {
     }
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 fn lookup_sorted_by_key<T, K: Ord>(
     slice: &[T],
     target: &K,
@@ -213,6 +222,7 @@ fn lookup_sorted_by_key<T, K: Ord>(
     }
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 fn lookup_sorted_tail_first_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

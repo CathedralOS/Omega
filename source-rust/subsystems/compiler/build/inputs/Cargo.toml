@@ -7,6 +7,10 @@ version.workspace = true
 [lib]
 path = "inputs.rs"
 
+[features]
+default = ["legacy-typed-trees"]
+legacy-typed-trees = []
+
 [dependencies]
 build-providers = { path = "../providers" }
 build-model = { path = "../model" }
