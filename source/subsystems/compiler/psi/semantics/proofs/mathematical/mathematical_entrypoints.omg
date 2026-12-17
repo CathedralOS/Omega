@@ -1,0 +1,52 @@
+// Parent facade wiring all seven nested `arithmetic/*` and `term/quotient_and_levels`
+// subpackages into `psi_mathematical_kernel`.
+
+use {psi_mathematical_binary_arithmetic_and_whnf}/binary_numerals.omg as bin_num;
+use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
+use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
+use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
+use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
+
+public machine math_cmp3_flip(
+    cmp_tag: u8
+) -> u8 {
+    |bin_num|::cmp3_flip(cmp_tag)
+}
+
+public machine math_pos_to_int_ok(
+    positive_magnitude: u64
+) -> bool {
+    |bin_bridge|::eval_pos_to_int(positive_magnitude).ok
+}
+
+public machine math_checked_i64_neg_ok(
+    operand: i64
+) -> bool {
+    |div_rem|::checked_i64_neg(operand).ok
+}
+
+public machine math_u64_bit_len(
+    value: u64
+) -> u64 {
+    |ieee_bit|::u64_bit_len(value)
+}
+
+public machine math_u128_is_zero_from_u64(
+    value: u64
+) -> bool {
+    |ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(value))
+}
+
+public machine math_proof_term_child_count(
+    tag: u8
+) -> u64 {
+    |int_core|::proof_term_child_count(tag)
+}
+
+public machine math_quotient_law_valid(
+    declaration: u32
+) -> bool {
+    |quot_laws|::quotient_law_spec(declaration).valid
+}

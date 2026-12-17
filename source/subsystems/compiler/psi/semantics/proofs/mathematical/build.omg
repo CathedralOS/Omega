@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use term_remap_test.omg as remap_tests;
 use mathematical_test.omg as mtest;
 use proof_evidence/signature_tables_test.omg as sttest;
@@ -10,6 +11,13 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_mathematical_kernel" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/binary_arithmetic_and_whnf" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/bitwise_and_binary_bridge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/division_and_remainder" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee_and_bitwise_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee_order_div_sqrt_and_narrow" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/integer_arithmetic" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "term/quotient_and_levels" }));
     _ = builder.tests.group::<|remap_tests|::TermRemapTests::run>();
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
     _ = builder.tests.group::<|sttest|::SignatureTablesTests::run, |sttest|::with_sig_tables_bufs>();
