@@ -366,7 +366,9 @@ public machine return_discards(
 }
 
 // Inherited places already passed discard_root at their definition.
-// Only this arm's arguments can transfer one of them.
+// A call may consume them only with the checked argument positions
+// verified by transfers on both edges. A wire argument alone is not
+// evidence that this source arm moved the resident.
 machine settle_inherited(
     input: @mutable |codec|::CanonicalPublishInput,
     roots: BlockRoots,
@@ -383,7 +385,7 @@ machine settle_inherited(
             let at: u64 = input.cleanup_action_count;
             transition {
                 place == 0 -> false,
-                transferred(input, place, roots.first_arg, input.struct_arg_count) -> settle_inherited(input, roots, index + 1),
+                transferred(input, place, roots.first_arg, input.struct_arg_count) -> false,
                 at >= input.cleanup_actions.length -> false,
                 _ -> {
                     input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
