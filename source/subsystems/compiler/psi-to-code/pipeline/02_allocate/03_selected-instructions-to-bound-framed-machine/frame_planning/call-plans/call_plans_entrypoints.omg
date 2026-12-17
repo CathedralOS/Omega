@@ -1,0 +1,65 @@
+// Canonical entrypoint facade for `frame_planning_call_plans`, wiring all 7
+// direct modules (`descriptor_input`, `foreign_call_results`,
+// `foreign_call_transport`, `foreign_calls`, `internal_call_publication`,
+// `internal_calls`, and `primitive_locals`).
+
+use descriptor_input.omg as cp_di;
+use foreign_call_results.omg as cp_fcr;
+use foreign_call_transport.omg as cp_fct;
+use foreign_calls.omg as cp_fc;
+use internal_call_publication.omg as cp_icp;
+use internal_calls.omg as cp_ic;
+use primitive_locals.omg as cp_pl;
+
+public machine cp_validate_descriptor_input_guard(
+    spec: |cp_di|::DescriptorGuardSpec,
+    scalar_arg_values: @[u64],
+    block_insts: @[|cp_di|::DescriptorBlockInst],
+    vregs: @[|cp_di|::DescriptorVreg]
+) -> u8 {
+    |cp_di|::validate_descriptor_input_guard(spec, scalar_arg_values, block_insts, vregs)
+}
+
+public machine cp_verify_structural_result_layout(
+    check: |cp_fcr|::StructuralResultLayoutCheck
+) -> bool {
+    |cp_fcr|::verify_structural_result_layout(check)
+}
+
+public machine cp_resolve_scalar_observation_producer(
+    observations: @[|cp_fct|::ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64
+) -> u32 {
+    |cp_fct|::resolve_scalar_observation_producer(observations, operation_id, source_value)
+}
+
+public machine cp_empty_span_obligation(
+) -> |cp_fc|::SpanObligationRecord {
+    |cp_fc|::empty_span_obligation()
+}
+
+public machine cp_indirect_pointer_supports_copy(
+    ptr_kind: u8,
+    stack_byte_offset: u32,
+    alignment: u16
+) -> bool {
+    |cp_icp|::indirect_pointer_supports_copy(ptr_kind, stack_byte_offset, alignment)
+}
+
+public machine cp_find_unique_machine(
+    rows: @[|cp_ic|::MachineIndexRow],
+    count: u64,
+    target_machine: u64
+) -> |cp_ic|::UniqueMachineHit
+    requires count <= rows.length
+{
+    |cp_ic|::find_unique_machine(rows, count, target_machine)
+}
+
+public machine cp_primitive_size(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    |cp_pl|::primitive_size(scalar_kind, integer_bits)
+}

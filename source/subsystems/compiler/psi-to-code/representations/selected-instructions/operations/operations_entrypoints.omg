@@ -1,0 +1,46 @@
+// Canonical entrypoint facade for `selected_instructions_operations`, wiring
+// all 6 direct modules (`aarch64_logical_immediate`, `atomic`, `call_slots`,
+// `ieee_float_arithmetic`, `instruction_forms`, and `values`).
+
+use aarch64_logical_immediate.omg as op_a64;
+use atomic.omg as op_at;
+use call_slots.omg as op_cs;
+use ieee_float_arithmetic.omg as op_fp;
+use instruction_forms.omg as op_forms;
+use values.omg as op_vals;
+
+public machine ops_aarch64_logical_immediate_encoding(
+    val: u64
+) -> |op_a64|::OptionalU32 {
+    |op_a64|::aarch64_logical_immediate_encoding(val)
+}
+
+public machine ops_atomic_width_bytes(
+    width: u8
+) -> u8 {
+    |op_at|::atomic_width_bytes(width)
+}
+
+public machine ops_local_slot_operation(
+    slot: |op_cs|::LocalStorageSlotId
+) -> |op_cs|::OptionalU64 {
+    |op_cs|::local_slot_operation(slot)
+}
+
+public machine ops_ieee_float_form_is_valid(
+    form: |op_fp|::IeeeFloatArithmeticForm
+) -> bool {
+    |op_fp|::ieee_float_form_is_valid(form)
+}
+
+public machine ops_float_policy_from_payload(
+    payload: u8
+) -> |op_forms|::OptionalFloatPolicyForm {
+    |op_forms|::float_policy_from_payload(payload)
+}
+
+public machine ops_origin_instruction(
+    origin: |op_vals|::VirtualRegisterOrigin
+) -> |op_vals|::OptionalU32 {
+    |op_vals|::origin_instruction(origin)
+}
