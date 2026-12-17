@@ -1285,6 +1285,7 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
         owner_scope: |resolver|::ROOT_SYMBOL,
         leaf_name: leaf_dom_name,
         generic: false,
+        has_predicate: false,
         byte_slice: false
     };
     resolved.domain_count = 1u64;
@@ -1417,6 +1418,7 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
         owner_scope: |resolver|::ROOT_SYMBOL,
         leaf_name: neg_leaf,
         generic: false,
+        has_predicate: false,
         byte_slice: false
     };
     neg_resolved.domain_count = 1u64;

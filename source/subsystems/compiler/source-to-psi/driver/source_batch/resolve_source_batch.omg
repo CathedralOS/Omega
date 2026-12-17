@@ -412,6 +412,7 @@ machine resolve_alias_parameters(
 // record can supply a nominal type without its own fields being demanded.
 // Keep generic, cleanup, quotient and predicate checks on the full path.
 public machine demand_members(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
     symbol: u32,
     definition: |decl|::DataDefinition
@@ -419,6 +420,30 @@ public machine demand_members(
     owner == |rside|::SYMBOL_NONE || symbol <= |rside|::ROOT_SYMBOL || owner == symbol || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0
         || definition.requires_facts.count != 0 || definition.cleanup_selection.arena_index != 0 || definition.quotient.carrier.arena_index != 0
         || definition.quotient.relation.arena_index != 0 || definition.retired.count != 0 || definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE
+        || predicate_carrier(resolved, symbol, resolved.domain_count)
+}
+
+// An attached predicate reads the carrier just like an inline invariant.
+// The carrier may follow the domain in source order. Match its indexed
+// name and scope after all declarations are available.
+machine predicate_carrier(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        remaining == 0 || remaining > resolved.domains.length || slot >= |rside|::MAX_SYMBOLS -> false,
+        _ -> {
+            let domain: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            transition domain.has_predicate && domain.owner_name == resolved.symbol_name[slot] && domain.owner_scope == resolved.symbol_parent[slot] {
+                true -> true,
+                false -> predicate_carrier(resolved, symbol, remaining - 1)
+            }
+        }
+    }
 }
 
 machine resolve_roots(
@@ -445,7 +470,7 @@ machine resolve_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } ->
-                            match !headers_only || demand_members(member_owner, sym, definition) {
+                            match !headers_only || demand_members(resolved, member_owner, sym, definition) {
                                 true ->
                                     |stage02_resolve|::resolve_data_types(
                                         source,

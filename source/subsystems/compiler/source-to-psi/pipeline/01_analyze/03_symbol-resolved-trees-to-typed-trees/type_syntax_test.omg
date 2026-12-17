@@ -2561,6 +2561,7 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
         owner_scope: |rside|::ROOT_SYMBOL,
         leaf_name: below_name,
         generic: true,
+        has_predicate: false,
         byte_slice: false
     };
     resolved.domain_count = 1u64;

@@ -1139,6 +1139,7 @@ public machine index_domain_declaration(
                                 owner_scope: owner.file.scope,
                                 leaf_name: leaf,
                                 generic: name_id == leaf,
+                                has_predicate: declaration.requires_facts.count != 0,
                                 byte_slice: byte_slice
                             };
                             resolved.domain_count = slot + 1;

@@ -328,3 +328,14 @@ public machine test_executable_passes_still_check_bodies_on_both_pages()
     compare(entry, "public data Header { length: u64; } machine outer() { machine inner(x: Missing) {} }", Outcome::InvalidBodyName);
     compare(entry, "public data Header { length: u64; } machine unused() -> u64 { true }", Outcome::InvalidBodyType);
 }
+
+public machine test_member_query_types_the_carrier_of_an_attached_predicate()
+    satisfies QueryHeaderTests::run
+    crashes? Trap
+{
+    compare(
+        "use helper.omg as h; public data Request { header: |h|::Header; } public data Packet { count: u64; } public domain Packet::Valid requires self.count > 0u64; public data Other { bad: |h|::Missing; }",
+        "public data Header { length: u64; }",
+        Outcome::UnrelatedMember
+    );
+}
