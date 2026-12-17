@@ -954,62 +954,76 @@ machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, 
 
 // Walk backward from before to the start of the active arm of test, refusing
 // any intervening write, overlapping call effect, or unsupported control transfer.
-// Stepping across an inner statement match checks assignments and call effects
-// from all of its arms conservatively.
+// Mutually exclusive enclosing sibling true arms are skipped via enclosing_match_edges,
+// while closed inner statement matches check all arms conservatively.
 machine OmegaScalarCompiler::preserve_statement_arm_range(
     @mutable self, state: i32, first_statement: i32, test: i32, test_offset: i32,
     truth: i32, before: i32, root: i32, offset: i32, extent: i32
 ) -> i32 {
-    transition (before > test_offset) && (extent > 0) && (offset >= 0) && (offset <= 2147483647 - extent) {
-        true -> step(before - 1)
+    let stmt_count: i32 = self.parser.machine_states[self.local_state_row(state)].statement_count;
+    transition (before > test_offset) && (before < stmt_count) && (extent > 0) &&
+        (offset >= 0) && (offset <= 2147483647 - extent) {
+        true -> step(before - 1, self.enclosing_match_edges[first_statement + before])
         _ -> return 0
     }
-    machine step(cursor: i32) {
+    machine step(cursor: i32, active_edge: i32) {
         transition cursor < test_offset {
             true -> return 0
-            _ -> edge_start(cursor)
+            _ -> edge_start(cursor, active_edge)
         }
     }
-    machine edge_start(cursor: i32) {
+    machine edge_start(cursor: i32, active_edge: i32) {
         transition (truth == 1) && (cursor == test_offset) {
             true -> return self.call_effects.preserves_range_since(state, cursor + 1, before, root, offset, extent)
-            _ -> statement(cursor, self.parser.statements[first_statement + cursor])
+            _ -> statement(cursor, active_edge, self.parser.statements[first_statement + cursor])
         }
     }
-    machine statement(cursor: i32, row: OmegaStatementSyntax) {
+    machine statement(cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::MatchOtherwise -> otherwise(cursor, row)
-            OmegaStatementKind::MatchTest -> step(cursor - 1)
-            OmegaStatementKind::MatchEnd -> step(cursor - 1)
-            OmegaStatementKind::ArmJoin -> step(cursor - 1)
-            OmegaStatementKind::ArmResult -> step(cursor - 1)
-            OmegaStatementKind::JoinedResult -> step(cursor - 1)
-            OmegaStatementKind::LocalData -> step(cursor - 1)
-            OmegaStatementKind::Call -> step(cursor - 1)
-            OmegaStatementKind::UnitExpression -> step(cursor - 1)
-            OmegaStatementKind::Discard -> step(cursor - 1)
-            OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
-            OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::MatchOtherwise -> otherwise(cursor, active_edge, row)
+            OmegaStatementKind::MatchTest -> match_test(cursor, active_edge)
+            OmegaStatementKind::MatchEnd -> step(cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(cursor - 1, active_edge)
+            OmegaStatementKind::LocalData -> step(cursor - 1, active_edge)
+            OmegaStatementKind::Call -> step(cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> step(cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(cursor - 1, active_edge)
+            OmegaStatementKind::Assembly -> target(cursor, active_edge, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> target(cursor, active_edge, self.parser.assignment_statements[row.item_index].target)
             _ -> return 0
         }
     }
-    machine otherwise(cursor: i32, row: OmegaStatementSyntax) {
+    machine match_test(cursor: i32, active_edge: i32) {
+        transition active_edge == first_statement + cursor + 1 {
+            true -> step(cursor - 1, self.enclosing_match_edges[first_statement + cursor])
+            _ -> step(cursor - 1, active_edge)
+        }
+    }
+    machine otherwise(cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition (truth == 0) && (row.item_index == test) {
             true -> return self.call_effects.preserves_range_since(state, cursor + 1, before, root, offset, extent)
-            _ -> inner_otherwise(cursor, row)
+            _ -> inner_otherwise(cursor, active_edge, row)
         }
     }
-    machine inner_otherwise(cursor: i32, row: OmegaStatementSyntax) {
+    machine inner_otherwise(cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
         transition row.item_index > test {
-            true -> step(cursor - 1)
+            true -> skip_or_step(cursor, active_edge, row.item_index)
             _ -> return 0
         }
     }
-    machine target(cursor: i32, target: i32) {
+    machine skip_or_step(cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= first_statement) {
+            true -> step((mtest - first_statement) - 1, self.enclosing_match_edges[mtest])
+            _ -> step(cursor - 1, active_edge)
+        }
+    }
+    machine target(cursor: i32, active_edge: i32, target: i32) {
         transition (self.place_roots[target] != root) ||
             (self.place_offsets[target] + self.place_extent[target] <= offset) ||
             (offset + extent <= self.place_offsets[target]) {
-            true -> step(cursor - 1)
+            true -> step(cursor - 1, active_edge)
             _ -> return 0
         }
     }
@@ -1020,6 +1034,53 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     truth: i32, before: i32, root: i32, offset: i32
 ) -> i32 {
     return self.preserve_statement_arm_range(state, first_statement, test, test_offset, truth, before, root, offset, 8);
+}
+
+// When an enclosing statement-match condition has side effects on its left
+// (e.g. `!validate(...) || $walk_len >= 64u64` in its false arm, or
+// `validate(...) && $walk_len < 64u64` in its true arm), the right operand is
+// evaluated after the left finishes, so a pure right operand holds for the
+// post-condition state upon entering the arm.
+machine OmegaScalarCompiler::impure_condition_implies(
+    @mutable self, goal: OmegaGuardGoal, condition: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (condition >= 0) && (depth > 0) {
+        true -> check_pure()
+        _ -> return 0
+    }
+    machine check_pure() {
+        transition self.pure_value(condition) {
+            1 -> return self.predicate_implies(goal, condition, truth)
+            _ -> shape()
+        }
+    }
+    machine shape() {
+        transition self.value_kinds[condition] {
+            OmegaCheckedValueKind::LogicalNot -> return self.impure_condition_implies(
+                goal, self.value_payloads[condition], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[condition]])
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conj(row)
+            OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> return 0
+        }
+    }
+    machine conj(row: OmegaBinaryExpressionSyntax) {
+        transition truth {
+            1 -> return self.impure_condition_implies(goal, row.right, 1, depth - 1)
+            _ -> return 0
+        }
+    }
+    machine disj(row: OmegaBinaryExpressionSyntax) {
+        transition truth {
+            0 -> return self.impure_condition_implies(goal, row.right, 0, depth - 1)
+            _ -> return 0
+        }
+    }
 }
 
 // Retain an enclosing statement-match guard over a checked fixed-array or slice
@@ -1070,10 +1131,9 @@ machine OmegaScalarCompiler::statement_arm_indexed_goal(
     }
     machine inspect(first_statement: i32, root: i32, offset: i32, extent: i32, test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition (self.pure_value(condition) == 1) &&
-            (self.preserve_statement_arm_range(state, first_statement, test, test - first_statement, truth,
+        transition (self.preserve_statement_arm_range(state, first_statement, test, test - first_statement, truth,
                 before, root, offset, extent) == 1) &&
-            (self.predicate_implies(goal, condition, truth) == 1) {
+            (self.impure_condition_implies(goal, condition, truth, 16) == 1) {
             true -> return 1
             _ -> next(first_statement, root, offset, extent, self.enclosing_match_edges[test])
         }
@@ -1205,12 +1265,12 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
         transition (((imm_a == 1) && (imm_b == 1) &&
              (self.predicate_implies_in_scope(goal, condition, truth, condition, truth,
                  self.guard_goal_depth(goal), 1, 1 - pure) == 1)) ||
-            ((pure == 1) && ((imm_a == 0) || (imm_b == 0)) &&
+            (((imm_a == 0) || (imm_b == 0)) &&
              ((imm_a == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
                  test - first_statement, truth, before, root_a, offset_a) == 1)) &&
              ((imm_b == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
                  test - first_statement, truth, before, root_b, offset_b) == 1)) &&
-             (self.predicate_implies(goal, condition, truth) == 1))) {
+             (self.impure_condition_implies(goal, condition, truth, 16) == 1))) {
             true -> finish(1, prev_state, prev_before)
             _ -> next(first_statement, imm_a, imm_b, self.enclosing_match_edges[test], prev_state, prev_before)
         }
@@ -1247,10 +1307,10 @@ machine OmegaScalarCompiler::statement_arm_walk(
         transition (((immutable == 1) &&
              (self.predicate_implies_in_scope(goal, condition, truth, condition, truth,
                  self.guard_goal_depth(goal), 1, 1 - pure) == 1)) ||
-            ((immutable == 0) && (pure == 1) &&
+            ((immutable == 0) &&
              (self.preserve_statement_arm_place(state, first_statement, test,
                  test - first_statement, truth, before, root, offset) == 1) &&
-             (self.predicate_implies(goal, condition, truth) == 1))) {
+             (self.impure_condition_implies(goal, condition, truth, 16) == 1))) {
             true -> finish(1, prev_state, prev_before)
             _ -> outer(test, prev_state, prev_before)
         }

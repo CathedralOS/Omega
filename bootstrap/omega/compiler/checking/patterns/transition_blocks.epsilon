@@ -409,9 +409,77 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine test(index: i32, stable: i32, subject: i32) {
         let next_stable: i32 = self.retain_statement_fact_at(source, state, index - base, stable, subject);
         let ok: i32 = self.check_value(source, owner, state, index - base, subject, 1);
+        transition ok {
+            1 -> test_post(index, next_stable)
+            _ -> return 0
+        }
+    }
+    machine test_post(index: i32, next_stable: i32) {
         transition next_stable {
-            1 -> advance(index, 1, ok)
-            _ -> after_statement_value(index, ok)
+            1 -> test_match(index, 1, self.parser.match_ends[index])
+            _ -> test_match(index, self.expire_volatile_facts_at(state, index - base + 1), self.parser.match_ends[index])
+        }
+    }
+    machine test_match(index: i32, post_stable: i32, mend: i32) {
+        transition (mend > index) && (mend < end) {
+            true -> test_end_kind(index, post_stable, mend, self.parser.statements[mend].kind)
+            _ -> statement(index + 1, post_stable)
+        }
+    }
+    machine test_end_kind(index: i32, post_stable: i32, mend: i32, mkind: OmegaStatementKind) {
+        transition mkind {
+            OmegaStatementKind::MatchEnd -> find_otherwise(index, post_stable, mend, index + 1)
+            OmegaStatementKind::ArmJoin -> find_otherwise(index, post_stable, mend, index + 1)
+            _ -> statement(index + 1, post_stable)
+        }
+    }
+    machine find_otherwise(index: i32, post_stable: i32, mend: i32, cursor: i32) {
+        transition cursor < mend {
+            true -> check_otherwise(index, post_stable, mend, cursor, self.parser.statements[cursor])
+            _ -> statement(index + 1, post_stable)
+        }
+    }
+    machine check_otherwise(index: i32, post_stable: i32, mend: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::MatchOtherwise -> check_otherwise_owner(index, post_stable, mend, cursor, row.item_index)
+            _ -> find_otherwise(index, post_stable, mend, cursor + 1)
+        }
+    }
+    machine check_otherwise_owner(index: i32, post_stable: i32, mend: i32, cursor: i32, owner_test: i32) {
+        transition owner_test == index {
+            true -> test_arms(index, cursor, mend, post_stable)
+            _ -> find_otherwise(index, post_stable, mend, cursor + 1)
+        }
+    }
+    machine test_arms(index: i32, oth: i32, mend: i32, post_stable: i32) {
+        let saved_guard: OmegaBranchFact = self.value_guard;
+        let saved_first: i32 = self.first_operand_fact;
+        let saved_count: i32 = self.operand_fact_count;
+        let saved_effects: i32 = self.call_effects.count;
+        let ok_true: i32 = self.check_transition_statements(source, owner, state, base, index + 1, oth, post_stable);
+        let true_end_effects: i32 = self.call_effects.count;
+        self.restore_branch_scope(saved_guard, saved_first, saved_count);
+        transition ok_true {
+            1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count, saved_effects, true_end_effects)
+            _ -> return 0
+        }
+    }
+    machine test_else(oth: i32, mend: i32, post_stable: i32,
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32,
+        saved_effects: i32, true_end_effects: i32) {
+        self.call_effects.rewind_arm(saved_effects);
+        let ok_false: i32 = self.check_transition_statements(source, owner, state, base, oth + 1, mend, post_stable);
+        self.call_effects.unrewind_arm(saved_effects, true_end_effects);
+        self.restore_branch_scope(saved_guard, saved_first, saved_count);
+        transition ok_false {
+            1 -> test_rejoin(mend, post_stable)
+            _ -> return 0
+        }
+    }
+    machine test_rejoin(mend: i32, post_stable: i32) {
+        transition post_stable {
+            1 -> statement(mend + 1, 1)
+            _ -> statement(mend + 1, self.expire_volatile_facts_at(state, mend - base + 1))
         }
     }
     machine result(index: i32, stable: i32, expression: i32) {

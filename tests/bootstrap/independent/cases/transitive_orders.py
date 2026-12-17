@@ -24596,6 +24596,266 @@ def div_lower_cond_field_upper_and_mut_scalar_guard_cases():
     )
 
 
+def sibling_arm_isolation_and_impure_short_circuit_cases():
+    # PR #124:
+    # 1. check_transition_statements isolates branch facts and call effects across
+    #    mutually exclusive true/otherwise arms of statement MatchTest (restoring
+    #    branch scope and rewinding true-arm call effects for the fallback arm, then
+    #    unrewinding true-arm call effects via OmegaCallEffects::unrewind_arm after
+    #    MatchEnd/ArmJoin so post-match code sees both arms conservatively).
+    # 2. preserve_entry_place and preserve_statement_arm_range walk backward tracking
+    #    active enclosing_match_edges so writes in mutually exclusive sibling true arms
+    #    are skipped while writes in closed inner matches are still caught.
+    # 3. impure_condition_implies extracts pure post-evaluation right operands of
+    #    impure short-circuit conditions (`A || B` when false, `A && B` when true,
+    #    and `!X`) for preserved mutable places in statement-match arms.
+    pos_src = (
+        b"data Ws { a: u64; b: [u32; 64]; }\n"
+        b"machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }\n"
+        b"machine zero_it(v: @mutable u64) { $v = 0u64; }\n"
+        b"machine impure_sc_or(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+        b"    transition $wl > 0u64 && $wl <= 64u64 {\n"
+        b"        true -> match !touch(ws) || $wl >= 64u64 {\n"
+        b"            true -> 0u64,\n"
+        b"            _ -> {\n"
+        b"                ws.b[$wl] = 11u32;\n"
+        b"                ws.b[$wl] as u64\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine impure_sc_and(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+        b"    transition true {\n"
+        b"        true -> match touch(ws) && $wl < 64u64 {\n"
+        b"            true -> {\n"
+        b"                ws.b[$wl] = 13u32;\n"
+        b"                ws.b[$wl] as u64\n"
+        b"            },\n"
+        b"            _ -> 0u64\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool) -> u64 {\n"
+        b"    transition $wl > 0u64 && $wl <= 64u64 {\n"
+        b"        true -> match branch {\n"
+        b"            true -> {\n"
+        b"                ws.a = 9u64;\n"
+        b"                zero_it(wl);\n"
+        b"                $wl = 0u64;\n"
+        b"                1u64\n"
+        b"            },\n"
+        b"            _ -> {\n"
+        b"                ws.a = 2u64;\n"
+        b"                let next_wl: u64 = $wl - 1u64;\n"
+        b"                $wl = next_wl;\n"
+        b"                next_wl + 10u64\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine nested_stmt_sibling(wl: @mutable u64, branch: bool) -> u64 {\n"
+        b"    match $wl > 0u64 && $wl <= 64u64 {\n"
+        b"        true -> match branch {\n"
+        b"            true -> {\n"
+        b"                $wl = 0u64;\n"
+        b"                0u64\n"
+        b"            },\n"
+        b"            _ -> {\n"
+        b"                let next_wl: u64 = $wl - 1u64;\n"
+        b"                $wl = next_wl;\n"
+        b"                next_wl + 1u64\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable ws: Ws;\n"
+        b"    mutable wl: u64 = 5u64;\n"
+        b"    let r1: u64 = impure_sc_or(@mutable ws, @mutable wl);\n"
+        b"    let r2: u64 = impure_sc_and(@mutable ws, @mutable wl);\n"
+        b"    let r3: u64 = sibling_isolated(@mutable ws, @mutable wl, false);\n"
+        b"    let r4: u64 = nested_stmt_sibling(@mutable wl, false);\n"
+        b"    // r1=11, r2=13, r3=(5-1)+10=14 (wl=4), r4=(4-1)+1=4 -> 11+13+14+4 = 42\n"
+        b"    match r1 == 11u64 && r2 == 13u64 && r3 == 14u64 && r4 == 4u64 { true -> 42u8, _ -> 7u8 }\n"
+        b"}\n"
+    )
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "impure-or-right-side-impure-refused",
+            b"data Ws { b: [u32; 64]; }\n"
+            b"machine mutate(v: @mutable u64) -> bool { $v = 64u64; true }\n"
+            b"machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+            b"    transition true {\n"
+            b"        true -> match $wl >= 64u64 || !mutate(wl) {\n"
+            b"            true -> 0u64,\n"
+            b"            _ -> {\n"
+            b"                ws.b[$wl] = 1u32;\n"
+            b"                1u64\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "impure-and-right-side-impure-refused",
+            b"data Ws { b: [u32; 64]; }\n"
+            b"machine mutate(v: @mutable u64) -> bool { $v = 64u64; true }\n"
+            b"machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+            b"    transition true {\n"
+            b"        true -> match $wl < 64u64 && mutate(wl) {\n"
+            b"            true -> {\n"
+            b"                ws.b[$wl] = 1u32;\n"
+            b"                1u64\n"
+            b"            },\n"
+            b"            _ -> 0u64\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "impure-or-true-arm-refused",
+            b"data Ws { a: u64; b: [u32; 64]; }\n"
+            b"machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }\n"
+            b"machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+            b"    transition true {\n"
+            b"        true -> match !touch(ws) || $wl < 64u64 {\n"
+            b"            true -> {\n"
+            b"                ws.b[$wl] = 1u32;\n"
+            b"                1u64\n"
+            b"            },\n"
+            b"            _ -> 0u64\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "impure-and-false-arm-refused",
+            b"data Ws { a: u64; b: [u32; 64]; }\n"
+            b"machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }\n"
+            b"machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+            b"    transition true {\n"
+            b"        true -> match touch(ws) && $wl >= 64u64 {\n"
+            b"            true -> 0u64,\n"
+            b"            _ -> {\n"
+            b"                ws.b[$wl] = 1u32;\n"
+            b"                1u64\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "impure-or-mutated-in-arm-refused",
+            b"data Ws { a: u64; b: [u32; 64]; }\n"
+            b"machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }\n"
+            b"machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {\n"
+            b"    transition true {\n"
+            b"        true -> match !touch(ws) || $wl >= 64u64 {\n"
+            b"            true -> 0u64,\n"
+            b"            _ -> {\n"
+            b"                $wl = 64u64;\n"
+            b"                ws.b[$wl] = 1u32;\n"
+            b"                1u64\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "closed-inner-match-true-arm-write-refused",
+            b"machine bad(wl: @mutable u64, flag: bool) -> u64 {\n"
+            b"    transition $wl > 0u64 {\n"
+            b"        true -> {\n"
+            b"            match flag { true -> { $wl = 0u64; }, _ -> {} };\n"
+            b"            $wl - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "closed-inner-match-true-arm-call-refused",
+            b"machine zero_it(v: @mutable u64) { $v = 0u64; }\n"
+            b"machine bad(wl: @mutable u64, flag: bool) -> u64 {\n"
+            b"    transition $wl > 0u64 {\n"
+            b"        true -> {\n"
+            b"            match flag { true -> { zero_it(wl); }, _ -> {} };\n"
+            b"            $wl - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "closed-inner-match-else-arm-write-refused",
+            b"machine bad(wl: @mutable u64, flag: bool) -> u64 {\n"
+            b"    transition $wl > 0u64 {\n"
+            b"        true -> {\n"
+            b"            match flag { true -> {}, _ -> { $wl = 0u64; } };\n"
+            b"            $wl - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "closed-inner-stmt-arm-range-write-refused",
+            b"machine bad(wl: @mutable u64, flag: bool) -> u64 {\n"
+            b"    match $wl > 0u64 {\n"
+            b"        true -> {\n"
+            b"            match flag { true -> { $wl = 0u64; }, _ -> {} };\n"
+            b"            $wl - 1u64\n"
+            b"        },\n"
+            b"        _ -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+    ]
+
+    return (
+        [
+            ("sibling-arm-isolation-and-impure-short-circuit",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -24980,6 +25240,9 @@ if __name__ == "__main__":
     dl_pr124_pos, dl_pr124_neg = div_lower_cond_field_upper_and_mut_scalar_guard_cases()
     programs.extend(dl_pr124_pos)
     refusals.extend(dl_pr124_neg)
+    si_pr125_pos, si_pr125_neg = sibling_arm_isolation_and_impure_short_circuit_cases()
+    programs.extend(si_pr125_pos)
+    refusals.extend(si_pr125_neg)
     run_cases(__doc__, programs, refusals)
 
 
