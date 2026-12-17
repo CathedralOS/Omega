@@ -2,6 +2,7 @@
 //! A field is always looked up on the subject declaration, never by global name.
 use super::declarations::unavailable;
 use diagnostics::Diagnostic;
+use numeric_literals::LandedIntegerType;
 use review_evidence::record::{
     PackageReviewCallableContract, PackageReviewContractBinaryOperator as Comparison,
     PackageReviewContractExpression as Expression, PackageReviewContractFact as Fact,
@@ -22,7 +23,7 @@ enum Scope<'a> {
         &'a DataDefinition,
         &'a SourceMap,
     ),
-    Callable(&'a State),
+    Callable(&'a State, PackageReviewContractKind),
 }
 
 pub(super) fn invariants(
@@ -49,10 +50,10 @@ pub(super) fn clauses(
     declarations: &PackageDeclarations,
     machine: &Machine,
     state: &State,
+    header: &terminal_psi::MachineContract,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
     let items = &declarations.syntax.ast.items;
     let mut clauses = Vec::new();
-    let scope = Scope::Callable(state);
     for clause in items
         .capability_contracts(machine.contracts)
         .iter()
@@ -61,11 +62,27 @@ pub(super) fn clauses(
         let kind = match clause.kind {
             CapabilityContractKind::Requires => PackageReviewContractKind::Requires,
             CapabilityContractKind::Ensures => PackageReviewContractKind::Ensures,
-            _ => return Err(unavailable("the outcome-specific contract")),
+            CapabilityContractKind::Crashes { cause, modality } => {
+                // The callable's checked_crash publishes these routes separately.
+                // A guarded or guaranteed crash cannot be represented as a may-ceiling.
+                if modality != language_core::OperationalModality::May
+                    || header.declared_must_crash
+                    || clause.binding.is_some()
+                    || !clause.facts.is_empty()
+                    || !has_unconditional_route(header.declared_crash_routes.as_deref(), cause)
+                {
+                    return Err(unavailable("the checked crash ceiling"));
+                }
+                continue;
+            }
+            CapabilityContractKind::EnsuresForResultCase { .. } => {
+                return Err(unavailable("the outcome-specific contract"));
+            }
         };
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
+        let scope = Scope::Callable(state, kind);
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,
@@ -78,6 +95,16 @@ pub(super) fn clauses(
     clauses.sort();
     clauses.dedup();
     Ok(clauses)
+}
+
+fn has_unconditional_route(
+    routes: Option<&[terminal_psi::CrashRouteBucket]>,
+    cause: semantic_vocabulary::CrashCause,
+) -> bool {
+    let Some(routes) = routes else { return false };
+    let mut matching = routes.iter().filter(|route| route.cause == cause);
+    matches!((matching.next(), matching.next()), (Some(route), None)
+        if route.alternatives.as_slice() == [terminal_psi::CrashRouteGuard::Truth])
 }
 
 impl Scope<'_> {
@@ -96,7 +123,21 @@ impl Scope<'_> {
         {
             return self.predicate_call(declarations, files, *handle, call);
         }
-        let ExpressionNode::Binary(binary) = ast.expressions.expression(*handle) else {
+        self.predicate(declarations, *handle, 0)
+            .map(Fact::Expression)
+    }
+
+    fn predicate(
+        &self,
+        declarations: &PackageDeclarations,
+        handle: ExpressionHandle,
+        depth: usize,
+    ) -> Result<Expression, Vec<Diagnostic>> {
+        if depth > 64 {
+            return Err(unavailable("the complete predicate tree"));
+        }
+        let syntax = &declarations.syntax;
+        let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
             return Err(unavailable(match self {
                 Scope::Data(..) => "a complete public contract-call signature",
                 Scope::Callable(..) => "the checked named target of a contract call",
@@ -105,12 +146,24 @@ impl Scope<'_> {
         if binary.negation
             || syntax
                 .resolved
-                .call_route_for_expression(&syntax.dense_index, *handle)
+                .call_route_for_expression(&syntax.dense_index, handle)
                 .is_some()
         {
             return Err(unavailable("the declared comparison operation"));
         }
         let operator = match binary.operator {
+            BinaryOperator::And | BinaryOperator::Or => {
+                return Ok(Expression::Binary {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    operator: if binary.operator == BinaryOperator::And {
+                        Comparison::And
+                    } else {
+                        Comparison::Or
+                    },
+                    left: Box::new(self.predicate(declarations, binary.left, depth + 1)?),
+                    right: Box::new(self.predicate(declarations, binary.right, depth + 1)?),
+                });
+            }
             BinaryOperator::Equal => Comparison::Equal,
             BinaryOperator::NotEqual => Comparison::NotEqual,
             BinaryOperator::Less => Comparison::Less,
@@ -121,7 +174,7 @@ impl Scope<'_> {
         };
         let left = self.operand(declarations, binary.left)?;
         let right = self.operand(declarations, binary.right)?;
-        if left.1 != right.1 {
+        if !left.1.compatible(right.1) {
             return Err(unavailable(
                 "a comparison whose clause operand types differ",
             ));
@@ -131,12 +184,12 @@ impl Scope<'_> {
         {
             return Err(unavailable("an ordered Boolean comparison"));
         }
-        Ok(Fact::Expression(Expression::Binary {
+        Ok(Expression::Binary {
             meaning: PackageReviewContractOperatorMeaning::Builtin,
             operator,
             left: Box::new(left.0),
             right: Box::new(right.0),
-        }))
+        })
     }
 
     fn predicate_call(
@@ -215,12 +268,13 @@ impl Scope<'_> {
                 return Err(incomplete());
             };
             let (value, carrier) = self.operand(declarations, argument)?;
-            if !matches!(
-                (carrier, name.as_str(ast)),
-                (OperandType::Address, "address")
-                    | (OperandType::Boolean, "bool")
-                    | (OperandType::Count, "u64")
-            ) {
+            let expected = match name.as_str(ast) {
+                "address" => OperandType::Address,
+                "bool" => OperandType::Boolean,
+                "u64" => OperandType::Integer(LandedIntegerType::U64),
+                _ => return Err(incomplete()),
+            };
+            if !carrier.compatible(expected) {
                 return Err(unavailable("a predicate whose clause operand types differ"));
             }
             arguments.push(value);
@@ -265,11 +319,22 @@ impl Scope<'_> {
         };
         let member = match ast.expressions.expression(handle) {
             ExpressionNode::Integer(value) => {
-                let value = value
+                let number = value
                     .value_bignum()
-                    .and_then(|number| number.to_string().parse::<u64>().ok())
-                    .ok_or_else(|| unavailable("an unsigned comparison literal"))?;
-                return Ok((Expression::Integer(value.to_string()), OperandType::Count));
+                    .ok_or_else(|| unavailable("an exact comparison literal"))?;
+                let decimal = number.to_string();
+                let carrier = match value.landing() {
+                    Some(landing) if landing.landed_type.admits(&number) => {
+                        OperandType::Integer(landing.landed_type)
+                    }
+                    Some(_) => return Err(unavailable("a representable comparison literal")),
+                    None => OperandType::Literal(
+                        decimal
+                            .parse()
+                            .map_err(|_| unavailable("a fixed comparison literal"))?,
+                    ),
+                };
+                return Ok((Expression::Integer(decimal), carrier));
             }
             ExpressionNode::Boolean(value) => {
                 return Ok((Expression::Boolean(*value), OperandType::Boolean));
@@ -290,14 +355,19 @@ impl Scope<'_> {
             else {
                 return Err(unavailable("a scalar comparison carrier"));
             };
-            if syntax.type_reference_type(reference).is_none() {
-                return Err(unavailable("a typed comparison carrier"));
+            let carrier = syntax
+                .type_reference_type(reference)
+                .ok_or_else(|| unavailable("a typed comparison carrier"))?;
+            let pool = &syntax.typed.type_pool;
+            if identifier.as_str(ast) == "address" && pool.is_integer(carrier) {
+                return Ok(OperandType::Address);
             }
-            match identifier.as_str(ast) {
-                "u64" => Ok(OperandType::Count),
-                "address" => Ok(OperandType::Address),
-                "bool" => Ok(OperandType::Boolean),
-                _ => Err(unavailable("a built-in comparison carrier")),
+            match pool.scalar_name(carrier).as_deref() {
+                Some("bool") => Ok(OperandType::Boolean),
+                Some(name) => LandedIntegerType::from_name(name)
+                    .map(OperandType::Integer)
+                    .ok_or_else(|| unavailable("a built-in comparison carrier")),
+                None => Err(unavailable("a built-in comparison carrier")),
             }
         };
         match self {
@@ -333,7 +403,13 @@ impl Scope<'_> {
                     scalar(field.type_reference)?,
                 ))
             }
-            Scope::Callable(state) => {
+            Scope::Callable(state, kind) => {
+                if *kind == PackageReviewContractKind::Ensures
+                    && name(handle) == Some("result")
+                    && state.return_type.is_valid()
+                {
+                    return Ok((Expression::Result, scalar(state.return_type)?));
+                }
                 let receiver = match member {
                     Some((receiver, "length")) => receiver,
                     None => name(handle),
@@ -362,8 +438,12 @@ impl Scope<'_> {
                 if member.is_none() {
                     return Ok((parameter, scalar(reference)?));
                 }
+                let collection = match ast.type_references.type_reference(reference) {
+                    TypeReferenceNode::Reference { referee, .. } => *referee,
+                    _ => reference,
+                };
                 if !matches!(
-                    ast.type_references.type_reference(reference),
+                    ast.type_references.type_reference(collection),
                     TypeReferenceNode::FixedArray { .. } | TypeReferenceNode::Slice { .. }
                 ) || syntax.type_reference_type(reference).is_none()
                 {
@@ -373,16 +453,60 @@ impl Scope<'_> {
                     Expression::CollectionLength {
                         collection: Box::new(parameter),
                     },
-                    OperandType::Count,
+                    OperandType::Integer(LandedIntegerType::U64),
                 ))
             }
         }
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum OperandType {
     Address,
-    Count,
+    Integer(LandedIntegerType),
+    Literal(i128),
     Boolean,
+}
+
+impl OperandType {
+    fn compatible(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Literal(value), Self::Integer(carrier))
+            | (Self::Integer(carrier), Self::Literal(value)) => carrier.admits_i128(value),
+            (Self::Literal(left), Self::Literal(right)) => {
+                u64::try_from(left).is_ok() && u64::try_from(right).is_ok()
+            }
+            _ => self == other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_unconditional_route;
+    use semantic_vocabulary::CrashCause::{Abort, Trap};
+    use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
+
+    #[test]
+    fn unguarded_crash_requires_one_matching_checked_route() {
+        let route = CrashRouteBucket {
+            cause: Trap,
+            alternatives: vec![CrashRouteGuard::Truth],
+        };
+        let checked = Some(std::slice::from_ref(&route));
+        assert!(has_unconditional_route(checked, Trap));
+        assert!(!has_unconditional_route(checked, Abort));
+        assert!(!has_unconditional_route(None, Trap));
+        assert!(!has_unconditional_route(
+            Some(&[route.clone(), route]),
+            Trap
+        ));
+        assert!(!has_unconditional_route(
+            Some(&[CrashRouteBucket {
+                cause: Trap,
+                alternatives: Vec::new()
+            }]),
+            Trap,
+        ));
+    }
 }
