@@ -516,3 +516,202 @@ public machine test_flat_merge_sorted_unique_and_incoming_csr()
     let bad: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(3u64, @bad_edges[..], @mutable offsets[..], @mutable incoming_edges[..]);
     require_true(!bad.valid);
 }
+
+public machine test_forward_csr_entry_reachability_and_dense_predecessor_mask()
+    satisfies PayloadReachabilityTests::run
+    crashes? Trap
+{
+    // Graph: 0 -> 1 (e0), 0 -> 2 (e1), 1 -> 2 (e2), 2 -> 3 (e3); node 4 is disconnected (4 -> 3 e4).
+    let no_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 };
+    let edges: [|pr|::FlowEdgeDesc; 5] = [
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 2u64,
+            dst: 3u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 4u64,
+            dst: 3u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+
+    mutable fwd_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable fwd_targets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable fwd_edge_ids: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let fwd_built: |frm|::IncomingCsrBuildResult = |frm|::build_forward_csr(
+        5u64,
+        @edges[..],
+        @mutable fwd_offsets[..],
+        @mutable fwd_targets[..],
+        @mutable fwd_edge_ids[..],
+        @mutable cursors[..]
+    );
+    require_true(fwd_built.valid && fwd_built.total_edges == 5u64);
+
+    // Entry reachability from node 0 reaches {0, 1, 2, 3} and NOT 4.
+    mutable reach_bits: [u64; 1] = [0u64];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|frm|::compute_entry_reachable_bits(5u64, 0u64, @fwd_offsets[..], @fwd_targets[..], @mutable reach_bits[..], @mutable queue[..]));
+    require_true(|frm|::bitset_test_bit(@reach_bits[..], 0u64));
+    require_true(|frm|::bitset_test_bit(@reach_bits[..], 1u64));
+    require_true(|frm|::bitset_test_bit(@reach_bits[..], 2u64));
+    require_true(|frm|::bitset_test_bit(@reach_bits[..], 3u64));
+    require_true(!|frm|::bitset_test_bit(@reach_bits[..], 4u64));
+
+    // Entry reachability from node 1 reaches {1, 2, 3} and NOT 0 or 4.
+    require_true(|frm|::compute_entry_reachable_bits(5u64, 1u64, @fwd_offsets[..], @fwd_targets[..], @mutable reach_bits[..], @mutable queue[..]));
+    require_true(!|frm|::bitset_test_bit(@reach_bits[..], 0u64));
+    require_true(|frm|::bitset_test_bit(@reach_bits[..], 1u64) && |frm|::bitset_test_bit(@reach_bits[..], 2u64) && |frm|::bitset_test_bit(@reach_bits[..], 3u64));
+
+    // Incoming CSR + dense predecessor edge mask for query node 2: marks e0, e1, e2, NOT e3 or e4!
+    mutable inc_offsets: [u64; 17] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let ze: |frm|::IncomingEdge = |frm|::IncomingEdge { src_idx: 0u64, ordinal: 0u64 };
+    mutable inc_edges: [|frm|::IncomingEdge; 32] = [
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze
+    ];
+    let inc_built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(5u64, @edges[..], @mutable inc_offsets[..], @mutable inc_edges[..]);
+    require_true(inc_built.valid && inc_built.total_edges == 5u64);
+
+    mutable edge_mask: [u64; 1] = [0u64];
+    mutable visited: [u64; 1] = [0u64];
+    require_true(|frm|::predecessor_edge_mask_from_incoming(
+        5u64,
+        5u64,
+        2u64,
+        @inc_offsets[..],
+        @inc_edges[..],
+        @mutable edge_mask[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
+    require_true(|frm|::bitset_test_bit(@edge_mask[..], 0u64));
+    require_true(|frm|::bitset_test_bit(@edge_mask[..], 1u64));
+    require_true(|frm|::bitset_test_bit(@edge_mask[..], 2u64));
+    require_true(!|frm|::bitset_test_bit(@edge_mask[..], 3u64));
+    require_true(!|frm|::bitset_test_bit(@edge_mask[..], 4u64));
+
+    // Negative twin: out-of-range query node fails closed.
+    require_true(!|frm|::predecessor_edge_mask_from_incoming(
+        5u64,
+        5u64,
+        9u64,
+        @inc_offsets[..],
+        @inc_edges[..],
+        @mutable edge_mask[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
+
+    // Root summary lookup: small linear (<= 8) and large binary search (> 8).
+    let small_roots: [u64; 3] = [2u64, 7u64, 15u64];
+    require_true(|frm|::root_in_sorted_summary(@small_roots[..], 7u64));
+    require_true(!|frm|::root_in_sorted_summary(@small_roots[..], 8u64));
+
+    let large_roots: [u64; 10] = [
+        1u64,
+        3u64,
+        5u64,
+        7u64,
+        9u64,
+        11u64,
+        13u64,
+        15u64,
+        17u64,
+        19u64
+    ];
+    require_true(|frm|::root_in_sorted_summary(@large_roots[..], 1u64));
+    require_true(|frm|::root_in_sorted_summary(@large_roots[..], 13u64));
+    require_true(|frm|::root_in_sorted_summary(@large_roots[..], 19u64));
+    require_true(!|frm|::root_in_sorted_summary(@large_roots[..], 12u64));
+}
