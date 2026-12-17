@@ -10,6 +10,7 @@ use values.omg as val;
 use admission.omg as adm;
 use behavior_exclusions.omg as be;
 use work.omg as wk;
+use build_model_entrypoints.omg as bm_ep;
 
 public data BuildModelTestBufs {
     sponsor_a: |acc|::BuildEvaluationSponsor;
@@ -779,4 +780,65 @@ public machine test_sponsored_and_unsponsored_work_meters(
     require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
     require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
     require_true(bufs.inv_b.work_units == 0u64 && bufs.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
+}
+
+public machine test_wired_all_build_model_entrypoints(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+{
+    let meas: |c|::EvaluationMeasurementIdentity = |bm_ep|::bm_measurement_current();
+    let lim: |c|::BuildEvaluationSponsorLimits = |c|::BuildEvaluationSponsorLimits {
+        work_budget: 100u64,
+        maximum_build_log_bytes: 1024u64,
+        maximum_filesystem_operation_attempts: 16u64,
+        maximum_live_filesystem_handles: 8u64,
+        maximum_live_storage_cells: 64u64,
+        maximum_live_payload_bytes: 4096u64,
+        maximum_result_storage_cells: 32u64,
+        maximum_result_payload_bytes: 2048u64
+    };
+    require_true(|bm_ep|::bm_sponsor_new(1u64, lim, meas, @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    let rcpt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
+        artifact_id: 10u64,
+        has_target: true,
+        target_id: 2u64,
+        declaration_id: 3u64,
+        requester: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 7u64 }
+    };
+    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 10u64, true, 2u64, 3u64) == |adm|::ADMIT_OK);
+    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 11u64, true, 2u64, 3u64) == |adm|::ADMIT_ERR_ARTIFACT_MISMATCH);
+    let sp1: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 10u32 };
+    let sp2: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 12u32 };
+    require_true(|bm_ep|::bm_source_span_eq(sp1, sp1));
+    require_true(!|bm_ep|::bm_source_span_eq(sp1, sp2));
+    mutable preps: |rec|::DependencyPreparations;
+    mutable d_pkg: [u8; 32];
+    mutable d_in: [u8; 32];
+    d_pkg[0u64] = 1u8;
+    d_in[0u64] = 2u8;
+    let dep_item: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
+        purpose: 0u8,
+        request_ordinal: 0u64,
+        package_digest: d_pkg,
+        inputs: d_in,
+        has_child_build_source: false,
+        child_build_source: d_in,
+        has_handoff: false,
+        handoff: d_in
+    };
+    require_true(|bm_ep|::bm_preparations_add(@mutable preps, dep_item));
+    let pub_bad: |val|::PublishBehaviorExclusionResult = |bm_ep|::bm_behavior_exclusion_publish(|val|::AuthoredBehaviorExclusion {
+        kind: 99u8,
+        value_code: 0u32,
+        service_identity_id: 0u32,
+        case_or_service_symbol: 0u32,
+        selecting_machine: 0u32,
+        span_start: 0u32,
+        span_len: 0u32
+    });
+    require_true(!pub_bad.ok);
+    let m: |wk|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
+    require_true(!|wk|::meter_is_sponsored(@m));
 }

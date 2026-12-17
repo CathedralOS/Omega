@@ -1,9 +1,18 @@
 // Parent facade wiring `acceptance-and-validation`, `closure-recovery`, and
-// `settled-roster` into `compiler_build_providers`.
+// `settled-roster` plus all 7 direct `compiler_build_providers` modules
+// (`acceptance`, `evaluated_bindings`, `plans`, `providers`, `review_index`,
+// `selections`, `service_schemas`).
 
 use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
 use {build_provider_closure_recovery}/closure_recovery.omg as cr;
 use {build_providers_settled_roster}/settled_roster.omg as sr;
+use acceptance.omg as acc;
+use evaluated_bindings.omg as eb;
+use plans.omg as pl;
+use providers.omg as prov;
+use review_index.omg as ri;
+use selections.omg as sel;
+use service_schemas.omg as ss;
 
 public machine validate_provider_plan_header(
     header: |smv|::PlanHeaderCheck
@@ -25,4 +34,91 @@ public machine settled_roster_contains_identity(
     requires len <= table.length
 {
     |sr|::contains_u64(table, len, target)
+}
+
+public machine prov_role_canonical_tag(
+    role: u8
+) -> u8 {
+    |acc|::role_canonical_tag(role)
+}
+
+public machine prov_evaluated_binding_usage_validate(
+    usage: @|eb|::EvaluatedBindingUsage
+) -> u8 {
+    |eb|::evaluated_binding_usage_validate(usage)
+}
+
+public machine prov_empty_short_text(
+) -> |pl|::ShortText {
+    |pl|::empty_short_text()
+}
+
+public machine prov_recover_and_verify_provider_closure(
+    candidate_comparison: |cr|::CandidateRecoveryComparison,
+    selected_identities: @[u64],
+    selected_count: u64,
+    recovered_settled: @[u64],
+    recovered_settled_count: u64,
+    candidate_settled: @[u64],
+    candidate_settled_count: u64,
+    external_applications: [|cr|::ExternalApplicationCheck; 8],
+    external_application_count: u64,
+    resolved_services: [u64; 8],
+    resolved_service_count: u64,
+    upper_bound_services: [u64; 8],
+    upper_bound_service_count: u64,
+    specializations: [|cr|::SpecializationFilterRow; 8],
+    specialization_count: u64
+) -> |prov|::ClosureRecoveryVerificationResult
+    requires selected_count <= selected_identities.length
+    requires recovered_settled_count <= recovered_settled.length
+    requires candidate_settled_count <= candidate_settled.length
+    requires external_application_count <= 8u64
+    requires resolved_service_count <= 8u64
+    requires upper_bound_service_count <= 8u64
+    requires specialization_count <= 8u64
+{
+    |prov|::recover_and_verify_provider_closure(
+        candidate_comparison,
+        selected_identities,
+        selected_count,
+        recovered_settled,
+        recovered_settled_count,
+        candidate_settled,
+        candidate_settled_count,
+        external_applications,
+        external_application_count,
+        resolved_services,
+        resolved_service_count,
+        upper_bound_services,
+        upper_bound_service_count,
+        specializations,
+        specialization_count
+    )
+}
+
+public machine prov_domain_coord_cmp(
+    a: |ri|::DomainCoordinate,
+    b: |ri|::DomainCoordinate
+) -> i8 {
+    |ri|::domain_coord_cmp(a, b)
+}
+
+public machine prov_validate_provider_plan_rows(
+    plan_id: u64,
+    slot_id: u64,
+    origin_pkg_id: u64,
+    has_provider_type: bool,
+    methods: @[|sel|::SchemaMethodSummary],
+    rows: @[|sel|::PlanRowSummary]
+) -> u8 {
+    |sel|::validate_provider_plan_rows(plan_id, slot_id, origin_pkg_id, has_provider_type, methods, rows)
+}
+
+public machine prov_calling_plan_agrees(
+    a: @|ss|::ServiceCallingPlan,
+    b: @|ss|::ServiceCallingPlan,
+    agreement: u8
+) -> bool {
+    |ss|::calling_plan_agrees(a, b, agreement)
 }
