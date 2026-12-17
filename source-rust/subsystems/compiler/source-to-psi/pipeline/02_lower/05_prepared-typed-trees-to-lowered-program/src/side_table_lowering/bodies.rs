@@ -2,6 +2,7 @@
 //! additive side-tables into `crate::body::Body` (zero AST cloning).
 
 mod active_visitation;
+mod coverage;
 mod domain_indices;
 mod observations;
 mod packages;
@@ -134,6 +135,7 @@ pub(crate) fn lower_const_initializer_body(
         evidence: Default::default(),
         signatures,
         source: MachineSource::Item(item_handle),
+        state_index: 0,
         machine_id,
         active_spec: None,
         spec_type_args: &scratch.spec_type_args,
@@ -402,6 +404,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) context: &'a mut SideTableContext<'ctx>,
     pub(super) signatures: &'a IdTable<MachineId, Signature>,
     pub(super) source: MachineSource,
+    state_index: usize,
     pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
     spec_type_args: &'a [u32],
@@ -563,6 +566,7 @@ fn lower_single_machine(
         evidence,
         signatures,
         source: plan.source,
+        state_index: plan.state_index,
         machine_id: plan.machine_id,
         active_spec: plan.spec_id,
         spec_type_args: &scratch.spec_type_args,
@@ -1480,6 +1484,56 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    /// The host only reads the activation identity. Check the source receiver
+    /// before adapting it to the shared preparation boundary.
+    pub(super) fn selection_receiver(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
+        use crate::lower::places::{borrowed_access, require_access};
+        use terminal_psi::StructuralAccess;
+        let receiver = self.lower_expression(handle)?;
+        let mut current = &receiver;
+        let mut at_receiver = true;
+        loop {
+            let access = match current.result {
+                Some(ValueType::Record(record, ..)) => {
+                    match self.context.records.get(record).map(|row| &row.shape) {
+                        Some(StorageShape::Reference { access, .. }) => Some(*access),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+            .or_else(|| match current.kind {
+                ExpressionKind::Slot(slot) => self.scope.borrowed_access(slot).map(borrowed_access),
+                ExpressionKind::Borrow { access, .. } => Some(borrowed_access(access)),
+                _ => None,
+            });
+            if let Some(access) = access {
+                require_access(
+                    self.machine_id,
+                    receiver.source,
+                    access,
+                    StructuralAccess::MutableBorrow,
+                )?;
+            } else if at_receiver {
+                return Err(crate::reject(
+                    self.machine_id,
+                    receiver.source,
+                    "Build selection requires a mutable reference to the current activation",
+                ));
+            }
+            at_receiver = false;
+            current = match &current.kind {
+                ExpressionKind::Referent(base)
+                | ExpressionKind::Borrow { place: base, .. }
+                | ExpressionKind::Field { base, .. }
+                | ExpressionKind::Index { base, .. }
+                | ExpressionKind::Payload { base, .. } => base,
+                _ => break,
+            };
+        }
+        Ok(receiver)
+    }
+
     pub(super) fn adapt_call_argument(
         &mut self,
         arg_handle: ExpressionHandle,
@@ -1973,13 +2027,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                         )
                 );
-                // An immutable binding can still hold an exclusive loan. Give
-                // the checker a descriptor whose lifetime follows the binding.
-                // Slice views already carry their own loan.
-                let borrows_place = is_ref
-                    && local.initial_value.is_valid()
-                    && matches!(self.context.syntax.expressions.expression(local.initial_value),
-                        ExpressionNode::Borrow(borrow) if borrow.access != language_core::ReferenceAccess::Shared);
+                // A loan lives until the last use of its descriptor, even for
+                // a shared borrow under a domain cast. Views carry their own loan.
+                let borrows_place = is_ref && local.initial_value.is_valid() && {
+                    let expressions = &self.context.syntax.expressions;
+                    let mut initializer = expressions.expression(local.initial_value);
+                    while let ExpressionNode::Cast(cast) = initializer {
+                        initializer = expressions.expression(cast.value);
+                    }
+                    matches!(initializer, ExpressionNode::Borrow(_))
+                };
                 let is_stored_ref_local = is_ref
                     && (local.is_mutable
                         || (!is_slice_view_local && (is_recast_init || borrows_place)));
@@ -2671,6 +2728,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                             }
                             self.saved_subjects.truncate(saved_subjects_len);
+                        }
+                        if default_arm.is_none() {
+                            self.check_generic_coverage(
+                                subjects[0],
+                                &subject_expr,
+                                record_id,
+                                arms.iter().map(|(selector, _, _)| selector.case),
+                                SourceOrigin::of(dispatch.source_span),
+                            )?;
                         }
                         out.push(Statement::Dispatch {
                             subject: subject_expr,
@@ -6452,6 +6518,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 _ => None,
             };
             let mut named_domain_excluded = false;
+            let mut written_cases = Vec::new();
 
             // The first literal's failure establishes its complement without
             // reasoning about the arithmetic that produced the saved Boolean.
@@ -6489,6 +6556,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(MatchPattern::Value(pattern_expr)) => {
                         if let Some(record_id) = sum_record_id {
                             let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                            if !self.spec_type_args.is_empty() {
+                                written_cases.push(case_index);
+                            }
                             match self.sum_case_exclusion(record_id, &operand.value, case_index) {
                                 SumCaseExclusion::DefaultDomain => continue,
                                 SumCaseExclusion::NamedDomain => {
@@ -6591,6 +6661,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if let Some(record_id) = sum_record_id {
                             let case_index =
                                 self.resolve_case_index(record_id, destructure.head)?;
+                            if !self.spec_type_args.is_empty() {
+                                written_cases.push(case_index);
+                            }
                             match self.sum_case_exclusion(record_id, &operand.value, case_index) {
                                 SumCaseExclusion::DefaultDomain => continue,
                                 SumCaseExclusion::NamedDomain => {
@@ -6710,6 +6783,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                 }
+            }
+            if default.is_none()
+                && let Some(record) = sum_record_id
+            {
+                let subject = expressions.match_subject(capture_handles[0]).subject;
+                self.check_generic_coverage(
+                    subject,
+                    &operand.value,
+                    record,
+                    written_cases.into_iter(),
+                    source,
+                )?;
             }
             if named_domain_excluded {
                 for (selector, arm_value) in &mut arms {
@@ -8430,22 +8515,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Expression("address_of requires one storage reference operand"),
             ));
         };
-        let mut place = match self.context.syntax.expressions.expression(*operand).clone() {
-            ExpressionNode::Borrow(borrow) => self.lower_expression(borrow.target)?,
-            _ => self.lower_expression(*operand)?,
+        let argument = self.lower_expression(*operand)?;
+        let invalid = || {
+            crate::reject(
+                self.machine_id,
+                source,
+                "address_of needs an ordinary reference to addressable storage",
+            )
         };
-        if let Some(ValueType::Record(record_id, _, _)) = place.result
-            && let Some(crate::body::StorageShape::Reference { referent, .. }) =
-                self.context.records.get(record_id).map(|row| &row.shape)
-        {
-            let referent_ty = ValueType::record(*referent);
-            place = Expression {
-                call_context: None,
-                source: place.source,
-                result: Some(referent_ty),
-                kind: ExpressionKind::Referent(Box::new(place)),
-            };
-        }
+        let place = match argument.kind {
+            ExpressionKind::Borrow { place, .. } => *place,
+            ExpressionKind::Slot(slot) if self.scope.is_borrowed(slot) => argument,
+            _ => {
+                let Some(ValueType::Record(record, qualification, _)) = argument.result else {
+                    return Err(invalid());
+                };
+                let Some(StorageShape::Reference { referent, .. }) =
+                    self.context.records.get(record).map(|row| &row.shape)
+                else {
+                    return Err(invalid());
+                };
+                Expression {
+                    call_context: None,
+                    source: argument.source,
+                    result: Some(
+                        element_value_type_for_record(self.context, *referent, qualification)
+                            .ok_or_else(invalid)?,
+                    ),
+                    kind: ExpressionKind::Referent(Box::new(argument)),
+                }
+            }
+        };
         let home = match place.result {
             Some(ValueType::Record(record_id, _, _)) => self
                 .context

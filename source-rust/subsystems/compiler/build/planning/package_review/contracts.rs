@@ -6,13 +6,14 @@ use numeric_literals::LandedIntegerType;
 use review_evidence::record::{
     PackageReviewCallableContract, PackageReviewContractBinaryOperator as Comparison,
     PackageReviewContractExpression as Expression, PackageReviewContractFact as Fact,
-    PackageReviewContractKind, PackageReviewContractOperatorMeaning, PackageReviewNominalIdentity,
+    PackageReviewContractKind, PackageReviewContractOperatorMeaning,
+    PackageReviewContractUnaryOperator, PackageReviewNominalIdentity,
 };
 use source_compiler::{
     compile_product::PackageDeclarations, representations::source_inputs::SourceMap,
 };
 use syntax_trees::{
-    expression::{BinaryOperator, ExpressionHandle, ExpressionNode},
+    expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator},
     item::{CapabilityContractKind, DataDefinition, DataMember, Machine, ProofFact, State},
     types::{TypeReferenceHandle, TypeReferenceNode},
 };
@@ -317,7 +318,19 @@ impl Scope<'_> {
                 None
             }
         };
-        let member = match ast.expressions.expression(handle) {
+        // Keep the dereference in the review expression. A parameter's
+        // reference identity and its current scalar contents are distinct.
+        let dereferenced = match ast.expressions.expression(handle) {
+            ExpressionNode::Unary(unary)
+                if unary.operator == UnaryOperator::Dereference
+                    && matches!(self, Scope::Callable(..))
+                    && name(unary.operand).is_some() =>
+            {
+                Some(unary.operand)
+            }
+            _ => None,
+        };
+        let member = match ast.expressions.expression(dereferenced.unwrap_or(handle)) {
             ExpressionNode::Integer(value) => {
                 let number = value
                     .value_bignum()
@@ -412,7 +425,7 @@ impl Scope<'_> {
                 }
                 let receiver = match member {
                     Some((receiver, "length")) => receiver,
-                    None => name(handle),
+                    None => name(dereferenced.unwrap_or(handle)),
                     _ => None,
                 }
                 .ok_or_else(|| unavailable("the parameter of a comparison"))?;
@@ -435,6 +448,24 @@ impl Scope<'_> {
                         .try_into()
                         .map_err(|_| unavailable("the parameter ordinal"))?,
                 );
+                if dereferenced.is_some() {
+                    let TypeReferenceNode::Reference {
+                        access, referee, ..
+                    } = ast.type_references.type_reference(reference)
+                    else {
+                        return Err(unavailable("a reference parameter for dereference"));
+                    };
+                    if *access == language_core::ReferenceAccess::WriteOnly {
+                        return Err(unavailable("a readable comparison parameter"));
+                    }
+                    return Ok((
+                        Expression::Unary {
+                            operator: PackageReviewContractUnaryOperator::Dereference,
+                            operand: Box::new(parameter),
+                        },
+                        scalar(*referee)?,
+                    ));
+                }
                 if member.is_none() {
                     return Ok((parameter, scalar(reference)?));
                 }

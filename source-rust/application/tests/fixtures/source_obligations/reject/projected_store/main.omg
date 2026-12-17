@@ -1,0 +1,7 @@
+data Leaf { value: u32; }
+data Root { leaf: Leaf; }
+machine set(root: @Root) { root.leaf.value = 1; }
+machine main() {
+    mutable root: Root = Root { leaf: Leaf { value: 0 } };
+    set(@mutable root);
+}

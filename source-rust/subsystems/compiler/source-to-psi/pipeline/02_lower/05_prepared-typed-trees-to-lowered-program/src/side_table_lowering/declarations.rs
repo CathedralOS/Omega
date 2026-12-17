@@ -419,6 +419,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 && matches!(
                     method_name.as_str(),
                     "prepare"
+                        | "select"
                         | "bind"
                         | "bind_description"
                         | "describe_service"

@@ -115,6 +115,7 @@ mod lending;
 mod locate;
 mod paths;
 mod reads;
+pub(crate) use reads::require_access;
 #[cfg(test)]
 mod tests;
 mod writes;

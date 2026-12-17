@@ -1,0 +1,10 @@
+use main.omg as app;
+data Setup<'activation, 'storage> { plan: @'activation BuildPlan<'storage>; }
+machine configure(setup: @mutable Setup) {
+    Build::bind(setup.plan, windows_x86_64::ProgramEntry, |app|::main);
+}
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "receiver" };
+    mutable setup: Setup = Setup { plan: builder };
+    configure(@mutable setup);
+}

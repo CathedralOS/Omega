@@ -1,0 +1,5 @@
+machine read(value: @u32) -> u32 requires $value < 8 { $value }
+machine main() {
+    let value: u32 = 8;
+    let observed: u32 = read(@value);
+}

@@ -289,7 +289,10 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
-        BuildCall::SelectProvider | BuildCall::BindNative | BuildCall::ExportNative => {
+        BuildCall::SelectProvider
+        | BuildCall::SelectRepresentation
+        | BuildCall::BindNative
+        | BuildCall::ExportNative => {
             let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
@@ -303,8 +306,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        BuildCall::SelectRepresentation
-        | BuildCall::AcceptBoundary
+        BuildCall::AcceptBoundary
         | BuildCall::ExcludeService
         | BuildCall::EnableUnsafe
         | BuildCall::RequireWireCompatibility
@@ -316,7 +318,7 @@ pub(super) fn try_lower_designated_build_statement(
                     Unserved::Call("designated Build::* operation requires a builder argument"),
                 ));
             };
-            let _ = lowerer.lower_expression(builder_arg)?;
+            let _ = lowerer.selection_receiver(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
                 path: format!("Build::{operation_name}"),
@@ -392,7 +394,7 @@ pub(super) fn emit_root_binding(
         span: call_span,
     });
     let builder_expr = if receiver_handle.is_valid() {
-        Some(lowerer.lower_expression(receiver_handle)?)
+        Some(lowerer.selection_receiver(receiver_handle)?)
     } else {
         None
     };
@@ -971,12 +973,18 @@ fn lower_targeted_selection(
     } else {
         (None, options)
     };
-    let builder_value = lowerer.lower_expression(*builder)?;
+    let builder_value = if operation == BuildOperation::TestGroupRegistration {
+        lowerer.lower_expression(*builder)?
+    } else {
+        lowerer.selection_receiver(*builder)?
+    };
     let (selection, value, locator) = match (operation, target, rest) {
         (BuildOperation::TestGroupRegistration, None, []) => {
             (Selection::RegisterTestGroup, None, None)
         }
-        (BuildOperation::ProviderSelection, None, []) => (Selection::Select, None, None),
+        (BuildOperation::ProviderSelection | BuildOperation::RepresentationSelection, None, []) => {
+            (Selection::Select, None, None)
+        }
         (BuildOperation::ProviderSelection, Some(_), []) => (
             Selection::SelectProvider,
             Some((

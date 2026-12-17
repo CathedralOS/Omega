@@ -560,15 +560,11 @@ impl PackageDeclarations {
         files: &crate::source_inputs::SourceMap,
         schema: &syntax_trees::item::TraitDefinition,
     ) -> bool {
-        use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
-        files
-            .file_at(schema.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
-            .and_then(source_symbol_table::source_symbols::recognize_bundled_core_file)
-            .and_then(|file| {
-                CoreVocabularyCatalog::classify_bundled(file, schema.name.as_str(&self.syntax.ast))
-            })
-            == Some(CoreVocabulary::OpaqueRepresentation)
+        declaration_lookup::opaque_representations::is_representation_trait(
+            &self.syntax.ast,
+            files,
+            schema,
+        )
     }
     pub fn signature_type(
         &self,

@@ -283,6 +283,11 @@ fn extract_build_companions(
                                         });
                                 }
                                 (
+                                    BuildOperation::RepresentationSelection,
+                                    Selection::Prepare | Selection::Select,
+                                    None,
+                                )
+                                | (
                                     BuildOperation::ProviderSelection,
                                     Selection::Prepare
                                     | Selection::Select

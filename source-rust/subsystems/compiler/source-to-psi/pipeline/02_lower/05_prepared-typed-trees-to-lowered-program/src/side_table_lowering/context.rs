@@ -5440,28 +5440,12 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("unit payload field in sum variant"),
                             )
                         })?;
-                    let value_type = if let Some(ref_access) = self.reference_access(field_type_id)
-                    {
-                        let structural_access = match ref_access {
-                            language_core::ReferenceAccess::Shared => {
-                                StructuralAccess::SharedBorrow
-                            }
-                            language_core::ReferenceAccess::Mutable => {
-                                StructuralAccess::MutableBorrow
-                            }
-                            language_core::ReferenceAccess::WriteOnly => {
-                                StructuralAccess::WriteOnlyBorrow
-                            }
-                        };
-                        let ref_record_id = self.intern_reference_record(
-                            machine_id,
-                            lowered_value,
-                            structural_access,
-                        )?;
-                        ValueType::record(ref_record_id)
-                    } else {
-                        lowered_value
-                    };
+                    let value_type = self.stored_field_type(
+                        machine_id,
+                        field.type_reference,
+                        field_type_id,
+                        lowered_value,
+                    )?;
                     let field_id = self.allocate_field_id();
                     let field_name = field.name.as_str(self.syntax).to_owned();
                     payload_names.push(field_name.clone());
@@ -5530,20 +5514,12 @@ impl<'a> SideTableContext<'a> {
                             Unserved::Type("unit field in data record"),
                         )
                     })?;
-                let value_type = if let Some(ref_access) = self.reference_access(field_type_id) {
-                    let structural_access = match ref_access {
-                        language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
-                        language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
-                        language_core::ReferenceAccess::WriteOnly => {
-                            StructuralAccess::WriteOnlyBorrow
-                        }
-                    };
-                    let ref_record_id =
-                        self.intern_reference_record(machine_id, lowered_value, structural_access)?;
-                    ValueType::record(ref_record_id)
-                } else {
-                    lowered_value
-                };
+                let value_type = self.stored_field_type(
+                    machine_id,
+                    field.type_reference,
+                    field_type_id,
+                    lowered_value,
+                )?;
                 let field_id = self.allocate_field_id();
                 let field_name = field.name.as_str(self.syntax).to_owned();
                 field_names.push(field_name.clone());
@@ -5562,6 +5538,30 @@ impl<'a> SideTableContext<'a> {
                 Vec::new(),
             ))
         }
+    }
+
+    fn stored_field_type(
+        &mut self,
+        machine: MachineId,
+        reference: TypeReferenceHandle,
+        field_type: TypeId,
+        lowered: ValueType,
+    ) -> Checked<ValueType> {
+        let Some(access) = self.reference_access(field_type) else {
+            return Ok(lowered);
+        };
+        // The type pool groups both exclusive modes together. Keep the
+        // declared permission when materializing a reference descriptor.
+        let access = match self.syntax.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Reference { access, .. } => *access,
+            _ => access,
+        };
+        let descriptor = self.intern_reference_record(
+            machine,
+            lowered,
+            crate::lower::places::borrowed_access(access),
+        )?;
+        Ok(ValueType::record(descriptor))
     }
 
     /// Returns reference access if `type_id` is a `TypeKind::Reference` (and not a slice

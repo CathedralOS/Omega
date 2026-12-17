@@ -526,6 +526,29 @@ pub(super) fn conflict_statement(
             "as mutable through a shared reference, which grants no mutation"
         }
         crate::LoanConflict::ObserveWhileExclusive => {
+            if let Construct::Operation(operation) = conflict.at
+                && let Some(body) = elaboration.module.machine(machine)
+                && body.operation(operation).is_some_and(|row| {
+                    matches!(
+                        row.kind,
+                        terminal_psi::OperationKind::StorageAddress { .. }
+                            | terminal_psi::OperationKind::StorageAlignment { .. }
+                    )
+                })
+                && let Some(span) = elaboration
+                    .sources
+                    .get(machine)
+                    .and_then(|sources| sources.obligations.get(conflict.loan))
+                    .and_then(|origin| origin.span())
+                && let Some(terminal_check_tables::names::Binder::Local(name)) = elaboration
+                    .names
+                    .get(machine)
+                    .and_then(|names| names.binder(span))
+            {
+                return format!(
+                    "storage is observed outside its live exclusive reference: a borrow uses one place as both mutable and read-only while local borrow `{name}` is still active"
+                );
+            }
             return retained_access_conflict(elaboration, machine, conflict).unwrap_or_else(|| {
                 "storage is observed outside its live exclusive reference".into()
             });

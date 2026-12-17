@@ -24,7 +24,7 @@ impl CheckedSourceCall {
     }
 
     pub const fn is_source_free(&self) -> bool {
-        { true }
+        true
     }
 
     pub const fn requester(&self) -> SymbolHandle {
