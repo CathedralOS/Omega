@@ -1,0 +1,1240 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/invariants.rs`
+//
+// Always-on O(N) post-allocation, spill-slot, and frame-layout invariant verifier:
+// 1. Program function count and machine-ID alignment verification.
+// 2. O(|V| + |E|) function physical register home verification with 128-bit
+//    unit-footprint bitmasks (`units U write_units`).
+// 3. O(|B| + |I|) intra-block + flat-CSR predecessor backward spill-reload
+//    clobber verification (`#10455` bug class).
+// 4. O(S) sorted fast-path (and unsorted fallback) frame-layout byte-range
+//    bounds and disjointness verification.
+
+public const INVARIANT_OK: u8 = 0u8;
+public const INVARIANT_ERR_FUNCTION_COUNT_MISMATCH: u8 = 1u8;
+public const INVARIANT_ERR_FUNCTION_MACHINE_MISMATCH: u8 = 2u8;
+public const INVARIANT_ERR_MISSING_REGISTER_HOME: u8 = 3u8;
+public const INVARIANT_ERR_DUPLICATE_REGISTER_HOME: u8 = 4u8;
+public const INVARIANT_ERR_UNKNOWN_REGISTER_VIEW: u8 = 5u8;
+public const INVARIANT_ERR_CONFLICTING_PHYSICAL_REGISTER: u8 = 6u8;
+public const INVARIANT_ERR_CLOBBERED_SPILL_RELOAD: u8 = 7u8;
+public const INVARIANT_ERR_CONFLICTING_FRAME_SLOTS: u8 = 8u8;
+public const INVARIANT_ERR_FRAME_SLOT_OUT_OF_BOUNDS: u8 = 9u8;
+public const INVARIANT_ERR_SCRATCH_CAPACITY: u8 = 10u8;
+
+public const NO_VIEW_ASSIGNED: u32 = 4294967295u32;
+public const NO_SHARED_UNIT: u32 = 4294967295u32;
+
+public data ViewFootprintMask [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data HomeAssignmentRow [copy] {
+    vreg: u32;
+    view: u32;
+}
+
+public data LiveRangeSummaryRow [copy] {
+    vreg: u32;
+    occurrence_count: u32;
+    fragment_count: u32;
+}
+
+public data InterferenceEdgeRow [copy] {
+    lower: u32;
+    higher: u32;
+}
+
+public data InvariantOutcome [copy] {
+    status: u8;
+    primary_id: u64;
+    secondary_id: u64;
+    first_view: u32;
+    second_view: u32;
+    shared_unit: u32;
+}
+
+public data BlockInstRow [copy] {
+    inst_id: u32;
+    writes_target_slot: bool;
+}
+
+public data BlockInstRange [copy] {
+    start: u32;
+    len: u32;
+    terminator_id: u32;
+    terminator_writes_target_slot: bool;
+}
+
+public data SpillReloadSite [copy] {
+    block_idx: u32;
+    reload_inst_id: u32;
+}
+
+public data FrameLayoutSlotRow [copy] {
+    slot_id: u32;
+    offset: u64;
+    size: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Function count and machine-ID alignment (`verify_post_allocation_invariants`)
+// ---------------------------------------------------------------------------
+
+machine check_machine_alignment_loop(
+    selected_machines: @[u64],
+    range_machines: @[u64],
+    home_machines: @[u64],
+    idx: u64
+) -> InvariantOutcome
+    requires selected_machines.length == range_machines.length
+    requires selected_machines.length == home_machines.length
+    requires idx <= selected_machines.length
+    terminates by selected_machines.length - idx
+{
+    transition idx < selected_machines.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let sm: u64 = selected_machines[idx];
+            match sm != range_machines[idx] || sm != home_machines[idx] {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_FUNCTION_MACHINE_MISMATCH,
+                        primary_id: sm,
+                        secondary_id: range_machines[idx],
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> check_machine_alignment_loop(selected_machines, range_machines, home_machines, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_program_function_alignment(
+    selected_machines: @[u64],
+    range_machines: @[u64],
+    home_machines: @[u64]
+) -> InvariantOutcome {
+    match selected_machines.length != range_machines.length || selected_machines.length != home_machines.length {
+        true ->
+            InvariantOutcome {
+                status: INVARIANT_ERR_FUNCTION_COUNT_MISMATCH,
+                primary_id: selected_machines.length,
+                secondary_id: home_machines.length,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        false -> check_machine_alignment_loop(selected_machines, range_machines, home_machines, 0u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. O(|V| + |E|) physical register home verification (`verify_function_register_homes`)
+// ---------------------------------------------------------------------------
+
+public machine footprints_intersect(
+    a: ViewFootprintMask,
+    b: ViewFootprintMask
+) -> bool {
+    (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
+}
+
+machine first_set_bit_u64_loop(
+    mask: u64,
+    bit: u32
+) -> u32
+    requires bit <= 64u32
+    terminates by 64u32 - bit
+{
+    transition bit < 64u32 {
+        false -> NO_SHARED_UNIT,
+        true -> {
+            let shifted: u64 = mask >>(bit as u64);
+            match (shifted & 1u64) != 0u64 {
+                true -> bit,
+                false -> first_set_bit_u64_loop(mask, bit + 1u32)
+            }
+        }
+    }
+}
+
+public machine first_shared_unit(
+    a: ViewFootprintMask,
+    b: ViewFootprintMask
+) -> u32 {
+    let lo_shared: u64 = a.lo & b.lo;
+    match lo_shared != 0u64 {
+        true -> first_set_bit_u64_loop(lo_shared, 0u32),
+        false -> {
+            let hi_shared: u64 = a.hi & b.hi;
+            match hi_shared != 0u64 {
+                true -> {
+                    let hi_bit: u32 = first_set_bit_u64_loop(hi_shared, 0u32);
+                    match hi_bit < 64u32 {
+                        true -> 64u32 + hi_bit,
+                        false -> NO_SHARED_UNIT
+                    }
+                },
+                false -> NO_SHARED_UNIT
+            }
+        }
+    }
+}
+
+machine clear_assigned_loop(
+    assigned: @mutable [u32],
+    idx: u64
+)
+    requires idx <= assigned.length
+    terminates by assigned.length - idx
+{
+    transition idx < assigned.length {
+        false -> {},
+        true -> {
+            assigned[idx] = NO_VIEW_ASSIGNED;
+            clear_assigned_loop(assigned, idx + 1u64)
+        }
+    }
+}
+
+machine record_homes_loop(
+    assignments: @[HomeAssignmentRow],
+    view_count: u64,
+    assigned: @mutable [u32],
+    idx: u64
+) -> InvariantOutcome
+    requires idx <= assignments.length
+    terminates by assignments.length - idx
+{
+    transition idx < assignments.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let row: HomeAssignmentRow = assignments[idx];
+            let vid: u64 = row.view as u64;
+            let vreg_idx: u64 = row.vreg as u64;
+            match vid >= view_count {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_UNKNOWN_REGISTER_VIEW,
+                        primary_id: vreg_idx,
+                        secondary_id: 0u64,
+                        first_view: row.view,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false ->
+                    match vreg_idx >= assigned.length {
+                        true ->
+                            InvariantOutcome {
+                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                primary_id: vreg_idx,
+                                secondary_id: assigned.length,
+                                first_view: row.view,
+                                second_view: 0u32,
+                                shared_unit: NO_SHARED_UNIT
+                            },
+                        false ->
+                            match assigned[vreg_idx] != NO_VIEW_ASSIGNED {
+                                true ->
+                                    InvariantOutcome {
+                                        status: INVARIANT_ERR_DUPLICATE_REGISTER_HOME,
+                                        primary_id: vreg_idx,
+                                        secondary_id: 0u64,
+                                        first_view: assigned[vreg_idx],
+                                        second_view: row.view,
+                                        shared_unit: NO_SHARED_UNIT
+                                    },
+                                false -> {
+                                    assigned[vreg_idx] = row.view;
+                                    record_homes_loop(assignments, view_count, assigned, idx + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_live_ranges_assigned_loop(
+    ranges: @[LiveRangeSummaryRow],
+    assigned: @[u32],
+    idx: u64
+) -> InvariantOutcome
+    requires idx <= ranges.length
+    terminates by ranges.length - idx
+{
+    transition idx < ranges.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let r: LiveRangeSummaryRow = ranges[idx];
+            let is_live: bool = r.occurrence_count > 0u32 || r.fragment_count > 0u32;
+            let vreg_idx: u64 = r.vreg as u64;
+            let missing: bool = is_live && (vreg_idx >= assigned.length || assigned[vreg_idx] == NO_VIEW_ASSIGNED);
+            match missing {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_MISSING_REGISTER_HOME,
+                        primary_id: vreg_idx,
+                        secondary_id: 0u64,
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> check_live_ranges_assigned_loop(ranges, assigned, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_interference_edges_loop(
+    edges: @[InterferenceEdgeRow],
+    assigned: @[u32],
+    footprints: @[ViewFootprintMask],
+    idx: u64
+) -> InvariantOutcome
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let e: InterferenceEdgeRow = edges[idx];
+            let lo_idx: u64 = e.lower as u64;
+            let hi_idx: u64 = e.higher as u64;
+            let both_present: bool = lo_idx < assigned.length && hi_idx < assigned.length;
+            match !both_present {
+                true -> check_interference_edges_loop(edges, assigned, footprints, idx + 1u64),
+                false -> {
+                    let v1: u32 = assigned[lo_idx];
+                    let v2: u32 = assigned[hi_idx];
+                    match v1 == NO_VIEW_ASSIGNED || v2 == NO_VIEW_ASSIGNED {
+                        true -> check_interference_edges_loop(edges, assigned, footprints, idx + 1u64),
+                        false -> {
+                            let v1_u64: u64 = v1 as u64;
+                            let v2_u64: u64 = v2 as u64;
+                            match v1_u64 >= footprints.length || v2_u64 >= footprints.length {
+                                true ->
+                                    InvariantOutcome {
+                                        status: INVARIANT_ERR_UNKNOWN_REGISTER_VIEW,
+                                        primary_id: lo_idx,
+                                        secondary_id: hi_idx,
+                                        first_view: v1,
+                                        second_view: v2,
+                                        shared_unit: NO_SHARED_UNIT
+                                    },
+                                false -> {
+                                    let m1: ViewFootprintMask = footprints[v1_u64];
+                                    let m2: ViewFootprintMask = footprints[v2_u64];
+                                    match v1 == v2 || footprints_intersect(m1, m2) {
+                                        true ->
+                                            InvariantOutcome {
+                                                status: INVARIANT_ERR_CONFLICTING_PHYSICAL_REGISTER,
+                                                primary_id: lo_idx,
+                                                secondary_id: hi_idx,
+                                                first_view: v1,
+                                                second_view: v2,
+                                                shared_unit: first_shared_unit(m1, m2)
+                                            },
+                                        false -> check_interference_edges_loop(edges, assigned, footprints, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_function_register_homes(
+    assignments: @[HomeAssignmentRow],
+    ranges: @[LiveRangeSummaryRow],
+    edges: @[InterferenceEdgeRow],
+    footprints: @[ViewFootprintMask],
+    assigned_scratch: @mutable [u32]
+) -> InvariantOutcome {
+    clear_assigned_loop(assigned_scratch, 0u64);
+    let r1: InvariantOutcome = record_homes_loop(assignments, footprints.length, assigned_scratch, 0u64);
+    match r1.status != INVARIANT_OK {
+        true -> r1,
+        false -> {
+            let r2: InvariantOutcome = check_live_ranges_assigned_loop(ranges, @assigned_scratch[..], 0u64);
+            match r2.status != INVARIANT_OK {
+                true -> r2,
+                false -> check_interference_edges_loop(edges, @assigned_scratch[..], footprints, 0u64)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. O(|B| + |I|) spill-reload clobber verifier (`verify_spill_reload_not_clobbered`)
+// ---------------------------------------------------------------------------
+
+machine contains_u32_loop(
+    items: @[u32],
+    needle: u32,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u32_loop(items, needle, idx + 1u64)
+            }
+    }
+}
+
+machine find_inst_pos_loop(
+    insts: @[BlockInstRow],
+    base: u64,
+    end: u64,
+    needle: u32,
+    idx: u64
+) -> u64
+    requires base <= idx && idx <= end && end <= insts.length
+    ensures base <= result && result <= end
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> end,
+        true ->
+            match insts[idx].inst_id == needle {
+                true -> idx,
+                false -> find_inst_pos_loop(insts, base, end, needle, idx + 1u64)
+            }
+    }
+}
+
+// Scans `insts[base .. base + count]` in reverse:
+// returns status=0 (safe/hit boundary), status=1 (clobbered, primary_id=clobbering_inst), status=2 (escaped block).
+public data BlockScanOutcome [copy] {
+    kind: u8;
+    clobbering_inst: u32;
+}
+
+machine scan_block_reverse_loop(
+    insts: @[BlockInstRow],
+    base: u64,
+    end: u64,
+    victim_boundaries: @[u32]
+) -> BlockScanOutcome
+    requires base <= end && end <= insts.length
+    terminates by end - base
+{
+    transition end > base {
+        false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 },
+        true -> {
+            let pos: u64 = end - 1u64;
+            let row: BlockInstRow = insts[pos];
+            match contains_u32_loop(victim_boundaries, row.inst_id, 0u64) {
+                true -> BlockScanOutcome { kind: 0u8, clobbering_inst: 0u32 },
+                false ->
+                    match row.writes_target_slot {
+                        true -> BlockScanOutcome { kind: 1u8, clobbering_inst: row.inst_id },
+                        false -> scan_block_reverse_loop(insts, base, pos, victim_boundaries)
+                    }
+            }
+        }
+    }
+}
+
+machine clear_bools_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bools_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public data PushPredsResult [copy] {
+    ok: bool;
+    new_sp: u64;
+}
+
+machine push_preds_loop(
+    pred_edges: @[u32],
+    edge_idx: u64,
+    edge_end: u64,
+    visited: @mutable [bool],
+    worklist: @mutable [u32],
+    sp: u64
+) -> PushPredsResult
+    requires edge_end <= pred_edges.length && edge_idx <= edge_end && sp <= worklist.length
+    ensures result.new_sp <= worklist.length
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx < edge_end {
+        false -> PushPredsResult { ok: true, new_sp: sp },
+        true -> {
+            let pred: u32 = pred_edges[edge_idx];
+            let pred_u64: u64 = pred as u64;
+            match pred_u64 >= visited.length {
+                true -> PushPredsResult { ok: false, new_sp: sp },
+                false ->
+                    match visited[pred_u64] {
+                        true -> push_preds_loop(pred_edges, edge_idx + 1u64, edge_end, visited, worklist, sp),
+                        false ->
+                            match sp >= worklist.length {
+                                true -> PushPredsResult { ok: false, new_sp: sp },
+                                false -> {
+                                    visited[pred_u64] = true;
+                                    worklist[sp] = pred;
+                                    push_preds_loop(pred_edges, edge_idx + 1u64, edge_end, visited, worklist, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine walk_preds_loop(
+    blocks: @[BlockInstRange],
+    insts: @[BlockInstRow],
+    pred_offsets: @[u32],
+    pred_edges: @[u32],
+    victim_boundaries: @[u32],
+    reload_id: u32,
+    visited: @mutable [bool],
+    worklist: @mutable [u32],
+    sp: u64,
+    steps_remaining: u64
+) -> InvariantOutcome
+    requires sp <= worklist.length
+    terminates by steps_remaining
+{
+    transition sp > 0u64 && steps_remaining > 0u64 {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let next_sp: u64 = sp - 1u64;
+            let b_idx: u64 = worklist[next_sp] as u64;
+            match b_idx >= blocks.length {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                        primary_id: b_idx,
+                        secondary_id: blocks.length,
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> {
+                    let blk: BlockInstRange = blocks[b_idx];
+                    // Check terminator first (in reverse execution order), then block body.
+                    let term_boundary: bool = contains_u32_loop(victim_boundaries, blk.terminator_id, 0u64);
+                    match term_boundary {
+                        true ->
+                            walk_preds_loop(
+                                blocks,
+                                insts,
+                                pred_offsets,
+                                pred_edges,
+                                victim_boundaries,
+                                reload_id,
+                                visited,
+                                worklist,
+                                next_sp,
+                                steps_remaining - 1u64
+                            ),
+                        false ->
+                            match blk.terminator_writes_target_slot {
+                                true ->
+                                    InvariantOutcome {
+                                        status: INVARIANT_ERR_CLOBBERED_SPILL_RELOAD,
+                                        primary_id: reload_id as u64,
+                                        secondary_id: blk.terminator_id as u64,
+                                        first_view: 0u32,
+                                        second_view: 0u32,
+                                        shared_unit: NO_SHARED_UNIT
+                                    },
+                                false -> {
+                                    let base: u64 = blk.start as u64;
+                                    let len: u64 = blk.len as u64;
+                                    match base > insts.length || len > insts.length - base {
+                                        true ->
+                                            InvariantOutcome {
+                                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                primary_id: base,
+                                                secondary_id: insts.length,
+                                                first_view: 0u32,
+                                                second_view: 0u32,
+                                                shared_unit: NO_SHARED_UNIT
+                                            },
+                                        false -> {
+                                            let scan: BlockScanOutcome = scan_block_reverse_loop(insts, base, base + len, victim_boundaries);
+                                            match scan.kind == 1u8 {
+                                                true ->
+                                                    InvariantOutcome {
+                                                        status: INVARIANT_ERR_CLOBBERED_SPILL_RELOAD,
+                                                        primary_id: reload_id as u64,
+                                                        secondary_id: scan.clobbering_inst as u64,
+                                                        first_view: 0u32,
+                                                        second_view: 0u32,
+                                                        shared_unit: NO_SHARED_UNIT
+                                                    },
+                                                false ->
+                                                    match scan.kind == 0u8 {
+                                                        true ->
+                                                            walk_preds_loop(
+                                                                blocks,
+                                                                insts,
+                                                                pred_offsets,
+                                                                pred_edges,
+                                                                victim_boundaries,
+                                                                reload_id,
+                                                                visited,
+                                                                worklist,
+                                                                next_sp,
+                                                                steps_remaining - 1u64
+                                                            ),
+                                                        false ->
+                                                            match b_idx + 1u64 >= pred_offsets.length {
+                                                                true ->
+                                                                    InvariantOutcome {
+                                                                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                        primary_id: b_idx,
+                                                                        secondary_id: pred_offsets.length,
+                                                                        first_view: 0u32,
+                                                                        second_view: 0u32,
+                                                                        shared_unit: NO_SHARED_UNIT
+                                                                    },
+                                                                false -> {
+                                                                    let pstart: u64 = pred_offsets[b_idx] as u64;
+                                                                    let pend: u64 = pred_offsets[b_idx + 1u64] as u64;
+                                                                    match pstart > pend || pend > pred_edges.length {
+                                                                        true ->
+                                                                            InvariantOutcome {
+                                                                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                                primary_id: pstart,
+                                                                                secondary_id: pend,
+                                                                                first_view: 0u32,
+                                                                                second_view: 0u32,
+                                                                                shared_unit: NO_SHARED_UNIT
+                                                                            },
+                                                                        false -> {
+                                                                            let pushed: PushPredsResult = push_preds_loop(
+                                                                                pred_edges,
+                                                                                pstart,
+                                                                                pend,
+                                                                                visited,
+                                                                                worklist,
+                                                                                next_sp
+                                                                            );
+                                                                            match !pushed.ok {
+                                                                                true ->
+                                                                                    InvariantOutcome {
+                                                                                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                                        primary_id: pushed.new_sp,
+                                                                                        secondary_id: worklist.length,
+                                                                                        first_view: 0u32,
+                                                                                        second_view: 0u32,
+                                                                                        shared_unit: NO_SHARED_UNIT
+                                                                                    },
+                                                                                false ->
+                                                                                    walk_preds_loop(
+                                                                                        blocks,
+                                                                                        insts,
+                                                                                        pred_offsets,
+                                                                                        pred_edges,
+                                                                                        victim_boundaries,
+                                                                                        reload_id,
+                                                                                        visited,
+                                                                                        worklist,
+                                                                                        pushed.new_sp,
+                                                                                        steps_remaining - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_reloads_loop(
+    blocks: @[BlockInstRange],
+    insts: @[BlockInstRow],
+    pred_offsets: @[u32],
+    pred_edges: @[u32],
+    victim_boundaries: @[u32],
+    victim_reloads: @[SpillReloadSite],
+    visited: @mutable [bool],
+    worklist: @mutable [u32],
+    idx: u64
+) -> InvariantOutcome
+    requires idx <= victim_reloads.length
+    terminates by victim_reloads.length - idx
+{
+    transition idx < victim_reloads.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let site: SpillReloadSite = victim_reloads[idx];
+            let b_idx: u64 = site.block_idx as u64;
+            match b_idx >= blocks.length {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                        primary_id: b_idx,
+                        secondary_id: blocks.length,
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> {
+                    let blk: BlockInstRange = blocks[b_idx];
+                    let base: u64 = blk.start as u64;
+                    let len: u64 = blk.len as u64;
+                    match base > insts.length || len > insts.length - base {
+                        true ->
+                            InvariantOutcome {
+                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                primary_id: base,
+                                secondary_id: insts.length,
+                                first_view: 0u32,
+                                second_view: 0u32,
+                                shared_unit: NO_SHARED_UNIT
+                            },
+                        false -> {
+                            let is_term: bool = blk.terminator_id == site.reload_inst_id;
+                            let blk_end: u64 = base + len;
+                            let scan_end: u64 = match is_term {
+                                true -> blk_end,
+                                false -> find_inst_pos_loop(insts, base, blk_end, site.reload_inst_id, base)
+                            };
+                            let found: bool = is_term || scan_end < blk_end;
+                            match !found {
+                                true ->
+                                    verify_reloads_loop(
+                                        blocks,
+                                        insts,
+                                        pred_offsets,
+                                        pred_edges,
+                                        victim_boundaries,
+                                        victim_reloads,
+                                        visited,
+                                        worklist,
+                                        idx + 1u64
+                                    ),
+                                false -> {
+                                    let scan: BlockScanOutcome = match base <= scan_end && scan_end <= insts.length {
+                                        true -> scan_block_reverse_loop(insts, base, scan_end, victim_boundaries),
+                                        false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 }
+                                    };
+                                    match scan.kind == 1u8 {
+                                        true ->
+                                            InvariantOutcome {
+                                                status: INVARIANT_ERR_CLOBBERED_SPILL_RELOAD,
+                                                primary_id: site.reload_inst_id as u64,
+                                                secondary_id: scan.clobbering_inst as u64,
+                                                first_view: 0u32,
+                                                second_view: 0u32,
+                                                shared_unit: NO_SHARED_UNIT
+                                            },
+                                        false ->
+                                            match scan.kind == 0u8 {
+                                                true ->
+                                                    verify_reloads_loop(
+                                                        blocks,
+                                                        insts,
+                                                        pred_offsets,
+                                                        pred_edges,
+                                                        victim_boundaries,
+                                                        victim_reloads,
+                                                        visited,
+                                                        worklist,
+                                                        idx + 1u64
+                                                    ),
+                                                false ->
+                                                    match b_idx + 1u64 >= pred_offsets.length {
+                                                        true ->
+                                                            InvariantOutcome {
+                                                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                primary_id: b_idx,
+                                                                secondary_id: pred_offsets.length,
+                                                                first_view: 0u32,
+                                                                second_view: 0u32,
+                                                                shared_unit: NO_SHARED_UNIT
+                                                            },
+                                                        false -> {
+                                                            let pstart: u64 = pred_offsets[b_idx] as u64;
+                                                            let pend: u64 = pred_offsets[b_idx + 1u64] as u64;
+                                                            match pstart > pend || pend > pred_edges.length {
+                                                                true ->
+                                                                    InvariantOutcome {
+                                                                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                        primary_id: pstart,
+                                                                        secondary_id: pend,
+                                                                        first_view: 0u32,
+                                                                        second_view: 0u32,
+                                                                        shared_unit: NO_SHARED_UNIT
+                                                                    },
+                                                                false -> {
+                                                                    let pushed: PushPredsResult = push_preds_loop(
+                                                                        pred_edges,
+                                                                        pstart,
+                                                                        pend,
+                                                                        visited,
+                                                                        worklist,
+                                                                        0u64
+                                                                    );
+                                                                    match !pushed.ok {
+                                                                        true ->
+                                                                            InvariantOutcome {
+                                                                                status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                                                                                primary_id: pushed.new_sp,
+                                                                                secondary_id: worklist.length,
+                                                                                first_view: 0u32,
+                                                                                second_view: 0u32,
+                                                                                shared_unit: NO_SHARED_UNIT
+                                                                            },
+                                                                        false -> {
+                                                                            let walk: InvariantOutcome = walk_preds_loop(
+                                                                                blocks,
+                                                                                insts,
+                                                                                pred_offsets,
+                                                                                pred_edges,
+                                                                                victim_boundaries,
+                                                                                site.reload_inst_id,
+                                                                                visited,
+                                                                                worklist,
+                                                                                pushed.new_sp,
+                                                                                blocks.length
+                                                                            );
+                                                                            match walk.status != INVARIANT_OK {
+                                                                                true -> walk,
+                                                                                false ->
+                                                                                    verify_reloads_loop(
+                                                                                        blocks,
+                                                                                        insts,
+                                                                                        pred_offsets,
+                                                                                        pred_edges,
+                                                                                        victim_boundaries,
+                                                                                        victim_reloads,
+                                                                                        visited,
+                                                                                        worklist,
+                                                                                        idx + 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_spill_reload_not_clobbered(
+    blocks: @[BlockInstRange],
+    insts: @[BlockInstRow],
+    pred_offsets: @[u32],
+    pred_edges: @[u32],
+    victim_boundaries: @[u32],
+    victim_reloads: @[SpillReloadSite],
+    visited_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u32]
+) -> InvariantOutcome {
+    match victim_reloads.length == 0u64 {
+        true ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        false ->
+            match visited_scratch.length < blocks.length || worklist_scratch.length < blocks.length {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_SCRATCH_CAPACITY,
+                        primary_id: visited_scratch.length,
+                        secondary_id: blocks.length,
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> {
+                    clear_bools_loop(visited_scratch, 0u64);
+                    verify_reloads_loop(blocks, insts, pred_offsets, pred_edges, victim_boundaries, victim_reloads, visited_scratch, worklist_scratch, 0u64)
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Frame-layout byte-range bounds and disjointness (`verify_frame_layout_disjointness`)
+// ---------------------------------------------------------------------------
+
+public data SortedScanState [copy] {
+    status: u8;
+    oob_slot: u32;
+    sorted: bool;
+    has_prev: bool;
+    prev_start: u64;
+    prev_end: u64;
+    prev_slot: u32;
+    has_conflict: bool;
+    conflict_first: u32;
+    conflict_second: u32;
+    nonempty_count: u64;
+}
+
+machine scan_frame_slots_loop(
+    slots: @[FrameLayoutSlotRow],
+    frame_size: u64,
+    idx: u64,
+    st: SortedScanState
+) -> SortedScanState
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> st,
+        true -> {
+            let s: FrameLayoutSlotRow = slots[idx];
+            let end_byte: u64 = s.offset +| s.size;
+            match end_byte > frame_size {
+                true ->
+                    SortedScanState {
+                        status: INVARIANT_ERR_FRAME_SLOT_OUT_OF_BOUNDS,
+                        oob_slot: s.slot_id,
+                        sorted: false,
+                        has_prev: false,
+                        prev_start: 0u64,
+                        prev_end: 0u64,
+                        prev_slot: 0u32,
+                        has_conflict: false,
+                        conflict_first: 0u32,
+                        conflict_second: 0u32,
+                        nonempty_count: 0u64
+                    },
+                false ->
+                    match s.size == 0u64 {
+                        true -> scan_frame_slots_loop(slots, frame_size, idx + 1u64, st),
+                        false -> {
+                            let next_nonempty: u64 = st.nonempty_count +| 1u64;
+                            match !st.sorted {
+                                true ->
+                                    scan_frame_slots_loop(
+                                        slots,
+                                        frame_size,
+                                        idx + 1u64,
+                                        SortedScanState {
+                                            status: st.status,
+                                            oob_slot: st.oob_slot,
+                                            sorted: false,
+                                            has_prev: st.has_prev,
+                                            prev_start: st.prev_start,
+                                            prev_end: st.prev_end,
+                                            prev_slot: st.prev_slot,
+                                            has_conflict: false,
+                                            conflict_first: 0u32,
+                                            conflict_second: 0u32,
+                                            nonempty_count: next_nonempty
+                                        }
+                                    ),
+                                false ->
+                                    match !st.has_prev {
+                                        true ->
+                                            scan_frame_slots_loop(
+                                                slots,
+                                                frame_size,
+                                                idx + 1u64,
+                                                SortedScanState {
+                                                    status: INVARIANT_OK,
+                                                    oob_slot: 0u32,
+                                                    sorted: true,
+                                                    has_prev: true,
+                                                    prev_start: s.offset,
+                                                    prev_end: end_byte,
+                                                    prev_slot: s.slot_id,
+                                                    has_conflict: false,
+                                                    conflict_first: 0u32,
+                                                    conflict_second: 0u32,
+                                                    nonempty_count: next_nonempty
+                                                }
+                                            ),
+                                        false -> {
+                                            let out_of_order: bool = s.offset < st.prev_start || (s.offset == st.prev_start && end_byte < st.prev_end);
+                                            match out_of_order {
+                                                true ->
+                                                    scan_frame_slots_loop(
+                                                        slots,
+                                                        frame_size,
+                                                        idx + 1u64,
+                                                        SortedScanState {
+                                                            status: INVARIANT_OK,
+                                                            oob_slot: 0u32,
+                                                            sorted: false,
+                                                            has_prev: true,
+                                                            prev_start: s.offset,
+                                                            prev_end: end_byte,
+                                                            prev_slot: s.slot_id,
+                                                            has_conflict: false,
+                                                            conflict_first: 0u32,
+                                                            conflict_second: 0u32,
+                                                            nonempty_count: next_nonempty
+                                                        }
+                                                    ),
+                                                false -> {
+                                                    let hit_now: bool = !st.has_conflict && s.offset < st.prev_end;
+                                                    let next_has_c: bool = st.has_conflict || hit_now;
+                                                    let next_c1: u32 = match hit_now {
+                                                        true -> st.prev_slot,
+                                                        false -> st.conflict_first
+                                                    };
+                                                    let next_c2: u32 = match hit_now {
+                                                        true -> s.slot_id,
+                                                        false -> st.conflict_second
+                                                    };
+                                                    scan_frame_slots_loop(
+                                                        slots,
+                                                        frame_size,
+                                                        idx + 1u64,
+                                                        SortedScanState {
+                                                            status: INVARIANT_OK,
+                                                            oob_slot: 0u32,
+                                                            sorted: true,
+                                                            has_prev: true,
+                                                            prev_start: s.offset,
+                                                            prev_end: end_byte,
+                                                            prev_slot: s.slot_id,
+                                                            has_conflict: next_has_c,
+                                                            conflict_first: next_c1,
+                                                            conflict_second: next_c2,
+                                                            nonempty_count: next_nonempty
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_unsorted_pair_inner_loop(
+    slots: @[FrameLayoutSlotRow],
+    i: u64,
+    j: u64
+) -> InvariantOutcome
+    requires i < slots.length && j <= slots.length
+    terminates by slots.length - j
+{
+    transition j < slots.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let a: FrameLayoutSlotRow = slots[i];
+            let b: FrameLayoutSlotRow = slots[j];
+            let a_end: u64 = a.offset +| a.size;
+            let b_end: u64 = b.offset +| b.size;
+            let conflicts: bool = a.size > 0u64 && b.size > 0u64 && a.offset < b_end && b.offset < a_end;
+            match conflicts {
+                true ->
+                    InvariantOutcome {
+                        status: INVARIANT_ERR_CONFLICTING_FRAME_SLOTS,
+                        primary_id: a.slot_id as u64,
+                        secondary_id: b.slot_id as u64,
+                        first_view: 0u32,
+                        second_view: 0u32,
+                        shared_unit: NO_SHARED_UNIT
+                    },
+                false -> check_unsorted_pair_inner_loop(slots, i, j + 1u64)
+            }
+        }
+    }
+}
+
+machine check_unsorted_pairs_loop(
+    slots: @[FrameLayoutSlotRow],
+    i: u64
+) -> InvariantOutcome
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i < slots.length {
+        false ->
+            InvariantOutcome {
+                status: INVARIANT_OK,
+                primary_id: 0u64,
+                secondary_id: 0u64,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        true -> {
+            let inner: InvariantOutcome = check_unsorted_pair_inner_loop(slots, i, i + 1u64);
+            match inner.status != INVARIANT_OK {
+                true -> inner,
+                false -> check_unsorted_pairs_loop(slots, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_frame_layout_disjointness(
+    frame_size: u64,
+    slots: @[FrameLayoutSlotRow]
+) -> InvariantOutcome {
+    let init: SortedScanState = SortedScanState {
+        status: INVARIANT_OK,
+        oob_slot: 0u32,
+        sorted: true,
+        has_prev: false,
+        prev_start: 0u64,
+        prev_end: 0u64,
+        prev_slot: 0u32,
+        has_conflict: false,
+        conflict_first: 0u32,
+        conflict_second: 0u32,
+        nonempty_count: 0u64
+    };
+    let st: SortedScanState = scan_frame_slots_loop(slots, frame_size, 0u64, init);
+    match st.status != INVARIANT_OK {
+        true ->
+            InvariantOutcome {
+                status: st.status,
+                primary_id: st.oob_slot as u64,
+                secondary_id: frame_size,
+                first_view: 0u32,
+                second_view: 0u32,
+                shared_unit: NO_SHARED_UNIT
+            },
+        false ->
+            match st.sorted {
+                true ->
+                    match st.has_conflict {
+                        true ->
+                            InvariantOutcome {
+                                status: INVARIANT_ERR_CONFLICTING_FRAME_SLOTS,
+                                primary_id: st.conflict_first as u64,
+                                secondary_id: st.conflict_second as u64,
+                                first_view: 0u32,
+                                second_view: 0u32,
+                                shared_unit: NO_SHARED_UNIT
+                            },
+                        false ->
+                            InvariantOutcome {
+                                status: INVARIANT_OK,
+                                primary_id: 0u64,
+                                secondary_id: 0u64,
+                                first_view: 0u32,
+                                second_view: 0u32,
+                                shared_unit: NO_SHARED_UNIT
+                            }
+                    },
+                false ->
+                    match st.nonempty_count < 2u64 {
+                        true ->
+                            InvariantOutcome {
+                                status: INVARIANT_OK,
+                                primary_id: 0u64,
+                                secondary_id: 0u64,
+                                first_view: 0u32,
+                                second_view: 0u32,
+                                shared_unit: NO_SHARED_UNIT
+                            },
+                        false -> check_unsorted_pairs_loop(slots, 0u64)
+                    }
+            }
+    }
+}

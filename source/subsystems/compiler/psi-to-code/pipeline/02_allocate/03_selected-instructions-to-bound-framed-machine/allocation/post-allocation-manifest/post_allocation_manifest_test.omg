@@ -1,3 +1,4 @@
+use post_allocation_invariants.omg as inv;
 use post_allocation_manifest.omg as pm;
 
 public trait PostAllocationManifestTests {
@@ -157,4 +158,148 @@ public machine test_flat_use_reloads_resolution()
     let diff_loads: [u32; 2] = [10u32, 12u32];
     let bad: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], r5.len, @diff_loads[..]);
     require_ok(!bad.found);
+}
+
+public machine test_post_allocation_invariants_homes_and_frame_disjointness()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+{
+    // 1. Program function alignment.
+    let m_a: [u64; 2] = [10u64, 20u64];
+    let m_b: [u64; 2] = [10u64, 99u64];
+    let m_short: [u64; 1] = [10u64];
+    require_ok(|inv|::verify_program_function_alignment(@m_a[..], @m_a[..], @m_a[..]).status == |inv|::INVARIANT_OK);
+    require_ok(|inv|::verify_program_function_alignment(@m_a[..], @m_short[..], @m_a[..]).status == |inv|::INVARIANT_ERR_FUNCTION_COUNT_MISMATCH);
+    require_ok(|inv|::verify_program_function_alignment(@m_a[..], @m_b[..], @m_a[..]).status == |inv|::INVARIANT_ERR_FUNCTION_MACHINE_MISMATCH);
+
+    // 2. Register-home completeness and unit-footprint disjointness.
+    // View 0 = unit 0 (rax/eax), View 1 = units {0, 1} (aliases view 0 on unit 0), View 2 = unit 66 (in high word).
+    let footprints: [|inv|::ViewFootprintMask; 3] = [
+        |inv|::ViewFootprintMask { lo: 1u64, hi: 0u64 },
+        |inv|::ViewFootprintMask { lo: 3u64, hi: 0u64 },
+        |inv|::ViewFootprintMask { lo: 0u64, hi: 4u64 }
+    ];
+    let ranges: [|inv|::LiveRangeSummaryRow; 3] = [
+        |inv|::LiveRangeSummaryRow { vreg: 0u32, occurrence_count: 2u32, fragment_count: 1u32 },
+        |inv|::LiveRangeSummaryRow { vreg: 1u32, occurrence_count: 1u32, fragment_count: 1u32 },
+        |inv|::LiveRangeSummaryRow { vreg: 2u32, occurrence_count: 0u32, fragment_count: 0u32 }
+    ];
+    let edges: [|inv|::InterferenceEdgeRow; 1] = [|inv|::InterferenceEdgeRow { lower: 0u32, higher: 1u32 }];
+    mutable assigned: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let ok_homes: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 1u32, view: 2u32 }
+    ];
+    require_ok(|inv|::verify_function_register_homes(@ok_homes[..], @ranges[..], @edges[..], @footprints[..], @mutable assigned[..]).status == |inv|::INVARIANT_OK);
+
+    // Aliasing views (0 and 1 share unit 0) caught with shared_unit == 0.
+    let alias_homes: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 1u32, view: 1u32 }
+    ];
+    let alias_res: |inv|::InvariantOutcome = |inv|::verify_function_register_homes(
+        @alias_homes[..],
+        @ranges[..],
+        @edges[..],
+        @footprints[..],
+        @mutable assigned[..]
+    );
+    require_ok(alias_res.status == |inv|::INVARIANT_ERR_CONFLICTING_PHYSICAL_REGISTER && alias_res.shared_unit == 0u32);
+
+    // Unknown view, duplicate home, and missing live home caught.
+    let unk_homes: [|inv|::HomeAssignmentRow; 1] = [|inv|::HomeAssignmentRow { vreg: 0u32, view: 9u32 }];
+    require_ok(|inv|::verify_function_register_homes(@unk_homes[..], @ranges[..], @edges[..], @footprints[..], @mutable assigned[..]).status == |inv|::INVARIANT_ERR_UNKNOWN_REGISTER_VIEW);
+    let dup_homes: [|inv|::HomeAssignmentRow; 2] = [
+        |inv|::HomeAssignmentRow { vreg: 0u32, view: 0u32 },
+        |inv|::HomeAssignmentRow { vreg: 0u32, view: 2u32 }
+    ];
+    require_ok(|inv|::verify_function_register_homes(@dup_homes[..], @ranges[..], @edges[..], @footprints[..], @mutable assigned[..]).status == |inv|::INVARIANT_ERR_DUPLICATE_REGISTER_HOME);
+    let miss_homes: [|inv|::HomeAssignmentRow; 1] = [|inv|::HomeAssignmentRow { vreg: 0u32, view: 0u32 }];
+    require_ok(|inv|::verify_function_register_homes(@miss_homes[..], @ranges[..], @edges[..], @footprints[..], @mutable assigned[..]).status == |inv|::INVARIANT_ERR_MISSING_REGISTER_HOME);
+
+    // 3. Frame layout bounds and disjointness (sorted fast-path + unsorted fallback + zero-size slots).
+    let sorted_ok: [|inv|::FrameLayoutSlotRow; 3] = [
+        |inv|::FrameLayoutSlotRow { slot_id: 1u32, offset: 0u64, size: 8u64 },
+        |inv|::FrameLayoutSlotRow { slot_id: 2u32, offset: 8u64, size: 0u64 },
+        |inv|::FrameLayoutSlotRow { slot_id: 3u32, offset: 8u64, size: 16u64 }
+    ];
+    require_ok(|inv|::verify_frame_layout_disjointness(24u64, @sorted_ok[..]).status == |inv|::INVARIANT_OK);
+    require_ok(|inv|::verify_frame_layout_disjointness(20u64, @sorted_ok[..]).status == |inv|::INVARIANT_ERR_FRAME_SLOT_OUT_OF_BOUNDS);
+
+    let sorted_bad: [|inv|::FrameLayoutSlotRow; 2] = [
+        |inv|::FrameLayoutSlotRow { slot_id: 1u32, offset: 0u64, size: 12u64 },
+        |inv|::FrameLayoutSlotRow { slot_id: 2u32, offset: 8u64, size: 8u64 }
+    ];
+    let sb_res: |inv|::InvariantOutcome = |inv|::verify_frame_layout_disjointness(24u64, @sorted_bad[..]);
+    require_ok(sb_res.status == |inv|::INVARIANT_ERR_CONFLICTING_FRAME_SLOTS && sb_res.primary_id == 1u64 && sb_res.secondary_id == 2u64);
+
+    let unsorted_bad: [|inv|::FrameLayoutSlotRow; 2] = [
+        |inv|::FrameLayoutSlotRow { slot_id: 4u32, offset: 16u64, size: 8u64 },
+        |inv|::FrameLayoutSlotRow { slot_id: 5u32, offset: 12u64, size: 8u64 }
+    ];
+    require_ok(|inv|::verify_frame_layout_disjointness(32u64, @unsorted_bad[..]).status == |inv|::INVARIANT_ERR_CONFLICTING_FRAME_SLOTS);
+}
+
+public machine test_post_allocation_invariants_spill_reload_clobber_csr()
+    satisfies PostAllocationManifestTests::run
+    crashes? Trap
+{
+    // CFG: block 0 -> block 1; block 0 writes slot at inst 10 (victim boundary) or inst 11 (clobber);
+    // block 1 reloads at inst 20.
+    let blocks: [|inv|::BlockInstRange; 2] = [
+        |inv|::BlockInstRange {
+            start: 0u32,
+            len: 2u32,
+            terminator_id: 19u32,
+            terminator_writes_target_slot: false
+        },
+        |inv|::BlockInstRange {
+            start: 2u32,
+            len: 1u32,
+            terminator_id: 29u32,
+            terminator_writes_target_slot: false
+        }
+    ];
+    let pred_offsets: [u32; 3] = [0u32, 0u32, 1u32];
+    let pred_edges: [u32; 1] = [0u32];
+    let boundaries: [u32; 1] = [10u32];
+    let reloads: [|inv|::SpillReloadSite; 1] = [|inv|::SpillReloadSite { block_idx: 1u32, reload_inst_id: 20u32 }];
+    mutable visited: [bool; 2] = [false, false];
+    mutable worklist: [u32; 2] = [0u32, 0u32];
+
+    // Safe: victim boundary 10 occurs AFTER earlier unrelated write 9 (reverse scan sees 10 first).
+    let safe_insts: [|inv|::BlockInstRow; 3] = [
+        |inv|::BlockInstRow { inst_id: 9u32, writes_target_slot: true },
+        |inv|::BlockInstRow { inst_id: 10u32, writes_target_slot: true },
+        |inv|::BlockInstRow { inst_id: 20u32, writes_target_slot: false }
+    ];
+    require_ok(|inv|::verify_spill_reload_not_clobbered(
+        @blocks[..],
+        @safe_insts[..],
+        @pred_offsets[..],
+        @pred_edges[..],
+        @boundaries[..],
+        @reloads[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    ).status == |inv|::INVARIANT_OK);
+
+    // Clobbered across CFG edge (#10455 class): unrelated write 11 occurs AFTER victim boundary 10.
+    let clobbered_insts: [|inv|::BlockInstRow; 3] = [
+        |inv|::BlockInstRow { inst_id: 10u32, writes_target_slot: true },
+        |inv|::BlockInstRow { inst_id: 11u32, writes_target_slot: true },
+        |inv|::BlockInstRow { inst_id: 20u32, writes_target_slot: false }
+    ];
+    let clob_res: |inv|::InvariantOutcome = |inv|::verify_spill_reload_not_clobbered(
+        @blocks[..],
+        @clobbered_insts[..],
+        @pred_offsets[..],
+        @pred_edges[..],
+        @boundaries[..],
+        @reloads[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    );
+    require_ok(clob_res.status == |inv|::INVARIANT_ERR_CLOBBERED_SPILL_RELOAD && clob_res.primary_id == 20u64 && clob_res.secondary_id == 11u64);
 }
