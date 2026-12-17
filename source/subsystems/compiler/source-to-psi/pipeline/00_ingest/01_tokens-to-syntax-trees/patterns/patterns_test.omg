@@ -485,12 +485,12 @@ machine check_properties(
     crashes? Trap
 {
     match stream.finished && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let parsed: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(stream, source, 0u64, end);
             require_true(parsed.status == status && parsed.multiplicity == multiplicity && parsed.next_pos == next);
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
