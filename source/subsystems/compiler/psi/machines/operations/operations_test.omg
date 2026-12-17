@@ -186,3 +186,80 @@ public machine process_exit_reach_test(
     buffers.machines[0u64].direct_callees_len = 5u64;
     require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 1u32));
 }
+
+public machine test_zero_exit_status_includes_truncated_values_and_sealed_providers(
+    buffers: @mutable TestBufs
+)
+    satisfies MachineOperationsTests::run
+    crashes? Trap
+{
+    // 1. Low-byte truncation check (`project_build.rs::tests::zero_exit_status_includes_truncated_values`, #19941).
+    require_true(!|instructions|::literal_excludes_zero_status(true, 0i64));
+    require_true(!|instructions|::literal_excludes_zero_status(true, 256i64));
+    require_true(!|instructions|::literal_excludes_zero_status(true, -256i64));
+    require_true(|instructions|::literal_excludes_zero_status(true, 1i64));
+    require_true(|instructions|::literal_excludes_zero_status(true, -1i64));
+    require_true(|instructions|::literal_excludes_zero_status(true, 257i64));
+    require_true(!|instructions|::literal_excludes_zero_status(false, 1i64));
+
+    // 2. Module proof: literal exit (code=1) + sealed identity provider forwarding public boundary 10 -> boundary 11.
+    mutable entry_m: |instructions|::MachineProcessSummary;
+    entry_m.id = 1u32;
+    entry_m.boundary_calls[0u64] = 10u32;
+    entry_m.boundary_calls_len = 1u64;
+    mutable sealed_m: |instructions|::MachineProcessSummary;
+    sealed_m.id = 2u32;
+    sealed_m.has_external_completion = true;
+    buffers.machines[0u64] = entry_m;
+    buffers.machines[1u64] = sealed_m;
+    buffers.providers[0u64] = |instructions|::ProviderCandidateRow { boundary: 10u32, candidate: 2u32 };
+
+    let literal_site: |instructions|::ExternalCompletionSiteSummary = |instructions|::ExternalCompletionSiteSummary {
+        machine_id: 1u32,
+        boundary_id: 10u32,
+        is_process_exit: true,
+        argument_count: 1u64,
+        has_literal_code: true,
+        literal_is_signed_int: true,
+        literal_signed_value: 1i64,
+        has_boundary_site: true,
+        public_requirement_boundary: 10u32,
+        forwards_sole_parameter_unchanged: false,
+        single_empty_block: false
+    };
+    let sealed_site: |instructions|::ExternalCompletionSiteSummary = |instructions|::ExternalCompletionSiteSummary {
+        machine_id: 2u32,
+        boundary_id: 11u32,
+        is_process_exit: true,
+        argument_count: 1u64,
+        has_literal_code: false,
+        literal_is_signed_int: false,
+        literal_signed_value: 0i64,
+        has_boundary_site: true,
+        public_requirement_boundary: 10u32,
+        forwards_sole_parameter_unchanged: true,
+        single_empty_block: true
+    };
+    let sites_ok: [|instructions|::ExternalCompletionSiteSummary; 2] = [literal_site, sealed_site];
+    require_true(|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+
+    // Negative twin 1: sealed provider alone without any observed literal exit returns false.
+    let sealed_only: [|instructions|::ExternalCompletionSiteSummary; 1] = [sealed_site];
+    require_true(!|instructions|::psi_excludes_zero_exit_status(@sealed_only[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+
+    // Negative twin 2: literal code 256 (low byte 0) fails closed.
+    mutable trunc_zero_site: |instructions|::ExternalCompletionSiteSummary = literal_site;
+    trunc_zero_site.literal_signed_value = 256i64;
+    let sites_trunc: [|instructions|::ExternalCompletionSiteSummary; 1] = [trunc_zero_site];
+    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_trunc[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+
+    // Negative twin 3: CallMachine op present, or direct call to sealed provider, or extra provider binding fails closed.
+    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, true));
+
+    buffers.providers[1u64] = |instructions|::ProviderCandidateRow { boundary: 99u32, candidate: 2u32 };
+    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 2u64, true, 1u32, false));
+
+    buffers.machines[0u64].direct_callees[0u64] = 2u32;
+    buffers.machines[0u64].direct_callees_len = 1u64;
+    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+}
