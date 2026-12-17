@@ -1669,9 +1669,10 @@ public machine test_freestanding_closed_module(
     require_true(result_image.object_format == |target_profile_mod|::FMT_WASM_MODULE && result_image.architecture == |target_profile_mod|::ARCH_WASM32);
     require_true(result_image.entry_machine_id == 1u64 && result_image.abstract_operation_count == 3u64);
     require_true(result_image.machine_count == 1);
-    // The original () -> i64 function adds 19 and 23. Only the second
-    // function, _start () -> (), is exported. It traps on a nonzero exit.
-    let expected: [u8; 72] = [
+    // A private () -> i64 adds 19 and 23. Export memory and the () -> ()
+    // process wrapper, which traps on a nonzero exit. The arena reserves
+    // 18 pages and initializes the stack and heap pointers before exports.
+    let expected: [u8; 105] = [
         0u8,
         97u8,
         115u8,
@@ -1695,9 +1696,42 @@ public machine test_freestanding_closed_module(
         2u8,
         0u8,
         1u8,
-        7u8,
-        10u8,
+        5u8,
+        3u8,
         1u8,
+        0u8,
+        18u8,
+        6u8,
+        17u8,
+        2u8,
+        127u8,
+        1u8,
+        65u8,
+        128u8,
+        136u8,
+        192u8,
+        0u8,
+        11u8,
+        127u8,
+        1u8,
+        65u8,
+        128u8,
+        128u8,
+        196u8,
+        0u8,
+        11u8,
+        7u8,
+        19u8,
+        2u8,
+        6u8,
+        109u8,
+        101u8,
+        109u8,
+        111u8,
+        114u8,
+        121u8,
+        2u8,
+        0u8,
         6u8,
         95u8,
         115u8,
@@ -1745,14 +1779,14 @@ public machine test_freestanding_closed_module(
         11u8,
         11u8
     ];
-    require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..72u64], @expected[..]));
+    require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..105], @expected[..]));
     buffers.image_output[0u64] = 199u8;
     let short: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
         @buffers.artifact_bytes[..published.written],
         limits,
         profile,
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[..71u64]
+        @mutable buffers.image_output[..104]
     );
     require_true(!short.admitted && short.failed_stage == |pipeline|::STAGE_EMIT && short.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && short.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
@@ -1768,7 +1802,7 @@ public machine test_freestanding_closed_module(
         limits,
         profile,
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[..72u64]
+        @mutable buffers.image_output[..105]
     );
     require_true(!guarded.admitted && guarded.failed_stage == |pipeline|::STAGE_EMIT && guarded.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && guarded.image_byte_length == 0u64 && buffers.image_output[0] == 199u8);

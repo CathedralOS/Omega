@@ -278,6 +278,12 @@ public machine profile_is_wasm(
     profile_platform_family(profile) == FAMILY_WASM
 }
 
+public machine profile_is_core_wasm(
+    profile: u8
+) -> bool {
+    profile_is_wasm(profile) && profile_native_target(profile, native_target(255, 255, 0, 0)).object_format == FMT_WASM_MODULE
+}
+
 public machine profile_is_64bit_wasm(
     profile: u8
 ) -> bool {
@@ -933,10 +939,10 @@ public machine native_target_from_wire_identity_bytes(
 ) -> WireTargetResult {
     transition encoded.length == 18u64 {
         false -> WireTargetResult {
-            error: WIRE_ERR_INVALID_LENGTH,
-            bad_tag: 0u8,
-            target: target_linux_x64()
-        },
+                error: WIRE_ERR_INVALID_LENGTH,
+                bad_tag: 0u8,
+                target: target_linux_x64()
+            },
         true -> {
             let arch_tag: u8 = encoded[0u64];
             transition arch_tag >= 1u8 && arch_tag <= 5u8 {

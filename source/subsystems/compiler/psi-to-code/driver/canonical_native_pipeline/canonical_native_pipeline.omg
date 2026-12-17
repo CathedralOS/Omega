@@ -99,7 +99,7 @@ machine run_canonical_native_pipeline(
         |abstract_ir|::EntryInput::Published { entry } -> entry,
         _ -> |publication|::PublishedEntry { .. }
     };
-    let stack_target: bool = selected_profile == |target_profile_mod|::PROFILE_WASM32_FREESTANDING;
+    let stack_target: bool = |target_profile_mod|::profile_is_core_wasm(selected_profile);
     transition {
         (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
             CanonicalNativeResult {
@@ -110,7 +110,7 @@ machine run_canonical_native_pipeline(
                 program_fingerprint: published.terminal.program_fingerprint,
                 ..
             },
-        stack_target -> |stack|::compile_freestanding(input, @mutable workspace.abstract_program, image_output),
+        stack_target -> |stack|::compile_core(selected_profile, input, @mutable workspace.abstract_program, image_output),
         _ -> {
             let limit: u64 = batch_end(0, input.function_count, selected_profile);
             let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
