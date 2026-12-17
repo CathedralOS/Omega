@@ -422,11 +422,23 @@ pub fn resolve_baseline_branches(
             .map(|block_lookup_index| positions[block_lookup_index].1)
     };
 
+    #[derive(Clone, Copy)]
+    enum State {
+        Forward(usize),
+        Visiting,
+        Cycle,
+        End(usize, SelectedBlockId),
+    }
+
     let empty_widened = WidenedBranches::new();
     let mut zero_body = vec![false; count];
     let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId, Option<usize>)>> =
         vec![None; count];
-    let mut trampoline_next: Vec<Option<usize>> = vec![None; count];
+    let mut states: Vec<State> = blocks
+        .iter()
+        .enumerate()
+        .map(|(block_index, block)| State::End(block_index, block.id))
+        .collect();
 
     for (block_index, block) in blocks.iter().enumerate() {
         let mut body_is_zero = true;
@@ -467,26 +479,11 @@ pub fn resolve_baseline_branches(
                     && let Some(next_block_index) = next_block_index
                     && next_block_index != block_index
                 {
-                    trampoline_next[block_index] = Some(next_block_index);
+                    states[block_index] = State::Forward(next_block_index);
                 }
             }
         }
     }
-
-    #[derive(Clone, Copy)]
-    enum State {
-        Forward(usize),
-        Visiting,
-        Cycle,
-        End(usize, SelectedBlockId),
-    }
-
-    let mut states: Vec<State> = (0..count)
-        .map(|block_index| match trampoline_next[block_index] {
-            Some(next) => State::Forward(next),
-            None => State::End(block_index, blocks[block_index].id),
-        })
-        .collect();
     let mut path = Vec::new();
     for start_block_index in 0..count {
         let mut current_block_index = start_block_index;

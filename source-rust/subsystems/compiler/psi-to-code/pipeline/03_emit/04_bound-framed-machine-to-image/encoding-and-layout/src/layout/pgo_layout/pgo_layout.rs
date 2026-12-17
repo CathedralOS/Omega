@@ -90,9 +90,14 @@ pub(crate) fn compute_block_order(
         }
     };
 
+    const NONE_BLOCK: u32 = u32::MAX;
+    if count >= NONE_BLOCK as usize {
+        return identity();
+    }
+
     // Extract CFG terminator structure and seed mandatory conditional fallthrough chains.
-    let mut following: Vec<Option<usize>> = vec![None; count];
-    let mut preceding: Vec<Option<usize>> = vec![None; count];
+    let mut following: Vec<u32> = vec![NONE_BLOCK; count];
+    let mut preceding: Vec<u32> = vec![NONE_BLOCK; count];
     let mut conditionals: Vec<(usize, usize, usize)> = Vec::new(); // (src, taken, fall)
     let mut jumps: Vec<(usize, usize)> = Vec::new(); // (src, dst)
 
@@ -115,11 +120,11 @@ pub(crate) fn compute_block_order(
                 .any(|row| profile::is_exiting_control(&row.control));
             if !exits && src + 1 < count {
                 let fall = src + 1;
-                if preceding[fall].is_some() {
+                if preceding[fall] != NONE_BLOCK {
                     return identity();
                 }
-                following[src] = Some(fall);
-                preceding[fall] = Some(src);
+                following[src] = fall as u32;
+                preceding[fall] = src as u32;
             }
             continue;
         };
@@ -137,11 +142,11 @@ pub(crate) fn compute_block_order(
                 let Some(fall) = index_of(cond.when_fallthrough_block) else {
                     return identity();
                 };
-                if fall == 0 || fall == src || preceding[fall].is_some() {
+                if fall == 0 || fall == src || preceding[fall] != NONE_BLOCK {
                     return identity();
                 }
-                following[src] = Some(fall);
-                preceding[fall] = Some(src);
+                following[src] = fall as u32;
+                preceding[fall] = src as u32;
                 conditionals.push((src, taken, fall));
             }
         }
@@ -149,10 +154,11 @@ pub(crate) fn compute_block_order(
 
     // Verify initial fallthrough chains are acyclic.
     let mut visited = vec![false; count];
-    for (root, pred) in preceding.iter().enumerate() {
-        if pred.is_none() {
-            let mut cur = Some(root);
-            while let Some(idx) = cur {
+    for (root, &pred) in preceding.iter().enumerate() {
+        if pred == NONE_BLOCK {
+            let mut cur = root as u32;
+            while cur != NONE_BLOCK {
+                let idx = cur as usize;
                 if std::mem::replace(&mut visited[idx], true) {
                     return identity();
                 }
@@ -205,15 +211,15 @@ pub(crate) fn compute_block_order(
             // another chain edge, or the head of `src`'s own chain (which would form a cycle).
             if taken == 0
                 || taken == src
-                || preceding[taken].is_some()
+                || preceding[taken] != NONE_BLOCK
                 || chain_head(&preceding, src) == taken
             {
                 continue;
             }
             // Commit the swap: detach `src -> fall`, attach `src -> taken`.
-            following[src] = Some(taken);
-            preceding[fall] = None;
-            preceding[taken] = Some(src);
+            following[src] = taken as u32;
+            preceding[fall] = NONE_BLOCK;
+            preceding[taken] = src as u32;
             flipped_conditionals[src] = true;
         }
     }
@@ -234,10 +240,10 @@ pub(crate) fn compute_block_order(
         }
 
         for (src, dst, _weight) in jump_candidates {
-            if following[src].is_some()
+            if following[src] != NONE_BLOCK
                 || dst == 0
                 || dst == src
-                || preceding[dst].is_some()
+                || preceding[dst] != NONE_BLOCK
                 || chain_head(&preceding, src) == dst
             {
                 continue;
@@ -246,8 +252,8 @@ pub(crate) fn compute_block_order(
             if !weights.is_cold[src] && weights.is_cold[dst] {
                 continue;
             }
-            following[src] = Some(dst);
-            preceding[dst] = Some(src);
+            following[src] = dst as u32;
+            preceding[dst] = src as u32;
         }
     }
 
@@ -256,7 +262,7 @@ pub(crate) fn compute_block_order(
     let mut warm_heads: Vec<usize> = Vec::new();
     let mut cold_heads: Vec<usize> = Vec::new();
     for root in 1..count {
-        if preceding[root].is_none() {
+        if preceding[root] == NONE_BLOCK {
             if weights.is_cold[root] {
                 cold_heads.push(root);
             } else {
@@ -268,8 +274,9 @@ pub(crate) fn compute_block_order(
     let mut order = Vec::with_capacity(count);
     let mut placed = vec![false; count];
     let emit_chain = |root: usize, order: &mut Vec<usize>, placed: &mut [bool]| {
-        let mut cur = Some(root);
-        while let Some(idx) = cur {
+        let mut cur = root as u32;
+        while cur != NONE_BLOCK {
+            let idx = cur as usize;
             order.push(idx);
             placed[idx] = true;
             cur = following[idx];
@@ -362,9 +369,9 @@ pub(crate) fn compute_block_order(
     }
 }
 
-fn chain_head(preceding: &[Option<usize>], mut node: usize) -> usize {
-    while let Some(prev) = preceding[node] {
-        node = prev;
+fn chain_head(preceding: &[u32], mut node: usize) -> usize {
+    while preceding[node] != u32::MAX {
+        node = preceding[node] as usize;
     }
     node
 }
