@@ -284,24 +284,19 @@ machine eval_alpha_tape(
                     true -> 0u64 -% b,
                     false -> b
                 };
-                match ub == 0u64 {
-                    true -> AlphaRunOutcome { ok: false, value: 0u64 },
-                    false -> {
-                        let mag: u64 = match want_mod {
-                            true -> ua % ub,
-                            false -> ua / ub
-                        };
-                        let neg_res: bool = match want_mod {
-                            true -> a_neg,
-                            false -> a_neg != b_neg
-                        };
-                        let res: u64 = match neg_res {
-                            true -> 0u64 -% mag,
-                            false -> mag
-                        };
-                        AlphaRunOutcome { ok: true, value: res }
-                    }
-                }
+                let mag: u64 = match want_mod {
+                    true -> ua % ub,
+                    false -> ua / ub
+                };
+                let neg_res: bool = match want_mod {
+                    true -> a_neg,
+                    false -> a_neg != b_neg
+                };
+                let res: u64 = match neg_res {
+                    true -> 0u64 -% mag,
+                    false -> mag
+                };
+                AlphaRunOutcome { ok: true, value: res }
             }
         }
     }
