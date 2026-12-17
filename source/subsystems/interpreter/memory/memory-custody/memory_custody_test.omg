@@ -5,6 +5,7 @@
 use affine_frontier.omg as af;
 use argument_binding.omg as ab;
 use complete_values.omg as cv;
+use custody.omg as cu;
 use field_stores.omg as fs;
 
 public trait InterpreterMemoryCustodyTests {
@@ -632,4 +633,191 @@ public machine test_primitive_binding_preserves_slot_and_error_order()
     params[0u64].argument_index = 1u32;
     let repeated: |ab|::PrimitiveBindResult = |ab|::bind_structural_primitive_values(@params[..], @reordered[..2u64]);
     assert_true(repeated.status == |ab|::BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE && repeated.expected_type == 4u32);
+}
+
+public machine test_custody_entry_claims_transfer_rebind_and_completion()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    let p_empty: |af|::PathKey = |af|::empty_path();
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let p_f1_f2: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 2u64 };
+
+    // 1. bind_result_claim + duplicate refusal + place_is_claimed.
+    let b1: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(|cu|::claim_table_empty(), 10u64, 1u64, p_f1_f2, |af|::MULT_AFFINE);
+    assert_true(b1.status == |cu|::CUSTODY_OK && b1.table.count == 1u64 && |cu|::place_is_claimed(b1.table, 1u64) && !|cu|::place_is_claimed(b1.table, 2u64));
+    // Non-empty path promotes multiplicity to Linear.
+    assert_true(b1.table.entries[0u64].multiplicity == |af|::MULT_LINEAR);
+    assert_true(|cu|::bind_result_claim(b1.table, 10u64, 2u64, p_empty, |af|::MULT_LINEAR).status == |cu|::CUSTODY_ERR_MALFORMED);
+
+    // 2. bind_entry_claims + non-overwriting content claims + sorted lookup.
+    let params: [|cu|::StructuralParamSpec; 2] = [
+        |cu|::StructuralParamSpec {
+            place: 100u64,
+            multiplicity: |af|::MULT_LINEAR,
+            has_value: true
+        },
+        |cu|::StructuralParamSpec {
+            place: 200u64,
+            multiplicity: |af|::MULT_AFFINE,
+            has_value: true
+        }
+    ];
+    let entry_claims: [|cu|::EntryClaimSpec; 3] = [
+        |cu|::EntryClaimSpec {
+            claim_id: 50u64,
+            input_place: 100u64,
+            path: p_f2,
+            is_active: true
+        },
+        |cu|::EntryClaimSpec {
+            claim_id: 51u64,
+            input_place: 100u64,
+            path: p_f1,
+            is_active: false
+        },
+        |cu|::EntryClaimSpec {
+            claim_id: 55u64,
+            input_place: 200u64,
+            path: p_empty,
+            is_active: false
+        }
+    ];
+    let content_claims: [|cu|::ContentEntryClaimSpec; 2] = [
+        |cu|::ContentEntryClaimSpec { claim_id: 51u64, input_root_place: 100u64 },
+        |cu|::ContentEntryClaimSpec { claim_id: 60u64, input_root_place: 999u64 }
+    ];
+    let bound: |cu|::ClaimTableOutcome = |cu|::bind_entry_claims(@entry_claims[..], 3u64, @content_claims[..], 2u64, @params[..], 2u64);
+    assert_true(bound.status == |cu|::CUSTODY_OK && bound.table.count == 4u64);
+    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 50u64));
+    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 51u64));
+    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 55u64));
+    assert_true(!|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 52u64));
+
+    // 3. transfer_claims: caller holds claim 10 at (place 1, [1,2]) + unrelated claim 99 at (place 2, []).
+    // Passing arg 0 = (place 1, [1], Owned) transfers claim 10 -> callee entry claim 50 at (place 100, [2]);
+    // inactive entry claim 51 is skipped AND content claim 51 is NOT resurrected; content claim 60 IS attached!
+    let b2: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(b1.table, 99u64, 2u64, p_empty, |af|::MULT_AFFINE);
+    assert_true(b2.status == |cu|::CUSTODY_OK);
+    let caller_args: [|cu|::StructuralArgSpec; 2] = [
+        |cu|::StructuralArgSpec { place: 1u64, path: p_f1, access: |af|::ACCESS_OWNED },
+        |cu|::StructuralArgSpec {
+            place: 3u64,
+            path: p_empty,
+            access: |af|::ACCESS_SHARED_BORROW
+        }
+    ];
+    let transfers: [|cu|::ClaimTransferSpec; 2] = [
+        |cu|::ClaimTransferSpec {
+            claim_id: 10u64,
+            argument_index: 0u64,
+            path: p_f2,
+            is_active: true
+        },
+        |cu|::ClaimTransferSpec {
+            claim_id: 777u64,
+            argument_index: 0u64,
+            path: p_f1,
+            is_active: false
+        }
+    ];
+    let tr_res: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        b2.table,
+        @caller_args[..],
+        2u64,
+        @transfers[..],
+        2u64,
+        @params[..],
+        2u64,
+        @entry_claims[..],
+        3u64,
+        @content_claims[..],
+        2u64
+    );
+    assert_true(tr_res.status == |cu|::CUSTODY_OK && tr_res.remaining.count == 1u64 && |cu|::claim_table_find(tr_res.remaining, 99u64).found);
+    assert_true(tr_res.callee_claims.count == 2u64 && |cu|::claim_table_find(tr_res.callee_claims, 50u64).found && |cu|::claim_table_find(
+        tr_res.callee_claims,
+        60u64
+    ).found);
+    assert_true(!|cu|::claim_table_find(tr_res.callee_claims, 51u64).found);
+
+    // 4. rebind_structural_result_claims: rebind callee claim 50 at (place 100, [2]) -> caller result claim 300 at (place 5, [2]).
+    let res_bindings: [|cu|::ResultClaimBindingSpec; 1] = [|cu|::ResultClaimBindingSpec { claim_id: 300u64, path: p_f2 }];
+    let returned: [|cu|::ResultClaimBindingSpec; 1] = [|cu|::ResultClaimBindingSpec { claim_id: 50u64, path: p_f2 }];
+    let rebound: |cu|::ClaimTableOutcome = |cu|::rebind_structural_result_claims(
+        tr_res.remaining,
+        tr_res.callee_claims,
+        100u64,
+        5u64,
+        |af|::MULT_AFFINE,
+        @res_bindings[..],
+        1u64,
+        @returned[..],
+        1u64
+    );
+    assert_true(rebound.status == |cu|::CUSTODY_OK && rebound.table.count == 2u64 && |cu|::claim_table_find(rebound.table, 300u64).found);
+
+    // 5. complete_claims: consume claim 300 via completion receipt on owned arg (place 5, []).
+    let comp_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 5u64, path: p_empty, access: |af|::ACCESS_OWNED }];
+    let receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 300u64, argument_index: 0u64, path: p_f2 }];
+    let completed: |cu|::ClaimTableOutcome = |cu|::complete_claims(rebound.table, @comp_args[..], 1u64, @receipts[..], 1u64);
+    assert_true(completed.status == |cu|::CUSTODY_OK && completed.table.count == 1u64 && !|cu|::claim_table_find(completed.table, 300u64).found);
+    // Missing receipt for live claim on owned arg fails.
+    assert_true(|cu|::complete_claims(rebound.table, @comp_args[..], 1u64, @receipts[..], 0u64).status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH);
+}
+
+public machine test_custody_boundary_requirements_home_retirement_and_windows()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    let p_empty: |af|::PathKey = |af|::empty_path();
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let p_f1_f2: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 2u64 };
+
+    // 1. validate_boundary_requirements (root + projected qualifications).
+    let reqs: [|cu|::BoundaryRequirementSpec; 2] = [
+        |cu|::BoundaryRequirementSpec { argument_index: 0u64, path: p_empty, domain: 10u64 },
+        |cu|::BoundaryRequirementSpec { argument_index: 1u64, path: p_f1, domain: 20u64 }
+    ];
+    let quals_ok: [|cu|::ArgQualificationEntry; 2] = [
+        |cu|::ArgQualificationEntry { argument_index: 0u64, path: p_empty, domain: 10u64 },
+        |cu|::ArgQualificationEntry { argument_index: 1u64, path: p_f1, domain: 20u64 }
+    ];
+    assert_true(|cu|::validate_boundary_requirements(77u64, @reqs[..], 2u64, 2u64, @quals_ok[..], 2u64).status == |cu|::CUSTODY_OK);
+    let miss_res: |cu|::BoundaryRequirementOutcome = |cu|::validate_boundary_requirements(77u64, @reqs[..], 2u64, 2u64, @quals_ok[..], 1u64);
+    assert_true(miss_res.status == |cu|::CUSTODY_ERR_BOUNDARY_QUALIFICATION_MISSING && miss_res.missing_boundary_id == 77u64 && miss_res.missing_argument_index == 1u64
+        && miss_res.missing_domain == 20u64);
+
+    // 2. retiring_structural_home truth table & has_live_loan.
+    assert_true(|cu|::retiring_structural_home(true, false) == |cu|::CUSTODY_HOME_STRUCTURAL);
+    assert_true(|cu|::retiring_structural_home(false, true) == |cu|::CUSTODY_HOME_PACKED);
+    assert_true(|cu|::retiring_structural_home(false, false) == |cu|::CUSTODY_ERR_PLACE_MISSING);
+    assert_true(|cu|::retiring_structural_home(true, true) == |cu|::CUSTODY_ERR_MALFORMED);
+
+    let refs: [|cu|::ReferentViewEntry; 1] = [|cu|::ReferentViewEntry { opaque_identity: 900u64, path: p_f1_f2 }];
+    assert_true(|cu|::has_live_loan(@refs[..], 1u64, 900u64, p_f1));
+    assert_true(!|cu|::has_live_loan(@refs[..], 1u64, 900u64, p_f2));
+    assert_true(!|cu|::has_live_loan(@refs[..], 1u64, 901u64, p_f1));
+
+    // 3. owned_window_projection & fixed_index_step.
+    let wp_ok: |cu|::WindowProjectionOutcome = |cu|::owned_window_projection(42u64, false, false, false, 500u64, p_f1, 500u64, p_f1_f2);
+    assert_true(wp_ok.kind == |cu|::WINDOW_PROJ_OWNED && wp_ok.place == 42u64 && |af|::path_eq(wp_ok.path, p_f2));
+    assert_true(|cu|::owned_window_projection(42u64, true, false, false, 500u64, p_f1, 500u64, p_f1_f2).kind == |cu|::WINDOW_PROJ_NONE);
+    assert_true(|cu|::owned_window_projection(42u64, false, false, false, 500u64, p_f1, 501u64, p_f1_f2).kind == |cu|::WINDOW_PROJ_MALFORMED);
+    assert_true(|cu|::fixed_index_step(true, 11u64, 4u64, true, 3u64).ok);
+    assert_true(!|cu|::fixed_index_step(true, 11u64, 4u64, true, 4u64).ok);
+
+    // 4. stage_window_store_claims: move claim 1 from (place 10, [1]) into owned destination (place 20, [2]) -> (place 20, [2, 1]).
+    let c0: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(|cu|::claim_table_empty(), 1u64, 10u64, p_f1, |af|::MULT_LINEAR);
+    let moved: |cu|::ClaimTableOutcome = |cu|::stage_window_store_claims(c0.table, true, 20u64, p_f2, 10u64, p_empty);
+    let p_f2_f1: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 2u64, seg1: 1u64 };
+    assert_true(moved.status == |cu|::CUSTODY_OK && moved.table.count == 1u64 && moved.table.entries[0u64].place == 20u64 && |af|::path_eq(
+        moved.table.entries[0u64].path,
+        p_f2_f1
+    ));
+    // Non-owned destination drops the transferred claim cleanly.
+    let dropped: |cu|::ClaimTableOutcome = |cu|::stage_window_store_claims(c0.table, false, 0u64, p_empty, 10u64, p_empty);
+    assert_true(dropped.status == |cu|::CUSTODY_OK && dropped.table.count == 0u64);
 }
