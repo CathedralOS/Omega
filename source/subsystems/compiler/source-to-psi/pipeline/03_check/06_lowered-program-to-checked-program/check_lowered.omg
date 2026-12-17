@@ -1,3 +1,4 @@
+use entry_guards.omg as guards;
 // Stage 06 lowered-form verdict checker over `LoweredProgram` + `TypedSyntaxSideTable`.
 //
 // Follows `wiki/drafts/designs/compiler_pipeline_architecture.md`:
@@ -1526,7 +1527,8 @@ machine check_preconditions(
         !|cverdict|::is_ok(verdict) -> {},
         index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
-        program.residual_requires[index - 1] -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id),
+        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, program.guard_count) ->
+            refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
@@ -1887,6 +1889,8 @@ machine check_preconditions(
             |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
+            relation in |lpir|::ParameterRelation::Equal && !left_length && !right_length && |guards|::payload_equal(program, typed, verdict, left, right) ->
+                true,
             same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
             left_length == right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
@@ -5439,7 +5443,11 @@ machine check_instruction(
                                     );
                                     match is_signed {
                                         true -> edge,
-                                        false -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
+                                        false ->
+                                            match |guards|::ordered_difference(program, @workspace.history, machine_idx, inst, program.guard_count) {
+                                                true -> |branch_bounds|::Order { equal: true, greater: true, .. },
+                                                false -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
+                                            }
                                     }
                                 }
                             };
@@ -5973,7 +5981,7 @@ machine check_instruction(
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative,
                         inst,
-                        |projection_bounds|::unmodified(@workspace.history, inst.arg_a)
+                        |projection_bounds|::unchanged_subject(program, @workspace.history, inst.arg_a)
                     );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     record_projection(typed, inst, inst_slot, recv_slot, workspace);
@@ -6114,7 +6122,20 @@ machine check_instruction(
         },
         op == |lpir|::OP_CASE_INIT -> {
             match valid_case_init(program, typed, inst) {
-                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                true -> {
+                    check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    match |cverdict|::is_ok(verdict) && !|field_restoration|::payload_established(
+                            program,
+                            typed,
+                            inst,
+                            inst_id,
+                            verdict,
+                            program.field_bound_count
+                        ) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.type_id),
+                        false -> {}
+                    };
+                },
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -6401,6 +6422,27 @@ machine check_instruction(
             };
             match !is_float_type(inst.type_id) && |lpir|::needs_exact_arithmetic_proof(inst) && !verdict.exact_arithmetic_proved[inst_slot] {
                 true -> record_unproved_arithmetic(machine_idx, block_idx, inst_id, workspace, verdict),
+                false -> {}
+            };
+            match program.guard_count > 0 && (op == |lpir|::OP_ADD || op == |lpir|::OP_LOAD_LOCAL) && bit_width > 0 && bit_width <= 64 {
+                true -> {
+                    let prior: |cverdict|::Interval = |branch_bounds|::operand(program, typed, verdict, inst_id).range;
+                    let narrowed: |cverdict|::Interval = |guards|::refine(
+                        program,
+                        @workspace.history,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].negative,
+                        machine_idx,
+                        inst_id,
+                        prior,
+                        program.guard_count
+                    );
+                    match narrowed.known && (narrowed.minimum != prior.minimum || narrowed.maximum != prior.maximum) {
+                        true -> |cverdict|::set_value_range(verdict, inst_id, narrowed),
+                        false -> {}
+                    };
+                },
                 false -> {}
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;

@@ -16,6 +16,19 @@ The [lowered checker](../../03_check/06_lowered-program-to-checked-program/call_
 uses that local to compare the callee's argument with the caller's rank.
 Computed rankings and custom views do not supply a direct parameter identity.
 
+## Scalar entry conditions
+
+[Contract lowering](read/proofs/parameter_bounds.omg) keeps the parameter
+locals, field ordinals and comparison for each supported compound guard.
+For a product plus an addend it also keeps the coefficient and the numeric
+policy used by [expression lowering](lower/lower_syntax.omg). A pair of
+upper bounds joined by `||` stays together. A payload equality belongs to
+its selected case. Any unrecognized part leaves a residual obligation.
+
+[Stage 06](../../03_check/06_lowered-program-to-checked-program/README.md#scalar-entry-conditions)
+substitutes actual arguments at each call before using the condition in
+the callee.
+
 ## Terminal guards
 
 [Match rows](read/coverage/match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](read/coverage/coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](read/coverage/finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.

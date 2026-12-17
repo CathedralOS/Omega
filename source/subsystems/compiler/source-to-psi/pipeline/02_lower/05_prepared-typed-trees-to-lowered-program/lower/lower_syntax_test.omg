@@ -3853,3 +3853,98 @@ public machine test_float_bounds_and_direct_result_param_equality_twins()
     );
     require_ok(program.residual_requires[0]);
 }
+
+public machine test_compound_and_alternative_requirements_keep_all_operands()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let first: u32 = |lpir|::append_local(@mutable program, 4, |tside|::TYPE_U32, true, false);
+    let second: u32 = |lpir|::append_local(@mutable program, 5, |tside|::TYPE_U32, true, false);
+    program.machines[0] = |lpir|::LoweredMachine { sym_id: 3, param_count: 2, local_count: 2, .. };
+    program.machine_count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = tables.expressions.nodes[0];
+    resolved.expr_syms[0] = 4;
+    resolved.expr_syms[1] = 5;
+    typed.expr_types[0] = |tside|::TYPE_U32;
+    typed.expr_types[1] = |tside|::TYPE_U32;
+    prepared.expr_const[2] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 20, .. };
+    prepared.expr_const[3] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 60, .. };
+    typed.expr_types[2] = |tside|::TYPE_U32;
+    typed.expr_types[3] = |tside|::TYPE_U32;
+    tables.expressions.nodes[4] = binary(|exprs|::BinaryOperator::LessOrEqual, 0, 3);
+    tables.expressions.nodes[5] = binary(|exprs|::BinaryOperator::LessOrEqual, 1, 3);
+    tables.expressions.nodes[6] = binary(|exprs|::BinaryOperator::Or, 4, 5);
+    tables.expressions.nodes[7] = binary(|exprs|::BinaryOperator::Multiply, 1, 2);
+    tables.expressions.nodes[8] = binary(|exprs|::BinaryOperator::Add, 7, 0);
+    tables.expressions.nodes[9] = binary(|exprs|::BinaryOperator::Less, 8, 3);
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
+    typed.expr_types[6] = |tside|::TYPE_BOOL;
+    typed.expr_types[7] = |tside|::TYPE_U32;
+    typed.expr_types[8] = |tside|::TYPE_U32;
+    typed.expr_types[9] = |tside|::TYPE_BOOL;
+    tables.expressions.count = 10;
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(6) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(9) };
+    clauses.fact_count = 2;
+    typed.fact_values[0] = make_handle(6);
+    typed.fact_values[1] = make_handle(9);
+    let owner: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(0, 2), owner, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && !program.residual_requires[0] && program.guard_count == 2);
+    let choice: |lpir|::ScalarGuard = program.guards[0].predicate;
+    let disjunction: bool = match choice {
+        |lpir|::ScalarGuard::Alternative { first as left, second as right, first_max, second_max } ->
+            left.local == first && right.local == second && first_max == 60 && second_max == 60,
+        _ -> false
+    };
+    let expression: |lpir|::ScalarGuard = program.guards[1].predicate;
+    let affine: bool = match expression {
+        |lpir|::ScalarGuard::Affine { factor, scale, addend, comparison, endpoint,.. } ->
+            factor.local == second && scale == 20 && addend.local == first && comparison == |lpir|::OP_LT && endpoint == 60,
+        _ -> false
+    };
+    require_ok(disjunction && affine && program.locals[0].entry_range in |lpir|::EntryRange::Unrestricted && program.locals[1].entry_range in |lpir|::EntryRange::Unrestricted);
+    typed.call_targets[5] = 7;
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(0, 1), owner, @mutable program);
+    require_ok(program.residual_requires[0] && program.guard_count == 2);
+    program.residual_requires[0] = false;
+    tables.expressions.nodes[7] = binary(|exprs|::BinaryOperator::Multiply, 1, 0);
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(1, 1), owner, @mutable program);
+    require_ok(program.residual_requires[0] && program.guard_count == 2);
+
+    machine binary(
+        operator: |exprs|::BinaryOperator,
+        left: u64,
+        right: u64
+    ) -> |exprs|::ExpressionNode
+        requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
+    {
+        |exprs|::ExpressionNode::Binary {
+            expression: |exprs|::TableBinaryExpression {
+                operator: operator,
+                left: make_handle(left),
+                right: make_handle(right),
+                policy: |numeric|::ARITH_EXACT,
+                ..
+            }
+        }
+    }
+}

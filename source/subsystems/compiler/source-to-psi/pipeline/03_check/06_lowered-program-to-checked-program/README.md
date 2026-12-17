@@ -56,6 +56,21 @@ Unclassified calls and projections keep whole-root invalidation. The ordinary lo
 
 [Return checking](check_lowered.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
 
+## Scalar entry conditions
+
+[Entry checks](entry_guards.omg) compare a call's arguments with the
+[lowered condition](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#scalar-entry-conditions).
+A true conjunction establishes each comparison. For a wrapping product
+plus an addend the check preserves operand order, carrier and policy.
+A field read and a slice length must still describe the guarded storage.
+The callee can use that ordering for unsigned subtraction.
+
+A disjunction admits a call when one bound holds or when both arguments
+project the matching invariant of one immutable record. Inside the callee,
+excluding one arm establishes the other. [Constructor checks](field_restoration.omg)
+also establish case-specific equalities before a matching payload can
+supply equality evidence.
+
 ## Guarded subtraction
 
 The [dominance pass](check_lowered.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
