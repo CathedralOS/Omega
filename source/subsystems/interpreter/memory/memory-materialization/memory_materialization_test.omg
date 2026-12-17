@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_fragment_writes_roundtrip_le_and_be()
+public machine test_fragment_writes_roundtrip_le_and_be()
     satisfies InterpreterMemoryMaterializationTests::run
     crashes? Trap
 {
@@ -81,7 +81,7 @@ machine test_fragment_writes_roundtrip_le_and_be()
     assert_true(!|fw|::apply_fragment(@mutable img_le[..], 4u64, |fw|::BYTE_ORDER_LITTLE, bad_frag, 1u64));
 }
 
-machine test_stage_and_decode_aggregate_and_scalar_layouts()
+public machine test_stage_and_decode_aggregate_and_scalar_layouts()
     satisfies InterpreterMemoryMaterializationTests::run
     crashes? Trap
 {
@@ -179,7 +179,7 @@ machine test_stage_and_decode_aggregate_and_scalar_layouts()
     assert_true(dec_gap.status == |mat|::MAT_ERR_INCOMPLETE_COVERAGE);
 }
 
-machine test_field_codec_stage_scalar_and_decode_aggregate()
+public machine test_field_codec_stage_scalar_and_decode_aggregate()
     satisfies InterpreterMemoryMaterializationTests::run
     crashes? Trap
 {

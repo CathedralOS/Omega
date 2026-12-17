@@ -606,7 +606,7 @@ machine valid_component_return_check(
     }
 }
 
-machine test_interpreter_start_artifact_and_work_bounded_stepping()
+public machine test_interpreter_start_artifact_and_work_bounded_stepping()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -657,7 +657,7 @@ machine test_interpreter_start_artifact_and_work_bounded_stepping()
     assert_true(crash_outcome.status == |interp|::STATUS_CRASHED && crash_outcome.total_steps_executed == 6u64);
 }
 
-machine test_runtime_borrows_the_produced_terminal_storage()
+public machine test_runtime_borrows_the_produced_terminal_storage()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -692,7 +692,7 @@ machine test_runtime_borrows_the_produced_terminal_storage()
     assert_true(bad_quantum_obs.error_code == |hb|::RUNTIME_ERR_INVALID_QUANTUM);
 }
 
-machine test_component_preparation_companions_and_transitive_children()
+public machine test_component_preparation_companions_and_transitive_children()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -769,7 +769,7 @@ machine test_component_preparation_companions_and_transitive_children()
     assert_true(|comp|::prepare_component_binding(@provisions, 14u64, false).error_code == |hb|::RUNTIME_ERR_OK);
 }
 
-machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins()
+public machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -825,7 +825,7 @@ machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins
     assert_true(|admit|::admit_boundary_marshaling_and_effect(@crash_bad).status == |admit|::ADMISSION_ERR_BOUNDARY_CRASH_REJECTED);
 }
 
-machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
+public machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -883,7 +883,7 @@ machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
     assert_true(|disp|::transition_block_and_terminate(@occupied_ret).status == |disp|::DISPATCH_ERR_RETURN_CONTRACT_REJECTED);
 }
 
-machine test_memory_extents_custody_homes_references_and_slots_twins()
+public machine test_memory_extents_custody_homes_references_and_slots_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -938,7 +938,7 @@ machine test_memory_extents_custody_homes_references_and_slots_twins()
     assert_true(|memrec|::execute_memory_custody_and_slots(@id_bad).status == |memrec|::MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY);
 }
 
-machine test_record_constructors_operands_bytes_and_structural_storage_twins()
+public machine test_record_constructors_operands_bytes_and_structural_storage_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
@@ -991,7 +991,7 @@ machine test_record_constructors_operands_bytes_and_structural_storage_twins()
     assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_MUTATE);
 }
 
-machine test_end_to_end_embedded_hosted_session_and_component_dispatch_twins()
+public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {

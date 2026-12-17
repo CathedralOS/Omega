@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine test_sorted_id_tables()
+public machine test_sorted_id_tables()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
@@ -98,7 +98,7 @@ machine test_sorted_id_tables()
     assert_true(merged_rows[4u64].key == 9u64 && merged_rows[4u64].value == 90u64);
 }
 
-machine test_storage_addresses_and_guest_memory()
+public machine test_storage_addresses_and_guest_memory()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine test_storage_addresses_and_guest_memory()
     assert_true(|gm|::decode_u64_le(@buf[..], 4u64) == 305419896u64);
 }
 
-machine test_storage_access_authorization_and_restriction()
+public machine test_storage_access_authorization_and_restriction()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
 {

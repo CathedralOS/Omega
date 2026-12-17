@@ -24,7 +24,7 @@ machine assert_true(
     }
 }
 
-machine test_aggregate_view_translation_and_fragments()
+public machine test_aggregate_view_translation_and_fragments()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
 {
@@ -80,7 +80,7 @@ machine test_aggregate_view_translation_and_fragments()
     assert_true(t_agg.kind == |av|::TIP_AGGREGATE && t_agg.structural_type == 12u64 && t_agg.byte_offset == 16u64);
 }
 
-machine test_origin_backings_byte_index_and_region_window()
+public machine test_origin_backings_byte_index_and_region_window()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
 {
@@ -118,7 +118,7 @@ machine test_origin_backings_byte_index_and_region_window()
     assert_true(!win_oob.matched);
 }
 
-machine test_reference_returns_prefix_range_and_budget()
+public machine test_reference_returns_prefix_range_and_budget()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
 {

@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_descriptor_mode_table()
+public machine test_descriptor_mode_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
@@ -45,7 +45,7 @@ machine test_descriptor_mode_table()
     assert_true(|hi|::set_descriptor_mode(@mutable table, 1i32, |hi|::O_TEXT) == |hi|::O_WTEXT);
 }
 
-machine test_program_grant_table()
+public machine test_program_grant_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
@@ -113,7 +113,7 @@ machine test_program_grant_table()
     assert_true(lz.found && lz.index == 2u64 && entries[2u64].pinned_id == 10u64);
 }
 
-machine test_windows_handle_table()
+public machine test_windows_handle_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
@@ -157,7 +157,7 @@ machine test_windows_handle_table()
     assert_true(a4.ok && a4.guest == 4i64 && a4.new_len == 3u64);
 }
 
-machine test_wasi_handle_tables()
+public machine test_wasi_handle_tables()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
