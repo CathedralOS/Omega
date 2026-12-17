@@ -112,36 +112,41 @@ public machine layout_property_flags_pod_bytes(
     (flags & TYF_POD_BYTES) == TYF_POD_BYTES
 }
 
-// Bottom-up array `[T; N]` layout property derivation:
-// zero-length arrays have no padding and all bit patterns trivially valid;
-// non-empty arrays inherit `TYF_NO_PADDING | TYF_ALL_BITS_VALID` from `element`.
+// Mirrors LayoutSummary::fixed_array. Each element occupies its aligned
+// stride, including the last. Empty arrays expose no padding or invalid bits.
 public machine derive_array_layout_properties(
     element: LayoutPropertySummary,
     element_count: u64
 ) -> LayoutPropertyResult {
-    match element.geometry.byte_alignment == 0u64 {
-        true -> LayoutPropertyResult {
-                error: AGG_ERR_ZERO_ALIGNMENT,
-                summary: layout_property_summary(0u64, 1u64, TYF_NONE)
-            },
+    let alignment: u64 = element.geometry.byte_alignment;
+    transition !is_power_of_two_u64(alignment) {
+        true -> failure(AGG_ERR_ZERO_ALIGNMENT),
         false -> {
-            let total: CheckedU64 = checked_mul_u64(element.geometry.byte_size, element_count);
-            match total.ok {
-                false -> LayoutPropertyResult {
-                        error: AGG_ERR_SIZE_OVERFLOW,
-                        summary: layout_property_summary(0u64, 1u64, TYF_NONE)
-                    },
-                true -> {
-                    let flags: u8 = match element_count == 0u64 {
-                        true -> TYF_POD_BYTES,
-                        false -> element.flags & TYF_POD_BYTES
+            let stride: CheckedU64 = checked_align_up_pow2(element.geometry.byte_size, alignment);
+            let total: CheckedU64 = checked_mul_u64(stride.value, element_count);
+            transition !stride.ok || !total.ok {
+                true -> failure(AGG_ERR_SIZE_OVERFLOW),
+                false -> {
+                    let flags: u8 = match {
+                        element_count == 0 -> TYF_POD_BYTES,
+                        stride.value != element.geometry.byte_size || !layout_property_flags_no_padding(element.flags) -> TYF_NONE,
+                        _ -> element.flags & TYF_POD_BYTES
                     };
                     LayoutPropertyResult {
                         error: AGG_ERR_NONE,
-                        summary: layout_property_summary(total.value, element.geometry.byte_alignment, flags)
+                        summary: layout_property_summary(total.value, alignment, flags)
                     }
                 }
             }
+        }
+    }
+
+    machine failure(
+        error: u8
+    ) -> LayoutPropertyResult {
+        LayoutPropertyResult {
+            error: error,
+            summary: layout_property_summary(0, 1, TYF_NONE)
         }
     }
 }
@@ -271,6 +276,20 @@ public machine is_aligned_pow2(
     match is_power_of_two_u64(alignment) {
         true -> (value & (alignment - 1u64)) == 0u64,
         _ -> false
+    }
+}
+
+public machine checked_align_up_pow2(
+    value: u64,
+    alignment: u64
+) -> CheckedU64 {
+    transition is_power_of_two_u64(alignment) {
+        false -> CheckedU64 { .. },
+        true -> {
+            let mask: u64 = alignment - 1u64;
+            let sum: CheckedU64 = checked_add_u64(value, mask);
+            CheckedU64 { ok: sum.ok, value: sum.value & (~mask) }
+        }
     }
 }
 

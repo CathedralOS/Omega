@@ -890,7 +890,7 @@ machine test_layout_property_bits_derivation_and_recast_checks()
     let gap_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(8u64, 4u64), @packed_fields[..], false, true);
     require_true(gap_flags == |geom|::TYF_NONE);
 
-    // 5. Arrays inherit element flags (and empty arrays get TYF_POD_BYTES); sums fail closed.
+    // 5. Contiguous arrays inherit element flags. Empty arrays get TYF_POD_BYTES.
     let arr_u32: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(u32_prop, 4u64);
     require_true(arr_u32.error == |geom|::AGG_ERR_NONE && arr_u32.summary.geometry.byte_size == 16u64 && arr_u32.summary.flags == |geom|::TYF_POD_BYTES);
     let arr_bool0: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(bool_prop, 0u64);
@@ -905,4 +905,27 @@ machine test_layout_property_bits_derivation_and_recast_checks()
     require_true(!|geom|::recast_mutable_flags_ok(u32_prop.flags, u8_prop.flags, true));
     require_true(|geom|::whole_representation_view_ok(arr_u32.summary, u32_prop));
     require_true(!|geom|::whole_representation_view_ok(u32_prop, u64_prop));
+}
+
+public machine test_fixed_array_stride_and_properties()
+    satisfies LayoutGeometryTests::run
+    crashes? Trap
+{
+    let element: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(3, 4, |geom|::TYF_POD_BYTES);
+    let array: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, 3);
+    require_true(array.error == |geom|::AGG_ERR_NONE && array.summary.geometry.byte_size == 12 && array.summary.geometry.byte_alignment == 4);
+    require_true(array.summary.flags == |geom|::TYF_NONE);
+    require_true(!|geom|::byte_view_shared_flags_ok(array.summary.flags));
+    let empty: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, 0);
+    require_true(empty.error == |geom|::AGG_ERR_NONE && empty.summary.geometry.byte_size == 0 && empty.summary.geometry.byte_alignment == 4);
+    require_true(empty.summary.flags == |geom|::TYF_POD_BYTES);
+    let partial: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(1, 1, |geom|::TYF_NO_PADDING);
+    require_true(|geom|::derive_array_layout_properties(partial, 2).summary.flags == |geom|::TYF_NO_PADDING);
+    let padded: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(4, 4, |geom|::TYF_ALL_BITS_VALID);
+    require_true(|geom|::derive_array_layout_properties(padded, 1).summary.flags == |geom|::TYF_NONE);
+    let invalid: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(3, 3, |geom|::TYF_NONE);
+    require_true(|geom|::derive_array_layout_properties(invalid, 1).error == |geom|::AGG_ERR_ZERO_ALIGNMENT);
+    let huge: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(|geom|::U64_MAX, 2, |geom|::TYF_NONE);
+    require_true(|geom|::derive_array_layout_properties(huge, 1).error == |geom|::AGG_ERR_SIZE_OVERFLOW);
+    require_true(|geom|::derive_array_layout_properties(element, 4611686018427387904u64).error == |geom|::AGG_ERR_SIZE_OVERFLOW);
 }
