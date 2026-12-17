@@ -1,0 +1,35 @@
+use functions.omg as fns;
+use indexed_families.omg as ifam;
+
+public machine validate_dispatch_arms(
+    arms: @[|fns|::DispatchArmSpec],
+    arm_count: u64,
+    expected_cases: u64
+) -> u64 {
+    |fns|::validate_dispatch_arms(arms, arm_count, expected_cases)
+}
+
+public machine select_function_strategy(
+    spec: @|fns|::MachineFunctionSpec
+) -> |fns|::StrategyResult {
+    |fns|::select_function_strategy(spec)
+}
+
+public machine eval_family_term_valid(
+    terms: @[|ifam|::FamilyTermNode],
+    term_count: u64,
+    root: u64,
+    index_count: u64,
+    payload_count: u64
+) -> bool {
+    |ifam|::eval_family_term_valid(terms, term_count, root, index_count, payload_count)
+}
+
+public machine declare_indexed_family(
+    family: @|ifam|::FamilyRecordSpec,
+    terms: @[|ifam|::FamilyTermNode],
+    term_count: u64,
+    family_index: u64
+) -> |ifam|::FamilyDeclareResult {
+    |ifam|::declare_indexed_family(family, terms, term_count, family_index)
+}

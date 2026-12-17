@@ -1,6 +1,7 @@
 use conditions.omg as cond;
 use content_equations.omg as eq;
 use join_reads.omg as jr;
+use conditions_content_joins_entrypoints.omg as entry;
 
 public trait Stage05LowerConditionsContentJoinsTests {
     machine run()
@@ -295,4 +296,28 @@ public machine test_content_contract_side_canonicalization_and_covered_probe()
     assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 15u64));
     assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 42u64));
     assert_true(!|eq|::is_machine_covered_sorted(@covered[..], 4u64, 16u64));
+}
+
+public machine test_conditions_content_joins_entrypoints_wiring()
+    satisfies Stage05LowerConditionsContentJoinsTests::run
+    crashes? Trap
+{
+    let arms: |cond|::DecisionArms = |entry|::decision_arms(true, 1u32, 2u32);
+    assert_true((arms.on_true == 1u32) && (arms.on_false == 2u32));
+
+    let covered: [u64; 2] = [3u64, 9u64];
+    assert_true(|entry|::is_machine_covered_sorted(@covered[..], 2u64, 9u64));
+    assert_true(!|entry|::is_machine_covered_sorted(@covered[..], 2u64, 5u64));
+
+    let arrivals: [u64; 4] = [10u64, 11u64, 0u64, 0u64];
+    let st: |jr|::JoinReadsState = |entry|::join_reads_new(
+        1u64,
+        |jr|::BeforeArms { roots: 1u64, values: 1u64, writes: 0u64 },
+        2u64,
+        arrivals,
+        2u64,
+        20u64,
+        30u64
+    );
+    assert_true(st.active && (st.block_id == 1u64));
 }

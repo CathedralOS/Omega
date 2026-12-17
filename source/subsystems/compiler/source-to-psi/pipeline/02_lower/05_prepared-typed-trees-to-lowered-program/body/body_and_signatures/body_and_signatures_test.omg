@@ -1,5 +1,6 @@
 use body.omg as b;
 use signatures.omg as s;
+use body_and_signatures_entrypoints.omg as entry;
 
 public trait Stage05BodyAndSignaturesTests {
     machine run()
@@ -176,4 +177,17 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
 
     let r_filt: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes[..], 2u64, true, true, false, false, false);
     assert_true((r_filt.kept_count == 1u64) && !r_filt.fast_path);
+}
+
+public machine test_body_and_signatures_entrypoints_wiring()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+{
+    let empty_set: |b|::DomainSet = |entry|::domain_set_empty();
+    let k: |b|::DomainKey = |b|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
+    let upd: |b|::DomainSetUpdate = |entry|::domain_set_with(empty_set, k);
+    assert_true(upd.ok && |entry|::domain_set_contains(upd.set, k));
+
+    assert_true(|entry|::formal_is_place(true, false, false));
+    assert_true(!|entry|::formal_is_place(true, false, true));
 }

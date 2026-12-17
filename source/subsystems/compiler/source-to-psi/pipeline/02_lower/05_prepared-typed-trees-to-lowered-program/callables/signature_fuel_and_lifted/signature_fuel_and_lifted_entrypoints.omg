@@ -1,0 +1,38 @@
+use lifted_operations.omg as lo;
+use recursion_fuel.omg as rf;
+
+public machine analyze_lift_shape(
+    input: @|lo|::LiftShapeInput
+) -> |lo|::LiftShapeResult {
+    |lo|::analyze_lift_shape(input)
+}
+
+public machine plan_lifted_function(
+    input: @|lo|::LiftFunctionInput
+) -> |lo|::LiftFunctionResult {
+    |lo|::plan_lifted_function(input)
+}
+
+public machine plan_lifted_obligations(
+    input: @|lo|::LiftFunctionInput
+) -> |lo|::LiftFunctionResult {
+    |lo|::plan_lifted_obligations(input)
+}
+
+public machine validate_fuel_shape(
+    shape: @|rf|::FuelDataShape
+) -> |rf|::FuelShapeCheck {
+    |rf|::validate_fuel_shape(shape)
+}
+
+public machine plan_by_fuel(
+    input: @|rf|::FuelPlanInput
+) -> |rf|::FuelPlanResult {
+    |rf|::plan_by_fuel(input)
+}
+
+public machine plan_unfolding_case(
+    input: @|rf|::UnfoldingInput
+) -> |rf|::UnfoldingResult {
+    |rf|::plan_unfolding_case(input)
+}

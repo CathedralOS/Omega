@@ -1,5 +1,6 @@
 use indexed_families.omg as ifam;
 use functions.omg as fns;
+use signature_families_and_functions_entrypoints.omg as entry;
 
 public trait Stage05SignatureFamiliesAndFunctionsTests {
     machine run()
@@ -297,4 +298,20 @@ public machine test_mutual_member_group_and_laws()
     machines[2].formals[0].data_entry = 50u64;
     let dup_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 3u64, 10u64, 50u64, 2u64);
     assert_true(dup_grp.status == |fns|::fn_err_mutual_dup_member());
+}
+
+public machine test_signature_families_and_functions_entrypoints_wiring()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+{
+    let arms: [|fns|::DispatchArmSpec; 2] = [
+        |fns|::DispatchArmSpec { case_id: 0u64, is_value_target: true, has_condition: false },
+        |fns|::DispatchArmSpec { case_id: 1u64, is_value_target: true, has_condition: false }
+    ];
+    assert_true(|entry|::validate_dispatch_arms(@arms[..], 2u64, 2u64) == |fns|::fn_ok_structural());
+    assert_true(|entry|::validate_dispatch_arms(@arms[..], 1u64, 2u64) == |fns|::fn_err_bad_arms());
+
+    let terms: [|ifam|::FamilyTermNode; 1] = [|ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 }];
+    assert_true(|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 1u64, 0u64));
+    assert_true(!|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 0u64, 0u64));
 }

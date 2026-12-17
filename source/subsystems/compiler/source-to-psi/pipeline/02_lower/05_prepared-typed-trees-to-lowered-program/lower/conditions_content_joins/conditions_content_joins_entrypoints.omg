@@ -1,0 +1,91 @@
+use conditions.omg as cond;
+use content_equations.omg as eq;
+use join_reads.omg as jr;
+
+public machine complements(
+    first: u8,
+    second: u8
+) -> bool {
+    |cond|::complements(first, second)
+}
+
+public machine decision_arms(
+    required: bool,
+    selected: u32,
+    remaining: u32
+) -> |cond|::DecisionArms {
+    |cond|::decision_arms(required, selected, remaining)
+}
+
+public machine left_edges(
+    conjunction: bool,
+    right: u32,
+    selected: u32,
+    remaining: u32
+) -> |cond|::DecisionArms {
+    |cond|::left_edges(conjunction, right, selected, remaining)
+}
+
+public machine canonicalize_content_contract_sides(
+    left_parts: @[u64],
+    left_len: u64,
+    right_parts: @[u64],
+    right_len: u64
+) -> |eq|::CanonicalSidesResult
+    requires left_len <= left_parts.length
+    requires right_len <= right_parts.length
+{
+    |eq|::canonicalize_content_contract_sides(left_parts, left_len, right_parts, right_len)
+}
+
+public machine is_machine_covered_sorted(
+    covered: @[u64],
+    count: u64,
+    machine_id: u64
+) -> bool
+    requires count <= covered.length
+{
+    |eq|::is_machine_covered_sorted(covered, count, machine_id)
+}
+
+public machine join_reads_new(
+    block_id: u64,
+    before: |jr|::BeforeArms,
+    writes_after: u64,
+    arrival_blocks: [u64; 4],
+    arrival_count: u64,
+    next_block_id: u64,
+    next_value_id: u64
+) -> |jr|::JoinReadsState {
+    |jr|::join_reads_new(block_id, before, writes_after, arrival_blocks, arrival_count, next_block_id, next_value_id)
+}
+
+public machine incoming_read(
+    join: @mutable |jr|::JoinReadsState,
+    current_block: u64,
+    is_integer_carrier: bool,
+    root_place: u64,
+    leaf_place: u64,
+    steps: @[|jr|::ReadStep],
+    step_count: u64,
+    block_info: @|jr|::JoinBlockInfo,
+    places: @[|jr|::PlaceRow],
+    place_count: u64,
+    writes: @[u64],
+    writes_total: u64
+) -> |jr|::IncomingReadResult {
+    |jr|::incoming_read(
+        join,
+        current_block,
+        is_integer_carrier,
+        root_place,
+        leaf_place,
+        steps,
+        step_count,
+        block_info,
+        places,
+        place_count,
+        writes,
+        writes_total
+    )
+}

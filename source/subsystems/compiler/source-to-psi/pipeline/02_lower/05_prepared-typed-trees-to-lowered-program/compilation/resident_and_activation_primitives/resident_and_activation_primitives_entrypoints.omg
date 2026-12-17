@@ -1,0 +1,41 @@
+use activation_claims.omg as act;
+use resident_index.omg as ridx;
+use resident_storage.omg as rstor;
+
+public machine default_activation_call(
+    operation: u64
+) -> |act|::ActivationCallSpec {
+    |act|::default_activation_call(operation)
+}
+
+public machine empty_type_ref_table(
+) -> |ridx|::TypeRefTable {
+    |ridx|::empty_type_ref_table()
+}
+
+public machine qualified_storage_placement(
+    tbl: @|ridx|::TypeRefTable,
+    placement_ref: u64
+) -> |ridx|::ResidentIndexResult {
+    |ridx|::qualified_storage_placement(tbl, placement_ref)
+}
+
+public machine resident_index(
+    tbl: @|ridx|::TypeRefTable,
+    placement_ref: u64,
+    schema_ref: u64
+) -> |ridx|::ResidentIndexResult {
+    |ridx|::resident_index(tbl, placement_ref, schema_ref)
+}
+
+public machine default_resident_call(
+) -> |rstor|::ResidentStorageCall {
+    |rstor|::default_resident_call()
+}
+
+public machine check_resident_storage(
+    call: |rstor|::ResidentStorageCall,
+    tbl: @|ridx|::TypeRefTable
+) -> u64 {
+    |rstor|::check_resident_storage(call, tbl)
+}
