@@ -1,4 +1,5 @@
 use io/descriptor_io_and_process.omg as proc;
+use io/filesystem_and_stdio.omg as fs_stdio;
 use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
@@ -676,4 +677,44 @@ public machine test_hosted_process_identity_getpid_admission()
         true,
         false
     ) == |proc|::HOSTED_PID_NOT_MATCHED);
+}
+
+public machine test_windows_stdio_and_adapter_synchronization_classification()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. `windows_stdio_uses_host_descriptor` distinguishes captured/private state from live descriptor I/O (#19941).
+    require_true(!|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false));
+    require_true(|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true));
+    require_true(|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_READ_FILE, false));
+    require_true(!|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_GET_STD_HANDLE, true));
+    require_true(!|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_GET_LAST_ERROR, true));
+    // Negative twin: unknown operation tag fails closed as host-descriptor I/O.
+    require_true(|fs_stdio|::windows_stdio_uses_host_descriptor(99u8, false));
+
+    // 2. Bound-adapter synchronization classification (`#19941`):
+    //    - Captured Windows WriteFile / GetStdHandle / GetLastError -> SYNCHRONOUS
+    //    - Streamed Windows WriteFile / ReadFile -> DESCRIPTORS
+    //    - MSVCRT _setmode (ADAPTER_DESCRIPTOR_MODE) -> SYNCHRONOUS
+    //    - Mapped Windows filesystem has priority over stdio fallback for GetLastError -> DESCRIPTORS
+    //    - Unclassified adapters (e.g. WindowsGui / NativeProvider) -> UNCLASSIFIED
+    let captured_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false);
+    let streamed_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, captured_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, streamed_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_DESCRIPTOR_MODE, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_FILESYSTEM_MAPPED, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_CLOCK, false, true, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_TIMERS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_CLOCK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_GUI, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_NATIVE_PROVIDER_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+
+    // 3. Priority check: mapped Windows filesystem (index 6 -> adapter 8) wins over stdio GetLastError fallback (index 7 -> adapter 9).
+    mutable probes: [u8; 27];
+    probes[6u64] = |hid|::PROBE_ADMITTED; // ADAPTER_WINDOWS_FILESYSTEM_MAPPED (8)
+    probes[7u64] = |hid|::PROBE_ADMITTED; // ADAPTER_WINDOWS_STDIO_FALLBACK (9)
+    let win_fs: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]);
+    require_true(win_fs.status == |hid|::DISPATCH_STATUS_ADMITTED && win_fs.selected_adapter == |hid|::ADAPTER_WINDOWS_FILESYSTEM_MAPPED);
+    require_true(|hid|::classify_bound_adapter_synchronization(win_fs.selected_adapter, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
 }
