@@ -3,6 +3,7 @@ use {psi_tokens}/keywords.omg as tok_kw;
 use {syntax_trees_text}/storage/relocation.omg as st_rel;
 use {typed_trees}/typed_trees_envelope.omg as tt_env;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side_table;
+use {typed_trees_type_system_indices}/slice_view_and_policy_indices.omg as type_sys_idx;
 
 public const STP_REP_ENVELOPE_OK: u64 = 0u64;
 public const STP_REP_ENVELOPE_ERR_DISABLED: u64 = 1u64;
@@ -10,6 +11,7 @@ public const STP_REP_ENVELOPE_ERR_ORIGIN: u64 = 2u64;
 public const STP_REP_ENVELOPE_ERR_LEXEME: u64 = 3u64;
 public const STP_REP_ENVELOPE_ERR_TYPED_TREES: u64 = 4u64;
 public const STP_REP_ENVELOPE_ERR_SYNTAX_SPAN: u64 = 5u64;
+public const STP_REP_ENVELOPE_ERR_TYPE_INDICES: u64 = 6u64;
 
 public data SourceToPsiRepresentationsEnvelopeResult [copy] {
     status: u64;
@@ -21,12 +23,6 @@ public data RepresentationChainInput [copy] {
     expect_toolchain: bool;
     lhs_symbol: u64;
     rhs_symbol: u64;
-}
-
-machine touch_type_index(
-    value: u32
-) -> u32 {
-    value
 }
 
 public machine admit_representation_chain(
@@ -57,16 +53,28 @@ public machine admit_representation_chain(
                                 checked_subpackages: 3u64
                             },
                         false -> {
-                            // 4. typed_trees_type_system_indices
-                            _ = touch_type_index(|typed_side_table|::TYPE_NONE);
-                            // 5. syntax_trees_text: non-empty page handle span validation
-                            let span: |st_rel|::PageHandleSpan = |st_rel|::page_handle_span(0u32, 1u32, 1u32);
-                            transition span.count == 0u32 {
+                            // 4. typed_trees_type_system_indices: zero metrics + valid/invalid type handle checks
+                            let z_metrics: |typed_side_table|::TypedMetrics = |typed_side_table|::zero_typed_metrics();
+                            let h_bad: |type_sys_idx|::TypeHandle = |type_sys_idx|::invalid_type_handle();
+                            let h_ok: |type_sys_idx|::TypeHandle = |type_sys_idx|::TypeHandle { arena_index: 1u32, generation: 1u32 };
+                            let type_idx_ok: bool = z_metrics.typed_expressions == 0u32 && |typed_side_table|::TYPE_NONE == 0u32 && !|type_sys_idx|::is_valid_type_handle(h_bad)
+                                && |type_sys_idx|::is_valid_type_handle(h_ok) && !|type_sys_idx|::type_handles_equal(h_bad, h_ok);
+                            transition !type_idx_ok {
                                 true -> SourceToPsiRepresentationsEnvelopeResult {
-                                        status: STP_REP_ENVELOPE_ERR_SYNTAX_SPAN,
-                                        checked_subpackages: 4u64
+                                        status: STP_REP_ENVELOPE_ERR_TYPE_INDICES,
+                                        checked_subpackages: 3u64
                                     },
-                                false -> SourceToPsiRepresentationsEnvelopeResult { status: STP_REP_ENVELOPE_OK, checked_subpackages: 5u64 }
+                                false -> {
+                                    // 5. syntax_trees_text: non-empty page handle span validation
+                                    let span: |st_rel|::PageHandleSpan = |st_rel|::page_handle_span(0u32, 1u32, 1u32);
+                                    transition span.count == 0u32 {
+                                        true -> SourceToPsiRepresentationsEnvelopeResult {
+                                                status: STP_REP_ENVELOPE_ERR_SYNTAX_SPAN,
+                                                checked_subpackages: 4u64
+                                            },
+                                        false -> SourceToPsiRepresentationsEnvelopeResult { status: STP_REP_ENVELOPE_OK, checked_subpackages: 5u64 }
+                                    }
+                                }
                             }
                         }
                     }
@@ -110,4 +118,11 @@ public machine representations_relocate_page_handle(
     relocation: |st_rel|::PageRelocation
 ) -> |st_rel|::PageHandle {
     |st_rel|::relocate_handle(handle, relocation)
+}
+
+public machine representations_is_valid_type_handle(
+    arena_index: u32,
+    generation: u32
+) -> bool {
+    |type_sys_idx|::is_valid_type_handle(|type_sys_idx|::TypeHandle { arena_index: arena_index, generation: generation })
 }
