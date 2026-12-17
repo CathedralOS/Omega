@@ -1336,12 +1336,11 @@ pub(crate) fn select_function(
     )?;
     // Selection's x86 packed memory forms emit VEX, which the hosted
     // x86 baseline does not promise. Hosted AArch64 profiles guarantee NEON.
-    if input.allow_vector128_copy
-        && matches!(
-            input.plan().profile.and_then(target::target_profile_baseline_features),
-            Some(target::TargetBaselineFeatures::Aarch64(features)) if features.contains(target::Aarch64TargetFeature::Neon)
-        )
-    {
+    let has_neon = matches!(
+        input.plan().profile.and_then(target::target_profile_baseline_features),
+        Some(target::TargetBaselineFeatures::Aarch64(features)) if features.contains(target::Aarch64TargetFeature::Neon)
+    );
+    if input.allow_vector128_copy && has_neon {
         crate::instruction_selection::selection::transport::slp_vectorize::vectorize(
             &mut selected,
             constraints,
@@ -1352,6 +1351,7 @@ pub(crate) fn select_function(
         &mut selected,
         source,
         input,
+        has_neon,
         constraints,
         catalog,
     )?;

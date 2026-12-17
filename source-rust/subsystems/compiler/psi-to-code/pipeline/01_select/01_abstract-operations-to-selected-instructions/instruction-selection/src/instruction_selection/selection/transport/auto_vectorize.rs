@@ -17,7 +17,8 @@
 //! 3. **Pure vectorizable element ops:** Every element computation is a pure
 //!    DAG of 128-bit encodable elementwise ops (`u8` add/sub/and/or/xor,
 //!    `i16`/`u16` add/sub/mul/and/or/xor, `i32`/`u32` add/sub/mul/and/or/xor,
-//!    `f32` nearest-even add/sub/mul).
+//!    `f32` nearest-even add/sub/mul). On NEON, wrapping and bitwise operations
+//!    may also consume an integer broadcast once before the vector body.
 //! 4. **No side effects / calls / traps:** The loop body contains zero calls,
 //!    traps, atomics, barriers, work settlements, or loop-carried values other
 //!    than the unit-stride induction variable.
@@ -266,6 +267,27 @@ enum VectorBinaryOp {
 }
 
 impl VectorBinaryOp {
+    fn integer(kind: SelectedInstructionKind, lane_bytes: u8) -> Option<Self> {
+        use SelectedInstructionKind as Kind;
+        match (kind, lane_bytes) {
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 1) => Some(Self::AddU8x16),
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 2) => Some(Self::AddI16x8),
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 4) => Some(Self::AddU32x4),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 1) => Some(Self::SubU8x16),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 2) => Some(Self::SubI16x8),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 4) => Some(Self::SubI32x4),
+            (Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. }, 2) => Some(Self::MulI16x8),
+            (Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. }, 4) => Some(Self::MulI32x4),
+            (Kind::BitwiseAndI64, 1 | 2) => Some(Self::BitAndU8x16),
+            (Kind::BitwiseAndI64, 4) => Some(Self::BitAndU32x4),
+            (Kind::BitwiseOrI64, 1 | 2) => Some(Self::BitOrU8x16),
+            (Kind::BitwiseOrI64, 4) => Some(Self::BitOrU32x4),
+            (Kind::BitwiseXorI64, 1 | 2) => Some(Self::BitXorU8x16),
+            (Kind::BitwiseXorI64, 4) => Some(Self::BitXorU32x4),
+            _ => None,
+        }
+    }
+
     fn kind_and_key(
         self,
         constraints: &SelectedSelectionConstraints,
@@ -361,8 +383,15 @@ impl BasePointerSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum UniformInteger {
+    Register(VirtualRegisterId),
+    Literal(u64),
+}
+
 #[derive(Debug, Clone)]
 enum VecDagNode {
+    Broadcast(UniformInteger),
     Load {
         base: BasePointerSource,
         place: PlaceId,
@@ -409,6 +438,7 @@ pub(crate) fn vectorize_scalar_loops(
     function: &mut SelectedFunction,
     source: &LegalizedScalarFunction,
     legalized: &BoundExecutionPlan<'_>,
+    has_neon: bool,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
@@ -417,6 +447,7 @@ pub(crate) fn vectorize_scalar_loops(
         source.structural.as_ref(),
         legalized.allow_opportunistic_vector_registers,
         legalized.allow_vector128_copy,
+        has_neon,
         constraints,
         catalog,
     )
@@ -538,6 +569,7 @@ fn vectorize_scalar_loops_with_policy(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     allow_opportunistic_vector_registers: bool,
     allow_vector128_copy: bool,
+    allow_integer_broadcast: bool,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
@@ -561,6 +593,9 @@ fn vectorize_scalar_loops_with_policy(
     let gpr_class = load128_row.operands[0].class;
     let vec128_class = load128_row.operands[1].class;
 
+    let broadcast_class = (allow_integer_broadcast
+        && constraints.keys.packed_broadcast_gpr.is_some())
+    .then_some(gpr_class);
     let initial_block_count = function.blocks.len();
     let mut cfg_index: Option<LoopCfgIndex> = None;
     let mut place_index: Option<MemoryPlaceIndex> = None;
@@ -573,6 +608,7 @@ fn vectorize_scalar_loops_with_policy(
             constraints,
             &mut cfg_index,
             &mut place_index,
+            broadcast_class,
         ) && (allow_vector128_copy
             || !matches!(candidate.dag.as_slice(), [VecDagNode::Load { .. }]))
         {
@@ -798,6 +834,7 @@ fn analyze_loop_at_header(
     constraints: &SelectedSelectionConstraints,
     cfg_index_opt: &mut Option<LoopCfgIndex>,
     place_index_opt: &mut Option<MemoryPlaceIndex>,
+    broadcast_class: Option<RegisterClassId>,
 ) -> Result<VectorizableLoop, &'static str> {
     let header = &function.blocks[header_idx];
     let SelectedBlockOrigin::Source(header_src_block) = header.origin else {
@@ -863,7 +900,7 @@ fn analyze_loop_at_header(
     let mut has_unit_stride_store = false;
     let mut has_unit_stride_load = false;
     let mut has_local_slot_op = false;
-    let mut has_const_mat = false;
+    let mut has_uniform_definition = false;
     let mut has_desc_load = false;
     let mut has_scaled_iv = false;
     for &bid in loop_blocks {
@@ -897,7 +934,10 @@ fn analyze_loop_at_header(
                 } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
                     has_unit_stride_load = true;
                 }
-                SelectedInstructionKind::MaterializeI64 { .. } => has_const_mat = true,
+                SelectedInstructionKind::MaterializeI64 { .. } => has_uniform_definition = true,
+                SelectedInstructionKind::CopyI64 if broadcast_class.is_some() => {
+                    has_uniform_definition = true
+                }
                 SelectedInstructionKind::Load64 { byte_offset: 0 } => has_desc_load = true,
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 | 2 } => {
                     has_scaled_iv = true;
@@ -931,6 +971,20 @@ fn analyze_loop_at_header(
     // - NO register defined inside the loop (other than `iv`) is used outside the loop.
     let vreg_len = function.virtual_registers.len();
     let mut loop_defs = VregSet::new(vreg_len);
+    // The scalar alias and constant tables describe a single definition.
+    // Reject new broadcasts when a second write or edge transfer could make
+    // those facts stale. The induction backedge is checked separately below.
+    let rebinds = |edge: &SelectedSuccessor| {
+        edge.structural_case.is_some()
+            || (edge.block != header.id && edge.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    selected_instructions::SelectedValueTransport::Registers { parameter, argument }
+                        if parameter != argument
+                )
+            }))
+    };
+    let mut broadcast_class = broadcast_class.filter(|_| !rebinds(body_edge));
     for &bid in loop_blocks {
         let blk = cfg_index.block(function, bid).ok_or("missing_loop_block")?;
         for inst in &blk.instructions {
@@ -938,8 +992,17 @@ fn analyze_loop_at_header(
                 if limit == LoopLimit::Register(def) {
                     return Err("limit_modified");
                 }
+                if broadcast_class.is_some() && loop_defs.contains(&def) {
+                    broadcast_class = None;
+                }
                 loop_defs.insert(def);
             }
+        }
+        if broadcast_class.is_some()
+            && let SelectedTerminator::Jump { successor, .. } = &blk.terminator
+            && rebinds(successor)
+        {
+            broadcast_class = None;
         }
         let term = terminator_instruction(&blk.terminator);
         if term.vreg_defs().next().is_some() {
@@ -1002,7 +1065,8 @@ fn analyze_loop_at_header(
     // optional auxiliary tables when the pre-scan observed their defining ops):
     let mut iv_aliases = VregSet::new(vreg_len);
     iv_aliases.insert(iv);
-    let mut const_vals: VregTable<u64> = VregTable::new(if has_const_mat { vreg_len } else { 0 });
+    let mut uniform: VregTable<UniformInteger> =
+        VregTable::new(if has_uniform_definition { vreg_len } else { 0 });
     let mut desc_loads: VregTable<(BasePointerSource, Option<PlaceId>)> =
         VregTable::new(if has_desc_load { vreg_len } else { 0 });
     let mut scaled_iv: VregTable<u8> = VregTable::new(if has_scaled_iv { vreg_len } else { 0 });
@@ -1016,6 +1080,7 @@ fn analyze_loop_at_header(
     > = SmallMap::new();
     let mut dag: Vec<VecDagNode> = Vec::new();
     let mut dag_of: VregTable<usize> = VregTable::new(vreg_len);
+    let mut broadcasts = SmallMap::<UniformInteger, usize>::new();
     let mut inferred_elem_size: Option<u8> = None;
     let mut saw_float_op = false;
     let mut saw_int_op = false;
@@ -1058,10 +1123,32 @@ fn analyze_loop_at_header(
         }
     };
 
+    // Only an integer already available on entry can be read by the vector
+    // preheader. The original header executes only on the scalar path.
+    let live_in = |source: VirtualRegisterId| -> Option<VirtualRegisterId> {
+        let register = function.virtual_registers.get(source.0 as usize)?;
+        if register.class != broadcast_class?
+            || !matches!(register.scalar_type, ScalarType::Integer(_))
+            || source == iv
+            || loop_defs.contains(&source)
+            || header
+                .instructions
+                .iter()
+                .any(|inst| inst.vreg_defs().any(|id| id == source))
+        {
+            return None;
+        }
+        Some(source)
+    };
+
     let body_ok: Option<()> = (|| {
         for &bid in loop_blocks {
             let block = cfg_index.block(function, bid)?;
             for inst in &block.instructions {
+                // The packed addresses all use the iteration's entry index.
+                if iv_updated_in_place && inst.vreg_uses().any(|used| used == iv) {
+                    return None;
+                }
                 match inst.kind {
                     // 1. CopyI64: track iv aliases, iv backedge update, or transparent value copy.
                     SelectedInstructionKind::CopyI64 => {
@@ -1089,10 +1176,12 @@ fn analyze_loop_at_header(
                             indexed_addr.insert(dst, entry);
                         } else if let Some(&entry) = slot_ptr_vregs.get(&src) {
                             slot_ptr_vregs.insert(dst, entry);
-                        } else if let Some(&c) = const_vals.get(&src) {
-                            const_vals.insert(dst, c);
+                        } else if let Some(&value) = uniform.get(&src) {
+                            uniform.insert(dst, value);
                         } else if !loop_defs.contains(&src) {
-                            // Loop-invariant copy (e.g., parameter forwarding) — harmless if unused or used as base.
+                            if let Some(original) = live_in(src) {
+                                uniform.insert(dst, UniformInteger::Register(original));
+                            }
                         } else {
                             return None;
                         }
@@ -1107,9 +1196,12 @@ fn analyze_loop_at_header(
                         let val = match value {
                             IntegerValue::Unsigned(v) => u64::try_from(v).ok()?,
                             IntegerValue::Signed(v) if v >= 0 => u64::try_from(v).ok()?,
-                            _ => return None,
+                            IntegerValue::Signed(v) => {
+                                broadcast_class?;
+                                i64::try_from(v).ok()? as u64
+                            }
                         };
-                        const_vals.insert(dst, val);
+                        uniform.insert(dst, UniformInteger::Literal(val));
                     }
 
                     // 3. Descriptor base pointer load (`ptr = Load64 { byte_offset: 0 }(desc)`)
@@ -1256,7 +1348,9 @@ fn analyze_loop_at_header(
                         if byte_offset == 0 {
                             let entry = *indexed_addr.get(&val)?;
                             local_slot_addr.insert(local, entry);
-                        } else if byte_offset == 8 && const_vals.contains_key(&val) {
+                        } else if byte_offset == 8
+                            && matches!(uniform.get(&val), Some(UniformInteger::Literal(_)))
+                        {
                             // Metadata word of temporary element-reference descriptor — dead outside loop.
                         } else {
                             return None;
@@ -1275,7 +1369,9 @@ fn analyze_loop_at_header(
                         if total_off == 0 {
                             let entry = *indexed_addr.get(&val)?;
                             local_slot_addr.insert(local, entry);
-                        } else if total_off == 8 && const_vals.contains_key(&val) {
+                        } else if total_off == 8
+                            && matches!(uniform.get(&val), Some(UniformInteger::Literal(_)))
+                        {
                             // Metadata word of temporary element-reference descriptor — dead outside loop.
                         } else {
                             return None;
@@ -1423,184 +1519,113 @@ fn analyze_loop_at_header(
                         dag_of.insert(dst, node);
                     }
 
-                    // 10. Pure integer binary operations (also handle address add and `iv + 1`).
+                    // Separate induction and address arithmetic before resolving
+                    // element inputs. A uniform value cannot establish a lane width.
                     SelectedInstructionKind::WrappingAddI64
-                    | SelectedInstructionKind::ExactAddI64 { .. } => {
-                        if inst.operands.len() != 3 {
+                    | SelectedInstructionKind::ExactAddI64 { .. }
+                    | SelectedInstructionKind::WrappingSubtractI64
+                    | SelectedInstructionKind::ExactSubtractI64 { .. }
+                    | SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                    | SelectedInstructionKind::BitwiseAndI64
+                    | SelectedInstructionKind::BitwiseOrI64
+                    | SelectedInstructionKind::BitwiseXorI64 => {
+                        let [left, right, result] = inst.operands.as_slice() else {
                             return None;
-                        }
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        // Case A: `iv + 1`
-                        if (iv_aliases.contains(&lhs) && const_vals.get(&rhs) == Some(&1))
-                            || (iv_aliases.contains(&rhs) && const_vals.get(&lhs) == Some(&1))
-                        {
-                            if dst == iv {
-                                if iv_updated_in_place {
+                        };
+                        let lhs = left.virtual_register;
+                        let rhs = right.virtual_register;
+                        let dst = result.virtual_register;
+                        if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::WrappingAddI64
+                                | SelectedInstructionKind::ExactAddI64 { .. }
+                        ) {
+                            // Case A: `iv + 1`
+                            if (iv_aliases.contains(&lhs)
+                                && uniform.get(&rhs) == Some(&UniformInteger::Literal(1)))
+                                || (iv_aliases.contains(&rhs)
+                                    && uniform.get(&lhs) == Some(&UniformInteger::Literal(1)))
+                            {
+                                if dst == iv {
+                                    if iv_updated_in_place {
+                                        return None;
+                                    }
+                                    iv_updated_in_place = true;
+                                } else if iv_incremented_to.is_none() {
+                                    iv_incremented_to = Some(dst);
+                                } else {
                                     return None;
                                 }
-                                iv_updated_in_place = true;
-                            } else if iv_incremented_to.is_none() {
-                                iv_incremented_to = Some(dst);
-                            } else {
-                                return None;
+                                continue;
                             }
-                            continue;
+                            // Case B: address calculation `base + iv` or `base + (iv << shift)`
+                            if let Some((base, place, shift)) = match_base_plus_index(
+                                lhs,
+                                rhs,
+                                &iv_aliases,
+                                &scaled_iv,
+                                &desc_loads,
+                                &loop_defs,
+                                iv,
+                            ) {
+                                indexed_addr.insert(dst, (base, place, shift));
+                                continue;
+                            }
                         }
-                        // Case B: address calculation `base + iv` or `base + (iv << shift)`
-                        if let Some((base, place, shift)) = match_base_plus_index(
-                            lhs,
-                            rhs,
-                            &iv_aliases,
-                            &scaled_iv,
-                            &desc_loads,
-                            &loop_defs,
-                            iv,
-                        ) {
-                            indexed_addr.insert(dst, (base, place, shift));
-                            continue;
-                        }
-                        // Case C: elementwise vector addition
-                        let (&l_node, &r_node) = (dag_of.get(&lhs)?, dag_of.get(&rhs)?);
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            1 => VectorBinaryOp::AddU8x16,
-                            2 => VectorBinaryOp::AddI16x8,
-                            4 => VectorBinaryOp::AddU32x4,
-                            _ => return None,
+                        let op = VectorBinaryOp::integer(inst.kind, inferred_elem_size?)?;
+                        let (left, right) = match (dag_of.get(&lhs), dag_of.get(&rhs)) {
+                            (Some(&left), Some(&right)) => (left, right),
+                            (None, None) => return None,
+                            (left, right) => {
+                                // Existing exact operations retain their original admission
+                                // rules. Only modular and bitwise operations can gain a splat.
+                                broadcast_class?;
+                                // The original scalar body retains each logical work site.
+                                // Physical vector instructions must not settle it again.
+                                if inst.provenance.has_any_obligations()
+                                    || !inst.provenance.work_settles_only_claimed_sites()
+                                    || !matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::WrappingAddI64
+                                            | SelectedInstructionKind::WrappingSubtractI64
+                                            | SelectedInstructionKind::WrappingMultiplyI64
+                                            | SelectedInstructionKind::BitwiseAndI64
+                                            | SelectedInstructionKind::BitwiseOrI64
+                                            | SelectedInstructionKind::BitwiseXorI64
+                                    )
+                                {
+                                    return None;
+                                }
+                                let scalar = if left.is_none() { lhs } else { rhs };
+                                if iv_aliases.contains(&scalar) {
+                                    return None;
+                                }
+                                let source = match uniform.get(&scalar) {
+                                    Some(&value) => value,
+                                    None => UniformInteger::Register(live_in(scalar)?),
+                                };
+                                let broadcast = if let Some(&index) = broadcasts.get(&source) {
+                                    index
+                                } else {
+                                    let index = dag.len();
+                                    dag.push(VecDagNode::Broadcast(source));
+                                    broadcasts.insert(source, index);
+                                    index
+                                };
+                                (
+                                    left.copied().unwrap_or(broadcast),
+                                    right.copied().unwrap_or(broadcast),
+                                )
+                            }
                         };
                         saw_int_op = true;
-                        let node_idx = dag.len();
+                        dag_of.insert(dst, dag.len());
                         dag.push(VecDagNode::Binary {
                             op,
-                            lhs: l_node,
-                            rhs: r_node,
+                            lhs: left,
+                            rhs: right,
                         });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::WrappingSubtractI64
-                    | SelectedInstructionKind::ExactSubtractI64 { .. } => {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        let (&l_node, &r_node) = (
-                            dag_of.get(&inst.operands[0].virtual_register)?,
-                            dag_of.get(&inst.operands[1].virtual_register)?,
-                        );
-                        let dst = inst.operands[2].virtual_register;
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            1 => VectorBinaryOp::SubU8x16,
-                            2 => VectorBinaryOp::SubI16x8,
-                            4 => VectorBinaryOp::SubI32x4,
-                            _ => return None,
-                        };
-                        saw_int_op = true;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Binary {
-                            op,
-                            lhs: l_node,
-                            rhs: r_node,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::WrappingMultiplyI64
-                    | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        let (&l_node, &r_node) = (
-                            dag_of.get(&inst.operands[0].virtual_register)?,
-                            dag_of.get(&inst.operands[1].virtual_register)?,
-                        );
-                        let dst = inst.operands[2].virtual_register;
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            2 => VectorBinaryOp::MulI16x8,
-                            4 => VectorBinaryOp::MulI32x4,
-                            _ => return None,
-                        };
-                        saw_int_op = true;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Binary {
-                            op,
-                            lhs: l_node,
-                            rhs: r_node,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::BitwiseAndI64 => {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        let (&l_node, &r_node) = (
-                            dag_of.get(&inst.operands[0].virtual_register)?,
-                            dag_of.get(&inst.operands[1].virtual_register)?,
-                        );
-                        let dst = inst.operands[2].virtual_register;
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            1 | 2 => VectorBinaryOp::BitAndU8x16,
-                            4 => VectorBinaryOp::BitAndU32x4,
-                            _ => return None,
-                        };
-                        saw_int_op = true;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Binary {
-                            op,
-                            lhs: l_node,
-                            rhs: r_node,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::BitwiseOrI64 => {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        let (&l_node, &r_node) = (
-                            dag_of.get(&inst.operands[0].virtual_register)?,
-                            dag_of.get(&inst.operands[1].virtual_register)?,
-                        );
-                        let dst = inst.operands[2].virtual_register;
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            1 | 2 => VectorBinaryOp::BitOrU8x16,
-                            4 => VectorBinaryOp::BitOrU32x4,
-                            _ => return None,
-                        };
-                        saw_int_op = true;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Binary {
-                            op,
-                            lhs: l_node,
-                            rhs: r_node,
-                        });
-                        dag_of.insert(dst, node_idx);
-                    }
-                    SelectedInstructionKind::BitwiseXorI64 => {
-                        if inst.operands.len() != 3 {
-                            return None;
-                        }
-                        let (&l_node, &r_node) = (
-                            dag_of.get(&inst.operands[0].virtual_register)?,
-                            dag_of.get(&inst.operands[1].virtual_register)?,
-                        );
-                        let dst = inst.operands[2].virtual_register;
-                        let elem_size = inferred_elem_size?;
-                        let op = match elem_size {
-                            1 | 2 => VectorBinaryOp::BitXorU8x16,
-                            4 => VectorBinaryOp::BitXorU32x4,
-                            _ => return None,
-                        };
-                        saw_int_op = true;
-                        let node_idx = dag.len();
-                        dag.push(VecDagNode::Binary {
-                            op,
-                            lhs: l_node,
-                            rhs: r_node,
-                        });
-                        dag_of.insert(dst, node_idx);
                     }
 
                     // 11. Pure IEEE-754 f32 binary operations.
@@ -1745,6 +1770,7 @@ fn analyze_loop_at_header(
                 }
                 src_places.push(*place);
             }
+            VecDagNode::Broadcast(_) => {}
             VecDagNode::Binary { op, .. } => {
                 op.kind_and_key(constraints).ok_or("missing_simd_key")?;
                 has_binary_op = true;
@@ -2099,7 +2125,7 @@ fn transform_loop(
         catalog,
         op_prov.clone(),
     )?;
-    let vec_preheader = SelectedBlock {
+    let mut vec_preheader = SelectedBlock {
         id: vec_preheader_id,
         origin: op_origin,
         instructions: preheader_insts,
@@ -2168,6 +2194,43 @@ fn transform_loop(
                     role: SelectedMemoryAccessRole::ReadPlace,
                 });
                 dag_vregs.push(vec_vreg);
+            }
+            VecDagNode::Broadcast(source) => {
+                let scalar = match *source {
+                    UniformInteger::Register(register) => register,
+                    UniformInteger::Literal(bits) => {
+                        let instruction = alloc_inst(next_inst_id);
+                        let register = push_vreg(function, gpr_class, u64_ty, instruction, 0)?;
+                        vec_preheader.instructions.push(build_inst(
+                            instruction,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(u128::from(bits)),
+                            },
+                            constraints.keys.materialize_i64,
+                            &[register],
+                            catalog,
+                            op_prov.clone(),
+                        )?);
+                        register
+                    }
+                };
+                let instruction = alloc_inst(next_inst_id);
+                let vector = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+                vec_preheader.instructions.push(build_inst(
+                    instruction,
+                    SelectedInstructionKind::PackedBroadcastGpr {
+                        lane_bytes: lp.domain.elem_size(),
+                        half_width: false,
+                    },
+                    constraints
+                        .keys
+                        .packed_broadcast_gpr
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                    &[scalar, vector],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                dag_vregs.push(vector);
             }
             VecDagNode::Binary { op, lhs, rhs } => {
                 let (kind, key) = op
@@ -3037,6 +3100,7 @@ mod tests {
                     Some(&structural),
                     true,
                     true,
+                    false,
                     &constraints,
                     &catalog,
                 )
@@ -3086,6 +3150,7 @@ mod tests {
                     Some(&structural),
                     true,
                     true,
+                    false,
                     &constraints,
                     &catalog,
                 )
@@ -3112,6 +3177,7 @@ mod tests {
                 Some(&structural),
                 false,
                 false,
+                false,
                 &constraints,
                 &catalog,
             )
@@ -3134,6 +3200,7 @@ mod tests {
                 Some(&shared_only),
                 true,
                 true,
+                false,
                 &constraints,
                 &catalog,
             )
@@ -3142,6 +3209,321 @@ mod tests {
                 func, before,
                 "shared-only structural contract must exit early without transforming"
             );
+        }
+    }
+
+    // Substitute the live-in scalar bound for an array operand. The index
+    // still comes from the loop's backedge and the scalar tail is unchanged.
+    fn set_uniform_operand(
+        function: &mut SelectedFunction,
+        side: usize,
+        source: VirtualRegisterId,
+    ) -> &mut SelectedInstruction {
+        let body = &mut function.blocks[1].instructions;
+        let store = body
+            .iter()
+            .find(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
+            .unwrap();
+        let result = store.operands[1].virtual_register;
+        let instruction = body
+            .iter_mut()
+            .find(|inst| inst.vreg_defs().any(|id| id == result))
+            .unwrap();
+        instruction.operands[side].virtual_register = source;
+        let operation = instruction.provenance.operations[0];
+        instruction
+            .provenance
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(operation),
+                units: 1,
+            });
+        instruction
+    }
+
+    #[test]
+    fn integer_broadcast_is_guarded_and_preserves_operand_order_and_tail() {
+        for (kind, lane_bytes, operation) in [
+            (
+                TestLoopKind::U8Add,
+                1,
+                SelectedInstructionKind::PackedAddU8x16Reg,
+            ),
+            (
+                TestLoopKind::I16Add,
+                2,
+                SelectedInstructionKind::PackedAddI16x8Reg,
+            ),
+            (
+                TestLoopKind::I32Mul,
+                4,
+                SelectedInstructionKind::PackedMulI32x4Reg,
+            ),
+        ] {
+            for side in [0, 1] {
+                let (mut function, structural, constraints, catalog) =
+                    build_loop_fixture(NativeTarget::macos_arm64(), kind);
+                let coefficient = VirtualRegisterId(3);
+                set_uniform_operand(&mut function, side, coefficient);
+                let scalar = function.blocks[1].clone();
+                vectorize_scalar_loops_with_policy(
+                    &mut function,
+                    Some(&structural),
+                    true,
+                    false,
+                    true,
+                    &constraints,
+                    &catalog,
+                )
+                .unwrap();
+                verify_selected_function_invariants_with_scratch(
+                    &function,
+                    &mut SelectedInvariantScratch::new(),
+                )
+                .unwrap();
+                assert_eq!(function.blocks[1], scalar);
+                assert_eq!(
+                    function
+                        .instructions()
+                        .map(|inst| inst.provenance.work.len())
+                        .sum::<usize>(),
+                    1
+                );
+                let mut splats = function.instructions().filter(|inst| {
+                    matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedBroadcastGpr { .. }
+                    )
+                });
+                let splat = splats
+                    .next()
+                    .expect("a uniform integer should be broadcast");
+                assert!(splats.next().is_none());
+                assert_eq!(
+                    splat.kind,
+                    SelectedInstructionKind::PackedBroadcastGpr {
+                        lane_bytes,
+                        half_width: false,
+                    }
+                );
+                assert_eq!(splat.operands[0].virtual_register, coefficient);
+                let preheader = function
+                    .blocks
+                    .iter()
+                    .find(|block| block.instructions.iter().any(|inst| inst.id == splat.id))
+                    .unwrap();
+                let SelectedTerminator::Jump { successor, .. } = &preheader.terminator else {
+                    panic!("the broadcast must precede the vector loop")
+                };
+                let body = function.block(successor.block).unwrap();
+                let binary = body
+                    .instructions
+                    .iter()
+                    .find(|inst| inst.kind == operation)
+                    .unwrap();
+                assert_eq!(
+                    binary.operands[side].virtual_register,
+                    splat.operands[1].virtual_register
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_broadcasts_and_changing_coefficients_keep_the_scalar_loop() {
+        for (enabled, has_key, source, changes_on_entry) in [
+            (false, true, 3, false),
+            (true, false, 3, false),
+            (true, true, 4, false), // loop index
+            (true, true, 5, false), // locally scaled index
+            (true, true, 3, true),
+        ] {
+            let (mut function, structural, mut constraints, catalog) =
+                build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+            if !has_key {
+                constraints.keys.packed_broadcast_gpr = None;
+            }
+            let coefficient = VirtualRegisterId(source);
+            set_uniform_operand(&mut function, 1, coefficient);
+            if changes_on_entry {
+                let SelectedTerminator::Jump { successor, .. } = &function.blocks[1].terminator
+                else {
+                    unreachable!()
+                };
+                let mut binding = successor.bindings[0].clone();
+                binding.transport = SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(4),
+                    parameter: coefficient,
+                };
+                let SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. } =
+                    &mut function.blocks[0].terminator
+                else {
+                    unreachable!()
+                };
+                when_less.bindings.push(binding);
+            }
+            let original = function.clone();
+            vectorize_scalar_loops_with_policy(
+                &mut function,
+                Some(&structural),
+                true,
+                true,
+                enabled,
+                &constraints,
+                &catalog,
+            )
+            .unwrap();
+            assert_eq!(function, original);
+        }
+    }
+
+    #[test]
+    fn broadcast_rejects_unclaimed_work_obligations_and_updated_indices() {
+        use semantic_vocabulary::ObligationId;
+        #[derive(Debug)]
+        enum Hazard {
+            UnclaimedWork,
+            InlinedObligation,
+            UpdatedIndex,
+        }
+        for hazard in [
+            Hazard::UnclaimedWork,
+            Hazard::InlinedObligation,
+            Hazard::UpdatedIndex,
+        ] {
+            let (mut function, structural, constraints, catalog) =
+                build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+            let arithmetic = set_uniform_operand(&mut function, 1, VirtualRegisterId(3));
+            match hazard {
+                Hazard::UnclaimedWork => arithmetic.provenance.operations.clear(),
+                Hazard::InlinedObligation => arithmetic.provenance.push_inlined_obligation(
+                    MachineId::new(1).unwrap(),
+                    ObligationId::new(1).unwrap(),
+                ),
+                Hazard::UpdatedIndex => {
+                    let body = &mut function.blocks[1];
+                    let mut increment = body.instructions.pop().unwrap();
+                    increment.operands[1].virtual_register = VirtualRegisterId(4);
+                    body.instructions.insert(0, increment);
+                    let SelectedTerminator::Jump { successor, .. } = &mut body.terminator else {
+                        unreachable!()
+                    };
+                    successor.bindings.clear();
+                }
+            }
+            let original = function.clone();
+            vectorize_scalar_loops_with_policy(
+                &mut function,
+                Some(&structural),
+                true,
+                true,
+                true,
+                &constraints,
+                &catalog,
+            )
+            .unwrap();
+            assert_eq!(function, original, "{hazard:?}");
+        }
+    }
+
+    #[test]
+    fn forwarded_and_literal_coefficients_must_have_one_reaching_definition() {
+        for literal in [false, true] {
+            for overwritten in [false, true] {
+                let (mut function, structural, constraints, catalog) =
+                    build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+                let index = VirtualRegisterId(4);
+                let factor = VirtualRegisterId(3);
+                let temporary = VirtualRegisterId(function.virtual_registers.len() as u32);
+                let instruction = SelectedInstructionId(
+                    function
+                        .instructions_and_terminators()
+                        .map(|inst| inst.id.0)
+                        .max()
+                        .unwrap()
+                        + 1,
+                );
+                let provenance = function.blocks[1].instructions[0].provenance.clone();
+                let mut register = function.virtual_registers[factor.0 as usize].clone();
+                register.id = temporary;
+                register.origin = VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand: u16::from(!literal),
+                };
+                function.virtual_registers.push(register);
+                let definition = if literal {
+                    build_inst(
+                        instruction,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Signed(-10923),
+                        },
+                        constraints.keys.materialize_i64,
+                        &[temporary],
+                        &catalog,
+                        provenance.clone(),
+                    )
+                } else {
+                    build_inst(
+                        instruction,
+                        SelectedInstructionKind::CopyI64,
+                        constraints.keys.copy_i64,
+                        &[factor, temporary],
+                        &catalog,
+                        provenance.clone(),
+                    )
+                }
+                .unwrap();
+                let body = &mut function.blocks[1].instructions;
+                body.insert(0, definition);
+                if overwritten {
+                    body.insert(
+                        1,
+                        build_inst(
+                            SelectedInstructionId(instruction.0 + 1),
+                            SelectedInstructionKind::CopyI64,
+                            constraints.keys.copy_i64,
+                            &[index, temporary],
+                            &catalog,
+                            provenance,
+                        )
+                        .unwrap(),
+                    );
+                }
+                set_uniform_operand(&mut function, 1, temporary);
+                let original = function.clone();
+                vectorize_scalar_loops_with_policy(
+                    &mut function,
+                    Some(&structural),
+                    true,
+                    true,
+                    true,
+                    &constraints,
+                    &catalog,
+                )
+                .unwrap();
+                if overwritten {
+                    assert_eq!(function, original);
+                } else {
+                    verify_selected_function_invariants_with_scratch(
+                        &function,
+                        &mut SelectedInvariantScratch::new(),
+                    )
+                    .unwrap();
+                    let splat = function
+                        .instructions()
+                        .find(|inst| {
+                            matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedBroadcastGpr {
+                                    lane_bytes: 4,
+                                    half_width: false
+                                }
+                            )
+                        })
+                        .expect("coefficient available on vector entry");
+                    assert_ne!(splat.operands[0].virtual_register, temporary);
+                }
+            }
         }
     }
 
@@ -3194,6 +3576,7 @@ mod tests {
             Some(&structural),
             enabled,
             enabled,
+            false,
             &constraints,
             &catalog,
         )
@@ -3269,6 +3652,7 @@ mod tests {
             &mut function,
             Some(&structural),
             true,
+            false,
             false,
             &constraints,
             &catalog,
