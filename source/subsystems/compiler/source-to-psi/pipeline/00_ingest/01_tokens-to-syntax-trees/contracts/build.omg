@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use contracts_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_contracts" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "signature_clauses_and_facts" }));
     _ = builder.tests.group::<|contracts_test|::Stage01ContractsTests::run>();
 }

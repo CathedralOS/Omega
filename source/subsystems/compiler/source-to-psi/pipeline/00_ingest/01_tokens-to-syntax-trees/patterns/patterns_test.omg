@@ -8,6 +8,7 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use positional.omg as pos;
 use properties.omg as prop;
+use patterns_entrypoints.omg as pe;
 
 public data PatternsTestBufs {
     stream: |cm|::CompactTokenStream;
@@ -569,4 +570,37 @@ public machine test_type_properties(
         |cm|::stream_finish(stream);
         check_properties(stream, source, 3u64, status, multiplicity, next);
     }
+}
+
+public machine test_wired_stage01_patterns_subpackages(
+    bufs: @mutable PatternsTestBufs
+)
+    satisfies PatternsTests::run
+    crashes? Trap
+{
+    |cm|::stream_init(@mutable bufs.stream, 0u32);
+
+    // 1. destructuring_and_local_data
+    let proof_kinds: [u8; 3] = [
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON
+    ];
+    let plain_kinds: [u8; 3] = [
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN,
+        |cm|::KIND_IDENTIFIER,
+        |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA
+    ];
+    require_true(|pe|::pat_opens_proof_output_binding(@proof_kinds[..], 0u64));
+    require_true(!|pe|::pat_opens_proof_output_binding(@plain_kinds[..], 0u64));
+
+    // 2. pattern_bindings
+    require_true(|pe|::pat_lookup_single_copied_capture_index(5u32, 2u32, 11u32, 5u32, 2u32) == 11u32);
+    // Generation mismatch or index 0 (pending source) fails closed with 0.
+    require_true(|pe|::pat_lookup_single_copied_capture_index(5u32, 2u32, 11u32, 5u32, 3u32) == 0u32);
+    require_true(|pe|::pat_lookup_single_copied_capture_index(0u32, 2u32, 11u32, 0u32, 2u32) == 0u32);
+
+    // 3. patterns_and_membership
+    require_true(|pe|::pat_classify_rewrite_expression_action(1u64, 0u64, 2u8, 0u32, false, true, true) == 2u8);
+    require_true(|pe|::pat_classify_rewrite_expression_action(0u64, 0u64, 2u8, 0u32, false, true, true) == 0u8);
 }

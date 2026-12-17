@@ -1,0 +1,11 @@
+// Parent facade wiring `signature_clauses_and_facts` into `stage01_contracts`.
+
+use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as scf;
+
+public machine contracts_is_signature_clause_boundary(
+    token_kind: u32,
+    is_operand: bool
+) -> bool {
+    let tokens: [|scf|::ClauseToken; 1] = [|scf|::ClauseToken { kind: token_kind, numeric_value: 0u64, is_operand: is_operand }];
+    |scf|::is_signature_clause_boundary(@tokens[..], 0u64)
+}

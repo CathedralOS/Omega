@@ -1,0 +1,51 @@
+// Parent facade wiring the 3 cycle-free Stage 01 `patterns` child subpackages
+// (`destructuring_and_local_data`, `pattern_bindings`, `patterns_and_membership`)
+// into `source_parser_patterns`. (`pattern_rows` depends on `expressions`, which
+// already depends on `patterns`.)
+
+use {syntax_trees_text}/storage/relocation.omg;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as pat_dld;
+use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bind;
+use {stage01_patterns_and_membership}/binding_rewrite.omg as pat_mem;
+
+public machine pat_opens_proof_output_binding(
+    kinds: @[u8],
+    opening: u64
+) -> bool {
+    |pat_dld|::opens_proof_output_binding(kinds, opening)
+}
+
+public machine pat_lookup_single_copied_capture_index(
+    source_idx: u32,
+    source_gen: u32,
+    copied_idx: u32,
+    query_idx: u32,
+    query_gen: u32
+) -> u32 {
+    let captures: [|pat_bind|::CaptureCopyEntry; 1] = [|pat_bind|::CaptureCopyEntry { source_capture: |relocation|::PageHandle { arena_index: source_idx, generation: source_gen }, copied_capture: |relocation|::PageHandle { arena_index: copied_idx, generation: 1u32 } }];
+    let hit: |relocation|::PageHandle = |pat_bind|::lookup_copied_capture(
+        @captures[..],
+        |relocation|::PageHandle { arena_index: query_idx, generation: query_gen }
+    );
+    hit.arena_index
+}
+
+public machine pat_classify_rewrite_expression_action(
+    visible_field_count: u64,
+    active_capture_count: u64,
+    node_kind: u8,
+    copied_capture: u32,
+    name_has_application: bool,
+    name_matches_binding: bool,
+    binding_is_field_component: bool
+) -> u8 {
+    |pat_mem|::classify_rewrite_expression_action(
+        visible_field_count,
+        active_capture_count,
+        node_kind,
+        copied_capture,
+        name_has_application,
+        name_matches_binding,
+        binding_is_field_component
+    )
+}
