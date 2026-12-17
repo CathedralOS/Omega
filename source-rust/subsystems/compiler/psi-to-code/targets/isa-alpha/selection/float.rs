@@ -4,14 +4,32 @@ use semantic_vocabulary::{
     PlaceId, StructuralTypeId,
 };
 use target_vocabulary::{
-    IeeeFloatArithmeticOperation as Op, IeeeFloatIntegerCarrier, IeeeFloatToIntegerDomain,
-    NearestIeeeFloatArithmeticRealization,
+    IeeeFloatArithmeticOperation as Op, IeeeFloatBinaryOperation, IeeeFloatIntegerCarrier,
+    IeeeFloatRoundingDirection, IeeeFloatToIntegerDomain, NearestIeeeFloatArithmeticRealization,
 };
 
 use super::{
     AUXILIARY, Instruction, RIGHT_SCRATCH, Register, SCRATCH, Selector, TEMP1, TEMP2, TEMP3, TEMP4,
     TEMP5, TEMP6, TEMP7, Value, ValueId,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlphaRounding {
+    NearestEven,
+    TowardZero,
+    TowardPositive,
+    TowardNegative,
+}
+
+impl From<IeeeFloatRoundingDirection> for AlphaRounding {
+    fn from(direction: IeeeFloatRoundingDirection) -> Self {
+        match direction {
+            IeeeFloatRoundingDirection::TowardZero => Self::TowardZero,
+            IeeeFloatRoundingDirection::TowardPositive => Self::TowardPositive,
+            IeeeFloatRoundingDirection::TowardNegative => Self::TowardNegative,
+        }
+    }
+}
 
 impl Selector<'_> {
     pub(super) fn emit_split_ieee_float(
@@ -988,12 +1006,96 @@ impl Selector<'_> {
         ]);
     }
 
+    // Rounds `mant_reg` according to `rounding`, sign `sign_reg` (`0` = `+`,
+    // `1` = `-`), remainder `rem_reg`, and half-way threshold `half_reg`.
+    // Clobbers `SCRATCH` and `RIGHT_SCRATCH`.
+    fn emit_round_mantissa(
+        &mut self,
+        mant_reg: Register,
+        sign_reg: Register,
+        rem_reg: Register,
+        half_reg: Register,
+        rounding: AlphaRounding,
+    ) {
+        match rounding {
+            AlphaRounding::NearestEven => {
+                self.emit_round_nearest_even(mant_reg, rem_reg, half_reg);
+            }
+            AlphaRounding::TowardZero => {}
+            AlphaRounding::TowardPositive => {
+                let inc = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(rem_reg, done),
+                    Instruction::JumpZero(sign_reg, inc),
+                    Instruction::Jump(done),
+                    Instruction::Label(inc),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Add(mant_reg, SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
+            AlphaRounding::TowardNegative => {
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(rem_reg, done),
+                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Add(mant_reg, SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+    }
+
+    // Loads the IEEE 754 finite-overflow magnitude into `dst` (either `inf` or
+    // `MAX_FINITE = inf - 1`) according to `rounding` and `sign_reg`.
+    fn emit_load_overflow_magnitude(
+        &mut self,
+        dst: Register,
+        sign_reg: Register,
+        inf: u64,
+        rounding: AlphaRounding,
+    ) {
+        match rounding {
+            AlphaRounding::NearestEven => {
+                self.code.push(Instruction::Imm(dst, inf));
+            }
+            AlphaRounding::TowardZero => {
+                self.code.push(Instruction::Imm(dst, inf - 1));
+            }
+            AlphaRounding::TowardPositive => {
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(dst, inf),
+                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::Imm(dst, inf - 1),
+                    Instruction::Label(done),
+                ]);
+            }
+            AlphaRounding::TowardNegative => {
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(dst, inf - 1),
+                    Instruction::JumpZero(sign_reg, done),
+                    Instruction::Imm(dst, inf),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+    }
+
     // Rounds and packs `(sign_reg = TEMP1, exp_reg = TEMP5, sig_reg = TEMP2)`
     // with `sig_reg` in `[8 * implicit, 16 * implicit - 1]` (exact G, R, S bits
     // in bits 2..0) into IEEE 754 `dst`, handling subnormal underflow with
-    // sticky preservation, ties-to-even rounding, carry propagation, and
-    // overflow to Infinity.
-    fn emit_pack_rounded_float(&mut self, dst: Register, format: IeeeFloatFormat) {
+    // sticky preservation, rounding under `rounding`, carry propagation, and
+    // directed overflow handling.
+    fn emit_pack_rounded_float(
+        &mut self,
+        dst: Register,
+        format: IeeeFloatFormat,
+        rounding: AlphaRounding,
+    ) {
         let (prec, inf_exp, inf, sign_bit) = match format {
             IeeeFloatFormat::Binary32 => (23u32, 255u64, 0x7f80_0000u64, 0x8000_0000u64),
             IeeeFloatFormat::Binary64 => (52u32, 2047u64, 0x7ff0_0000_0000_0000u64, 1u64 << 63),
@@ -1008,7 +1110,7 @@ impl Selector<'_> {
         let ready_round = self.label();
         let check_ovf = self.label();
         let pack_sub = self.label();
-        let pack_inf = self.label();
+        let pack_ovf = self.label();
         let apply_sign = self.label();
         let done = self.label();
 
@@ -1046,7 +1148,7 @@ impl Selector<'_> {
             Instruction::Jump(ready_round),
             Instruction::Label(sub_underflow),
             Instruction::Imm(TEMP2, 1),
-            // Round to nearest even (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
+            // Round (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
             Instruction::Label(ready_round),
             Instruction::Imm(SCRATCH, 8),
             Instruction::Mov(TEMP4, TEMP2),
@@ -1055,7 +1157,7 @@ impl Selector<'_> {
             Instruction::Mod(TEMP6, SCRATCH),
             Instruction::Imm(TEMP7, 4),
         ]);
-        self.emit_round_nearest_even(TEMP4, TEMP6, TEMP7);
+        self.emit_round_mantissa(TEMP4, TEMP1, TEMP6, TEMP7, rounding);
         self.code.extend([
             Instruction::Imm(SCRATCH, implicit << 1),
             Instruction::JumpLess(TEMP4, SCRATCH, check_ovf),
@@ -1064,7 +1166,7 @@ impl Selector<'_> {
             Instruction::Add(TEMP5, SCRATCH),
             Instruction::Label(check_ovf),
             Instruction::Imm(SCRATCH, inf_exp - 1),
-            Instruction::JumpLess(SCRATCH, TEMP5, pack_inf),
+            Instruction::JumpLess(SCRATCH, TEMP5, pack_ovf),
             Instruction::Imm(SCRATCH, implicit),
             Instruction::JumpLess(TEMP4, SCRATCH, pack_sub),
             Instruction::Sub(TEMP4, SCRATCH),
@@ -1074,8 +1176,10 @@ impl Selector<'_> {
             Instruction::Label(pack_sub),
             Instruction::Mov(TEMP5, TEMP4),
             Instruction::Jump(apply_sign),
-            Instruction::Label(pack_inf),
-            Instruction::Imm(TEMP5, inf),
+            Instruction::Label(pack_ovf),
+        ]);
+        self.emit_load_overflow_magnitude(TEMP5, TEMP1, inf, rounding);
+        self.code.extend([
             Instruction::Label(apply_sign),
             Instruction::Mov(dst, TEMP5),
             Instruction::JumpZero(TEMP1, done),
@@ -1092,6 +1196,7 @@ impl Selector<'_> {
         left: Register,
         right: Register,
         subtract: bool,
+        rounding: AlphaRounding,
     ) {
         let (prec, inf_exp, inf, qnan, sign_bit) = match format {
             IeeeFloatFormat::Binary32 => (
@@ -1146,9 +1251,10 @@ impl Selector<'_> {
         let pack_round = self.label();
         let check_ovf = self.label();
         let pack_sub = self.label();
+        let pack_ovf = self.label();
         let return_inf = self.label();
         let apply_sign = self.label();
-        let return_pos_zero = self.label();
+        let return_cancel_zero = self.label();
         let done = self.label();
 
         // NaN check before ordering.
@@ -1259,7 +1365,7 @@ impl Selector<'_> {
             // Opposite signs: subtract and normalize left while `sig < 8 * implicit && exp > 1`.
             Instruction::Label(do_sub),
             Instruction::Sub(TEMP2, TEMP4),
-            Instruction::JumpZero(TEMP2, return_pos_zero),
+            Instruction::JumpZero(TEMP2, return_cancel_zero),
             Instruction::Imm(AUXILIARY, implicit << 3),
             Instruction::Imm(RIGHT_SCRATCH, 1),
             Instruction::Label(norm_loop),
@@ -1270,7 +1376,7 @@ impl Selector<'_> {
             Instruction::Add(TEMP2, TEMP2),
             Instruction::Sub(TEMP5, RIGHT_SCRATCH),
             Instruction::Jump(norm_loop),
-            // Pack and round-to-nearest-even (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
+            // Pack and round (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
             Instruction::Label(pack_round),
             Instruction::Imm(SCRATCH, 8),
             Instruction::Mov(TEMP4, TEMP2),
@@ -1279,7 +1385,7 @@ impl Selector<'_> {
             Instruction::Mod(TEMP6, SCRATCH),
             Instruction::Imm(TEMP7, 4),
         ]);
-        self.emit_round_nearest_even(TEMP4, TEMP6, TEMP7);
+        self.emit_round_mantissa(TEMP4, TEMP1, TEMP6, TEMP7, rounding);
         self.code.extend([
             Instruction::Imm(SCRATCH, implicit << 1),
             Instruction::JumpLess(TEMP4, SCRATCH, check_ovf),
@@ -1288,7 +1394,7 @@ impl Selector<'_> {
             Instruction::Add(TEMP5, SCRATCH),
             Instruction::Label(check_ovf),
             Instruction::Imm(SCRATCH, inf_exp - 1),
-            Instruction::JumpLess(SCRATCH, TEMP5, return_inf),
+            Instruction::JumpLess(SCRATCH, TEMP5, pack_ovf),
             Instruction::Imm(SCRATCH, implicit),
             Instruction::JumpLess(TEMP4, SCRATCH, pack_sub),
             Instruction::Sub(TEMP4, SCRATCH),
@@ -1298,6 +1404,11 @@ impl Selector<'_> {
             Instruction::Label(pack_sub),
             Instruction::Mov(TEMP5, TEMP4),
             Instruction::Jump(apply_sign),
+            Instruction::Label(pack_ovf),
+        ]);
+        self.emit_load_overflow_magnitude(TEMP5, TEMP1, inf, rounding);
+        self.code.extend([
+            Instruction::Jump(apply_sign),
             // Special exits.
             Instruction::Label(a_is_inf),
             Instruction::JumpEqual(TEMP4, SCRATCH, both_inf),
@@ -1306,7 +1417,11 @@ impl Selector<'_> {
             Instruction::JumpEqual(TEMP1, TEMP3, return_inf),
             Instruction::Jump(return_nan),
             Instruction::Label(both_zero),
-            Instruction::Mul(TEMP1, TEMP3),
+            if rounding == AlphaRounding::TowardNegative {
+                Instruction::Add(TEMP1, TEMP3)
+            } else {
+                Instruction::Mul(TEMP1, TEMP3)
+            },
             Instruction::Imm(TEMP5, 0),
             Instruction::Jump(apply_sign),
             Instruction::Label(return_a),
@@ -1323,8 +1438,15 @@ impl Selector<'_> {
             Instruction::Label(return_nan),
             Instruction::Imm(destination, qnan),
             Instruction::Jump(done),
-            Instruction::Label(return_pos_zero),
-            Instruction::Imm(destination, 0),
+            Instruction::Label(return_cancel_zero),
+            Instruction::Imm(
+                destination,
+                if rounding == AlphaRounding::TowardNegative {
+                    sign_bit
+                } else {
+                    0
+                },
+            ),
             Instruction::Label(done),
         ]);
     }
@@ -1335,6 +1457,7 @@ impl Selector<'_> {
         format: IeeeFloatFormat,
         left: Register,
         right: Register,
+        rounding: AlphaRounding,
     ) {
         let (bias, inf, qnan, sign_bit) = match format {
             IeeeFloatFormat::Binary32 => (127u64, 0x7f80_0000u64, 0x7fc0_0000u64, 0x8000_0000u64),
@@ -1486,7 +1609,7 @@ impl Selector<'_> {
             }
         }
         self.code.push(Instruction::Label(mul_pack));
-        self.emit_pack_rounded_float(destination, format);
+        self.emit_pack_rounded_float(destination, format, rounding);
         self.code.extend([
             Instruction::Jump(done),
             Instruction::Label(a_inf),
@@ -1517,6 +1640,7 @@ impl Selector<'_> {
         format: IeeeFloatFormat,
         left: Register,
         right: Register,
+        rounding: AlphaRounding,
     ) {
         let (prec, bias, inf, qnan, sign_bit) = match format {
             IeeeFloatFormat::Binary32 => (
@@ -1602,7 +1726,7 @@ impl Selector<'_> {
             Instruction::Add(TEMP2, RIGHT_SCRATCH),
             Instruction::Label(div_pack),
         ]);
-        self.emit_pack_rounded_float(destination, format);
+        self.emit_pack_rounded_float(destination, format, rounding);
         self.code.extend([
             Instruction::Jump(done),
             Instruction::Label(a_inf),
@@ -1632,6 +1756,7 @@ impl Selector<'_> {
         destination: Register,
         format: IeeeFloatFormat,
         argument: Register,
+        rounding: AlphaRounding,
     ) {
         let (prec, bias, inf, qnan, sign_bit, top_shift) = match format {
             IeeeFloatFormat::Binary32 => (
@@ -1730,7 +1855,7 @@ impl Selector<'_> {
             Instruction::Add(TEMP2, SCRATCH),
             Instruction::Label(sqrt_pack),
         ]);
-        self.emit_pack_rounded_float(destination, format);
+        self.emit_pack_rounded_float(destination, format, rounding);
         self.code.extend([
             Instruction::Jump(done),
             Instruction::Label(return_zero),
@@ -1767,61 +1892,82 @@ impl Selector<'_> {
             ),
         };
         match realization.operation {
-            Op::Add | Op::Subtract => {
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide | Op::DirectedBinary { .. } => {
+                let (binary_op, rounding) = match realization.operation {
+                    Op::Add => (IeeeFloatBinaryOperation::Add, AlphaRounding::NearestEven),
+                    Op::Subtract => (
+                        IeeeFloatBinaryOperation::Subtract,
+                        AlphaRounding::NearestEven,
+                    ),
+                    Op::Multiply => (
+                        IeeeFloatBinaryOperation::Multiply,
+                        AlphaRounding::NearestEven,
+                    ),
+                    Op::Divide => (IeeeFloatBinaryOperation::Divide, AlphaRounding::NearestEven),
+                    Op::DirectedBinary {
+                        operation,
+                        rounding,
+                    } => (operation, AlphaRounding::from(rounding)),
+                    _ => unreachable!(),
+                };
                 let [left, right] = *arguments else {
-                    return Err("Alpha IEEE float add/subtract requires 2 arguments".into());
+                    return Err("Alpha IEEE float binary op requires 2 arguments".into());
                 };
                 self.check_scalar_type(
                     left,
                     expected_float,
-                    "Alpha IEEE float add/subtract left operand type mismatch",
+                    "Alpha IEEE float binary left operand type mismatch",
                 )?;
                 self.check_scalar_type(
                     right,
                     expected_float,
-                    "Alpha IEEE float add/subtract right operand type mismatch",
+                    "Alpha IEEE float binary right operand type mismatch",
                 )?;
                 self.check_scalar_type(
                     destination,
                     expected_float,
-                    "Alpha IEEE float add/subtract result type mismatch",
+                    "Alpha IEEE float binary result type mismatch",
                 )?;
-                self.emit_add_sub(
-                    Value(destination),
-                    format,
-                    Value(left),
-                    Value(right),
-                    realization.operation == Op::Subtract,
-                );
-                Ok(())
-            }
-            Op::Multiply | Op::Divide => {
-                let [left, right] = *arguments else {
-                    return Err("Alpha IEEE float multiply/divide requires 2 arguments".into());
-                };
-                self.check_scalar_type(
-                    left,
-                    expected_float,
-                    "Alpha IEEE float multiply/divide left operand type mismatch",
-                )?;
-                self.check_scalar_type(
-                    right,
-                    expected_float,
-                    "Alpha IEEE float multiply/divide right operand type mismatch",
-                )?;
-                self.check_scalar_type(
-                    destination,
-                    expected_float,
-                    "Alpha IEEE float multiply/divide result type mismatch",
-                )?;
-                if realization.operation == Op::Multiply {
-                    self.emit_multiply(Value(destination), format, Value(left), Value(right));
-                } else {
-                    self.emit_divide(Value(destination), format, Value(left), Value(right));
+                match binary_op {
+                    IeeeFloatBinaryOperation::Add => self.emit_add_sub(
+                        Value(destination),
+                        format,
+                        Value(left),
+                        Value(right),
+                        false,
+                        rounding,
+                    ),
+                    IeeeFloatBinaryOperation::Subtract => self.emit_add_sub(
+                        Value(destination),
+                        format,
+                        Value(left),
+                        Value(right),
+                        true,
+                        rounding,
+                    ),
+                    IeeeFloatBinaryOperation::Multiply => self.emit_multiply(
+                        Value(destination),
+                        format,
+                        Value(left),
+                        Value(right),
+                        rounding,
+                    ),
+                    IeeeFloatBinaryOperation::Divide => self.emit_divide(
+                        Value(destination),
+                        format,
+                        Value(left),
+                        Value(right),
+                        rounding,
+                    ),
                 }
                 Ok(())
             }
-            Op::SquareRoot => {
+            Op::SquareRoot | Op::DirectedSquareRoot { .. } => {
+                let rounding = match realization.operation {
+                    Op::SquareRoot => AlphaRounding::NearestEven,
+                    Op::DirectedSquareRoot { rounding } => AlphaRounding::from(rounding),
+                    _ => unreachable!(),
+                };
                 let [argument] = *arguments else {
                     return Err("Alpha IEEE float square root requires 1 argument".into());
                 };
@@ -1835,7 +1981,7 @@ impl Selector<'_> {
                     expected_float,
                     "Alpha IEEE float square root result type mismatch",
                 )?;
-                self.emit_square_root(Value(destination), format, Value(argument));
+                self.emit_square_root(Value(destination), format, Value(argument), rounding);
                 Ok(())
             }
             Op::MultiplyThenAdd => {
@@ -1862,13 +2008,20 @@ impl Selector<'_> {
                     expected_float,
                     "Alpha IEEE float multiply-then-add result type mismatch",
                 )?;
-                self.emit_multiply(Value(destination), format, Value(left), Value(right));
+                self.emit_multiply(
+                    Value(destination),
+                    format,
+                    Value(left),
+                    Value(right),
+                    AlphaRounding::NearestEven,
+                );
                 self.emit_add_sub(
                     Value(destination),
                     format,
                     Value(destination),
                     Value(addend),
                     false,
+                    AlphaRounding::NearestEven,
                 );
                 Ok(())
             }

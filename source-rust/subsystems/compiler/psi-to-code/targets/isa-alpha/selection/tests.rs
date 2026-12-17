@@ -7145,3 +7145,818 @@ fn ieee_float_mul_div_sqrt_and_multiply_then_add_execute_on_alpha_vm() {
         .is_err()
     );
 }
+
+#[test]
+fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, IeeeFloatBinaryOperation as BinOp,
+        IeeeFloatRoundingDirection as Dir, NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    let run_bin = |format, op, dir, a: u64, b: u64| -> u64 {
+        let ty = ClosedScalarType::IeeeFloat(format);
+        let mut s = selector();
+        s.value_types = vec![(v(1), ty), (v(2), ty), (v(3), ty)];
+        s.nearest_ieee_float_arithmetic(
+            v(3),
+            real(
+                format,
+                Op::DirectedBinary {
+                    operation: op,
+                    rounding: dir,
+                },
+            ),
+            &[v(1), v(2)],
+        )
+        .unwrap();
+        eval_selected_with_locals(&s.code, &[(v(1), a), (v(2), b), (v(3), 0)], v(3), 1).unwrap()
+    };
+
+    let run_sqrt = |format, dir, a: u64| -> u64 {
+        let ty = ClosedScalarType::IeeeFloat(format);
+        let mut s = selector();
+        s.value_types = vec![(v(1), ty), (v(2), ty)];
+        s.nearest_ieee_float_arithmetic(
+            v(2),
+            real(format, Op::DirectedSquareRoot { rounding: dir }),
+            &[v(1)],
+        )
+        .unwrap();
+        eval_selected_with_locals(&s.code, &[(v(1), a), (v(2), 0)], v(2), 1).unwrap()
+    };
+
+    // --- Binary32 ---
+    let f32_p0 = u64::from(0.0f32.to_bits());
+    let f32_n0 = u64::from((-0.0f32).to_bits());
+    let f32_n0_dirty = (0xDEAD_BEEFu64 << 32) | f32_n0;
+    let f32_min_sub = 1u64;
+    let f32_neg_min_sub = u64::from(0x8000_0001u32);
+    let f32_max_sub = u64::from(0x007f_ffffu32);
+    let f32_min_norm = u64::from(f32::MIN_POSITIVE.to_bits());
+    let f32_one = u64::from(1.0f32.to_bits());
+    let f32_neg_one = u64::from((-1.0f32).to_bits());
+    let f32_one_up = u64::from(1.0f32.next_up().to_bits());
+    let f32_one_dn = u64::from(1.0f32.next_down().to_bits());
+    let f32_neg_one_up = u64::from((-1.0f32).next_up().to_bits());
+    let f32_neg_one_dn = u64::from((-1.0f32).next_down().to_bits());
+    let f32_tiny = u64::from(1.0e-30f32.to_bits());
+    let f32_max = u64::from(f32::MAX.to_bits());
+    let f32_neg_max = u64::from((-f32::MAX).to_bits());
+    let f32_pinf = u64::from(f32::INFINITY.to_bits());
+    let f32_ninf = u64::from(f32::NEG_INFINITY.to_bits());
+    let f32_half = u64::from(0.5f32.to_bits());
+    let f32_two = u64::from(2.0f32.to_bits());
+    let f32_three = u64::from(3.0f32.to_bits());
+
+    // Signed zero & exact cancellation rules across all 3 directed modes.
+    for (dir, cancel_zero) in [
+        (Dir::TowardZero, f32_p0),
+        (Dir::TowardPositive, f32_p0),
+        (Dir::TowardNegative, f32_n0),
+    ] {
+        assert_eq!(
+            run_bin(IeeeFloatFormat::Binary32, BinOp::Add, dir, f32_p0, f32_p0),
+            f32_p0
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Add,
+                dir,
+                f32_n0_dirty,
+                f32_n0_dirty
+            ),
+            f32_n0
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Add,
+                dir,
+                f32_p0,
+                f32_n0_dirty
+            ),
+            cancel_zero
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Subtract,
+                dir,
+                f32_p0,
+                f32_p0
+            ),
+            cancel_zero
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Add,
+                dir,
+                f32_one,
+                f32_neg_one
+            ),
+            cancel_zero
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Subtract,
+                dir,
+                f32_one,
+                f32_one
+            ),
+            cancel_zero
+        );
+        // True infinity inputs always produce Infinity regardless of rounding mode.
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Add,
+                dir,
+                f32_pinf,
+                f32_one
+            ),
+            f32_pinf
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Divide,
+                dir,
+                f32_one,
+                f32_p0
+            ),
+            f32_pinf
+        );
+        assert_eq!(
+            run_bin(
+                IeeeFloatFormat::Binary32,
+                BinOp::Divide,
+                dir,
+                f32_neg_one,
+                f32_p0
+            ),
+            f32_ninf
+        );
+        // sqrt(-0.0) = -0.0 in every rounding mode.
+        assert_eq!(
+            run_sqrt(IeeeFloatFormat::Binary32, dir, f32_n0_dirty),
+            f32_n0
+        );
+    }
+
+    // Tiny perturbations around +1.0, -1.0, and min_normal.
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one_up
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardZero,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one
+    );
+
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardPositive,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardZero,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one_dn
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardNegative,
+            f32_one,
+            f32_tiny
+        ),
+        f32_one_dn
+    );
+
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one_up
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardZero,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one_up
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one
+    );
+
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardPositive,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardZero,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Subtract,
+            Dir::TowardNegative,
+            f32_neg_one,
+            f32_tiny
+        ),
+        f32_neg_one_dn
+    );
+
+    // Subnormal underflow (`min_sub * 0.5`) across directed rounding modes.
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f32_min_sub,
+            f32_half
+        ),
+        f32_min_sub
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardZero,
+            f32_min_sub,
+            f32_half
+        ),
+        f32_p0
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardNegative,
+            f32_min_sub,
+            f32_half
+        ),
+        f32_p0
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardNegative,
+            f32_neg_min_sub,
+            f32_half
+        ),
+        f32_neg_min_sub
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f32_neg_min_sub,
+            f32_half
+        ),
+        f32_n0
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardZero,
+            f32_neg_min_sub,
+            f32_half
+        ),
+        f32_n0
+    );
+
+    // Finite overflow: `MAX + MAX`, `-MAX + -MAX`, `MAX * 2.0`, `-MAX * 2.0`, `MAX / 0.5`.
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f32_max,
+            f32_max
+        ),
+        f32_pinf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardZero,
+            f32_max,
+            f32_max
+        ),
+        f32_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f32_max,
+            f32_max
+        ),
+        f32_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f32_neg_max,
+            f32_neg_max
+        ),
+        f32_ninf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f32_neg_max,
+            f32_neg_max
+        ),
+        f32_neg_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardZero,
+            f32_neg_max,
+            f32_neg_max
+        ),
+        f32_neg_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f32_max,
+            f32_one
+        ),
+        f32_pinf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardZero,
+            f32_max,
+            f32_two
+        ),
+        f32_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f32_max,
+            f32_two
+        ),
+        f32_pinf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f32_neg_max,
+            f32_two
+        ),
+        f32_neg_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardNegative,
+            f32_neg_max,
+            f32_two
+        ),
+        f32_ninf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardZero,
+            f32_max,
+            f32_half
+        ),
+        f32_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardPositive,
+            f32_max,
+            f32_half
+        ),
+        f32_pinf
+    );
+
+    // Subnormal `max_sub * 1.0000001` carries cleanly into `min_norm` under TowardPositive!
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f32_max_sub,
+            f32_one_up
+        ),
+        f32_min_norm
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Multiply,
+            Dir::TowardZero,
+            f32_max_sub,
+            f32_one_up
+        ),
+        f32_max_sub
+    );
+
+    // Directed Divide: `1.0 / 3.0` and `-1.0 / 3.0` in f32 (`0x3eaa_aaaa < 1/3 < 0x3eaa_aaab`).
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardZero,
+            f32_one,
+            f32_three
+        ),
+        0x3eaa_aaaa
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardNegative,
+            f32_one,
+            f32_three
+        ),
+        0x3eaa_aaaa
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardPositive,
+            f32_one,
+            f32_three
+        ),
+        0x3eaa_aaab
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardZero,
+            f32_neg_one,
+            f32_three
+        ),
+        0xbeaa_aaaa
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardPositive,
+            f32_neg_one,
+            f32_three
+        ),
+        0xbeaa_aaaa
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary32,
+            BinOp::Divide,
+            Dir::TowardNegative,
+            f32_neg_one,
+            f32_three
+        ),
+        0xbeaa_aaab
+    );
+
+    // Directed SquareRoot: `sqrt(2.0f32)` (`0x3fb5_04f3 < sqrt(2) < 0x3fb5_04f4`) and exact `sqrt(4.0f32) == 2.0f32`.
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardZero, f32_two),
+        0x3fb5_04f3
+    );
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardNegative, f32_two),
+        0x3fb5_04f3
+    );
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary32, Dir::TowardPositive, f32_two),
+        0x3fb5_04f4
+    );
+    for dir in Dir::ALL {
+        assert_eq!(
+            run_sqrt(IeeeFloatFormat::Binary32, dir, u64::from(4.0f32.to_bits())),
+            f32_two
+        );
+    }
+
+    // --- Binary64 ---
+    let f64_p0 = 0.0f64.to_bits();
+    let f64_n0 = (-0.0f64).to_bits();
+    let f64_min_sub = 1u64;
+    let f64_neg_min_sub = 0x8000_0000_0000_0001u64;
+    let f64_one = 1.0f64.to_bits();
+    let f64_neg_one = (-1.0f64).to_bits();
+    let f64_one_up = 1.0f64.next_up().to_bits();
+    let f64_one_dn = 1.0f64.next_down().to_bits();
+    let f64_tiny = 1.0e-100f64.to_bits();
+    let f64_max = f64::MAX.to_bits();
+    let f64_neg_max = (-f64::MAX).to_bits();
+    let f64_pinf = f64::INFINITY.to_bits();
+    let f64_ninf = f64::NEG_INFINITY.to_bits();
+    let f64_half = 0.5f64.to_bits();
+    let f64_two = 2.0f64.to_bits();
+    let f64_three = 3.0f64.to_bits();
+
+    // Add/Sub cancellation, tiny perturbation, overflow.
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f64_one,
+            f64_neg_one
+        ),
+        f64_n0
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f64_one,
+            f64_neg_one
+        ),
+        f64_p0
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f64_one,
+            f64_tiny
+        ),
+        f64_one_up
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Subtract,
+            Dir::TowardNegative,
+            f64_one,
+            f64_tiny
+        ),
+        f64_one_dn
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardZero,
+            f64_max,
+            f64_max
+        ),
+        f64_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f64_max,
+            f64_max
+        ),
+        f64_pinf
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardPositive,
+            f64_neg_max,
+            f64_neg_max
+        ),
+        f64_neg_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Add,
+            Dir::TowardNegative,
+            f64_neg_max,
+            f64_neg_max
+        ),
+        f64_ninf
+    );
+
+    // Multiply & Divide underflow/overflow & `1.0 / 3.0` (`0x3fd5_5555_5555_5555 < 1/3 < 0x3fd5_5555_5555_5556`).
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Multiply,
+            Dir::TowardPositive,
+            f64_min_sub,
+            f64_half
+        ),
+        f64_min_sub
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Multiply,
+            Dir::TowardNegative,
+            f64_neg_min_sub,
+            f64_half
+        ),
+        f64_neg_min_sub
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Multiply,
+            Dir::TowardZero,
+            f64_max,
+            f64_two
+        ),
+        f64_max
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Divide,
+            Dir::TowardZero,
+            f64_one,
+            f64_three
+        ),
+        0x3fd5_5555_5555_5555
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Divide,
+            Dir::TowardPositive,
+            f64_one,
+            f64_three
+        ),
+        0x3fd5_5555_5555_5556
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Divide,
+            Dir::TowardNegative,
+            f64_neg_one,
+            f64_three
+        ),
+        0xbfd5_5555_5555_5556
+    );
+    assert_eq!(
+        run_bin(
+            IeeeFloatFormat::Binary64,
+            BinOp::Divide,
+            Dir::TowardPositive,
+            f64_neg_one,
+            f64_three
+        ),
+        0xbfd5_5555_5555_5555
+    );
+
+    // Directed SquareRoot in f64: `sqrt(2.0f64)` lies strictly between `0x3ff6_a09e_667f_3bcc` and `0x3ff6_a09e_667f_3bcd`.
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardZero, f64_two),
+        0x3ff6_a09e_667f_3bcc
+    );
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardNegative, f64_two),
+        0x3ff6_a09e_667f_3bcc
+    );
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardPositive, f64_two),
+        0x3ff6_a09e_667f_3bcd
+    );
+    assert_eq!(
+        run_sqrt(IeeeFloatFormat::Binary64, Dir::TowardNegative, f64_n0),
+        f64_n0
+    );
+
+    // Fail-closed arity/type checks.
+    let mut bad = selector();
+    bad.value_types = vec![(v(1), f32_closed), (v(2), f64_closed), (v(3), f64_closed)];
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(
+                IeeeFloatFormat::Binary64,
+                Op::DirectedBinary {
+                    operation: BinOp::Add,
+                    rounding: Dir::TowardNegative
+                }
+            ),
+            &[v(1), v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(
+                IeeeFloatFormat::Binary64,
+                Op::DirectedSquareRoot {
+                    rounding: Dir::TowardPositive
+                }
+            ),
+            &[v(2), v(3)]
+        )
+        .is_err()
+    );
+}
