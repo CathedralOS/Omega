@@ -23,6 +23,10 @@ use {admitted_native_inputs_to_abstract_operations}/admit_lowering.omg as stage0
 use {backend_image_emission}/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
+use {psi_artifact_codec}/publication/closed_module.omg;
 
 public const DRIVER_OK: u64 = 0u64;
 public const DRIVER_ERR_TARGET_INPUTS: u64 = 1u64;
@@ -264,4 +268,24 @@ public machine verify_six_hosted_target_abi_matrix(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
 ) -> |target_abi|::SixTargetMatrixReport {
     |target_abi|::verify_all_six_hosted_targets(workspace)
+}
+
+// Resolves the canonical frame-protocol ABI identifier for a target profile
+// via `canonical_native_pipeline`.
+public machine canonical_native_abi_for_profile(
+    selected_profile: u8
+) -> u8 {
+    |canonical_native|::abi_for_profile(selected_profile)
+}
+
+// Compiles a saved PSIART v4 artifact through the canonical native pipeline
+// via `native_driver_saved_psi_to_native`.
+public machine compile_saved_psi_to_native(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |canonical_native|::CanonicalNativeResult {
+    |saved_psi|::compile_saved_psi(artifact_bytes, load_limits, selected_profile, workspace, image_output)
 }
