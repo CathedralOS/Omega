@@ -1,0 +1,32 @@
+// Parent facade wiring both Stage 00 `calling_policy_plans` child subpackages
+// (`callback-storage-and-signatures`, `calling-policy-selection`) into
+// `admit_calling_policy_plans`.
+
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cbs;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
+
+public machine cpp_validate_repeated_field_bounds(
+    byte_offset: u64,
+    element_size_bytes: u64,
+    element_count: u64,
+    element_stride_bytes: u64,
+    record_size_bytes: u64
+) -> u64 {
+    |cbs|::validate_repeated_field_bounds(
+        |cbs|::RepeatedFieldSpec {
+            byte_offset: byte_offset,
+            element_size_bytes: element_size_bytes,
+            element_count: element_count,
+            element_stride_bytes: element_stride_bytes
+        },
+        record_size_bytes
+    )
+}
+
+public machine cpp_validate_calling_policy_custody(
+    calling_policy_request_count: u64,
+    has_publication_metadata: bool,
+    calling_custody_valid: bool
+) -> u64 {
+    |cps|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
+}
