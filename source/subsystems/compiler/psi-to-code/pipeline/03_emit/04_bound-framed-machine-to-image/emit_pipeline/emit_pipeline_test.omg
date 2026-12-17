@@ -5409,3 +5409,290 @@ public machine test_aarch64_trapping_shift_image_words(
         }
     }
 }
+
+public trait BitOpImageTests {
+    machine run(
+        bufs: @mutable EmitTestBuffers
+    )
+        crashes? Trap;
+}
+
+public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies BitOpImageTests::run
+    crashes? Trap
+{
+    // 1. x86-64:
+    //    CLZ u64 (RAX <- RDI): 48 0F BD C7  75 05 B8 7F 00 00 00  83 F0 3F (14B)
+    //    CTZ u32 (R8  <- R9):  45 0F BC C1  75 06 41 B8 20 00 00 00        (12B)
+    //    CTZ u8  (RAX <- RAX): 81 C8 00 01 00 00  0F BC C0                  (9B)
+    //    BSWAP u64 (RAX <- RAX): 48 0F C8                                   (3B)
+    //    RET: C3                                                            (1B) => 39B
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 4u64;
+    bufs.bound.blocks[0].instructions_len = 4u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 8u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let x64_img: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 39u64);
+    // CLZ u64: 48 0F BD C7 ... 83 F0 3F
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 15u8 && bufs.workspace.text_bytes[2] == 189u8 && bufs.workspace.text_bytes[3] == 199u8);
+    require_ok(bufs.workspace.text_bytes[11] == 131u8 && bufs.workspace.text_bytes[12] == 240u8 && bufs.workspace.text_bytes[13] == 63u8);
+    // CTZ u32: 45 0F BC C1 75 06 41 B8 20 00 00 00
+    require_ok(bufs.workspace.text_bytes[14] == 69u8 && bufs.workspace.text_bytes[15] == 15u8 && bufs.workspace.text_bytes[16] == 188u8 && bufs.workspace.text_bytes[17] == 193u8);
+    require_ok(bufs.workspace.text_bytes[22] == 32u8);
+    // CTZ u8: 81 C8 00 01 00 00 0F BC C0
+    require_ok(bufs.workspace.text_bytes[26] == 129u8 && bufs.workspace.text_bytes[27] == 200u8 && bufs.workspace.text_bytes[29] == 1u8);
+    require_ok(bufs.workspace.text_bytes[32] == 15u8 && bufs.workspace.text_bytes[33] == 188u8 && bufs.workspace.text_bytes[34] == 192u8);
+    // BSWAP u64: 48 0F C8; RET: C3
+    require_ok(bufs.workspace.text_bytes[35] == 72u8 && bufs.workspace.text_bytes[36] == 15u8 && bufs.workspace.text_bytes[37] == 200u8 && bufs.workspace.text_bytes[38] == 195u8);
+
+    // 2. x86-64 narrow widths (CLZ u8/u16, CTZ u16, BSWAP u8/u16/u32) emit cleanly too.
+    bufs.bound.instruction_count = 6u64;
+    bufs.bound.blocks[0].instructions_len = 6u64;
+    bufs.bound.instructions[0].shift_amount = 8u8;
+    bufs.bound.instructions[0].auxiliary_kind = |selected_ir|::SEL_BIT_OP_LEADING_ZEROS;
+    bufs.bound.instructions[1].shift_amount = 16u8;
+    bufs.bound.instructions[1].auxiliary_kind = |selected_ir|::SEL_BIT_OP_LEADING_ZEROS;
+    bufs.bound.instructions[2].shift_amount = 16u8;
+    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS;
+    bufs.bound.instructions[3].shift_amount = 8u8;
+    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_BIT_OP_SWAP_BYTES;
+    bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 16u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    let x64_narrow: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_narrow.admitted && x64_narrow.text_byte_length > 0u64);
+
+    // 3. x86-64 negative twins: invalid width 24 and invalid aux 0 fail closed.
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0].shift_amount = 24u8;
+    let x64_bad_w: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!x64_bad_w.admitted && x64_bad_w.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    bufs.bound.instructions[0].shift_amount = 64u8;
+    bufs.bound.instructions[0].auxiliary_kind = 0u8;
+    let x64_bad_aux: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!x64_bad_aux.admitted && x64_bad_aux.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    // 4. AArch64: verify exact instruction words across CLZ, CTZ, and BSWAP widths.
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 8u64;
+    bufs.bound.blocks[0].instructions_len = 8u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 16u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 8u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        ..
+    };
+    bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.instructions[6] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 16u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.instructions[7] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 8u8,
+        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let arm_img: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    // 1 + 3 + 2 + 3 + 1 + 1 + 2 + 1 + 1 (RET) = 15 words = 60 bytes.
+    require_ok(arm_img.admitted && arm_img.text_byte_length == 60u64);
+    let expected_arm: [u32; 14] = [
+        0xDAC01020u32, // clz x0, x1
+        0x53003C20u32, // uxth w0, w1
+        0x5AC01000u32, // clz w0, w0
+        0x51004000u32, // sub w0, w0, #16
+        0xDAC00020u32, // rbit x0, x1
+        0xDAC01000u32, // clz x0, x0
+        0x32180020u32, // orr w0, w1, #0x100
+        0x5AC00000u32, // rbit w0, w0
+        0x5AC01000u32, // clz w0, w0
+        0xDAC00C20u32, // rev x0, x1
+        0x5AC00820u32, // rev w0, w1
+        0x53003C20u32, // uxth w0, w1
+        0x5AC00400u32, // rev16 w0, w0
+        0x53001C20u32 // uxtb w0, w1
+    ];
+    check_arm_words(@bufs.workspace.text_bytes[..], 0u64, @expected_arm[..], 0u64);
+
+    // 5. AArch64 negative twin: unexpected rhs register fails closed.
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0].source_right_preg = 2u8;
+    let arm_bad_rhs: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!arm_bad_rhs.admitted && arm_bad_rhs.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    machine check_arm_words(
+        bytes: @[u8],
+        offset: u64,
+        words: @[u32],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index
+        crashes? Trap
+    {
+        transition index < words.length {
+            false -> {},
+            true -> {
+                transition bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let word: u32 = (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32);
+                        require_ok(word == words[index]);
+                        check_arm_words(bytes, offset + 4u64, words, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
