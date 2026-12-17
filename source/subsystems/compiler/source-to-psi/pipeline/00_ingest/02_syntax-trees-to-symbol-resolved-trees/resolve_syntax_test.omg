@@ -1,7 +1,6 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
-use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use declaration_lookup.omg as declarations;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -834,7 +833,7 @@ public machine test_standard_builtins_and_conformance_member_lookup()
     require_ok(bad_sym == 0u32 && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
 
-public machine test_const_generic_call_arguments_and_builtin_nat_ranking_views()
+public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
 {
@@ -914,28 +913,13 @@ public machine test_const_generic_call_arguments_and_builtin_nat_ranking_views()
             _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |rside|::ROOT_SYMBOL, @mutable resolved);
             require_ok(|resolver|::is_ok(@resolved) && resolved.static_syms[1] == |rside|::SYMBOL_NONE);
 
-            // Built-in canonical Nat ranking views resolve when not shadowed; unknown views stay Unresolved.
+            // A catalog spelling alone cannot supply a natural ranking declaration.
             |declarations|::resolve_ranking_view(source, @tables, make_span(2, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(4, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_INCREASING_TO,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(6, 2), apply_sym, @mutable resolved);
-            require_ok(
-                match resolved.ranking_views[apply_slot] {
-                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING,
-                    _ -> false
-                }
-            );
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
             |declarations|::resolve_ranking_view(source, @tables, make_span(8, 2), apply_sym, @mutable resolved);
             require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
         }

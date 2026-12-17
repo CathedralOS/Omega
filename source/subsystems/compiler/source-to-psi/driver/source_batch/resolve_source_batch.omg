@@ -698,7 +698,7 @@ machine resolve_captured_entry(
                         roots,
                         bytes,
                         additional,
-                        |selected|::SourceRoots { demand_imported_bodies: true, .. },
+                        |selected|::SourceRoots { deferred_bodies: |selected|::DeferredBodies::Installed, .. },
                         @imports[..count],
                         entry_binding,
                         bindings,
