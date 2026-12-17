@@ -1,4 +1,5 @@
 use scoped_ranges.omg as sr;
+use scoped_ranges_entrypoints.omg as srep;
 use fact_transport.omg as ft;
 
 public trait ScopedRangesTests {
@@ -1094,4 +1095,24 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
     require_true(block_offsets_out[4u64] == 2u64 && block_offsets_out[5u64] == 2u64);
     require_true(block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 50i64);
     require_true(block_entries_out[1u64].range.min_value == 5i64 && block_entries_out[1u64].range.max_value == 25i64);
+}
+
+public machine test_scoped_ranges_entrypoints()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // fact_transport
+    require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Boolean, 1u64));
+    require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 16u64));
+    require_true(!|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 64u64));
+
+    // scoped_ranges
+    let a: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 2i64, max_value: 10i64 };
+    let b: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 6i64, max_value: 20i64 };
+    let u: |sr|::ClosedInterval = |srep|::range_union(a, b);
+    require_true(u.min_value == 2i64 && u.max_value == 20i64);
+    let hit: |sr|::OptionalInterval = |srep|::range_intersect(a, b);
+    require_true(hit.present && hit.interval.min_value == 6i64 && hit.interval.max_value == 10i64);
+    let c: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 30i64, max_value: 40i64 };
+    require_true(!|srep|::range_intersect(a, c).present);
 }

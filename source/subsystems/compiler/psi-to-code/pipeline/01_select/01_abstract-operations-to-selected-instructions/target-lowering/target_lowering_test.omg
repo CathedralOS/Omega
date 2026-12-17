@@ -6,6 +6,7 @@ use calls/coordination_and_signatures.omg as cs;
 use selection/scalar_operations.omg as so;
 use storage/atomic_access.omg as aa;
 use target_lowering.omg as tl;
+use target_lowering_entrypoints.omg as tlep;
 use target_lowering_pipeline_orchestration.omg as tlo;
 
 public data TlTestBufs {
@@ -1930,4 +1931,28 @@ public machine test_emission_facts_projection_and_legalized_roster_derivation(
     let r_err: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows, 3u64, @p_ok, 2u64, true, true);
     require_ok(r_err.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && r_err.diag.has_machine && r_err.diag.machine == 77u64);
     require_ok(r_err.diag.has_operation && r_err.diag.operation == 3u64);
+}
+
+public machine test_target_lowering_entrypoints(
+    _bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    // target_lowering
+    require_ok(|tlep|::stage01_target_lowering_ready());
+    let env_ok: |tl|::Stage01TargetLoweringEnvelopeResult = |tlep|::validate_stage01_target_lowering_envelope(0u64);
+    require_ok(env_ok.status == |tl|::TL_OK && env_ok.dense_header_valid);
+
+    // target_lowering_pipeline_orchestration
+    mutable bad_ctx: |tlo|::LoweringContextSpec;
+    bad_ctx.facts_context_ok = false;
+    require_ok(|tlep|::require_lowering_context(@bad_ctx) == |tlo|::LERR_FOREIGN_LOWERING_FACTS);
+    mutable good_ctx: |tlo|::LoweringContextSpec;
+    good_ctx.facts_context_ok = true;
+    good_ctx.runtime_evidence_ok = true;
+    good_ctx.plan_psi = 1u64;
+    good_ctx.native_callbacks_psi = 1u64;
+    good_ctx.installed_interrupts_psi = 1u64;
+    require_ok(|tlep|::require_lowering_context(@good_ctx) == |tlo|::LERR_OK);
 }

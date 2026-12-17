@@ -6,6 +6,7 @@ use block_order_and_shared_params.omg as bosp;
 use call_abi_and_storage_origin.omg as cas;
 use float_hoist_and_tail_call.omg as fht;
 use instruction_selection.omg as insel;
+use instruction_selection_entrypoints.omg as isep;
 
 public data IsTestBufs {
     reg_order: [u64; 8];
@@ -677,4 +678,49 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         est_spec
     );
     require_ok(est_ok == |ssa_als|::ST_OK && rp_st.slot_len == 1u64 && rp_st.inst_len > 0u64);
+}
+
+public machine test_instruction_selection_entrypoints(
+    _bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+{
+    // block_order_and_shared_params
+    let top: |bosp|::RootLattice = |isep|::lattice_top();
+    let anc: |bosp|::RootLattice = |isep|::lattice_anchor(3u64);
+    require_ok(top.tag == |bosp|::LATTICE_TOP && anc.tag == |bosp|::LATTICE_ANCHOR && anc.id == 3u64);
+
+    // call_abi_and_storage_origin
+    let good_place: |cas|::ScalarStackPlacement = |isep|::validate_scalar_stack_placement(
+        |cas|::VALUE_CLASS_INT,
+        1u64,
+        true,
+        16u32,
+        0u16,
+        8u16,
+        8u16,
+        8u16,
+        8u16
+    );
+    require_ok(good_place.valid && good_place.stack_byte_offset == 16u32);
+    let bad_place: |cas|::ScalarStackPlacement = |isep|::validate_scalar_stack_placement(
+        |cas|::VALUE_CLASS_INT,
+        2u64,
+        true,
+        16u32,
+        0u16,
+        8u16,
+        8u16,
+        8u16,
+        8u16
+    );
+    require_ok(!bad_place.valid);
+
+    // float_hoist_and_tail_call
+    require_ok(|isep|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
+    require_ok(!|isep|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
+
+    // instruction_selection
+    require_ok(|isep|::stage01_instruction_selection_ready());
 }

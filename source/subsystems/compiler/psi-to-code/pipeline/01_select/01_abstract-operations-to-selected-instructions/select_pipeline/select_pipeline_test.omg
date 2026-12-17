@@ -7,6 +7,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/control_flow.omg as abstract_cf;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use select_pipeline.omg as stage01;
+use select_pipeline_entrypoints.omg as spep;
 use record_results.omg as record;
 use indirect_results.omg as indirect;
 
@@ -1314,4 +1315,36 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(|indirect|::project(@slot, out, 20, 5));
     require_ok(!|indirect|::project(@slot, out, 7, 5));
     require_ok(!|indirect|::returned(@slot, out, 0, @regs[..], 20));
+}
+
+public machine test_select_pipeline_entrypoints(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    // select_pipeline: zeroed abstract program fails closed with non-zero status
+    let sel_status: u32 = |spep|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(sel_status != 0u32);
+
+    // record_results + indirect_results
+    let fields: [u8; 3] = [
+        |abstract_ir|::SCALAR_TYPE_U8,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        |abstract_ir|::SCALAR_TYPE_U8
+    ];
+    mutable plan: |record|::Layout = |spep|::record_result_layout(@fields[..]);
+    require_ok(plan.count == 3u64 && plan.bytes == 24u64 && plan.offsets[2u64] == 16u64);
+    require_ok(!|spep|::project_indirect_result(@plan, @mutable bufs.selected_program, 20u64, 5u64));
+    plan.indirect = true;
+    require_ok(|spep|::project_indirect_result(@plan, @mutable bufs.selected_program, 20u64, 5u64));
+
+    // saturation: valid narrow u8 saturating add vs invalid 64-bit width fails closed
+    mutable inst: |selected_ir|::SelectedInstructionEntry;
+    inst.opcode = |selected_ir|::SEL_OP_ADD_RR;
+    inst.source_left_vreg = 1u64;
+    inst.source_right_vreg = 2u64;
+    inst.destination_vreg = 3u64;
+    require_ok(|spep|::clamp_saturating_word(@mutable bufs.selected_program, inst, |abstract_ir|::SCALAR_TYPE_U8, 4u64));
+    require_ok(!|spep|::clamp_saturating_word(@mutable bufs.selected_program, inst, |abstract_ir|::SCALAR_TYPE_U64, 4u64));
 }

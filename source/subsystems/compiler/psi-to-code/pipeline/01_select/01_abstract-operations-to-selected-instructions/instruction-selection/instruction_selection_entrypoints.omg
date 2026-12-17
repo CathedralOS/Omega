@@ -1,0 +1,65 @@
+// Canonical package entrypoints wiring all four sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection`.
+
+use block_order_and_shared_params.omg as bosp;
+use call_abi_and_storage_origin.omg as cas;
+use float_hoist_and_tail_call.omg as fht;
+use instruction_selection.omg as insel;
+
+public machine lattice_top(
+) -> |bosp|::RootLattice {
+    |bosp|::lattice_top()
+}
+
+public machine lattice_anchor(
+    slot_idx: u64
+) -> |bosp|::RootLattice {
+    |bosp|::lattice_anchor(slot_idx)
+}
+
+public machine validate_scalar_stack_placement(
+    value_class: u8,
+    location_count: u64,
+    is_stack_location: bool,
+    stack_byte_offset: u32,
+    value_byte_offset: u16,
+    byte_size: u16,
+    alignment: u16,
+    shape_byte_size: u16,
+    shape_alignment: u16
+) -> |cas|::ScalarStackPlacement {
+    |cas|::validate_scalar_stack_placement(
+        value_class,
+        location_count,
+        is_stack_location,
+        stack_byte_offset,
+        value_byte_offset,
+        byte_size,
+        alignment,
+        shape_byte_size,
+        shape_alignment
+    )
+}
+
+public machine can_promote_function_tail_calls(
+    is_hardware_entry: bool,
+    local_storage_slot_count: u64,
+    has_structural_result: bool,
+    machine_call_count: u64,
+    uses_native_calling_policy: bool,
+    all_parameters_in_registers: bool
+) -> bool {
+    |fht|::can_promote_function_tail_calls(
+        is_hardware_entry,
+        local_storage_slot_count,
+        has_structural_result,
+        machine_call_count,
+        uses_native_calling_policy,
+        all_parameters_in_registers
+    )
+}
+
+public machine stage01_instruction_selection_ready(
+) -> bool {
+    |insel|::stage01_instruction_selection_ready()
+}

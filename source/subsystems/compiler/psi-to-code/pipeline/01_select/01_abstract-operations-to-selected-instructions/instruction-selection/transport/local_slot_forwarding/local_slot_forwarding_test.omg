@@ -1,5 +1,6 @@
 use dead_store_and_address_propagation.omg as dse;
 use local_slot_forwarding.omg as lsf;
+use local_slot_forwarding_entrypoints.omg as lsfep;
 
 public trait LocalSlotForwardingTests {
     machine run()
@@ -555,4 +556,18 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
         @mutable deleted_1[..]
     );
     require_true(cleaned_oob == 0u64 && !deleted_1[0u64]);
+}
+
+public machine test_local_slot_forwarding_entrypoints()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // dead_store_and_address_propagation
+    let addr: |dse|::LocalAddrOrigin = |lsfep|::blank_local_addr();
+    let cval: |dse|::OptionalConstU64 = |lsfep|::blank_const_u64();
+    require_true(!addr.is_some && !cval.is_some);
+
+    // local_slot_forwarding
+    require_true(|lsfep|::zero_extended_width_for_constant(false, 200u64) == 1u8);
+    require_true(|lsfep|::zero_extended_width_for_constant(true, 1u64) == 8u8);
 }
