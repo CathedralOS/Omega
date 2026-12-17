@@ -1,3 +1,4 @@
+use {omega_source}/source.omg as src;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
@@ -2669,4 +2670,271 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
             crash Trap;
         }
     };
+}
+
+machine append_batch_file(
+    bytes: @mutable [u8],
+    cursor: @mutable u64,
+    id: u64,
+    root: @[u8],
+    path: @[u8],
+    source: @[u8],
+    origin: u8
+) -> |custody|::SourceFile
+    crashes? Trap
+{
+    let start: u64 = $cursor;
+    transition start <= bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let body: u64 = |src|::append_bytes(bytes, start, path);
+            let end: u64 = |src|::append_bytes(bytes, body, source);
+            check(root.length <= path.length && body -| start == path.length && end -| body == source.length);
+            $cursor = end;
+            |custody|::SourceFile {
+                source_id: |source_text|::source_id_new(id),
+                origin: origin,
+                package_root: |custody|::TextSpan { start: start, len: root.length },
+                path: |custody|::TextSpan { start: start, len: path.length },
+                source: |custody|::TextSpan { start: body, len: source.length },
+                ..
+            }
+        }
+    }
+}
+
+machine capture_imported_files(
+    entry: @[u8],
+    supplier: @[u8],
+    pool: @mutable [u8],
+    files: @mutable [|custody|::SourceFile]
+) -> u64
+    crashes? Trap
+    requires files.length == 5
+{
+    let helper: @[u8] = "use {system}/console.omg; public machine step(value: u64) -> u64 { value +| |console|::tag() }";
+    let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+    let bundled: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    mutable cursor: u64 = 0;
+    files[0] = append_batch_file(pool, @mutable cursor, 0, "app", "app/sub/main.omg", entry, user);
+    files[1] = append_batch_file(pool, @mutable cursor, 1, "app", "app/helper.omg", helper, user);
+    files[2] = append_batch_file(pool, @mutable cursor, 2, "app/leaf", "app/leaf/buffers/buffers.omg", supplier, user);
+    files[3] = append_batch_file(pool, @mutable cursor, 3, "library/core", "library/core/math.omg", "public machine base() -> u64 { 6u64 }", bundled);
+    files[4] = append_batch_file(pool, @mutable cursor, 4, "library/system", "library/system/console.omg", "public machine tag() -> u64 { 2u64 }", bundled);
+    cursor
+}
+
+// Resolve the array initializer and the applied alias in the caller's body.
+// The type use must point to the supplier's symbol, even with a const expression.
+public machine test_resolve_imported_generic_alias_in_local_type()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let buffer: |buffers|::Padded<3u64> = [0u8, 0u8, 0u8, 42u8]; transition |helper|::step(|math|::base()) == 8u64 && buffer[3u64] == 42u8 { true -> {}, false -> { crash Trap; } } }";
+    let supplier: @[u8] = "public data Padded<const Count: u64> = [u8; Count + 1u64];";
+    mutable pool: [u8; 2048];
+    mutable files: [|custody|::SourceFile; 5];
+    _ = capture_imported_files(entry, supplier, @mutable pool[..], @mutable files[..]);
+    mutable work: MultiFileLowerWorkspace;
+    let bytes: @[u8] = @pool[..];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    check(|batch|::parse_selected(@files[..], bytes, @all, 17u32, @mutable work.pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::bind_all_parsed_imports_from_entry(entry, files[0], @work.pages[0].parsed.roots, bytes, @work.pages[1..], @mutable work.imports[..]) {
+        |resolve_batch|::ImportBindResult::Complete { count } -> check(count == 4 && work.imports[1].declaration_source_id == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @work.pages[0].parsed.roots,
+        bytes,
+        @work.pages[1..],
+        |sources|::SourceRoots { demand_imported_bodies: true, .. },
+        @work.imports[..4],
+        @mutable work.entry_binding,
+        @mutable work.bindings[..],
+        @mutable work.symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let alias: u32 = work.bindings[1].root_syms[0];
+    check(alias != 0 && refers_to(@work.entry_binding.type_syms[..], alias, 0));
+
+    machine refers_to(
+        symbols: @[u32],
+        target: u32,
+        index: u64
+    ) -> bool
+        requires index <= symbols.length
+        terminates by symbols.length - index
+    {
+        transition {
+            index == symbols.length -> false,
+            symbols[index] == target -> true,
+            _ -> refers_to(symbols, target, index + 1)
+        }
+    }
+}
+
+data BatchCase [copy] {
+    case Public;
+    case UnknownAnnotation;
+    case Calls;
+    case Private;
+    case Missing;
+    case Ambiguous;
+    case Shadow;
+}
+
+public machine test_reject_unknown_supplier_parameter_type()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::UnknownAnnotation);
+}
+
+public machine test_publish_package_relative_imports_and_generic_alias()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Public);
+}
+
+public machine test_publish_dependency_calls()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Calls);
+}
+
+public machine test_reject_private_dependency_alias()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Private);
+}
+
+public machine test_reject_local_directory_as_dependency()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Missing);
+}
+
+public machine test_reject_ambiguous_dependency_path()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Ambiguous);
+}
+
+public machine test_select_package_helper_over_nested_shadow()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_package_batch(BatchCase::Shadow);
+}
+
+machine check_package_batch(
+    scenario: BatchCase
+)
+    crashes? Trap
+{
+    let entry: @[u8] = match scenario {
+        BatchCase::Calls ->
+            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { transition |helper|::step(|math|::base()) == |buffers|::capacity() { true -> {}, false -> { crash Trap; } } }",
+        _ ->
+            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; data Four = |buffers|::Padded<3u64>; machine main() crashes? Trap { transition |helper|::step(|math|::base()) == |buffers|::capacity() { true -> {}, false -> { crash Trap; } } }"
+    };
+    let supplier: @[u8] = match scenario {
+        BatchCase::UnknownAnnotation -> "public data Padded<const Count: Missing> = [u8; Count + 1u64]; public machine capacity() -> u64 { 8u64 }",
+        BatchCase::Private -> "data Padded<const Count: u64> = [u8; Count + 1u64]; public machine capacity() -> u64 { 8u64 }",
+        BatchCase::Calls -> "public machine capacity() -> u64 { 8u64 }",
+        _ -> "public data Padded<const Count: u64> = [u8; Count + 1u64]; public machine capacity() -> u64 { 8u64 }"
+    };
+    mutable pool: [u8; 2048];
+    mutable files: [|custody|::SourceFile; 5];
+    mutable cursor: u64 = capture_imported_files(entry, supplier, @mutable pool[..], @mutable files[..]);
+    match scenario {
+        BatchCase::Missing -> {
+            // The same path under the local package is not a dependency.
+            files[2].package_root.len = files[0].package_root.len;
+        },
+        BatchCase::Ambiguous -> {
+            files[4] = files[2];
+            files[4].source_id = |source_text|::source_id_new(4);
+        },
+        BatchCase::Shadow -> {
+            // The missing transitive console import should be the only failure.
+            files[4] = append_batch_file(@mutable pool[..], @mutable cursor, 4, "app", "app/sub/helper.omg", "machine step() {}", |custody|::SOURCE_ORIGIN_USER);
+        },
+        _ -> {}
+    };
+    mutable work: MultiFileLowerWorkspace;
+    match publish(entry, @files[..], @pool[..], @mutable work) {
+        |lower|::PublishedBatchResult::Complete { import_count, written, entry_machine_id } -> {
+            check(scenario in BatchCase::Public || scenario in BatchCase::Calls);
+            check(import_count == 4 && written > 0 && entry_machine_id > 0);
+            check(work.imports[3].importer_source_id == 1 && work.imports[3].declaration_source_id == 4);
+        },
+        |lower|::PublishedBatchResult::LoweringFailed { result } ->
+            match result {
+                |lower|::ImportedBatchResult::ImportUnmatched { import_ordinal } ->
+                    match scenario {
+                        BatchCase::Missing -> check(import_ordinal == 1),
+                        BatchCase::Shadow -> check(import_ordinal == 0 && work.imports[0].declaration_source_id == 1),
+                        _ -> {
+                            crash Trap;
+                        }
+                    },
+                |lower|::ImportedBatchResult::ImportAmbiguous { import_ordinal } -> check(scenario in BatchCase::Ambiguous && import_ordinal == 1),
+                _ ->
+                    check((scenario in BatchCase::Private || scenario in BatchCase::UnknownAnnotation) && result in |lower|::ImportedBatchResult::ResolveFailed
+                        && work.symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE)
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    machine publish(
+        entry: @[u8],
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        work: @mutable MultiFileLowerWorkspace
+    ) -> |lower|::PublishedBatchResult
+        crashes? Trap
+        requires files.length == 5
+    {
+        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+        check(|batch|::parse_selected(files, bytes, @all, 17u32, @mutable work.pages[..]) in |batch|::BatchResult::Complete);
+        let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+        mutable checked: |verdict|::CheckedProgramVerdict;
+        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+        mutable artifact: [u8; 32768];
+        |lower|::publish_imported_batch(
+            entry,
+            files[0],
+            @work.pages[0].parsed,
+            bytes,
+            @work.pages[1..],
+            |sources|::SourceRoots { demand_imported_bodies: true, .. },
+            "main",
+            @custody,
+            @mutable work.imports[..],
+            @mutable work.entry_binding,
+            @mutable work.bindings[..],
+            @mutable work.typed_pages[..],
+            @mutable work.facts[..],
+            @mutable work.symbols,
+            @mutable work.typed,
+            @mutable work.prepared,
+            @mutable work.program,
+            @mutable checked,
+            @mutable publication,
+            @mutable artifact[..]
+        )
+    }
 }

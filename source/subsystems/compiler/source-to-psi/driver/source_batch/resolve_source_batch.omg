@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -350,6 +351,57 @@ machine index_roots(
     }
 }
 
+// Stage 03 reads the annotation of each const or value parameter before
+// typing the expansion. Resolve both in the alias's own page and scope.
+machine resolve_alias_parameters(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    parameters: |decl|::GenericParameters,
+    owner: u32,
+    offset: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+)
+    requires offset <= parameters.type_parameters.count
+    terminates by parameters.type_parameters.count - offset
+{
+    let first: u64 = parameters.type_parameters.start.arena_index as u64;
+    let position: u64 = first + (offset as u64);
+    transition {
+        offset == parameters.type_parameters.count || !|rside|::is_ok(resolved) -> {},
+        first == 0 || position == 0 -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ -> {
+            let slot: u64 = position - 1;
+            transition slot < (roots.tables.generics.type_count as u64) && slot < roots.tables.generics.types.length {
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                true -> {
+                    let kind: |decl|::TypeParameterKind = roots.tables.generics.types[slot].kind;
+                    match kind {
+                        |decl|::TypeParameterKind::Const { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
+                        |decl|::TypeParameterKind::Value { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
+                        _ -> {}
+                    };
+                    resolve_alias_parameters(source, roots, parameters, owner, offset + 1, resolved)
+                }
+            }
+        }
+    }
+
+    machine resolve_annotation(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        owner: u32,
+        annotation: |rel|::PageHandle,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    ) {
+        transition annotation.arena_index == 0 || annotation.generation != roots.tables.text.sources[0].generation {
+            true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+            false -> {
+                _ = |stage02_resolve|::resolve_type_reference(source, @roots.tables, @roots.signatures, @roots.parameters, annotation, owner, resolved);
+            }
+        }
+    }
+}
+
 // A query checks the complete owner of the member. A separate plain
 // record can supply a nominal type without its own fields being demanded.
 // Keep generic, cleanup, quotient and predicate checks on the full path.
@@ -401,8 +453,22 @@ machine resolve_roots(
                                     ),
                                 false -> {}
                             },
-                        |records|::DataItem::Alias { definition } ->
-                            |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved)
+                        |records|::DataItem::Alias { definition } -> {
+                            resolve_alias_parameters(source, roots, definition.generics, sym, 0, resolved);
+                            match |rside|::is_ok(resolved) {
+                                true ->
+                                    |stage02_resolve|::resolve_type_alias_types(
+                                        source,
+                                        @roots.tables,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        definition,
+                                        sym,
+                                        resolved
+                                    ),
+                                false -> {}
+                            };
+                        }
                     },
                 |parser|::Root::Domain { declaration } ->
                     |stage02_resolve|::resolve_domain_declaration(
@@ -1249,6 +1315,13 @@ machine resolve_imports(
         }
     }
 
+    machine rooted_import(
+        roots: @|parser|::ParsedRootItems,
+        ordinal: u64
+    ) -> bool {
+        ordinal < roots.import_count && ordinal < roots.imports.length && roots.imports[ordinal].root.kind != |syntax_ids|::IDENT_KIND_MISSING
+    }
+
     machine alias_name(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
@@ -1404,6 +1477,12 @@ machine resolve_imports(
                                     false -> entry_file
                                 };
                                 let access: |file_inputs|::FileVisibility = |file_inputs|::file_visibility(importer, declaration, bytes);
+                                // Two anonymous captures with empty roots compare equal. A
+                                // dependency alias still crosses a package boundary.
+                                let anonymous_dependency: bool = !importer.has_package_identity && importer.package_root.len == 0 && match at < pages.length {
+                                    true -> rooted_import(@pages[at].parsed.roots, row.import_ordinal),
+                                    false -> rooted_import(roots, row.import_ordinal)
+                                };
                                 transition back && (!access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
                                     true -> ModuleResult::InvalidPage { index: at },
                                     false -> {
@@ -1420,7 +1499,7 @@ machine resolve_imports(
                                                 target < pages.length -> bindings[target].module_scope,
                                                 _ -> |rside|::ROOT_SYMBOL
                                             },
-                                            same_instance: access.same_instance
+                                            same_instance: access.same_instance && !anonymous_dependency
                                         };
                                         resolved.file_alias_count = i + 1;
                                         register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, product_entry, i + 1)
@@ -1502,7 +1581,9 @@ public machine bind_parsed_imports(
     additional: @[|batch|::ParsedSource],
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult {
-    bind_page_imports(entry, "", entry_source_id, roots, bytes, additional, imports, 0, 0)
+    mutable importer: |custody|::SourceFile;
+    importer.source_id.index = entry_source_id;
+    bind_page_imports(entry, importer, roots, bytes, additional, imports, 0, 0)
 }
 
 // Automatically matches all `use` imports across `entry` and every transitive
@@ -1515,12 +1596,13 @@ public machine bind_all_parsed_imports(
     additional: @[|batch|::ParsedSource],
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult {
-    bind_all_parsed_imports_with_path(entry, "", entry_source_id, roots, bytes, additional, imports)
+    mutable importer: |custody|::SourceFile;
+    importer.source_id.index = entry_source_id;
+    bind_all_parsed_imports_from_entry(entry, importer, roots, bytes, additional, imports)
 }
 
-// Like `bind_all_parsed_imports`, using `entry_file.path` to prefer exact
-// same-directory sibling matches for relative `use` imports before falling
-// back to unique suffix matching.
+// Use the importer's package for relative paths. Standalone captures
+// without a package root prefer a sibling in the entry directory.
 public machine bind_all_parsed_imports_from_entry(
     entry: @[u8],
     entry_file: |custody|::SourceFile,
@@ -1529,26 +1611,7 @@ public machine bind_all_parsed_imports_from_entry(
     additional: @[|batch|::ParsedSource],
     imports: @mutable [|selected|::SourceImportBinding]
 ) -> ImportBindResult {
-    let p_start: u64 = entry_file.path.start;
-    let p_len: u64 = entry_file.path.len;
-    let p_end: u64 = p_start +| p_len;
-    let entry_path: @[u8] = match p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start {
-        true -> @bytes[p_start..p_end],
-        false -> ""
-    };
-    bind_all_parsed_imports_with_path(entry, entry_path, entry_file.source_id.index, roots, bytes, additional, imports)
-}
-
-machine bind_all_parsed_imports_with_path(
-    entry: @[u8],
-    entry_path: @[u8],
-    entry_source_id: u64,
-    roots: @|parser|::ParsedRootItems,
-    bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
-    imports: @mutable [|selected|::SourceImportBinding]
-) -> ImportBindResult {
-    let first: ImportBindResult = bind_page_imports(entry, entry_path, entry_source_id, roots, bytes, additional, imports, 0, 0);
+    let first: ImportBindResult = bind_page_imports(entry, entry_file, roots, bytes, additional, imports, 0, 0);
     transition first {
         ImportBindResult::Complete { count } -> {
             transition count <= imports.length {
@@ -1575,20 +1638,12 @@ machine bind_all_parsed_imports_with_path(
                 let start: u64 = additional[page_index].file.source.start;
                 let len: u64 = additional[page_index].file.source.len;
                 let end: u64 = start +| len;
-                let p_start: u64 = additional[page_index].file.path.start;
-                let p_len: u64 = additional[page_index].file.path.len;
-                let p_end: u64 = p_start +| p_len;
-                let page_path: @[u8] = match p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start {
-                    true -> @bytes[p_start..p_end],
-                    false -> ""
-                };
                 transition start <= end && end <= bytes.length && len == end - start {
                     false -> ImportBindResult::Unmatched { import_ordinal: 0 },
                     true -> {
                         let next: ImportBindResult = bind_page_imports(
                             @bytes[start..end],
-                            page_path,
-                            additional[page_index].file.source_id.index,
+                            additional[page_index].file,
                             @additional[page_index].parsed.roots,
                             bytes,
                             additional,
@@ -1612,15 +1667,21 @@ machine bind_all_parsed_imports_with_path(
     }
 }
 
+data PathMatch [copy] {
+    case Missing;
+    case Suffix;
+    case Exact;
+}
+
 data TargetScan [copy] {
     matched: u64;
     matches: u64;
+    exact: bool;
 }
 
 machine bind_page_imports(
     source: @[u8],
-    importer_path: @[u8],
-    importer_source_id: u64,
+    importer: |custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     additional: @[|batch|::ParsedSource],
@@ -1632,13 +1693,12 @@ machine bind_page_imports(
 {
     transition roots.import_count > roots.imports.length || ordinal > roots.import_count || roots.import_count - ordinal > imports.length - written {
         true -> ImportBindResult::Capacity,
-        false -> bind_loop(source, importer_path, importer_source_id, roots, bytes, additional, imports, ordinal, written)
+        false -> bind_loop(source, importer, roots, bytes, additional, imports, ordinal, written)
     }
 
     machine bind_loop(
         source: @[u8],
-        importer_path: @[u8],
-        importer_source_id: u64,
+        importer: |custody|::SourceFile,
         roots: @|parser|::ParsedRootItems,
         bytes: @[u8],
         additional: @[|batch|::ParsedSource],
@@ -1665,38 +1725,21 @@ machine bind_page_imports(
                             true -> {
                                 let comps: @[|syntax_ids|::Identifier] = @roots.members[start_idx..end_idx];
                                 let root_ident: |syntax_ids|::Identifier = roots.imports[ordinal].root;
-                                let dir_len: u64 = directory_prefix_len(importer_path, importer_path.length);
-                                let dir_scan: TargetScan = match root_ident.kind == |syntax_ids|::IDENT_KIND_MISSING && dir_len > 0 && dir_len <= importer_path.length {
-                                    true ->
-                                        find_dir_relative_target(
-                                            @importer_path[..dir_len],
-                                            source,
-                                            importer_source_id,
-                                            comps,
-                                            bytes,
-                                            additional,
-                                            0,
-                                            additional.length,
-                                            0
-                                        ),
-                                    false -> TargetScan { matched: additional.length, matches: 0 }
-                                };
-                                let scan: TargetScan = match dir_scan.matches > 0 {
-                                    true -> dir_scan,
-                                    false -> find_unique_target(source, importer_source_id, root_ident, comps, bytes, additional, 0, additional.length, 0)
-                                };
+                                let scan: TargetScan = find_target(source, importer, root_ident, comps, bytes, additional, 0, TargetScan { .. });
                                 transition {
                                     scan.matches == 0 -> ImportBindResult::Unmatched { import_ordinal: ordinal },
                                     scan.matches > 1 -> ImportBindResult::Ambiguous { import_ordinal: ordinal },
+                                    !scan.exact && importer.path.len > 0 && !|custody|::source_origin_is_toolchain(importer.origin) ->
+                                        ImportBindResult::Unmatched { import_ordinal: ordinal },
                                     scan.matched >= additional.length -> ImportBindResult::Unmatched { import_ordinal: ordinal },
                                     written >= imports.length -> ImportBindResult::Capacity,
                                     _ -> {
                                         imports[written] = |selected|::SourceImportBinding {
-                                            importer_source_id: importer_source_id,
+                                            importer_source_id: importer.source_id.index,
                                             import_ordinal: ordinal,
                                             declaration_source_id: additional[scan.matched].file.source_id.index
                                         };
-                                        bind_loop(source, importer_path, importer_source_id, roots, bytes, additional, imports, ordinal + 1, written + 1)
+                                        bind_loop(source, importer, roots, bytes, additional, imports, ordinal + 1, written + 1)
                                     }
                                 }
                             }
@@ -1726,202 +1769,106 @@ machine bind_page_imports(
         }
     }
 
-    machine find_dir_relative_target(
-        importer_dir: @[u8],
+    // A package root fixes the logical filename. For captures with no
+    // root metadata, count suffix matches separately from exact siblings.
+    machine find_target(
         source: @[u8],
-        importer_source_id: u64,
-        comps: @[|syntax_ids|::Identifier],
+        importer: |custody|::SourceFile,
+        root: |syntax_ids|::Identifier,
+        components: @[|syntax_ids|::Identifier],
         bytes: @[u8],
-        additional: @[|batch|::ParsedSource],
-        idx: u64,
-        found_idx: u64,
-        found_count: u64
+        pages: @[|batch|::ParsedSource],
+        index: u64,
+        scan: TargetScan
     ) -> TargetScan
-        requires idx <= additional.length
-        terminates by additional.length - idx
+        requires index <= pages.length
+        terminates by pages.length - index
     {
-        transition idx == additional.length {
-            true -> TargetScan { matched: found_idx, matches: found_count },
+        transition index == pages.length {
+            true -> scan,
             false -> {
-                let candidate_id: u64 = additional[idx].file.source_id.index;
-                let ok: bool = match candidate_id == importer_source_id {
-                    true -> false,
-                    false -> file_matches_dir_relative(importer_dir, source, comps, bytes, additional[idx].file)
+                let candidate: |custody|::SourceFile = pages[index].file;
+                let kind: PathMatch = match candidate.source_id.index == importer.source_id.index {
+                    true -> PathMatch::Missing,
+                    false -> match_file(source, importer, root, components, bytes, candidate)
                 };
-                match ok {
-                    true -> find_dir_relative_target(importer_dir, source, importer_source_id, comps, bytes, additional, idx + 1, idx, found_count +| 1),
-                    false -> find_dir_relative_target(importer_dir, source, importer_source_id, comps, bytes, additional, idx + 1, found_idx, found_count)
-                }
+                let exact: bool = kind in PathMatch::Exact;
+                let next: TargetScan = match {
+                    kind in PathMatch::Missing || (scan.exact && !exact) -> scan,
+                    exact && !scan.exact -> TargetScan { matched: index, matches: 1, exact: true },
+                    _ -> TargetScan { matched: index, matches: scan.matches +| 1, exact: exact }
+                };
+                find_target(source, importer, root, components, bytes, pages, index + 1, next)
             }
         }
     }
 
-    machine file_matches_dir_relative(
-        importer_dir: @[u8],
+    machine match_file(
         source: @[u8],
-        comps: @[|syntax_ids|::Identifier],
+        importer: |custody|::SourceFile,
+        root: |syntax_ids|::Identifier,
+        components: @[|syntax_ids|::Identifier],
         bytes: @[u8],
         file: |custody|::SourceFile
-    ) -> bool {
-        let p_start: u64 = file.path.start;
-        let p_len: u64 = file.path.len;
-        let p_end: u64 = p_start +| p_len;
-        transition p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start && p_len > importer_dir.length {
-            false -> false,
-            true -> {
-                let file_path: @[u8] = @bytes[p_start..p_end];
-                transition importer_dir.length < file_path.length {
-                    false -> false,
-                    true -> {
-                        transition bytes_equal(@file_path[..importer_dir.length], importer_dir, 0) {
-                            false -> false,
-                            true -> exact_relative_components(@file_path[importer_dir.length..], source, comps)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine exact_relative_components(
-        rel_path: @[u8],
-        source: @[u8],
-        comps: @[|syntax_ids|::Identifier]
-    ) -> bool {
-        transition rel_path.length < 4 || comps.length == 0 {
-            true -> false,
-            false -> {
-                let ext_ok: bool = rel_path[rel_path.length - 4] == 46u8 && rel_path[rel_path.length - 3] == 111u8 && rel_path[rel_path.length - 2] == 109u8
-                    && rel_path[rel_path.length - 1] == 103u8;
-                let base_end: u64 = rel_path.length - 4;
-                transition ext_ok {
-                    false -> false,
-                    true -> {
-                        transition {
-                            match_exact_components_backward(rel_path, base_end, source, comps, comps.length) -> true,
-                            base_end >= 4 && (rel_path[base_end - 4] == 47u8 || rel_path[base_end - 4] == 92u8) && rel_path[base_end - 3] == 109u8 && rel_path[base_end - 2] == 111u8 && rel_path[base_end - 1] == 100u8 ->
-                                match_exact_components_backward(rel_path, base_end - 4, source, comps, comps.length),
-                            _ -> false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine match_exact_components_backward(
-        path: @[u8],
-        cursor: u64,
-        source: @[u8],
-        comps: @[|syntax_ids|::Identifier],
-        remaining: u64
-    ) -> bool
-        requires cursor <= path.length && remaining <= comps.length
-        terminates by remaining
-    {
-        transition remaining == 0 {
-            true -> cursor == 0,
-            false -> {
-                let comp: |syntax_ids|::Identifier = comps[remaining - 1];
-                let cs: u64 = comp.source_span.span.start;
-                let ce: u64 = comp.source_span.span.end;
-                transition cs < ce && ce <= source.length {
-                    false -> false,
-                    true -> {
-                        let clen: u64 = ce - cs;
-                        transition cursor < clen {
-                            true -> false,
-                            false -> {
-                                let seg_start: u64 = cursor - clen;
-                                transition {
-                                    !bytes_equal(@path[seg_start..cursor], @source[cs..ce], 0) -> false,
-                                    remaining == 1 -> seg_start == 0,
-                                    seg_start > 0 && (path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8) ->
-                                        match_exact_components_backward(path, seg_start - 1, source, comps, remaining - 1),
-                                    _ -> false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine find_unique_target(
-        source: @[u8],
-        importer_source_id: u64,
-        root_ident: |syntax_ids|::Identifier,
-        comps: @[|syntax_ids|::Identifier],
-        bytes: @[u8],
-        additional: @[|batch|::ParsedSource],
-        idx: u64,
-        found_idx: u64,
-        found_count: u64
-    ) -> TargetScan
-        requires idx <= additional.length
-        terminates by additional.length - idx
-    {
-        transition idx == additional.length {
-            true -> TargetScan { matched: found_idx, matches: found_count },
-            false -> {
-                let candidate_id: u64 = additional[idx].file.source_id.index;
-                let ok: bool = match candidate_id == importer_source_id {
-                    true -> false,
-                    false -> file_matches_import(source, root_ident, comps, bytes, additional[idx].file)
-                };
-                match ok {
-                    true -> find_unique_target(source, importer_source_id, root_ident, comps, bytes, additional, idx + 1, idx, found_count +| 1),
-                    false -> find_unique_target(source, importer_source_id, root_ident, comps, bytes, additional, idx + 1, found_idx, found_count)
-                }
-            }
-        }
-    }
-
-    machine file_matches_import(
-        source: @[u8],
-        root_ident: |syntax_ids|::Identifier,
-        comps: @[|syntax_ids|::Identifier],
-        bytes: @[u8],
-        file: |custody|::SourceFile
-    ) -> bool {
-        let p_start: u64 = file.path.start;
-        let p_len: u64 = file.path.len;
-        let p_end: u64 = p_start +| p_len;
-        let r_start: u64 = file.package_root.start;
-        let r_len: u64 = file.package_root.len;
-        let r_end: u64 = r_start +| r_len;
-        transition p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start && r_start <= r_end && r_end <= bytes.length && r_len == r_end - r_start {
-            false -> false,
-            true -> {
-                let file_path: @[u8] = @bytes[p_start..p_end];
-                let pkg_root: @[u8] = @bytes[r_start..r_end];
-                let has_root: bool = root_ident.kind != |syntax_ids|::IDENT_KIND_MISSING;
-                transition has_root {
-                    false -> path_ends_with_components(file_path, source, comps, false, ""),
-                    true -> {
-                        let rs: u64 = root_ident.source_span.span.start;
-                        let re: u64 = root_ident.source_span.span.end;
-                        transition rs < re && re <= source.length {
-                            false -> false,
+    ) -> PathMatch {
+        let path: |custody|::TextSpan = file.path;
+        let package: |custody|::TextSpan = file.package_root;
+        let access: |file_inputs|::FileVisibility = |file_inputs|::file_visibility(importer, file, bytes);
+        transition {
+            !access.visible -> PathMatch::Missing,
+            path.start > bytes.length || path.len > bytes.length - path.start -> PathMatch::Missing,
+            package.start > bytes.length || package.len > bytes.length - package.start -> PathMatch::Missing,
+            _ -> {
+                let filename: @[u8] = @bytes[path.start..path.start + path.len];
+                let prefix: @[u8] = @bytes[package.start..package.start + package.len];
+                let stripped: |custody|::StripResult = |custody|::strip_path_prefix(filename, prefix);
+                transition !stripped.ok || stripped.offset > filename.length {
+                    true -> PathMatch::Missing,
+                    false -> {
+                        let logical: @[u8] = @filename[stripped.offset..];
+                        transition root.kind == |syntax_ids|::IDENT_KIND_MISSING {
                             true -> {
-                                let root_bytes: @[u8] = @source[rs..re];
-                                transition bytes_equal(root_bytes, "omega", 0) {
-                                    true -> {
+                                let location: |custody|::TextSpan = importer.path;
+                                transition {
+                                    !access.same_instance -> PathMatch::Missing,
+                                    package.len > 0 || importer.package_root.len > 0 -> exact_match(logical, source, components),
+                                    location.start > bytes.length || location.len > bytes.length - location.start -> PathMatch::Missing,
+                                    _ -> {
+                                        let origin: @[u8] = @bytes[location.start..location.start + location.len];
+                                        let directory: u64 = directory_prefix_len(origin, origin.length);
                                         transition {
-                                            !|custody|::source_origin_is_toolchain(file.origin) -> false,
-                                            path_ends_with_components(file_path, source, comps, false, "") -> true,
-                                            comps.length >= 2 && ident_equals(source, comps[0], "language") ->
-                                                path_ends_with_components(file_path, source, @comps[1..], false, ""),
-                                            _ -> false
+                                            directory <= origin.length && directory <= filename.length && bytes_equal(@origin[..directory], @filename[..directory], 0) && path_matches(@filename[directory..], source, components, true, "") ->
+                                                PathMatch::Exact,
+                                            path_matches(filename, source, components, true, "") -> PathMatch::Exact,
+                                            path_matches(filename, source, components, false, "") -> PathMatch::Suffix,
+                                            _ -> PathMatch::Missing
                                         }
-                                    },
+                                    }
+                                }
+                            },
+                            false -> {
+                                let start: u64 = root.source_span.span.start;
+                                let end: u64 = root.source_span.span.end;
+                                transition start >= end || end > source.length {
+                                    true -> PathMatch::Missing,
                                     false -> {
+                                        let name: @[u8] = @source[start..end];
                                         transition {
-                                            path_ends_with_components(file_path, source, comps, true, root_bytes) -> true,
-                                            pkg_root.length > 0 && segment_ends_at(pkg_root, pkg_root.length, root_bytes) ->
-                                                path_ends_with_components(file_path, source, comps, false, ""),
-                                            _ -> false
+                                            bytes_equal(name, "omega", 0) -> {
+                                                transition {
+                                                    !|custody|::source_origin_is_toolchain(file.origin) -> PathMatch::Missing,
+                                                    path_matches(filename, source, components, false, "") -> PathMatch::Exact,
+                                                    components.length > 1 && ident_equals(source, components[0], "language") && path_matches(filename, source, @components[1..], false, "") ->
+                                                        PathMatch::Exact,
+                                                    _ -> PathMatch::Missing
+                                                }
+                                            },
+                                            prefix.length > 0 && access.same_instance && !|custody|::source_origin_is_toolchain(file.origin) ->
+                                                PathMatch::Missing,
+                                            prefix.length > 0 && segment_ends_at(prefix, prefix.length, name) -> exact_match(logical, source, components),
+                                            prefix.length > 0 && !|custody|::source_origin_is_toolchain(file.origin) -> PathMatch::Missing,
+                                            path_matches(logical, source, components, false, name) -> PathMatch::Exact,
+                                            _ -> PathMatch::Missing
                                         }
                                     }
                                 }
@@ -1933,11 +1880,22 @@ machine bind_page_imports(
         }
     }
 
-    machine path_ends_with_components(
+    machine exact_match(
+        path: @[u8],
+        source: @[u8],
+        components: @[|syntax_ids|::Identifier]
+    ) -> PathMatch {
+        match path_matches(path, source, components, true, "") {
+            true -> PathMatch::Exact,
+            false -> PathMatch::Missing
+        }
+    }
+
+    machine path_matches(
         path: @[u8],
         source: @[u8],
         comps: @[|syntax_ids|::Identifier],
-        require_root: bool,
+        exact: bool,
         root_bytes: @[u8]
     ) -> bool {
         transition path.length < 4 || comps.length == 0 {
@@ -1949,9 +1907,9 @@ machine bind_page_imports(
                     false -> false,
                     true -> {
                         transition {
-                            match_components_backward(path, base_end, source, comps, comps.length, require_root, root_bytes) -> true,
+                            match_components_backward(path, base_end, source, comps, comps.length, exact, root_bytes) -> true,
                             base_end >= 4 && (path[base_end - 4] == 47u8 || path[base_end - 4] == 92u8) && path[base_end - 3] == 109u8 && path[base_end - 2] == 111u8 && path[base_end - 1] == 100u8 ->
-                                match_components_backward(path, base_end - 4, source, comps, comps.length, require_root, root_bytes),
+                                match_components_backward(path, base_end - 4, source, comps, comps.length, exact, root_bytes),
                             _ -> false
                         }
                     }
@@ -1966,7 +1924,7 @@ machine bind_page_imports(
         source: @[u8],
         comps: @[|syntax_ids|::Identifier],
         remaining: u64,
-        require_root: bool,
+        exact: bool,
         root_bytes: @[u8]
     ) -> bool
         requires cursor <= path.length && remaining <= comps.length
@@ -1988,15 +1946,16 @@ machine bind_page_imports(
                                 let seg_start: u64 = cursor - clen;
                                 transition {
                                     !bytes_equal(@path[seg_start..cursor], @source[cs..ce], 0) -> false,
-                                    remaining == 1 && !require_root -> seg_start == 0 || path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8,
-                                    remaining == 1 && require_root ->
+                                    remaining == 1 && exact -> seg_start == 0,
+                                    remaining == 1 && root_bytes.length == 0 -> seg_start == 0 || path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8,
+                                    remaining == 1 ->
                                         seg_start > 0 && (path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8) && segment_ends_at(
                                             path,
                                             seg_start - 1,
                                             root_bytes
                                         ),
                                     seg_start > 0 && (path[seg_start - 1] == 47u8 || path[seg_start - 1] == 92u8) ->
-                                        match_components_backward(path, seg_start - 1, source, comps, remaining - 1, require_root, root_bytes),
+                                        match_components_backward(path, seg_start - 1, source, comps, remaining - 1, exact, root_bytes),
                                     _ -> false
                                 }
                             }
