@@ -95,6 +95,13 @@ machine verify(
     page.roots[0] = symbol;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.roots[0] = owner;
+    // A declaration without executable call admission must still match
+    // the checked trait and signature at the selected position.
+    page.typed.boundary_owner[slot] = 0;
+    |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Requirement);
+    page.product.symbol_decl_index[slot] = 1;
+    |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
+    page.product.symbol_decl_index[slot] = 0;
     page.typed.boundary_owner[slot] = |symbols|::ROOT_SYMBOL;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.typed.boundary_owner[slot] = owner;
