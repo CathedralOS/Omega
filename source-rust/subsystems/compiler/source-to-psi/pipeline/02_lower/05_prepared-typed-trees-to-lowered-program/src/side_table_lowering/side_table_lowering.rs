@@ -2974,6 +2974,8 @@ pub fn lower_side_table_declaration_forms(
                 &empty_records,
                 &empty_callables,
                 &empty_boundaries,
+                &context.field_openings,
+                &context.package_schemas,
                 terminal_codec::TerminalPublication::Portable,
             )?;
             attach_single_form_declaration_and_envelope(
@@ -3123,6 +3125,8 @@ pub fn lower_side_table_declaration_forms(
                     &context.records,
                     &empty_callables,
                     &empty_boundaries,
+                    &context.field_openings,
+                    &context.package_schemas,
                     terminal_codec::TerminalPublication::Portable,
                 ) else {
                     continue;
