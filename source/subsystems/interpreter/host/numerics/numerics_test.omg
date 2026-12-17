@@ -1,6 +1,7 @@
 use affine_transform.omg as affine;
 use c_integer_word.omg as cword;
 use integer_division.omg as idiv;
+use scalar_codec_and_native_word.omg as scnw;
 
 public trait InterpreterHostNumericsTests {
     machine run()
@@ -482,4 +483,323 @@ public machine test_integer_division_lldiv_admission_and_semantics()
         }
     );
     require_true(effect_div_zero.status == |idiv|::LLDIV_ERR_HOST_OR_QUOTIENT_UNDEFINED);
+}
+
+public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let symbolic_i: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: false,
+        is_address: false,
+        is_signed: true,
+        bit_width: 0u16
+    };
+    let i8_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: true,
+        bit_width: 8u16
+    };
+    let i16_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: true,
+        bit_width: 16u16
+    };
+    let i64_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: true,
+        bit_width: 64u16
+    };
+    let u8_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 8u16
+    };
+    let i128_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: true,
+        bit_width: 128u16
+    };
+    let seven_bit: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: false,
+        is_signed: true,
+        bit_width: 7u16
+    };
+    let addr64: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        is_closed: true,
+        is_address: true,
+        is_signed: false,
+        bit_width: 64u16
+    };
+    let bool_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_BOOL,
+        is_closed: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 1u16
+    };
+    let f32_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_F32,
+        is_closed: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 32u16
+    };
+    let f64_spec: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
+        kind: |scnw|::CODEC_SCALAR_F64,
+        is_closed: true,
+        is_address: false,
+        is_signed: false,
+        bit_width: 64u16
+    };
+
+    mutable out: [u8; 16] = zero_value::<[u8; 16]>();
+    let ff_one: [u8; 1] = [255u8];
+    let ff_two: [u8; 2] = [255u8, 255u8];
+    let neg_one_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        bool_value: false,
+        float32_bits: 0u32,
+        float64_bits: 0u64,
+        int_is_signed: true,
+        int_low: 18446744073709551615u64,
+        int_high: 18446744073709551615u64
+    };
+
+    // 1. Symbolic widths refused before byte conversion (`scalar_codec.rs:184`).
+    require_true(!|scnw|::closed_scalar_extent(symbolic_i).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, symbolic_i, i8_spec, @mutable out[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, i16_spec, symbolic_i, @mutable out[..]).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], i8_spec, symbolic_i).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], symbolic_i, i16_spec).ok);
+
+    // 2. Signed i16 logical <-> i8 storage roundtrip (`scalar_codec.rs:220`).
+    let enc_neg1: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg_one_val, i16_spec, i8_spec, @mutable out[..]);
+    require_true(enc_neg1.ok && enc_neg1.byte_extent == 1u64 && out[0u64] == 255u8);
+    let dec_neg1: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..1u64], i8_spec, i16_spec);
+    require_true(dec_neg1.ok && dec_neg1.value.int_is_signed && dec_neg1.value.int_low == 18446744073709551615u64 && dec_neg1.value.int_high == 18446744073709551615u64);
+
+    let neg128_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        bool_value: false,
+        float32_bits: 0u32,
+        float64_bits: 0u64,
+        int_is_signed: true,
+        int_low: 18446744073709551488u64, // -128 two's complement low word
+        int_high: 18446744073709551615u64
+    };
+    let enc_neg128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(neg128_val, i16_spec, i8_spec, @mutable out[..]);
+    require_true(enc_neg128.ok && out[0u64] == 128u8);
+    let dec_neg128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..1u64], i8_spec, i16_spec);
+    require_true(dec_neg128.ok && dec_neg128.value.int_low == neg128_val.int_low && dec_neg128.value.int_high == neg128_val.int_high);
+
+    // 128 out of range for signed i8 storage; mismatched widths rejected.
+    let pos128_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        bool_value: false,
+        float32_bits: 0u32,
+        float64_bits: 0u64,
+        int_is_signed: true,
+        int_low: 128u64,
+        int_high: 0u64
+    };
+    require_true(!|scnw|::encode_scalar_bytes(pos128_val, i16_spec, i8_spec, @mutable out[..]).ok);
+    require_true(!|scnw|::encode_scalar_bytes(neg_one_val, i16_spec, u8_spec, @mutable out[..]).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@ff_two[..], i16_spec, i8_spec).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@ff_one[..0u64], i8_spec, i16_spec).ok);
+
+    // 128-bit roundtrip.
+    let wide_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_INT,
+        bool_value: false,
+        float32_bits: 0u32,
+        float64_bits: 0u64,
+        int_is_signed: true,
+        int_low: 11400714819323198485u64,
+        int_high: 18446744073709551614u64
+    };
+    let enc_128: |scnw|::CodecEncodeResult = |scnw|::encode_scalar_bytes(wide_val, i128_spec, i128_spec, @mutable out[..]);
+    require_true(enc_128.ok && enc_128.byte_extent == 16u64);
+    let dec_128: |scnw|::CodecDecodeResult = |scnw|::decode_scalar_bytes(@out[..], i128_spec, i128_spec);
+    require_true(dec_128.ok && dec_128.value.int_low == wide_val.int_low && dec_128.value.int_high == wide_val.int_high);
+
+    // 3. Non-whole bytes and addresses refused by storage codec; boundary extent admits address (`scalar_codec.rs:250`).
+    require_true(!|scnw|::closed_scalar_extent(seven_bit).ok);
+    require_true(!|scnw|::closed_scalar_extent(addr64).ok);
+    require_true(|scnw|::is_host_address_carrier(addr64));
+    let addr_ext: |scnw|::CodecExtentResult = |scnw|::boundary_scalar_extent(addr64);
+    require_true(addr_ext.ok && addr_ext.byte_extent == 8u64);
+    require_true(!|scnw|::encode_scalar_bytes(pos128_val, i64_spec, addr64, @mutable out[..]).ok);
+    require_true(!|scnw|::decode_scalar_bytes(@ff_one[..], addr64, i64_spec).ok);
+
+    // Boolean `[0]`/`[1]` ok, `[2]` rejected; f32/f64 LE roundtrip.
+    let bad_bool: [u8; 1] = [2u8];
+    require_true(!|scnw|::decode_scalar_bytes(@bad_bool[..], bool_spec, bool_spec).ok);
+    let true_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_BOOL,
+        bool_value: true,
+        float32_bits: 0u32,
+        float64_bits: 0u64,
+        int_is_signed: false,
+        int_low: 0u64,
+        int_high: 0u64
+    };
+    require_true(|scnw|::encode_scalar_bytes(true_val, bool_spec, bool_spec, @mutable out[..]).ok && out[0u64] == 1u8);
+    require_true(|scnw|::decode_scalar_bytes(@out[..1u64], bool_spec, bool_spec).value.bool_value);
+
+    let f32_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_F32,
+        bool_value: false,
+        float32_bits: 1065353216u32,
+        float64_bits: 0u64,
+        int_is_signed: false,
+        int_low: 0u64,
+        int_high: 0u64
+    };
+    require_true(|scnw|::encode_scalar_bytes(f32_val, f32_spec, f32_spec, @mutable out[..]).ok);
+    require_true(|scnw|::decode_scalar_bytes(@out[..4u64], f32_spec, f32_spec).value.float32_bits == 1065353216u32);
+
+    let f64_val: |scnw|::CodecScalarValue = |scnw|::CodecScalarValue {
+        kind: |scnw|::CODEC_SCALAR_F64,
+        bool_value: false,
+        float32_bits: 0u32,
+        float64_bits: 4607182418800017408u64,
+        int_is_signed: false,
+        int_low: 0u64,
+        int_high: 0u64
+    };
+    require_true(|scnw|::encode_scalar_bytes(f64_val, f64_spec, f64_spec, @mutable out[..]).ok);
+    require_true(|scnw|::decode_scalar_bytes(@out[..8u64], f64_spec, f64_spec).value.float64_bits == 4607182418800017408u64);
+}
+
+public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejection()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let fields: [|scnw|::NativeWordFieldDecl; 6] = [
+        // Record 1: 1 erased field + 1 structural field(10) -> type 2.
+        |scnw|::NativeWordFieldDecl {
+            field_id: 99u64,
+            is_erased: true,
+            has_authored_storage: false,
+            field_kind: |scnw|::PAYLOAD_FIELD_SCALAR,
+            child_type_id: 0u64,
+            scalar_type_tag: 1u32
+        },
+        |scnw|::NativeWordFieldDecl {
+            field_id: 10u64,
+            is_erased: false,
+            has_authored_storage: false,
+            field_kind: |scnw|::PAYLOAD_FIELD_STRUCTURAL,
+            child_type_id: 2u64,
+            scalar_type_tag: 0u32
+        },
+        // Record 2: 1 scalar field(20) with tag 42.
+        |scnw|::NativeWordFieldDecl {
+            field_id: 20u64,
+            is_erased: false,
+            has_authored_storage: false,
+            field_kind: |scnw|::PAYLOAD_FIELD_SCALAR,
+            child_type_id: 0u64,
+            scalar_type_tag: 42u32
+        },
+        // Record 3: self-cyclic field -> type 3.
+        |scnw|::NativeWordFieldDecl {
+            field_id: 30u64,
+            is_erased: false,
+            has_authored_storage: false,
+            field_kind: |scnw|::PAYLOAD_FIELD_STRUCTURAL,
+            child_type_id: 3u64,
+            scalar_type_tag: 0u32
+        },
+        // Record 4: atomic field -> rejected.
+        |scnw|::NativeWordFieldDecl {
+            field_id: 40u64,
+            is_erased: false,
+            has_authored_storage: false,
+            field_kind: |scnw|::PAYLOAD_FIELD_ATOMIC,
+            child_type_id: 0u64,
+            scalar_type_tag: 42u32
+        },
+        // Record 5: authored storage field -> rejected.
+        |scnw|::NativeWordFieldDecl {
+            field_id: 50u64,
+            is_erased: false,
+            has_authored_storage: true,
+            field_kind: |scnw|::PAYLOAD_FIELD_SCALAR,
+            child_type_id: 0u64,
+            scalar_type_tag: 42u32
+        }
+    ];
+    let decls: [|scnw|::NativeWordTypeDecl; 6] = [
+        |scnw|::NativeWordTypeDecl {
+            type_id: 1u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+            primitive_scalar_tag: 0u32,
+            field_start: 0u64,
+            field_count: 2u64
+        },
+        |scnw|::NativeWordTypeDecl {
+            type_id: 2u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+            primitive_scalar_tag: 0u32,
+            field_start: 2u64,
+            field_count: 1u64
+        },
+        |scnw|::NativeWordTypeDecl {
+            type_id: 3u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+            primitive_scalar_tag: 0u32,
+            field_start: 3u64,
+            field_count: 1u64
+        },
+        |scnw|::NativeWordTypeDecl {
+            type_id: 4u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+            primitive_scalar_tag: 0u32,
+            field_start: 4u64,
+            field_count: 1u64
+        },
+        |scnw|::NativeWordTypeDecl {
+            type_id: 5u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+            primitive_scalar_tag: 0u32,
+            field_start: 5u64,
+            field_count: 1u64
+        },
+        |scnw|::NativeWordTypeDecl {
+            type_id: 6u64,
+            shape_kind: |scnw|::PAYLOAD_SHAPE_PRIMITIVE_SCALAR,
+            primitive_scalar_tag: 42u32,
+            field_start: 0u64,
+            field_count: 0u64
+        }
+    ];
+
+    mutable out_path: [u64; 8] = zero_value::<[u64; 8]>();
+    let nested: |scnw|::ScalarPayloadPathResult = |scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 1u64, 42u32, @mutable out_path[..]);
+    require_true(nested.status == |scnw|::PAYLOAD_PATH_OK && nested.path_len == 2u64 && out_path[0u64] == 10u64 && out_path[1u64] == 20u64);
+
+    let prim: |scnw|::ScalarPayloadPathResult = |scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 6u64, 42u32, @mutable out_path[..]);
+    require_true(prim.status == |scnw|::PAYLOAD_PATH_OK && prim.path_len == 0u64);
+
+    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 1u64, 99u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_SCALAR_MISMATCH);
+    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 3u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC);
+    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 4u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
+    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 5u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
+    require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 99u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_TYPE_ABSENT);
 }
