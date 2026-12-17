@@ -876,7 +876,11 @@ machine follow(
                                                 path,
                                                 target,
                                                 match imported {
-                                                    true -> Supply::Bundles { library: library, child: child },
+                                                    true -> Supply::Bundles {
+                                                            library: library,
+                                                            plan: @child.plan,
+                                                            candidates: @child.candidates
+                                                        },
                                                     false -> Supply::None
                                                 },
                                                 arguments,
@@ -959,11 +963,11 @@ public machine evaluate_child(
     }
 }
 
-machine evaluate_retained<'library, 'stage>(
+machine evaluate_retained<'library, 'plan, 'candidates>(
     retained: |batch|::BatchResult,
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'stage>,
+    supply: Supply<'library, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -982,10 +986,10 @@ machine evaluate_retained<'library, 'stage>(
     }
 }
 
-machine evaluate_captured<'library, 'stage>(
+machine evaluate_captured<'library, 'plan, 'candidates>(
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'stage>,
+    supply: Supply<'library, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1012,10 +1016,10 @@ machine evaluate_captured<'library, 'stage>(
     }
 }
 
-machine evaluate_stage<'library, 'stage>(
+machine evaluate_stage<'library, 'plan, 'candidates>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
-    supply: Supply<'library, 'stage>,
+    supply: Supply<'library, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1798,9 +1802,9 @@ machine plan_children<'stage>(
 
 // A join supplies source pages to this Build, never host calls to the
 // next one. Only the checked publication installs outbound request sites.
-data Supply<'library, 'stage> [copy] {
+data Supply<'library, 'plan, 'candidates> [copy] {
     case None;
-    case Bundles(library: @'library |bundled|::Workspace, child: @'stage ChildWorkspace);
+    case Bundles(library: @'library |bundled|::Workspace, plan: @'plan |planner|::ValidatedBuildPlan, candidates: @'candidates |children|::Workspace);
 }
 
 public data Libraries [copy] {
@@ -1832,8 +1836,8 @@ machine library_error(
 
 // The preparing receiver still owns its aliases here. bind authenticates
 // all registrations against the snapshot, including unused dependencies.
-machine bind_libraries<'library, 'stage>(
-    supply: Supply<'library, 'stage>,
+machine bind_libraries<'library, 'plan, 'candidates>(
+    supply: Supply<'library, 'plan, 'candidates>,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace
@@ -1842,16 +1846,16 @@ machine bind_libraries<'library, 'stage>(
 {
     transition supply {
         Supply::None -> Libraries::Selected,
-        Supply::Bundles { library, child } -> {
+        Supply::Bundles { library, plan, candidates } -> {
             let count: u64 = inputs.requests.package_count;
             transition {
                 count == 0 || count > inputs.requests.packages.length -> Libraries::Invalid,
                 |supply|::requires_providers(host) -> Libraries::NeedsServices,
                 _ -> {
-                    let aliases: Libraries = check_aliases(@child.plan, @inputs.requests, 0);
+                    let aliases: Libraries = check_aliases(plan, @inputs.requests, 0);
                     transition aliases {
                         Libraries::Selected -> {
-                            transition |bundles|::bind(@child.plan, @child.candidates, library, host, parsed, inputs) {
+                            transition |bundles|::bind(plan, candidates, library, host, parsed, inputs) {
                                 |pages|::Result::Absent { .. } -> Libraries::MissingFile,
                                 |pages|::Result::Capacity -> Libraries::Capacity,
                                 |pages|::Result::Refused -> Libraries::InvalidMember,
