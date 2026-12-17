@@ -1,0 +1,54 @@
+// Canonical facade entrypoints for the psi_types_portable_propositions package.
+// Wires all 4 sibling modules (portable_propositions, queries, quotients, unsigned_bounds).
+
+use portable_propositions.omg as pp;
+use queries.omg as q;
+use quotients.omg as qt;
+use unsigned_bounds.omg as bounds;
+
+public machine portable_propositions_digest(
+    types: @[|pp|::StructuralTypeEntry],
+    types_len: u64,
+    fields: @[|pp|::StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[|pp|::StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[|pp|::IdentityText],
+    id_len: u64,
+    segments: @[|pp|::CanonicalPathSegment],
+    terms: @[|pp|::PortableScalarTerm],
+    strict: bool,
+    prop: |pp|::PortableProposition
+) -> |pp|::DigestResult
+    requires types_len <= types.length
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+{
+    |pp|::portable_proposition_digest(types, types_len, fields, fields_len, cases, cases_len, identities, id_len, segments, terms, strict, prop)
+}
+
+public machine portable_propositions_module_operation_count(
+    block_op_counts: @[u64],
+    block_count: u64
+) -> u64
+    requires block_count <= block_op_counts.length
+{
+    |q|::module_operation_count(block_op_counts, block_count)
+}
+
+public machine portable_propositions_find_quotient_representation(
+    representations: @[|qt|::TerminalQuotientRepresentation],
+    representation_count: u64,
+    quotient_id: u64
+) -> u64
+    requires representation_count <= representations.length
+{
+    |qt|::find_quotient_representation(representations, representation_count, quotient_id)
+}
+
+public machine portable_propositions_unsigned_bound_digest(
+    bound: |bounds|::UnsignedBound
+) -> |bounds|::PropositionDigest {
+    |bounds|::portable_proposition_digest(bound)
+}

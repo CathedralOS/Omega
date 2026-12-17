@@ -9,6 +9,7 @@ use plan.omg;
 use rules.omg;
 use tokens.omg as tok;
 use transaction.omg as txn;
+use rewrite_entrypoints.omg as entry;
 
 public data RewriteTestWorkspace {
     stream: |tok|::CodeTokenTable;
@@ -499,4 +500,19 @@ public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
     require_true(|txn|::transaction_apply_write_step(@mutable state, false, false) == |txn|::TXN_ERR_ROLLBACK_FAILED);
     require_true(state.phase == |txn|::PHASE_RECOVERY_RETAINED && state.journal_exists);
     require_true(workspace.edits.edit_count == 0u64);
+}
+
+public machine test_wired_all_rewrite_entrypoints(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let lc: |plan|::LineColumn = |entry|::rewrite_line_col_at_offset("a\nb", 2u64);
+    require_true(lc.line == 2u64 && lc.column == 1u64);
+    require_true(|entry|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
+    require_true(|entry|::rewrite_scan_code_tokens("let x = 1;", @mutable workspace.stream));
+    require_true(workspace.stream.token_count > 0u64);
+    require_true(|entry|::rewrite_is_control_or_delimiter_byte(10u8));
+    require_true(!|entry|::rewrite_is_control_or_delimiter_byte(65u8));
 }

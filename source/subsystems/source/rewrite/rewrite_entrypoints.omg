@@ -1,0 +1,41 @@
+// Canonical facade entrypoints for the source_rewrite package.
+// Wires all 4 sibling modules (plan, rules, tokens, transaction).
+
+use plan.omg as pl;
+use rules.omg as rl;
+use tokens.omg as tok;
+use transaction.omg as txn;
+
+public machine rewrite_line_col_at_offset(
+    source: @[u8],
+    byte_offset: u64
+) -> |pl|::LineColumn
+    reaches none
+{
+    |pl|::line_col_at_offset(source, byte_offset)
+}
+
+public machine rewrite_rule_is_valid(
+    rule: u8
+) -> bool
+    reaches none
+{
+    |rl|::rewrite_rule_is_valid(rule)
+}
+
+public machine rewrite_scan_code_tokens(
+    source: @[u8],
+    table: @mutable |tok|::CodeTokenTable
+) -> bool
+    reaches none
+{
+    |tok|::scan_code_tokens(source, table)
+}
+
+public machine rewrite_is_control_or_delimiter_byte(
+    byte: u8
+) -> bool
+    reaches none
+{
+    |txn|::is_control_or_delimiter_byte(byte)
+}

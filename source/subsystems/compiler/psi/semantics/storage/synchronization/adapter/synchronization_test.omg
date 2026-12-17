@@ -2,6 +2,7 @@ use orbit.omg as orb;
 use masked_cycles.omg as mc;
 use predicates.omg as pr;
 use kernel.omg as kr;
+use synchronization_adapter_entrypoints.omg as entry;
 
 public trait SynchronizationTests {
     machine run()
@@ -879,4 +880,17 @@ public machine test_capacity_order_and_timeout()
     require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @timeout[..], @split[..], 1) == |kr|::RES_CAPACITY_EXHAUSTED);
     caps[0] = 1;
     require_true(|kr|::check_protocol_progress(0, @mutable caps[..], 1, @timeout[..], @split[..], 2) == |kr|::RES_OK);
+}
+
+public machine test_wired_all_synchronization_adapter_entrypoints()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    let masks: [u64; 1] = [1u64];
+    let no_edges: [|kr|::LockEdge; 0] = [];
+    require_true(|entry|::sync_adapter_check_lock_order_acyclic(1u64, @masks[..], @no_edges[..], 0u64) == |kr|::RES_OK);
+    require_true(|entry|::sync_adapter_bit_u64(3u64) == 8u64);
+    require_true(|entry|::sync_adapter_word_mask(8u64) == 255u64);
+    let pred: |pr|::ValuePredicate = |entry|::sync_adapter_pred_eq(42u64);
+    require_true(pred.kind == |pr|::PRED_EQ && pred.value == 42u64);
 }

@@ -3,6 +3,8 @@
 use source.omg as src;
 use requires.omg as req;
 use utf8.omg;
+use lexer.omg as lex;
+use source_entrypoints.omg as entry;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/rules.omg as rw_rules;
@@ -1018,4 +1020,25 @@ public machine test_requires_literal_scalar_upper_bound(
     bad_span[1u64] = |req|::prop_conjunction(5u64, 2u64);
     let invalid: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@bad_span[..], 0u64, 2u64, 1u64);
     require_true(invalid.status == |req|::REQUIRES_INVALID_SPAN && !invalid.found);
+}
+
+public machine test_wired_all_source_entrypoints(
+    _workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    require_true(|entry|::source_is_identifier("alpha", 0u64, 5u64));
+    require_true(!|entry|::source_is_identifier("machine", 0u64, 7u64));
+    require_true(|entry|::source_is_word_token(|lex|::TOK_IDENT));
+    let other: |req|::RequiresProposition = |entry|::source_requires_prop_other();
+    require_true(other.kind == |req|::PROP_OTHER);
+    let enc: |src|::SourceEncoding = |entry|::source_validate_encoding("hello");
+    let valid_enc: bool = match enc {
+        |src|::SourceEncoding::Valid -> true,
+        _ -> false
+    };
+    require_true(valid_enc);
+    let u8_out: |utf8|::Utf8ValidationOutcome = |entry|::source_validate_utf8_span("hello");
+    require_true(u8_out.ok);
 }
