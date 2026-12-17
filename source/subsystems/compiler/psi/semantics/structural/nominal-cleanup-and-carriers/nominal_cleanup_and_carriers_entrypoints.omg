@@ -1,0 +1,33 @@
+// Canonical package entrypoint facade for nominal-cleanup-and-carriers.
+// Wires decoded_record_and_carriers and nominal_cleanup through one package boundary.
+
+use decoded_record_and_carriers.omg as decoded_carriers;
+use nominal_cleanup.omg;
+
+public machine nominal_cleanup_rows_strictly_sorted(
+    rows: |decoded_carriers|::DecodedRows
+) -> bool
+    requires rows.len <= 4u64
+{
+    |decoded_carriers|::rows_strictly_sorted(rows)
+}
+
+public machine nominal_cleanup_find_unique_carrier(
+    table: |decoded_carriers|::CarrierTypeTable,
+    target_id: u64
+) -> u64
+    requires table.len <= 4u64
+{
+    |decoded_carriers|::find_unique_carrier(table, target_id)
+}
+
+public machine nominal_cleanup_status_ok(
+) -> |nominal_cleanup|::CleanupStatus {
+    |nominal_cleanup|::status_ok()
+}
+
+public machine nominal_cleanup_contract_is_safe(
+    contract: |nominal_cleanup|::MachineContractSummary
+) -> bool {
+    |nominal_cleanup|::contract_is_safe_for_cleanup(contract)
+}

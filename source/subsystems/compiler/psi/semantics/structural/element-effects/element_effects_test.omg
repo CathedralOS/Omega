@@ -1,5 +1,6 @@
 use element_extent.omg as ee;
 use access_policies.omg as ap;
+use element_effects_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsElementEffectsTests {
     machine run()
@@ -273,4 +274,18 @@ public machine access_policy_members_paths_and_routes_test()
         has_nonempty_identities: true
     };
     expect(|ap|::validate_access_caller_routes(@routes[..], 2u64) == |ap|::POLICY_BAD_CALLER_ROUTE);
+}
+
+public machine test_wired_all_element_effects_entrypoints()
+    satisfies PsiSemanticsElementEffectsTests::run
+    crashes? Trap
+{
+    expect(|entrypoints|::element_effects_classify_scalar_type_atom(|ap|::CARRIER_BOOL, false, false, false) == |ap|::ATOM_BOOL);
+    expect(|entrypoints|::element_effects_classify_scalar_type_atom(|ap|::CARRIER_F64, false, false, false) == |ap|::ATOM_F64);
+
+    let empty_routes: [|ap|::CallerRouteRow; 0] = [];
+    expect(|entrypoints|::element_effects_validate_access_caller_routes(@empty_routes[..], 0u64) == |ap|::POLICY_OK);
+
+    let empty_types: [|ee|::ElemTypeRow; 0] = [];
+    expect(!|entrypoints|::element_effects_byte_predicate_whole_admitted(@empty_types[..], 0u32));
 }

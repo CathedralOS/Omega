@@ -1,5 +1,6 @@
 use frontier_and_producers.omg as fp;
 use arrivals_and_retirement.omg as ar;
+use content_ancestry_entrypoints.omg as entrypoints;
 
 public trait ContentAncestryTests {
     machine run()
@@ -247,4 +248,21 @@ public machine test_traversal_and_entered_frontier_tables_rehash()
     assert_true(entered.use_slots && entered.entry_count == 30u64);
     verify_traversal_tables_loop(@completed, 0u64, 30u64);
     assert_true(!|ar|::traversal_table_get(@completed, 999u64, 999u64).found);
+}
+
+public machine test_wired_all_content_ancestry_entrypoints()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::content_ancestry_normal_return_retires_frontier(3u64, 4u64, 3u64));
+    assert_true(!|entrypoints|::content_ancestry_normal_return_retires_frontier(3u64, 1u64, 3u64));
+
+    let tbl: |ar|::TraversalTable = |entrypoints|::content_ancestry_traversal_table_empty();
+    assert_true(tbl.entry_count == 0u64);
+
+    assert_true(|entrypoints|::content_ancestry_run_partition_expected_inputs(true) == 2u64);
+    assert_true(|entrypoints|::content_ancestry_run_partition_expected_inputs(false) == 1u64);
+
+    let pair: |fp|::TwoClaimPair = |entrypoints|::content_ancestry_canonicalize_two_claims(9u64, 4u64);
+    assert_true(pair.len == 2u64 && pair.c0 == 4u64 && pair.c1 == 9u64);
 }

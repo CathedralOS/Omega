@@ -2,6 +2,7 @@
 
 use structural_claims.omg as sclaims;
 use substitution.omg as subst;
+use structural_substitution_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsStructuralSubstitutionTests {
     machine run()
@@ -258,4 +259,17 @@ public machine bound_scalar_limits_and_path_rebase_test()
     assert_true(r.ok && r.len == 4u64 && out[0u64] == 1u32 && out[3u64] == 4u32);
     assert_true(|subst|::can_embed_math_replacement(7u32, true, 7u32));
     assert_true(!|subst|::can_embed_math_replacement(7u32, false, 7u32));
+}
+
+public machine test_wired_all_structural_substitution_entrypoints()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    let inc: [u32; 2] = [1u32, 2u32];
+    let bad: [u32; 2] = [2u32, 2u32];
+    assert_true(|entrypoints|::structural_substitution_validate_strictly_increasing_ids(@inc[..]));
+    assert_true(!|entrypoints|::structural_substitution_validate_strictly_increasing_ids(@bad[..]));
+
+    assert_true(|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, true, 7u32));
+    assert_true(!|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, false, 7u32));
 }

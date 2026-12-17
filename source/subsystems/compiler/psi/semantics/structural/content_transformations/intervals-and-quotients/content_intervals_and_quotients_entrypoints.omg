@@ -1,0 +1,28 @@
+// Canonical package entrypoint facade for content_transformations/intervals-and-quotients.
+// Wires interval_partition and quotient_opacity_and_reps through one package boundary.
+
+use interval_partition.omg as intervals;
+use quotient_opacity_and_reps.omg as quotients;
+
+public machine content_intervals_classify_interval(
+    iv: |intervals|::HalfOpenInterval
+) -> u64 {
+    |intervals|::classify_interval(iv)
+}
+
+public machine content_intervals_bounds_order_table_new(
+) -> |intervals|::BoundsOrderTable {
+    |intervals|::bounds_order_table_new()
+}
+
+public machine content_quotients_transport_producer_allowed(
+    op_kind: u64
+) -> bool {
+    |quotients|::quotient_transport_producer_allowed(op_kind)
+}
+
+public machine content_quotients_transport_observer_allowed(
+    op_kind: u64
+) -> bool {
+    |quotients|::quotient_transport_observer_allowed(op_kind)
+}
