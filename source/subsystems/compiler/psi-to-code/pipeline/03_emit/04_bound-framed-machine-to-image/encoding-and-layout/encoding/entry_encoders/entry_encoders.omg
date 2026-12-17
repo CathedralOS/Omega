@@ -604,3 +604,1152 @@ public machine encode_stack_transfer(
         }
     }
 }
+
+public const WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES: u32 = 128u32;
+public const WINDOWS_OBSERVATION_GENERIC_WRITE: u32 = 0x40000000u32;
+public const WINDOWS_OBSERVATION_OPEN_EXISTING: u32 = 3u32;
+public const HOSTED_OBSERVATION_FAILURE_EXIT_CODE: u32 = 200u32;
+
+public const X86_TMPL_LINUX_ARGUMENT_VIEWS: u8 = 0u8;
+public const X86_TMPL_ALIGN_STACK: u8 = 1u8;
+public const X86_TMPL_OBSERVER_FRAME: u8 = 2u8;
+public const X86_TMPL_ENVIRONMENT_ARGUMENT: u8 = 3u8;
+public const X86_TMPL_OPEN_FILE_ARGUMENTS: u8 = 4u8;
+public const X86_TMPL_FIFTH_POINTER: u8 = 5u8;
+public const X86_TMPL_OBSERVER_STACK: u8 = 6u8;
+public const X86_TMPL_TEST_EAX: u8 = 7u8;
+public const X86_TMPL_CHECK_ENVIRONMENT_EXTENT: u8 = 8u8;
+public const X86_TMPL_CHECK_FILE_HANDLE: u8 = 9u8;
+public const X86_TMPL_WRITE_ARGUMENTS: u8 = 10u8;
+public const X86_TMPL_WINDOWS_EXIT_STATUS_ZERO: u8 = 11u8;
+public const X86_TMPL_RETURN_ZERO: u8 = 12u8;
+public const X86_TMPL_RETURN: u8 = 13u8;
+public const X86_TMPL_LINUX_EXIT_ZERO: u8 = 14u8;
+public const X86_TMPL_LINUX_UNIT_EXIT_ZERO: u8 = 15u8;
+public const X86_TMPL_LINUX_WRITE_START: u8 = 16u8;
+public const X86_TMPL_LINUX_WRITE_CHECK: u8 = 17u8;
+public const X86_TMPL_OBSERVER_SUCCESS: u8 = 18u8;
+public const X86_TMPL_OBSERVER_FAILURE: u8 = 19u8;
+
+public const A64_TMPL_LINUX_ARGUMENT_VIEWS: u8 = 0u8;
+public const A64_TMPL_SAVE_STACK_LINK: u8 = 1u8;
+public const A64_TMPL_SWITCH_STACK: u8 = 2u8;
+public const A64_TMPL_LOAD_FD: u8 = 3u8;
+public const A64_TMPL_DARWIN_WRITE: u8 = 4u8;
+public const A64_TMPL_LINUX_WRITE: u8 = 5u8;
+public const A64_TMPL_CHECK_WRITE: u8 = 6u8;
+public const A64_TMPL_DARWIN_FAILURE: u8 = 7u8;
+public const A64_TMPL_LINUX_FAILURE: u8 = 8u8;
+public const A64_TMPL_DARWIN_COMPLETE: u8 = 9u8;
+public const A64_TMPL_LINUX_COMPLETE: u8 = 10u8;
+public const A64_TMPL_SAVE_LOADER_FRAME: u8 = 11u8;
+public const A64_TMPL_RESTORE_LOADER_FRAME: u8 = 12u8;
+public const A64_TMPL_WINDOWS_EXIT_STATUS_ZERO: u8 = 13u8;
+public const A64_TMPL_RETURN_ZERO: u8 = 14u8;
+public const A64_TMPL_LINUX_EXIT_ZERO: u8 = 15u8;
+public const A64_TMPL_WINDOWS_SAVE_LOADER_STACK: u8 = 16u8;
+public const A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS: u8 = 17u8;
+public const A64_TMPL_WINDOWS_CHECK_BOOL: u8 = 18u8;
+public const A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT: u8 = 19u8;
+public const A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS: u8 = 20u8;
+public const A64_TMPL_WINDOWS_CHECK_FILE_HANDLE: u8 = 21u8;
+public const A64_TMPL_WINDOWS_STORE_HANDLE: u8 = 22u8;
+public const A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK: u8 = 23u8;
+public const A64_TMPL_WINDOWS_LOAD_HANDLE: u8 = 24u8;
+public const A64_TMPL_WINDOWS_WRITE_ARGUMENTS: u8 = 25u8;
+public const A64_TMPL_WINDOWS_CHECK_WRITTEN: u8 = 26u8;
+public const A64_TMPL_WINDOWS_OBSERVER_SUCCESS: u8 = 27u8;
+public const A64_TMPL_WINDOWS_OBSERVER_FAILURE: u8 = 28u8;
+public const A64_TMPL_WINDOWS_RESTORE_AND_RETURN: u8 = 29u8;
+
+public const STACK_SWITCH_DEST_SAVED_STACK: u8 = 0u8;
+public const STACK_SWITCH_DEST_SAVED_ACCUMULATOR: u8 = 1u8;
+public const STACK_SWITCH_DEST_SAVED_SCRATCH: u8 = 2u8;
+public const STACK_SWITCH_DEST_STACK_TOP: u8 = 3u8;
+public const STACK_SWITCH_DEST_BODY: u8 = 4u8;
+
+public data StackSwitchFixup [copy] {
+    field: u64;
+    destination: u8;
+}
+
+public data StackSwitchEncodeResult [copy] {
+    ok: bool;
+    bytes_written: u64;
+    fixup_count: u64;
+    body_call: u32;
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= out.length && src.length <= out.length - pos && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            out[pos + idx] = src[idx];
+            copy_bytes_loop(src, out, pos, idx + 1u64)
+        }
+    }
+}
+
+machine append_bytes(
+    src: @[u8],
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match pos <= out.length && src.length <= out.length - pos {
+        false -> EncodeResult { ok: false, next_pos: pos },
+        true -> {
+            copy_bytes_loop(src, out, pos, 0u64);
+            EncodeResult { ok: true, next_pos: pos + src.length }
+        }
+    }
+}
+
+machine append_u32_words_loop(
+    words: @[u32],
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+) -> EncodeResult
+    requires idx <= words.length
+    terminates by words.length - idx
+{
+    transition idx < words.length {
+        false -> EncodeResult { ok: true, next_pos: pos },
+        true ->
+            match out.length >= 4u64 && pos <= out.length - 4u64 {
+                false -> EncodeResult { ok: false, next_pos: pos },
+                true -> {
+                    write_u32_le(out, pos, words[idx]);
+                    append_u32_words_loop(words, out, pos + 4u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_x86_env_bytes_loop(
+    env: @[u8],
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+) -> EncodeResult
+    requires env.length <= 64u64 && idx <= env.length
+    terminates by env.length - idx
+{
+    transition idx < env.length {
+        false -> EncodeResult { ok: true, next_pos: pos },
+        true ->
+            match out.length >= 5u64 && pos <= out.length - 5u64 {
+                false -> EncodeResult { ok: false, next_pos: pos },
+                true -> {
+                    out[pos] = 0xc6u8;
+                    out[pos + 1u64] = 0x44u8;
+                    out[pos + 2u64] = 0x24u8;
+                    out[pos + 3u64] = (64u64 + idx) as u8;
+                    out[pos + 4u64] = env[idx];
+                    emit_x86_env_bytes_loop(env, out, pos + 5u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_a64_env_bytes_loop(
+    env: @[u8],
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+) -> EncodeResult
+    requires env.length <= 64u64 && idx <= env.length
+    terminates by env.length - idx
+{
+    transition idx < env.length {
+        false -> EncodeResult { ok: true, next_pos: pos },
+        true ->
+            match out.length >= 8u64 && pos <= out.length - 8u64 {
+                false -> EncodeResult { ok: false, next_pos: pos },
+                true -> {
+                    let b: u32 = env[idx] as u32;
+                    let off: u32 = (64u64 + idx) as u32;
+                    write_u32_le(out, pos, 0x5280000au32 | (b << 5u32));
+                    write_u32_le(out, pos + 4u64, 0x390003eau32 | (off << 10u32));
+                    emit_a64_env_bytes_loop(env, out, pos + 8u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+// Mirrors `hosted_entry.rs::encode_x86_template` and `linux_argument_views::X86_64`.
+public machine encode_hosted_x86_template(
+    template: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match template == X86_TMPL_LINUX_ARGUMENT_VIEWS {
+        true -> {
+            let seq: [u8; 128] = [
+                0x48u8,
+                0x8bu8,
+                0x34u8,
+                0x24u8,
+                0x48u8,
+                0x8du8,
+                0x7cu8,
+                0x24u8,
+                0x08u8,
+                0x48u8,
+                0x85u8,
+                0xf6u8,
+                0x74u8,
+                0x6du8,
+                0x48u8,
+                0x89u8,
+                0xf0u8,
+                0x48u8,
+                0xc1u8,
+                0xe8u8,
+                0x3cu8,
+                0x75u8,
+                0x62u8,
+                0x48u8,
+                0xc1u8,
+                0xe6u8,
+                0x04u8,
+                0x31u8,
+                0xffu8,
+                0xbau8,
+                0x03u8,
+                0x00u8,
+                0x00u8,
+                0x00u8,
+                0x41u8,
+                0xbau8,
+                0x22u8,
+                0x00u8,
+                0x00u8,
+                0x00u8,
+                0x49u8,
+                0xc7u8,
+                0xc0u8,
+                0xffu8,
+                0xffu8,
+                0xffu8,
+                0xffu8,
+                0x45u8,
+                0x31u8,
+                0xc9u8,
+                0xb8u8,
+                0x09u8,
+                0x00u8,
+                0x00u8,
+                0x00u8,
+                0x0fu8,
+                0x05u8,
+                0x48u8,
+                0x3du8,
+                0x01u8,
+                0xf0u8,
+                0xffu8,
+                0xffu8,
+                0x73u8,
+                0x38u8,
+                0x48u8,
+                0x89u8,
+                0xc7u8,
+                0x48u8,
+                0x8bu8,
+                0x34u8,
+                0x24u8,
+                0x4cu8,
+                0x8du8,
+                0x44u8,
+                0x24u8,
+                0x08u8,
+                0x49u8,
+                0x89u8,
+                0xf9u8,
+                0x48u8,
+                0x89u8,
+                0xf1u8,
+                0x49u8,
+                0x8bu8,
+                0x10u8,
+                0x49u8,
+                0x89u8,
+                0x11u8,
+                0x31u8,
+                0xc0u8,
+                0x80u8,
+                0x3cu8,
+                0x02u8,
+                0x00u8,
+                0x74u8,
+                0x05u8,
+                0x48u8,
+                0xffu8,
+                0xc0u8,
+                0xebu8,
+                0xf5u8,
+                0x49u8,
+                0x89u8,
+                0x41u8,
+                0x08u8,
+                0x49u8,
+                0x83u8,
+                0xc0u8,
+                0x08u8,
+                0x49u8,
+                0x83u8,
+                0xc1u8,
+                0x10u8,
+                0x48u8,
+                0xffu8,
+                0xc9u8,
+                0x75u8,
+                0xdcu8,
+                0xebu8,
+                0x02u8,
+                0x0fu8,
+                0x0bu8,
+                0x56u8,
+                0x57u8,
+                0x48u8,
+                0x89u8,
+                0xe7u8
+            ];
+            append_bytes(@seq[..], out, pos)
+        },
+        false ->
+            match template == X86_TMPL_ALIGN_STACK {
+                true -> {
+                    let seq: [u8; 4] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8];
+                    append_bytes(@seq[..], out, pos)
+                },
+                false ->
+                    match template == X86_TMPL_OBSERVER_FRAME {
+                        true -> {
+                            let seq: [u8; 7] = [0x48u8, 0x81u8, 0xecu8, 0u8, 1u8, 0u8, 0u8];
+                            append_bytes(@seq[..], out, pos)
+                        },
+                        false ->
+                            match template == X86_TMPL_ENVIRONMENT_ARGUMENT {
+                                true -> {
+                                    // "OMEGA_PRIVATE_OBSERVATION_PIPE\0" (31 bytes).
+                                    let env: [u8; 31] = [
+                                        79u8,
+                                        77u8,
+                                        69u8,
+                                        71u8,
+                                        65u8,
+                                        95u8,
+                                        80u8,
+                                        82u8,
+                                        73u8,
+                                        86u8,
+                                        65u8,
+                                        84u8,
+                                        69u8,
+                                        95u8,
+                                        79u8,
+                                        66u8,
+                                        83u8,
+                                        69u8,
+                                        82u8,
+                                        86u8,
+                                        65u8,
+                                        84u8,
+                                        73u8,
+                                        79u8,
+                                        78u8,
+                                        95u8,
+                                        80u8,
+                                        73u8,
+                                        80u8,
+                                        69u8,
+                                        0u8
+                                    ];
+                                    let env_res: EncodeResult = emit_x86_env_bytes_loop(@env[..], out, pos, 0u64);
+                                    match !env_res.ok {
+                                        true -> env_res,
+                                        false -> {
+                                            let tail: [u8; 16] = [
+                                                0x48u8,
+                                                0x8du8,
+                                                0x4cu8,
+                                                0x24u8,
+                                                64u8,
+                                                0x48u8,
+                                                0x8du8,
+                                                0x54u8,
+                                                0x24u8,
+                                                96u8,
+                                                0x41u8,
+                                                0xb8u8,
+                                                128u8,
+                                                0u8,
+                                                0u8,
+                                                0u8
+                                            ];
+                                            append_bytes(@tail[..], out, env_res.next_pos)
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match template == X86_TMPL_OPEN_FILE_ARGUMENTS {
+                                        true -> {
+                                            let seq: [u8; 16] = [
+                                                0x48u8,
+                                                0x8du8,
+                                                0x4cu8,
+                                                0x24u8,
+                                                96u8,
+                                                0xbau8,
+                                                0u8,
+                                                0u8,
+                                                0u8,
+                                                0x40u8,
+                                                0x45u8,
+                                                0x31u8,
+                                                0xc0u8,
+                                                0x45u8,
+                                                0x31u8,
+                                                0xc9u8
+                                            ];
+                                            append_bytes(@seq[..], out, pos)
+                                        },
+                                        false ->
+                                            match template == X86_TMPL_FIFTH_POINTER {
+                                                true -> {
+                                                    let seq: [u8; 5] = [0x48u8, 0x89u8, 0x44u8, 0x24u8, 32u8];
+                                                    append_bytes(@seq[..], out, pos)
+                                                },
+                                                false ->
+                                                    match template == X86_TMPL_OBSERVER_STACK {
+                                                        true -> {
+                                                            let seq: [u8; 8] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8, 0x48u8, 0x83u8, 0xecu8, 64u8];
+                                                            append_bytes(@seq[..], out, pos)
+                                                        },
+                                                        false ->
+                                                            match template == X86_TMPL_TEST_EAX {
+                                                                true -> {
+                                                                    let seq: [u8; 2] = [0x85u8, 0xc0u8];
+                                                                    append_bytes(@seq[..], out, pos)
+                                                                },
+                                                                false ->
+                                                                    match template == X86_TMPL_CHECK_ENVIRONMENT_EXTENT {
+                                                                        true -> {
+                                                                            let seq: [u8; 5] = [0x3du8, 128u8, 0u8, 0u8, 0u8];
+                                                                            append_bytes(@seq[..], out, pos)
+                                                                        },
+                                                                        false ->
+                                                                            match template == X86_TMPL_CHECK_FILE_HANDLE {
+                                                                                true -> {
+                                                                                    let seq: [u8; 4] = [0x48u8, 0x83u8, 0xf8u8, 0xffu8];
+                                                                                    append_bytes(@seq[..], out, pos)
+                                                                                },
+                                                                                false ->
+                                                                                    match template == X86_TMPL_WRITE_ARGUMENTS {
+                                                                                        true -> {
+                                                                                            let seq: [u8; 14] = [
+                                                                                                0x4cu8,
+                                                                                                0x8du8,
+                                                                                                0x4cu8,
+                                                                                                0x24u8,
+                                                                                                48u8,
+                                                                                                0x48u8,
+                                                                                                0xc7u8,
+                                                                                                0x44u8,
+                                                                                                0x24u8,
+                                                                                                32u8,
+                                                                                                0u8,
+                                                                                                0u8,
+                                                                                                0u8,
+                                                                                                0u8
+                                                                                            ];
+                                                                                            append_bytes(@seq[..], out, pos)
+                                                                                        },
+                                                                                        false ->
+                                                                                            match template == X86_TMPL_WINDOWS_EXIT_STATUS_ZERO {
+                                                                                                true -> {
+                                                                                                    let seq: [u8; 2] = [0x31u8, 0xc9u8];
+                                                                                                    append_bytes(@seq[..], out, pos)
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match template == X86_TMPL_RETURN_ZERO {
+                                                                                                        true -> {
+                                                                                                            let seq: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+                                                                                                            append_bytes(@seq[..], out, pos)
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            match template == X86_TMPL_RETURN {
+                                                                                                                true -> {
+                                                                                                                    let seq: [u8; 1] = [0xc3u8];
+                                                                                                                    append_bytes(@seq[..], out, pos)
+                                                                                                                },
+                                                                                                                false ->
+                                                                                                                    match template == X86_TMPL_LINUX_EXIT_ZERO {
+                                                                                                                        true -> {
+                                                                                                                            let seq: [u8; 11] = [
+                                                                                                                                0x31u8,
+                                                                                                                                0xffu8,
+                                                                                                                                0xb8u8,
+                                                                                                                                0xe7u8,
+                                                                                                                                0u8,
+                                                                                                                                0u8,
+                                                                                                                                0u8,
+                                                                                                                                0x0fu8,
+                                                                                                                                0x05u8,
+                                                                                                                                0x0fu8,
+                                                                                                                                0x0bu8
+                                                                                                                            ];
+                                                                                                                            append_bytes(@seq[..], out, pos)
+                                                                                                                        },
+                                                                                                                        false ->
+                                                                                                                            match template == X86_TMPL_LINUX_UNIT_EXIT_ZERO {
+                                                                                                                                true -> {
+                                                                                                                                    let seq: [u8; 14] = [
+                                                                                                                                        0xbfu8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0xb8u8,
+                                                                                                                                        0xe7u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0u8,
+                                                                                                                                        0x0fu8,
+                                                                                                                                        0x05u8,
+                                                                                                                                        0x0fu8,
+                                                                                                                                        0x0bu8
+                                                                                                                                    ];
+                                                                                                                                    append_bytes(
+                                                                                                                                        @seq[..],
+                                                                                                                                        out,
+                                                                                                                                        pos
+                                                                                                                                    )
+                                                                                                                                },
+                                                                                                                                false ->
+                                                                                                                                    match template == X86_TMPL_LINUX_WRITE_START {
+                                                                                                                                        true -> {
+                                                                                                                                            let seq: [u8; 10] = [
+                                                                                                                                                0xb8u8,
+                                                                                                                                                1u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0xbfu8,
+                                                                                                                                                3u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8,
+                                                                                                                                                0u8
+                                                                                                                                            ];
+                                                                                                                                            append_bytes(
+                                                                                                                                                @seq[..],
+                                                                                                                                                out,
+                                                                                                                                                pos
+                                                                                                                                            )
+                                                                                                                                        },
+                                                                                                                                        false ->
+                                                                                                                                            match template == X86_TMPL_LINUX_WRITE_CHECK {
+                                                                                                                                                true -> {
+                                                                                                                                                    let seq: [u8; 16] = [
+                                                                                                                                                        0x74u8,
+                                                                                                                                                        14u8,
+                                                                                                                                                        0xbfu8,
+                                                                                                                                                        200u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0xb8u8,
+                                                                                                                                                        0xe7u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0u8,
+                                                                                                                                                        0x0fu8,
+                                                                                                                                                        0x05u8,
+                                                                                                                                                        0x0fu8,
+                                                                                                                                                        0x0bu8
+                                                                                                                                                    ];
+                                                                                                                                                    append_bytes(
+                                                                                                                                                        @seq[..],
+                                                                                                                                                        out,
+                                                                                                                                                        pos
+                                                                                                                                                    )
+                                                                                                                                                },
+                                                                                                                                                false ->
+                                                                                                                                                    match template == X86_TMPL_OBSERVER_SUCCESS {
+                                                                                                                                                        true -> {
+                                                                                                                                                            let seq: [u8; 4] = [
+                                                                                                                                                                0x31u8,
+                                                                                                                                                                0xc0u8,
+                                                                                                                                                                0xebu8,
+                                                                                                                                                                5u8
+                                                                                                                                                            ];
+                                                                                                                                                            append_bytes(
+                                                                                                                                                                @seq[..],
+                                                                                                                                                                out,
+                                                                                                                                                                pos
+                                                                                                                                                            )
+                                                                                                                                                        },
+                                                                                                                                                        false ->
+                                                                                                                                                            match template == X86_TMPL_OBSERVER_FAILURE {
+                                                                                                                                                                true -> {
+                                                                                                                                                                    let seq: [u8; 5] = [
+                                                                                                                                                                        0xb8u8,
+                                                                                                                                                                        200u8,
+                                                                                                                                                                        0u8,
+                                                                                                                                                                        0u8,
+                                                                                                                                                                        0u8
+                                                                                                                                                                    ];
+                                                                                                                                                                    append_bytes(
+                                                                                                                                                                        @seq[..],
+                                                                                                                                                                        out,
+                                                                                                                                                                        pos
+                                                                                                                                                                    )
+                                                                                                                                                                },
+                                                                                                                                                                false ->
+                                                                                                                                                                    EncodeResult {
+                                                                                                                                                                        ok: false,
+                                                                                                                                                                        next_pos: pos
+                                                                                                                                                                    }
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `hosted_entry.rs::encode_a64_template` and `linux_argument_views::AARCH64`.
+public machine encode_hosted_a64_template(
+    template: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match template == A64_TMPL_LINUX_ARGUMENT_VIEWS {
+        true -> {
+            let seq: [u32; 32] = [
+                0xf94003e1u32,
+                0x910023e0u32,
+                0xb4000381u32,
+                0xd37cfc22u32,
+                0xb5000322u32,
+                0xd37cec21u32,
+                0xd2800000u32,
+                0xd2800062u32,
+                0xd2800443u32,
+                0x92800004u32,
+                0xd2800005u32,
+                0xd2801bc8u32,
+                0xd4000001u32,
+                0xb13ffc1fu32,
+                0x540001e2u32,
+                0xf94003e1u32,
+                0x910023e2u32,
+                0xaa0003e3u32,
+                0xaa0103e4u32,
+                0xf8408445u32,
+                0xd2800006u32,
+                0x386668a7u32,
+                0x34000067u32,
+                0x910004c6u32,
+                0x17fffffdu32,
+                0xa8811865u32,
+                0xf1000484u32,
+                0x54ffff01u32,
+                0x14000002u32,
+                0xd4200000u32,
+                0xa9bf07e0u32,
+                0x910003e0u32
+            ];
+            append_u32_words_loop(@seq[..], out, pos, 0u64)
+        },
+        false ->
+            match template == A64_TMPL_SAVE_STACK_LINK {
+                true -> {
+                    let seq: [u32; 2] = [0x910003eau32, 0xa900792au32];
+                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                },
+                false ->
+                    match template == A64_TMPL_SWITCH_STACK {
+                        true -> {
+                            let seq: [u32; 1] = [0x9100015fu32];
+                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                        },
+                        false ->
+                            match template == A64_TMPL_LOAD_FD {
+                                true -> {
+                                    let seq: [u32; 1] = [0xd2800060u32];
+                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                },
+                                false ->
+                                    match template == A64_TMPL_DARWIN_WRITE {
+                                        true -> {
+                                            let seq: [u32; 3] = [0xd2800090u32, 0xd4001001u32, 0x540000a2u32];
+                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                        },
+                                        false ->
+                                            match template == A64_TMPL_LINUX_WRITE {
+                                                true -> {
+                                                    let seq: [u32; 2] = [0xd2800808u32, 0xd4000001u32];
+                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                },
+                                                false ->
+                                                    match template == A64_TMPL_CHECK_WRITE {
+                                                        true -> {
+                                                            let seq: [u32; 2] = [0xeb09001fu32, 0x540000a0u32];
+                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                        },
+                                                        false ->
+                                                            match template == A64_TMPL_DARWIN_FAILURE {
+                                                                true -> {
+                                                                    let seq: [u32; 4] = [0xd2801900u32, 0xd2800030u32, 0xd4001001u32, 0xd4200000u32];
+                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                },
+                                                                false ->
+                                                                    match template == A64_TMPL_LINUX_FAILURE {
+                                                                        true -> {
+                                                                            let seq: [u32; 4] = [0xd2801900u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
+                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                        },
+                                                                        false ->
+                                                                            match template == A64_TMPL_DARWIN_COMPLETE {
+                                                                                true -> {
+                                                                                    let seq: [u32; 4] = [
+                                                                                        0xa940792au32,
+                                                                                        0x9100015fu32,
+                                                                                        0x52800000u32,
+                                                                                        0xd65f03c0u32
+                                                                                    ];
+                                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                },
+                                                                                false ->
+                                                                                    match template == A64_TMPL_LINUX_COMPLETE {
+                                                                                        true -> {
+                                                                                            let seq: [u32; 6] = [
+                                                                                                0xa940792au32,
+                                                                                                0x9100015fu32,
+                                                                                                0x52800000u32,
+                                                                                                0xd2800bc8u32,
+                                                                                                0xd4000001u32,
+                                                                                                0xd4200000u32
+                                                                                            ];
+                                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                        },
+                                                                                        false ->
+                                                                                            match template == A64_TMPL_SAVE_LOADER_FRAME {
+                                                                                                true -> {
+                                                                                                    let seq: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
+                                                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match template == A64_TMPL_RESTORE_LOADER_FRAME {
+                                                                                                        true -> {
+                                                                                                            let seq: [u32; 1] = [0xa8c17bfdu32];
+                                                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            match template == A64_TMPL_WINDOWS_EXIT_STATUS_ZERO {
+                                                                                                                true -> {
+                                                                                                                    let seq: [u32; 1] = [0x52800000u32];
+                                                                                                                    append_u32_words_loop(
+                                                                                                                        @seq[..],
+                                                                                                                        out,
+                                                                                                                        pos,
+                                                                                                                        0u64
+                                                                                                                    )
+                                                                                                                },
+                                                                                                                false ->
+                                                                                                                    match template == A64_TMPL_RETURN_ZERO {
+                                                                                                                        true -> {
+                                                                                                                            let seq: [u32; 2] = [
+                                                                                                                                0x52800000u32,
+                                                                                                                                0xd65f03c0u32
+                                                                                                                            ];
+                                                                                                                            append_u32_words_loop(
+                                                                                                                                @seq[..],
+                                                                                                                                out,
+                                                                                                                                pos,
+                                                                                                                                0u64
+                                                                                                                            )
+                                                                                                                        },
+                                                                                                                        false ->
+                                                                                                                            encode_hosted_a64_template_win(
+                                                                                                                                template,
+                                                                                                                                out,
+                                                                                                                                pos
+                                                                                                                            )
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine encode_hosted_a64_template_win(
+    template: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> EncodeResult {
+    match template == A64_TMPL_LINUX_EXIT_ZERO {
+        true -> {
+            let seq: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
+            append_u32_words_loop(@seq[..], out, pos, 0u64)
+        },
+        false ->
+            match template == A64_TMPL_WINDOWS_SAVE_LOADER_STACK {
+                true -> {
+                    let seq: [u32; 3] = [0x910003eau32, 0xf900012au32, 0xd10403ffu32];
+                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                },
+                false ->
+                    match template == A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS {
+                        true -> {
+                            let env: [u8; 31] = [
+                                79u8,
+                                77u8,
+                                69u8,
+                                71u8,
+                                65u8,
+                                95u8,
+                                80u8,
+                                82u8,
+                                73u8,
+                                86u8,
+                                65u8,
+                                84u8,
+                                69u8,
+                                95u8,
+                                79u8,
+                                66u8,
+                                83u8,
+                                69u8,
+                                82u8,
+                                86u8,
+                                65u8,
+                                84u8,
+                                73u8,
+                                79u8,
+                                78u8,
+                                95u8,
+                                80u8,
+                                73u8,
+                                80u8,
+                                69u8,
+                                0u8
+                            ];
+                            let env_res: EncodeResult = emit_a64_env_bytes_loop(@env[..], out, pos, 0u64);
+                            match !env_res.ok {
+                                true -> env_res,
+                                false -> {
+                                    let tail: [u32; 3] = [
+                                        0x910103e0u32,
+                                        0x910183e1u32,
+                                        0x52800002u32 | (WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES << 5u32)
+                                    ];
+                                    append_u32_words_loop(@tail[..], out, env_res.next_pos, 0u64)
+                                }
+                            }
+                        },
+                        false ->
+                            match template == A64_TMPL_WINDOWS_CHECK_BOOL {
+                                true -> {
+                                    let seq: [u32; 1] = [0x7100001fu32];
+                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                },
+                                false ->
+                                    match template == A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT {
+                                        true -> {
+                                            let seq: [u32; 1] = [0x7100001fu32 | (WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES << 10u32)];
+                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                        },
+                                        false ->
+                                            match template == A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS {
+                                                true -> {
+                                                    let seq: [u32; 7] = [
+                                                        0x910183e0u32,
+                                                        0x52a00001u32 | ((WINDOWS_OBSERVATION_GENERIC_WRITE >> 16u32) << 5u32),
+                                                        0x52800002u32,
+                                                        0xd2800003u32,
+                                                        0x52800004u32 | (WINDOWS_OBSERVATION_OPEN_EXISTING << 5u32),
+                                                        0x52800005u32,
+                                                        0xd2800006u32
+                                                    ];
+                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                },
+                                                false ->
+                                                    match template == A64_TMPL_WINDOWS_CHECK_FILE_HANDLE {
+                                                        true -> {
+                                                            let seq: [u32; 1] = [0xb100041fu32];
+                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                        },
+                                                        false ->
+                                                            match template == A64_TMPL_WINDOWS_STORE_HANDLE {
+                                                                true -> {
+                                                                    let seq: [u32; 1] = [0xf9000520u32];
+                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                },
+                                                                false ->
+                                                                    match template == A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK {
+                                                                        true -> {
+                                                                            let seq: [u32; 2] = [0xf940012au32, 0xd101015fu32];
+                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                        },
+                                                                        false ->
+                                                                            match template == A64_TMPL_WINDOWS_LOAD_HANDLE {
+                                                                                true -> {
+                                                                                    let seq: [u32; 1] = [0xf9400520u32];
+                                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                },
+                                                                                false ->
+                                                                                    match template == A64_TMPL_WINDOWS_WRITE_ARGUMENTS {
+                                                                                        true -> {
+                                                                                            let seq: [u32; 2] = [0x9100c3e3u32, 0xd2800004u32];
+                                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                        },
+                                                                                        false ->
+                                                                                            match template == A64_TMPL_WINDOWS_CHECK_WRITTEN {
+                                                                                                true -> {
+                                                                                                    let seq: [u32; 2] = [0xb94033e9u32, 0x6b0a013fu32];
+                                                                                                    append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match template == A64_TMPL_WINDOWS_OBSERVER_SUCCESS {
+                                                                                                        true -> {
+                                                                                                            let seq: [u32; 2] = [0x52800000u32, 0x14000002u32];
+                                                                                                            append_u32_words_loop(@seq[..], out, pos, 0u64)
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            match template == A64_TMPL_WINDOWS_OBSERVER_FAILURE {
+                                                                                                                true -> {
+                                                                                                                    let seq: [u32; 1] = [0x52800000u32 | (HOSTED_OBSERVATION_FAILURE_EXIT_CODE << 5u32)];
+                                                                                                                    append_u32_words_loop(
+                                                                                                                        @seq[..],
+                                                                                                                        out,
+                                                                                                                        pos,
+                                                                                                                        0u64
+                                                                                                                    )
+                                                                                                                },
+                                                                                                                false ->
+                                                                                                                    match template == A64_TMPL_WINDOWS_RESTORE_AND_RETURN {
+                                                                                                                        true -> {
+                                                                                                                            let seq: [u32; 4] = [
+                                                                                                                                0xf940012au32,
+                                                                                                                                0x9100015fu32,
+                                                                                                                                0xa8c17bfdu32,
+                                                                                                                                0xd65f03c0u32
+                                                                                                                            ];
+                                                                                                                            append_u32_words_loop(
+                                                                                                                                @seq[..],
+                                                                                                                                out,
+                                                                                                                                pos,
+                                                                                                                                0u64
+                                                                                                                            )
+                                                                                                                        },
+                                                                                                                        false ->
+                                                                                                                            EncodeResult {
+                                                                                                                                ok: false,
+                                                                                                                                next_pos: pos
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_rip_rel32_ref(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    dest: u8,
+    out: @mutable [u8],
+    pos: u64,
+    fixups: @mutable [StackSwitchFixup],
+    fixup_idx: u64
+) -> EncodeResult {
+    match out.length >= 7u64 && pos <= out.length - 7u64 && fixup_idx < fixups.length {
+        false -> EncodeResult { ok: false, next_pos: pos },
+        true -> {
+            out[pos] = b0;
+            out[pos + 1u64] = b1;
+            out[pos + 2u64] = b2;
+            write_u32_le(out, pos + 3u64, 0u32);
+            fixups[fixup_idx] = StackSwitchFixup { field: pos + 3u64, destination: dest };
+            EncodeResult { ok: true, next_pos: pos + 7u64 }
+        }
+    }
+}
+
+machine encode_stack_transfers_loop(
+    transfers: @[StackTransfer],
+    out: @mutable [u8],
+    pos: u64,
+    idx: u64
+) -> EncodeResult
+    requires idx <= transfers.length
+    terminates by transfers.length - idx
+{
+    transition idx < transfers.length {
+        false -> EncodeResult { ok: true, next_pos: pos },
+        true -> {
+            let r: EncodeResult = encode_stack_transfer(transfers[idx], out, pos);
+            match !r.ok {
+                true -> r,
+                false -> encode_stack_transfers_loop(transfers, out, r.next_pos, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `physical_stack_switch.rs::encode`: emits the x86-64 physical stack
+// switch prologue, all stack transfers, bridge call + rel32 patch, stack restore,
+// appended bridge bytes, and all 8 relocation fixups.
+public machine encode_physical_stack_switch(
+    transfers: @[StackTransfer],
+    outgoing_frame_bytes: u32,
+    bridge_bytes: @[u8],
+    bridge_call_field_offset: u64,
+    out: @mutable [u8],
+    out_fixups: @mutable [StackSwitchFixup]
+) -> StackSwitchEncodeResult {
+    let fail_res: StackSwitchEncodeResult = StackSwitchEncodeResult {
+        ok: false,
+        bytes_written: 0u64,
+        fixup_count: 0u64,
+        body_call: 0u32
+    };
+    match out_fixups.length < 8u64 || bridge_call_field_offset > bridge_bytes.length || outgoing_frame_bytes > 0x7fffffffu32 {
+        true -> fail_res,
+        false -> {
+            let r0: EncodeResult = emit_rip_rel32_ref(0x48u8, 0x89u8, 0x25u8, STACK_SWITCH_DEST_SAVED_STACK, out, 0u64, out_fixups, 0u64);
+            let r1: EncodeResult = match r0.ok {
+                true -> emit_rip_rel32_ref(0x48u8, 0x89u8, 0x05u8, STACK_SWITCH_DEST_SAVED_ACCUMULATOR, out, r0.next_pos, out_fixups, 1u64),
+                false -> r0
+            };
+            let r2: EncodeResult = match r1.ok {
+                true -> emit_rip_rel32_ref(0x4cu8, 0x89u8, 0x15u8, STACK_SWITCH_DEST_SAVED_SCRATCH, out, r1.next_pos, out_fixups, 2u64),
+                false -> r1
+            };
+            match !r2.ok || out.length < 3u64 || r2.next_pos > out.length - 3u64 {
+                true -> fail_res,
+                false -> {
+                    out[r2.next_pos] = 0x49u8;
+                    out[r2.next_pos + 1u64] = 0x89u8;
+                    out[r2.next_pos + 2u64] = 0xe2u8;
+                    let r3: EncodeResult = emit_rip_rel32_ref(0x48u8, 0x8du8, 0x25u8, STACK_SWITCH_DEST_STACK_TOP, out, r2.next_pos + 3u64, out_fixups, 3u64);
+                    match !r3.ok || out.length < 7u64 || r3.next_pos > out.length - 7u64 {
+                        true -> fail_res,
+                        false -> {
+                            out[r3.next_pos] = 0x48u8;
+                            out[r3.next_pos + 1u64] = 0x81u8;
+                            out[r3.next_pos + 2u64] = 0xecu8;
+                            write_u32_le(out, r3.next_pos + 3u64, outgoing_frame_bytes);
+                            let rt: EncodeResult = encode_stack_transfers_loop(transfers, out, r3.next_pos + 7u64, 0u64);
+                            let r4: EncodeResult = match rt.ok {
+                                true -> emit_rip_rel32_ref(0x48u8, 0x8bu8, 0x05u8, STACK_SWITCH_DEST_SAVED_ACCUMULATOR, out, rt.next_pos, out_fixups, 4u64),
+                                false -> rt
+                            };
+                            let r5: EncodeResult = match r4.ok {
+                                true -> emit_rip_rel32_ref(0x4cu8, 0x8bu8, 0x15u8, STACK_SWITCH_DEST_SAVED_SCRATCH, out, r4.next_pos, out_fixups, 5u64),
+                                false -> r4
+                            };
+                            match !r5.ok || out.length < 5u64 || r5.next_pos > out.length - 5u64 {
+                                true -> fail_res,
+                                false -> {
+                                    out[r5.next_pos] = 0xe8u8;
+                                    let bridge_call_field: u64 = r5.next_pos + 1u64;
+                                    write_u32_le(out, bridge_call_field, 0u32);
+                                    let r6: EncodeResult = emit_rip_rel32_ref(
+                                        0x48u8,
+                                        0x8bu8,
+                                        0x25u8,
+                                        STACK_SWITCH_DEST_SAVED_STACK,
+                                        out,
+                                        r5.next_pos + 5u64,
+                                        out_fixups,
+                                        6u64
+                                    );
+                                    match !r6.ok || out.length < 1u64 || r6.next_pos > out.length - 1u64 {
+                                        true -> fail_res,
+                                        false -> {
+                                            out[r6.next_pos] = 0xc3u8;
+                                            let bridge_offset: u64 = r6.next_pos + 1u64;
+                                            // Distance from end of `call rel32` to `bridge_offset` is 7 + 1 = 8 bytes.
+                                            match bridge_offset < bridge_call_field + 4u64 {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let dist: u64 = bridge_offset - (bridge_call_field + 4u64);
+                                                    match dist > 0x7fffffffu64 || bridge_offset > 0xffffffffu64 || bridge_call_field_offset > 0xffffffffu64 - bridge_offset {
+                                                        true -> fail_res,
+                                                        false -> {
+                                                            write_u32_le(out, bridge_call_field, dist as u32);
+                                                            let body_call_u64: u64 = bridge_offset + bridge_call_field_offset;
+                                                            out_fixups[7u64] = StackSwitchFixup { field: body_call_u64, destination: STACK_SWITCH_DEST_BODY };
+                                                            let rb: EncodeResult = append_bytes(bridge_bytes, out, bridge_offset);
+                                                            match !rb.ok {
+                                                                true -> fail_res,
+                                                                false ->
+                                                                    StackSwitchEncodeResult {
+                                                                        ok: true,
+                                                                        bytes_written: rb.next_pos,
+                                                                        fixup_count: 8u64,
+                                                                        body_call: body_call_u64 as u32
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
