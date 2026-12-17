@@ -7,6 +7,7 @@ use flat_captures.omg as fc;
 use guards.omg as gd;
 use calls.omg as cl;
 use scalar_target_ranges.omg as str;
+use target_ranges_entrypoints.omg as tr_ep;
 
 public trait PsiSemanticsScalarTargetRangesTests {
     machine run()
@@ -443,4 +444,59 @@ public machine test_storage_write_table_and_visited_read_set()
     fill_visited_reads_loop(@mutable visited, 16u64, 36u64);
     assert_true(visited.promoted && visited.entry_count == 36u64);
     assert_true(!|st|::visited_read_set_insert(@mutable visited, |st|::VisitedReadKey { block_id: 1u64, operation_index: 0u64, location_id: 10u64 }));
+}
+
+public machine test_wired_all_target_ranges_entrypoints()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    // 1. calls
+    let uniq: [u64; 2] = [1u64, 2u64];
+    let dup: [u64; 2] = [2u64, 2u64];
+    assert_true(!|tr_ep|::target_ranges_has_duplicate_obligation(@uniq[..], 2u64));
+    assert_true(|tr_ep|::target_ranges_has_duplicate_obligation(@dup[..], 2u64));
+
+    // 2. flat_captures
+    mutable rows: [|fc|::FlatCaptureRow; 2] = [
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 1u64, ordinal: 0u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 10u64
+        },
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 2u64, ordinal: 0u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 20u64
+        }
+    ];
+    assert_true(|tr_ep|::target_ranges_canonicalize_captures(@mutable rows[..], 2u64).fast_path);
+
+    // 3. flat_tables
+    mutable vt: |ft|::SortedVisitTable;
+    let k: |ft|::VisitKey = |ft|::VisitKey { block_id: 1u64, op_index: 2u64, location_id: 3u64 };
+    assert_true(|tr_ep|::target_ranges_visit_table_enter(@mutable vt, k) == 0u8);
+    assert_true(|tr_ep|::target_ranges_visit_table_enter(@mutable vt, k) == 1u8);
+
+    // 4. guards
+    let g: |gd|::CanonicalGuard = |tr_ep|::target_ranges_canonicalize_guard_op(|gd|::OP_INT_LESS_OR_EQUAL, 5u64, 9u64, false, true);
+    assert_true(g.kind == |gd|::GUARD_COMPARISON && !g.positive);
+
+    // 5. scalar_target_ranges
+    let req: |str|::RangeRequirement = |tr_ep|::target_ranges_classify_unsigned_goal(|str|::GOAL_UNSIGNED_DIVISOR, false, 8u64, 255u64);
+    assert_true(req.applicable && !req.zero_admitted && req.min_val == 1u64);
+
+    // 6. storage
+    let writes: [|st|::StorageWriteRow; 1] = [|st|::StorageWriteRow { location_id: 1u64, is_copy: false, source_location_or_term: 42u64 }];
+    mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let tr_res: |st|::StorageTraceResult = |tr_ep|::target_ranges_trace_storage_sources(
+        @writes[..],
+        1u64,
+        1u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_terms[..]
+    );
+    assert_true(tr_res.status == |st|::STORAGE_OK && tr_res.count == 1u64 && out_terms[0u64] == 42u64);
 }

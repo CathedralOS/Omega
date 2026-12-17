@@ -4,6 +4,11 @@ use error.omg as err;
 use wire.omg as w;
 use tags.omg;
 use terms/terms_table_and_fields.omg as ttf;
+use declarations/crash_routes.omg as de_cr;
+use declarations/structural_fields.omg as de_sf;
+use terms/content_projections.omg as de_cp;
+use terms/integer_values.omg as de_iv;
+use terms/quotients.omg as de_qt;
 use declaration_encoding_entrypoints.omg as de_ep;
 
 public trait PsiDeclarationEncodingTests {
@@ -554,4 +559,68 @@ public machine test_wired_declaration_encoding_subpackages()
     require_true(|de_ep|::decl_decode_accessor_kind(0u8) == 0u8);
     require_true(|de_ep|::decl_decode_accessor_kind(3u8) == 3u8);
     require_true(|de_ep|::decl_decode_accessor_kind(9u8) == 255u8);
+}
+
+public machine test_wired_all_declaration_encoding_direct_modules()
+    satisfies PsiDeclarationEncodingTests::run
+    crashes? Trap
+{
+    // 1. error + tags + wire
+    require_true(|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
+    require_true(!|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INVALID_TAG));
+    require_true(|de_ep|::decl_decode_structural_access_tag(|tags|::ACCESS_MUTABLE_BORROW).status == |err|::CODEC_OK);
+    require_true(|de_ep|::decl_decode_structural_access_tag(99u8).status == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|de_ep|::decl_writer_is_checking_identity(true));
+    require_true(!|de_ep|::decl_writer_is_checking_identity(false));
+
+    // 2. declarations/crash_routes
+    mutable cr_tbl: |de_cr|::CrashRouteTable;
+    cr_tbl.buckets_len = 0u64;
+    cr_tbl.guards_len = 0u64;
+    require_true(|de_ep|::decl_crash_routes_are_canonical(@cr_tbl));
+
+    // 3. declarations/invocations, places, results_dispatch, structural_fields (truncated / invalid tags refused)
+    let empty: [u8; 1] = [255u8];
+    mutable r_inv: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_invocation_site(@mutable r_inv, @empty[..]).status != |err|::CODEC_OK);
+    mutable r_pl: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_integer_type_wire(@mutable r_pl, @empty[..]).status != |err|::CODEC_OK);
+    mutable r_rd: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_family_scalar(@mutable r_rd, @empty[..]).status != |err|::CODEC_OK);
+
+    let ok_fmt: [u8; 1] = [|de_sf|::IEEE_FORMAT_BINARY32];
+    mutable r_sf_ok: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_ieee_float_format(@mutable r_sf_ok, @ok_fmt[..]).status == |err|::CODEC_OK);
+    mutable r_sf_bad: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_ieee_float_format(@mutable r_sf_bad, @empty[..]).status == |err|::CODEC_ERR_INVALID_TAG);
+
+    // 4. declarations/structural_requirements + terms/comparison_terms
+    mutable scratch: [|de_sf|::CanonicalStructuralSegment; 4];
+    mutable r_sr: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_proposition(@mutable r_sr, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+    mutable r_ct: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_decode_scalar_term(@mutable r_ct, @empty[..], @mutable scratch[..]) != |err|::CODEC_OK);
+
+    // 5. terms/content_projections + terms/quotients
+    mutable cp_tbl: |de_cp|::CapacityTableWire;
+    require_true(|de_ep|::decl_cp_table_push_string(@mutable cp_tbl, "cap") == 0u64);
+    require_true(cp_tbl.text_len == 3u64);
+    mutable qt_cat: |de_qt|::QuotientCatalogWire;
+    require_true(|de_ep|::decl_quotient_append_text(@mutable qt_cat, "quot") == 4u64);
+
+    // 6. terms/integer_term_leaves, integer_types, integer_values, terms_table_and_fields
+    let leaf_ok: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 7u8];
+    mutable r_itl: |w|::WireReader = |w|::reader_new();
+    let leaf_res: |w|::ReadU8Result = |de_ep|::decl_read_leaf_tag(@mutable r_itl, @leaf_ok[..]);
+    require_true(leaf_res.status == |err|::CODEC_OK && leaf_res.value == 7u8);
+    mutable r_itl_bad: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_read_leaf_tag(@mutable r_itl_bad, @empty[..]).status != |err|::CODEC_OK);
+    require_true(|de_ep|::decl_valid_closed_width(false, 64u16));
+    require_true(!|de_ep|::decl_valid_closed_width(false, 0u16));
+    require_true(!|de_ep|::decl_valid_closed_width(true, 129u16));
+    mutable iv_out: |de_iv|::IntegerValue;
+    mutable r_iv: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_read_integer_value(@mutable r_iv, @empty[..], @mutable iv_out) != |err|::CODEC_OK);
+    mutable r_ttf: |w|::WireReader = |w|::reader_new();
+    require_true(|de_ep|::decl_validate_capacity_scalar_wire(@mutable r_ttf, @empty[..]) != |err|::CODEC_OK);
 }

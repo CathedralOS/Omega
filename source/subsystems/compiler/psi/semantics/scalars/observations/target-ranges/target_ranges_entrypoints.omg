@@ -1,0 +1,68 @@
+// Canonical entrypoint facade for `psi_semantics_scalar_target_ranges`, wiring
+// all 6 direct modules (`calls`, `flat_captures`, `flat_tables`, `guards`,
+// `scalar_target_ranges`, and `storage`).
+
+use calls.omg as tr_calls;
+use flat_captures.omg as tr_fc;
+use flat_tables.omg as tr_ft;
+use guards.omg as tr_guards;
+use scalar_target_ranges.omg as tr_str;
+use storage.omg as tr_storage;
+
+public machine target_ranges_has_duplicate_obligation(
+    ids: @[u64],
+    count: u64
+) -> bool
+    requires count <= ids.length
+{
+    |tr_calls|::has_duplicate_obligation_id(ids, count)
+}
+
+public machine target_ranges_canonicalize_captures(
+    rows: @mutable [|tr_fc|::FlatCaptureRow],
+    len: u64
+) -> |tr_fc|::CanonicalCaptureResult
+    requires len <= rows.length
+{
+    |tr_fc|::canonicalize_capture_table(rows, len)
+}
+
+public machine target_ranges_visit_table_enter(
+    table: @mutable |tr_ft|::SortedVisitTable,
+    key: |tr_ft|::VisitKey
+) -> u8 {
+    |tr_ft|::visit_table_enter(table, key)
+}
+
+public machine target_ranges_canonicalize_guard_op(
+    op_kind: u8,
+    left_id: u64,
+    right_id: u64,
+    signed_cmp: bool,
+    when_true: bool
+) -> |tr_guards|::CanonicalGuard {
+    |tr_guards|::canonicalize_guard_op(op_kind, left_id, right_id, signed_cmp, when_true)
+}
+
+public machine target_ranges_classify_unsigned_goal(
+    goal_kind: u8,
+    signed_val: bool,
+    width_bits: u64,
+    max_val: u64
+) -> |tr_str|::RangeRequirement {
+    |tr_str|::classify_unsigned_goal_requirement(goal_kind, signed_val, width_bits, max_val)
+}
+
+public machine target_ranges_trace_storage_sources(
+    writes: @[|tr_storage|::StorageWriteRow],
+    write_count: u64,
+    root_location: u64,
+    pending: @mutable [u64],
+    visited: @mutable [u64],
+    out_terms: @mutable [u64]
+) -> |tr_storage|::StorageTraceResult
+    requires write_count <= writes.length && pending.length > 0u64
+    ensures result.count <= out_terms.length
+{
+    |tr_storage|::trace_storage_sources(writes, write_count, root_location, pending, visited, out_terms)
+}

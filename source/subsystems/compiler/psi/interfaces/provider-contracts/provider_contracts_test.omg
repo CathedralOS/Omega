@@ -4,6 +4,7 @@ use conformances.omg as conf;
 use external_providers.omg as ext;
 use numeric_intrinsics.omg as ni;
 use providers.omg as prov;
+use provider_contracts_entrypoints.omg as pc_ep;
 
 public trait PsiInterfacesProviderContractsTests {
     machine run()
@@ -385,4 +386,104 @@ public machine provider_records_and_ordering_test()
         p0,
         p0
     ) == 0i8);
+}
+
+public machine test_wired_all_provider_contracts_entrypoints()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+{
+    // 1. applications + application_demands
+    let ok_req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
+        declaration_identity: 1u32,
+        overload_len: 4u64,
+        has_package: false,
+        package_id: 0u64
+    };
+    let bad_req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
+        declaration_identity: 0u32,
+        overload_len: 0u64,
+        has_package: false,
+        package_id: 0u64
+    };
+    require_true(|pc_ep|::provider_contracts_operator_requirement_valid(ok_req));
+    require_true(!|pc_ep|::provider_contracts_operator_requirement_valid(bad_req));
+    let d1: |app|::BoundaryApplicationDemand = |app|::BoundaryApplicationDemand {
+        terminal_operation: 1u64,
+        requirement: ok_req,
+        is_exact: false,
+        args_start: 0u64,
+        args_len: 0u64
+    };
+    let raw: [|app|::BoundaryApplicationDemand; 1] = [d1];
+    let scoped: |demands|::ScopedDemandsResult = |pc_ep|::provider_contracts_build_scoped_demands(1u64, 1u64, @raw[..], 1u64);
+    require_true(scoped.ok && scoped.len == 1u64);
+
+    // 2. conformances
+    let pool: [u8; 2] = [65u8, 66u8];
+    let spans: [|conf|::TextSpan; 2] = [
+        |conf|::TextSpan { start: 0u64, len: 1u64 },
+        |conf|::TextSpan { start: 1u64, len: 1u64 }
+    ];
+    let tuples: [u64; 1] = [0u64];
+    let rows: [|conf|::ConformanceRow; 1] = [|conf|::ConformanceRow { requirement_decl_text: 0u64, declaring_trait_text: 0u64, public_requirement_text: 0u64, family_tuple_start: 0u64, family_tuple_len: 0u64, requirement_text: 0u64, realization_text: 1u64, has_realization_callable: false, realization_callable_text: 0u64 }];
+    let sum: |conf|::ClosedConformanceSummary = |conf|::ClosedConformanceSummary {
+        declaration_text: 0u64,
+        trait_text: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let fp1: u64 = |pc_ep|::provider_contracts_conformance_fingerprint(sum, @rows[..], @tuples[..], @spans[..], @pool[..]);
+    let fp2: u64 = |pc_ep|::provider_contracts_conformance_fingerprint(sum, @rows[..], @tuples[..], @spans[..], @pool[..]);
+    require_true(fp1 == fp2 && fp1 != 0u64);
+
+    // 3. external_providers
+    mutable ext_sum: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
+        has_sealed_intrinsic: false,
+        has_numeric_intrinsic: true,
+        numeric_signature_valid: true,
+        has_requirement_schema: true,
+        schema_ids_present: true,
+        target_empty: false,
+        declaration_ids_present: true,
+        contract_is_zero: false,
+        has_specialization: false,
+        specialization_valid: true,
+        has_provider: true,
+        provider_ids_present: true,
+        binding_kind: |ext|::BINDING_COMPILER_INTRINSIC
+    };
+    require_true(|pc_ep|::provider_contracts_validate_external_provider(ext_sum));
+    ext_sum.binding_kind = 99u8;
+    require_true(!|pc_ep|::provider_contracts_validate_external_provider(ext_sum));
+
+    // 4. numeric_intrinsics
+    let f64_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
+        kind: |ni|::ScalarTypeKind::IeeeFloat,
+        signed: true,
+        bits: 64u16
+    };
+    let params: [|ni|::ScalarTypeTag; 1] = [f64_ty];
+    let structs: [|ni|::StructuralTypeShape; 1] = [|ni|::StructuralTypeShape { id: 1u32, is_float_class_shape: true }];
+    let sig_ok: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
+        supported: true,
+        operand: f64_ty,
+        operand_count: 1u64,
+        result_kind: |ni|::NumericResultKind::Primitive,
+        result_primitive: f64_ty
+    };
+    let b: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
+        has_numeric_intrinsic: true,
+        role: |ni|::BoundaryDeclarationRole::Callable,
+        completion: |ni|::BoundaryCompletion::NormalReturn,
+        has_attachment: false,
+        structural_param_count: 0u64,
+        result_kind: |ni|::BoundaryResultKind::Scalar,
+        result_scalar: f64_ty,
+        result_structural_type: 0u32
+    };
+    require_true(|pc_ep|::provider_contracts_validate_numeric_signature(b, @params[..], sig_ok, @structs[..]) == |ni|::NUMERIC_SIG_OK);
+
+    // 5. providers
+    require_true(|pc_ep|::provider_contracts_signature_is_empty(|prov|::provider_signature_empty()));
+    require_true(!|pc_ep|::provider_contracts_signature_is_empty(|prov|::ProviderSignature { params_start: 0u64, params_len: 2u64 }));
 }
