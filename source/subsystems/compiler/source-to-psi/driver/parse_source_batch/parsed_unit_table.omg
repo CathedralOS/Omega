@@ -4,6 +4,49 @@ use source_bytes.omg;
 // the full key and one canonical ID per path. Hashes only choose a probe.
 public const MAX_RETAINED_UNITS: u64 = 16384;
 public const INITIAL_UNIT_BUCKETS: u64 = 32;
+public const SHARED_PARSE_PRIVATE_SOURCE_ID_BASE: u64 = 18446744073709551615u64;
+
+public data ForkedSourceCatalogue [copy] {
+    base_admitted_count: u64;
+    admitted_count: u64;
+}
+
+public data SharedParseLookup [copy] {
+    cached_unit_id: u64;
+    private_source_id: u64;
+    is_miss: bool;
+}
+
+public data SharedParsePlan [copy] {
+    miss_count: u64;
+    valid: bool;
+}
+
+public machine fork_source_catalogue(
+    base_admitted_count: u64
+) -> ForkedSourceCatalogue
+    reaches none
+{
+    ForkedSourceCatalogue {
+        base_admitted_count: base_admitted_count,
+        admitted_count: base_admitted_count
+    }
+}
+
+public machine admit_forked_source_id(
+    catalogue: @mutable ForkedSourceCatalogue
+) -> u64
+    reaches none
+{
+    let assigned_index: u64 = catalogue.admitted_count;
+    match assigned_index < 18446744073709551615u64 {
+        false -> 0,
+        true -> {
+            catalogue.admitted_count = assigned_index + 1;
+            assigned_index + 1
+        }
+    }
+}
 
 public data RetainedUnitKey [copy] {
     hash: u64;
@@ -239,6 +282,250 @@ public machine insert_retained(
                     }
                 }
             }
+        }
+    }
+}
+
+// Phase 1 of ParsedUnitTable::parse_shared: probe cached parses under a read
+// view and assign private sentinel source IDs (U64_MAX - index) to misses.
+public machine plan_shared_parse_batch(
+    table: ParsedUnitTable,
+    entries: @[RetainedUnitEntry],
+    buckets: @[u32],
+    requested_keys: @[RetainedUnitKey],
+    requested_source_starts: @[u64],
+    sources: @[u8],
+    plan_slots: @mutable [SharedParseLookup]
+) -> SharedParsePlan
+    reaches none
+{
+    match requested_keys.length == requested_source_starts.length && requested_keys.length == plan_slots.length {
+        false -> SharedParsePlan { miss_count: 0, valid: false },
+        true -> probe_all(table, entries, buckets, requested_keys, requested_source_starts, sources, plan_slots, 0, 0)
+    }
+
+    machine probe_all(
+        table: ParsedUnitTable,
+        entries: @[RetainedUnitEntry],
+        buckets: @[u32],
+        requested_keys: @[RetainedUnitKey],
+        requested_source_starts: @[u64],
+        sources: @[u8],
+        plan_slots: @mutable [SharedParseLookup],
+        index: u64,
+        miss_count: u64
+    ) -> SharedParsePlan
+        requires index <= requested_keys.length
+        requires requested_keys.length == requested_source_starts.length
+        requires requested_keys.length == plan_slots.length
+        requires miss_count <= index
+        terminates by requested_keys.length - index
+    {
+        transition index < requested_keys.length {
+            false -> SharedParsePlan { miss_count: miss_count, valid: true },
+            true -> {
+                let start: u64 = requested_source_starts[index];
+                let byte_len: u64 = requested_keys[index].byte_length;
+                match start <= sources.length {
+                    false -> SharedParsePlan { miss_count: 0, valid: false },
+                    true -> {
+                        let tail: @[u8] = @sources[start..sources.length];
+                        match byte_len <= tail.length {
+                            false -> SharedParsePlan { miss_count: 0, valid: false },
+                            true -> {
+                                let hit: u64 = cached_parse(table, entries, buckets, @requested_keys[index], sources, @tail[0..byte_len]);
+                                match hit != 0 {
+                                    true -> {
+                                        plan_slots[index] = SharedParseLookup { cached_unit_id: hit, private_source_id: 0, is_miss: false };
+                                        probe_all(table, entries, buckets, requested_keys, requested_source_starts, sources, plan_slots, index + 1, miss_count)
+                                    },
+                                    false -> {
+                                        plan_slots[index] = SharedParseLookup {
+                                            cached_unit_id: 0,
+                                            private_source_id: SHARED_PARSE_PRIVATE_SOURCE_ID_BASE - index,
+                                            is_miss: true
+                                        };
+                                        probe_all(
+                                            table,
+                                            entries,
+                                            buckets,
+                                            requested_keys,
+                                            requested_source_starts,
+                                            sources,
+                                            plan_slots,
+                                            index + 1,
+                                            miss_count + 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Phase 2 of ParsedUnitTable::parse_shared: after misses have been parsed
+// outside the table lock, reserve once via prepare_batch and commit fresh
+// units while adopting any canonical entry already inserted by another fork.
+public machine commit_shared_parse_misses(
+    table: @mutable ParsedUnitTable,
+    entries: @mutable [RetainedUnitEntry],
+    buckets: @mutable [u32],
+    sources: @[u8],
+    plan_slots: @[SharedParseLookup],
+    fresh_miss_entries: @[RetainedUnitEntry],
+    resolved_unit_ids: @mutable [u64]
+) -> bool
+    reaches none
+{
+    match plan_slots.length == resolved_unit_ids.length {
+        false -> false,
+        true -> {
+            let misses: u64 = count_misses(plan_slots, 0, 0);
+            match misses == fresh_miss_entries.length {
+                false -> false,
+                true ->
+                    match misses == 0 {
+                        true -> {
+                            copy_cached_hits(plan_slots, resolved_unit_ids, 0);
+                            true
+                        },
+                        false ->
+                            match prepare_batch(table, @entries[..], buckets, misses) {
+                                false -> false,
+                                true -> commit_all(table, entries, buckets, sources, plan_slots, fresh_miss_entries, resolved_unit_ids, 0, 0)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine count_misses(
+        plan_slots: @[SharedParseLookup],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= plan_slots.length
+        requires total <= index
+        terminates by plan_slots.length - index
+    {
+        transition index < plan_slots.length {
+            false -> total,
+            true -> {
+                let next_total: u64 = match plan_slots[index].is_miss {
+                    true -> total + 1,
+                    false -> total
+                };
+                count_misses(plan_slots, index + 1, next_total)
+            }
+        }
+    }
+
+    machine copy_cached_hits(
+        plan_slots: @[SharedParseLookup],
+        resolved_unit_ids: @mutable [u64],
+        index: u64
+    )
+        requires index <= plan_slots.length
+        requires plan_slots.length == resolved_unit_ids.length
+        terminates by plan_slots.length - index
+    {
+        transition index < plan_slots.length {
+            false -> {},
+            true -> {
+                resolved_unit_ids[index] = plan_slots[index].cached_unit_id;
+                copy_cached_hits(plan_slots, resolved_unit_ids, index + 1)
+            }
+        }
+    }
+
+    machine commit_all(
+        table: @mutable ParsedUnitTable,
+        entries: @mutable [RetainedUnitEntry],
+        buckets: @mutable [u32],
+        sources: @[u8],
+        plan_slots: @[SharedParseLookup],
+        fresh_miss_entries: @[RetainedUnitEntry],
+        resolved_unit_ids: @mutable [u64],
+        index: u64,
+        miss_cursor: u64
+    ) -> bool
+        requires index <= plan_slots.length
+        requires plan_slots.length == resolved_unit_ids.length
+        requires miss_cursor <= fresh_miss_entries.length
+        terminates by plan_slots.length - index
+    {
+        transition index < plan_slots.length {
+            false -> miss_cursor == fresh_miss_entries.length,
+            true ->
+                match plan_slots[index].is_miss {
+                    false -> {
+                        resolved_unit_ids[index] = plan_slots[index].cached_unit_id;
+                        commit_all(table, entries, buckets, sources, plan_slots, fresh_miss_entries, resolved_unit_ids, index + 1, miss_cursor)
+                    },
+                    true ->
+                        match miss_cursor < fresh_miss_entries.length {
+                            false -> false,
+                            true -> {
+                                let fresh: RetainedUnitEntry = fresh_miss_entries[miss_cursor];
+                                let start: u64 = fresh.source_start;
+                                let byte_len: u64 = fresh.key.byte_length;
+                                match fresh.unit_id != 0 && start <= sources.length {
+                                    false -> false,
+                                    true -> {
+                                        let tail: @[u8] = @sources[start..sources.length];
+                                        match byte_len <= tail.length {
+                                            false -> false,
+                                            true -> {
+                                                let snapshot: ParsedUnitTable = ParsedUnitTable {
+                                                    entry_count: table.entry_count,
+                                                    bucket_count: table.bucket_count
+                                                };
+                                                let existing: u64 = cached_parse(snapshot, @entries[..], @buckets[..], @fresh.key, sources, @tail[0..byte_len]);
+                                                match existing != 0 {
+                                                    true -> {
+                                                        resolved_unit_ids[index] = existing;
+                                                        commit_all(
+                                                            table,
+                                                            entries,
+                                                            buckets,
+                                                            sources,
+                                                            plan_slots,
+                                                            fresh_miss_entries,
+                                                            resolved_unit_ids,
+                                                            index + 1,
+                                                            miss_cursor + 1
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match insert_retained(table, entries, buckets, fresh) {
+                                                            false -> false,
+                                                            true -> {
+                                                                resolved_unit_ids[index] = fresh.unit_id;
+                                                                commit_all(
+                                                                    table,
+                                                                    entries,
+                                                                    buckets,
+                                                                    sources,
+                                                                    plan_slots,
+                                                                    fresh_miss_entries,
+                                                                    resolved_unit_ids,
+                                                                    index + 1,
+                                                                    miss_cursor + 1
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
         }
     }
 }

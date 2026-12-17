@@ -598,3 +598,173 @@ public machine test_load_and_store_retained_toolchain_sources()
     |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable misses[..]);
     require_true(misses[0] == 0 && misses[1] == 0 && misses[2] == 0 && misses[3] == 0);
 }
+
+public machine test_forked_catalogue_isolation_and_shared_parsed_unit_batches()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    // Base catalogue admits one file; two sibling forks keep that prefix and
+    // derive identical independent sibling coordinates without mutating base.
+    mutable base: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(0);
+    let base_id: u64 = |units|::admit_forked_source_id(@mutable base);
+    require_true(base_id == 1 && base.admitted_count == 1);
+
+    mutable left: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(base.admitted_count);
+    mutable right: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(base.admitted_count);
+    let left_id: u64 = |units|::admit_forked_source_id(@mutable left);
+    let right_id: u64 = |units|::admit_forked_source_id(@mutable right);
+    require_true(left_id != base_id && left_id == right_id && left_id == 2);
+    require_true(left.base_admitted_count == 1 && right.base_admitted_count == 1);
+    require_true(base.admitted_count == 1);
+
+    // Overflowing catalogue refuses admission with sentinel 0 without wrapping.
+    mutable saturated: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(18446744073709551615u64);
+    require_true(|units|::admit_forked_source_id(@mutable saturated) == 0);
+
+    // Shared parsed-unit table across sibling forks (positive/negative twin).
+    mutable table: |units|::ParsedUnitTable;
+    mutable entries: [|units|::RetainedUnitEntry; 8];
+    mutable buckets: [u32; 32];
+    let sources: @[u8] = "data Item {}data Other {}";
+
+    let shared_key: |units|::RetainedUnitKey = |units|::RetainedUnitKey { hash: 7, path_id: 7, byte_length: 12, .. };
+    mutable changed_key: |units|::RetainedUnitKey = shared_key;
+    changed_key.digest[31] = 1;
+
+    // Fork 1 probes shared_key -> miss with private sentinel U64_MAX - 0.
+    let single_key: [|units|::RetainedUnitKey; 1] = [shared_key];
+    let single_start: [u64; 1] = [0];
+    mutable left_plan_slots: [|units|::SharedParseLookup; 1];
+    let left_plan: |units|::SharedParsePlan = |units|::plan_shared_parse_batch(
+        table,
+        @entries[..],
+        @buckets[..],
+        @single_key[..],
+        @single_start[..],
+        sources,
+        @mutable left_plan_slots[..]
+    );
+    require_true(left_plan.valid && left_plan.miss_count == 1);
+    require_true(left_plan_slots[0].is_miss && left_plan_slots[0].private_source_id == |units|::SHARED_PARSE_PRIVATE_SOURCE_ID_BASE);
+
+    // Simulate Fork 2 racing in Phase 1 before Fork 1 commits: both see a miss.
+    mutable race_plan_slots: [|units|::SharedParseLookup; 1];
+    let race_plan: |units|::SharedParsePlan = |units|::plan_shared_parse_batch(
+        table,
+        @entries[..],
+        @buckets[..],
+        @single_key[..],
+        @single_start[..],
+        sources,
+        @mutable race_plan_slots[..]
+    );
+    require_true(race_plan.valid && race_plan.miss_count == 1);
+
+    // Fork 1 commits unit_id 701.
+    let left_fresh: [|units|::RetainedUnitEntry; 1] = [|units|::RetainedUnitEntry { key: shared_key, source_start: 0, unit_id: 701 }];
+    mutable left_resolved: [u64; 1];
+    require_true(|units|::commit_shared_parse_misses(
+        @mutable table,
+        @mutable entries[..],
+        @mutable buckets[..],
+        sources,
+        @left_plan_slots[..],
+        @left_fresh[..],
+        @mutable left_resolved[..]
+    ));
+    require_true(left_resolved[0] == 701 && table.entry_count == 1);
+
+    // Racing Fork 2 commits its duplicate parse (unit_id 799) -> adopts 701
+    // without overwriting the canonical entry or consuming a second slot.
+    let race_fresh: [|units|::RetainedUnitEntry; 1] = [|units|::RetainedUnitEntry { key: shared_key, source_start: 0, unit_id: 799 }];
+    mutable race_resolved: [u64; 1];
+    require_true(|units|::commit_shared_parse_misses(
+        @mutable table,
+        @mutable entries[..],
+        @mutable buckets[..],
+        sources,
+        @race_plan_slots[..],
+        @race_fresh[..],
+        @mutable race_resolved[..]
+    ));
+    require_true(race_resolved[0] == 701 && table.entry_count == 1);
+
+    // Fork 2 probes [shared_key, changed_key]: index 0 hits 701, index 1 misses
+    // with private sentinel U64_MAX - 1.
+    let mixed_keys: [|units|::RetainedUnitKey; 2] = [shared_key, changed_key];
+    let mixed_starts: [u64; 2] = [0, 12];
+    mutable mixed_plan_slots: [|units|::SharedParseLookup; 2];
+    let mixed_plan: |units|::SharedParsePlan = |units|::plan_shared_parse_batch(
+        table,
+        @entries[..],
+        @buckets[..],
+        @mixed_keys[..],
+        @mixed_starts[..],
+        sources,
+        @mutable mixed_plan_slots[..]
+    );
+    require_true(mixed_plan.valid && mixed_plan.miss_count == 1);
+    require_true(!mixed_plan_slots[0].is_miss && mixed_plan_slots[0].cached_unit_id == 701);
+    require_true(mixed_plan_slots[1].is_miss && mixed_plan_slots[1].private_source_id == |units|::SHARED_PARSE_PRIVATE_SOURCE_ID_BASE - 1);
+
+    let mixed_fresh: [|units|::RetainedUnitEntry; 1] = [|units|::RetainedUnitEntry { key: changed_key, source_start: 12, unit_id: 702 }];
+    mutable mixed_resolved: [u64; 2];
+    require_true(|units|::commit_shared_parse_misses(
+        @mutable table,
+        @mutable entries[..],
+        @mutable buckets[..],
+        sources,
+        @mixed_plan_slots[..],
+        @mixed_fresh[..],
+        @mutable mixed_resolved[..]
+    ));
+    require_true(mixed_resolved[0] == 701 && mixed_resolved[1] == 702 && table.entry_count == 2);
+
+    // Zero-miss fast path resolves both cached units without mutating buckets.
+    mutable hit_plan_slots: [|units|::SharedParseLookup; 2];
+    let hit_plan: |units|::SharedParsePlan = |units|::plan_shared_parse_batch(
+        table,
+        @entries[..],
+        @buckets[..],
+        @mixed_keys[..],
+        @mixed_starts[..],
+        sources,
+        @mutable hit_plan_slots[..]
+    );
+    require_true(hit_plan.valid && hit_plan.miss_count == 0);
+    mutable hit_resolved: [u64; 2];
+    require_true(|units|::commit_shared_parse_misses(
+        @mutable table,
+        @mutable entries[..],
+        @mutable buckets[0..0],
+        sources,
+        @hit_plan_slots[..],
+        @mixed_fresh[0..0],
+        @mutable hit_resolved[..]
+    ));
+    require_true(hit_resolved[0] == 701 && hit_resolved[1] == 702);
+
+    // Invalid source span in Phase 1 is rejected cleanly.
+    let bad_starts: [u64; 1] = [20];
+    let bad_plan: |units|::SharedParsePlan = |units|::plan_shared_parse_batch(
+        table,
+        @entries[..],
+        @buckets[..],
+        @single_key[..],
+        @bad_starts[..],
+        sources,
+        @mutable left_plan_slots[..]
+    );
+    require_true(!bad_plan.valid);
+
+    // Mismatched miss count in Phase 2 is rejected cleanly.
+    require_true(!|units|::commit_shared_parse_misses(
+        @mutable table,
+        @mutable entries[..],
+        @mutable buckets[..],
+        sources,
+        @mixed_plan_slots[..],
+        @mixed_fresh[0..0],
+        @mutable mixed_resolved[..]
+    ));
+}
