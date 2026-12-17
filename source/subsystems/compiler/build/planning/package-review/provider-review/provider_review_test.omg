@@ -1147,3 +1147,116 @@ public machine test_provider_review_fail_closed_soundness()
     );
     require_true(!exp_fail.ok && exp_fail.declared_count == 0u64);
 }
+
+public machine test_multiplicity_retained_from_summary()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    let affine_ref_type: |preparation_and_structural|::StructuralTypeSummary = |preparation_and_structural|::StructuralTypeSummary {
+        exists: true,
+        is_reference_shape: true,
+        reference_access: |preparation_and_structural|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        multiplicity: |preparation_and_structural|::MULTIPLICITY_AFFINE
+    };
+    let linear_data_type: |preparation_and_structural|::StructuralTypeSummary = |preparation_and_structural|::StructuralTypeSummary {
+        exists: true,
+        is_reference_shape: false,
+        reference_access: |preparation_and_structural|::STRUCTURAL_ACCESS_OWNED,
+        multiplicity: |preparation_and_structural|::MULTIPLICITY_LINEAR
+    };
+    let missing_type: |preparation_and_structural|::StructuralTypeSummary = |preparation_and_structural|::StructuralTypeSummary {
+        exists: false,
+        is_reference_shape: false,
+        reference_access: |preparation_and_structural|::STRUCTURAL_ACCESS_OWNED,
+        multiplicity: |preparation_and_structural|::MULTIPLICITY_LINEAR
+    };
+    let private_linear_data: |preparation_and_structural|::SourceFreeStructuralDataSummary = |preparation_and_structural|::SourceFreeStructuralDataSummary {
+        is_public: false,
+        has_owner_package: true,
+        owner_package_id: 77u64,
+        supply_mode: |preparation_and_structural|::SUPPLY_MODE_BOUNDARY_OPAQUE,
+        multiplicity: |preparation_and_structural|::MULTIPLICITY_LINEAR
+    };
+
+    // Positive 1: unrestricted result always retained.
+    require_true(|preparation_and_structural|::multiplicity_retained_from_summary(
+        missing_type,
+        |preparation_and_structural|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        0u8,
+        false,
+        private_linear_data,
+        false,
+        0u64
+    ));
+
+    // Positive 2: mutable borrow reference shape retains affine multiplicity with authored mutable access.
+    require_true(|preparation_and_structural|::multiplicity_retained_from_summary(
+        affine_ref_type,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE,
+        true,
+        |preparation_and_structural|::REFERENCE_ACCESS_MUTABLE,
+        false,
+        private_linear_data,
+        false,
+        0u64
+    ));
+
+    // Positive 3: private linear BoundaryOpaque data retained when private_owner matches owner_package_id.
+    require_true(|preparation_and_structural|::multiplicity_retained_from_summary(
+        linear_data_type,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        0u8,
+        true,
+        private_linear_data,
+        true,
+        77u64
+    ));
+
+    // Negative twin 1: reference shape missing authored reference access fails closed.
+    require_true(!|preparation_and_structural|::multiplicity_retained_from_summary(
+        affine_ref_type,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE,
+        false,
+        |preparation_and_structural|::REFERENCE_ACCESS_MUTABLE,
+        false,
+        private_linear_data,
+        false,
+        0u64
+    ));
+
+    // Negative twin 2: private data with mismatched private_owner fails closed.
+    require_true(!|preparation_and_structural|::multiplicity_retained_from_summary(
+        linear_data_type,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        0u8,
+        true,
+        private_linear_data,
+        true,
+        88u64
+    ));
+
+    // Negative twin 3: missing data summary or missing published type fails closed.
+    require_true(!|preparation_and_structural|::multiplicity_retained_from_summary(
+        linear_data_type,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        0u8,
+        false,
+        private_linear_data,
+        true,
+        77u64
+    ));
+    require_true(!|preparation_and_structural|::multiplicity_retained_from_summary(
+        missing_type,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        0u8,
+        true,
+        private_linear_data,
+        true,
+        77u64
+    ));
+}

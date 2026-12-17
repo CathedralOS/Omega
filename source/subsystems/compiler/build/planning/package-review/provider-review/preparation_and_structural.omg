@@ -526,3 +526,61 @@ public machine expand_declared_domains(
         }
     }
 }
+
+// Source-free structural data summary & multiplicity retention check
+// (`#19982`, `structural_data.rs::{SourceFreeStructuralDataSummary, multiplicity_retained_from_summary}`).
+public data SourceFreeStructuralDataSummary [copy] {
+    is_public: bool;
+    has_owner_package: bool;
+    owner_package_id: u64;
+    supply_mode: u8;
+    multiplicity: u8;
+}
+
+public data StructuralTypeSummary [copy] {
+    exists: bool;
+    is_reference_shape: bool;
+    reference_access: u8;
+    multiplicity: u8;
+}
+
+public machine multiplicity_retained_from_summary(
+    published_type: StructuralTypeSummary,
+    result_multiplicity: u8,
+    has_authored_reference_access: bool,
+    authored_reference_access: u8,
+    has_data_summary: bool,
+    data: SourceFreeStructuralDataSummary,
+    has_private_owner: bool,
+    private_owner_package_id: u64
+) -> bool {
+    match result_multiplicity == MULTIPLICITY_UNRESTRICTED {
+        true -> true,
+        false ->
+            match published_type.exists && published_type.is_reference_shape {
+                true ->
+                    has_authored_reference_access && reference_result_multiplicity_matches(
+                        authored_reference_access,
+                        published_type.reference_access,
+                        published_type.multiplicity,
+                        result_multiplicity
+                    ),
+                false ->
+                    match published_type.exists && has_data_summary {
+                        false -> false,
+                        true -> {
+                            let owner_matches: bool = has_private_owner && data.has_owner_package && data.owner_package_id == private_owner_package_id;
+                            data_multiplicity_retained(
+                                result_multiplicity,
+                                data.is_public,
+                                has_private_owner,
+                                owner_matches,
+                                data.supply_mode,
+                                published_type.multiplicity,
+                                data.multiplicity
+                            )
+                        }
+                    }
+            }
+    }
+}
