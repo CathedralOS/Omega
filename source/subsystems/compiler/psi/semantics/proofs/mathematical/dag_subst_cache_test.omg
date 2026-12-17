@@ -446,3 +446,247 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation(
     require_true(r4.status != |spe|::PROOF_EVIDENCE_OK && r4.failed_stage == |spe|::STAGE_SIGNATURE && r4.failed_index == 1u64);
     require_true(prefix_cache.checked_prefix_len == 1u64);
 }
+
+public machine test_has_constants_summary_and_relocate_constants_dag(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 32];
+    mutable summaries: [|dsc|::TermSummary; 32];
+    mutable spill: [|dsc|::DagCacheEntry; 8];
+    |dsc|::dag_cache_init(cache);
+
+    // 0: Sort(0) (no constants)
+    nodes[0] = |tw|::TermNode {
+        tag: |tw|::TERM_SORT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 1: Var(0) (no constants)
+    nodes[1] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 2: Lambda(Sort(0), Var(0)) (constant-free subtree)
+    nodes[2] = |tw|::TermNode {
+        tag: |tw|::TERM_LAMBDA,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 1u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 3: Const(2, c0=11, c1=22)
+    nodes[3] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: 2u32,
+        c0: 11u32,
+        c1: 22u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 4: Apply(Const(2), Lambda(Sort(0), Var(0))) — mixes constant + constant-free subtree
+    nodes[4] = |tw|::TermNode {
+        tag: |tw|::TERM_APPLY,
+        payload: 0u32,
+        c0: 3u32,
+        c1: 2u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 5: Apply(node 4, node 4) — shared diamond with constant
+    nodes[5] = |tw|::TermNode {
+        tag: |tw|::TERM_APPLY,
+        payload: 0u32,
+        c0: 4u32,
+        c1: 4u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    // 6: Const(U32_MAX - 1) — overflow test
+    nodes[6] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: |lv|::U32_MAX - 1u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    let built: u64 = |dsc|::term_summaries_build(@nodes[..], 7u32, @mutable summaries[..]);
+    require_true(built == 7u64);
+    require_true(!summaries[0].has_constants && |dsc|::term_summary_skip_relocate(summaries[0]));
+    require_true(!summaries[1].has_constants && |dsc|::term_summary_skip_relocate(summaries[1]));
+    require_true(!summaries[2].has_constants && |dsc|::term_summary_skip_relocate(summaries[2]));
+    require_true(summaries[3].has_constants && !|dsc|::term_summary_skip_relocate(summaries[3]));
+    require_true(summaries[4].has_constants && summaries[5].has_constants && summaries[6].has_constants);
+
+    // O(1) entry short-circuit on constant-free subtree: 0 allocations, 0 misses, 1 skip.
+    let skip_res: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary(@mutable nodes[..], @summaries[..], 7u32, 2u32, 5u32, cache, @mutable spill[..]);
+    require_true(skip_res.status == |tw|::KERNEL_OK && skip_res.handle == 2u32 && skip_res.next_len == 7u32);
+    require_true(cache.summary_skips == 1u64 && cache.cache_misses == 0u64);
+
+    // Shared diamond with constant + constant-free child:
+    // Relocates Const(2) -> Const(7), preserves c0/c1, skips node 2, hits DAG table on second node 4.
+    let reloc_res: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary(@mutable nodes[..], @summaries[..], 7u32, 5u32, 5u32, cache, @mutable spill[..]);
+    require_true(reloc_res.status == |tw|::KERNEL_OK && reloc_res.handle != 5u32);
+    require_true(cache.summary_skips >= 2u64 && cache.cache_hits >= 1u64);
+    let root_node: |tw|::TermNode = read_node(@nodes[..], reloc_res.handle);
+    require_true(root_node.tag == |tw|::TERM_APPLY && root_node.c0 == root_node.c1);
+    let inner_node: |tw|::TermNode = read_node(@nodes[..], root_node.c0);
+    require_true(inner_node.tag == |tw|::TERM_APPLY && inner_node.c1 == 2u32);
+    let const_node: |tw|::TermNode = read_node(@nodes[..], inner_node.c0);
+    require_true(const_node.tag == |tw|::TERM_CONSTANT && const_node.payload == 7u32 && const_node.c0 == 11u32 && const_node.c1 == 22u32);
+
+    // Negative twin: u32 overflow on constant index fails closed.
+    let ovf_res: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary(
+        @mutable nodes[..],
+        @summaries[..],
+        reloc_res.next_len,
+        6u32,
+        5u32,
+        cache,
+        @mutable spill[..]
+    );
+    require_true(ovf_res.status == |tw|::KERNEL_ERR_OVERFLOW);
+
+    // Negative twin: out-of-range handle fails closed.
+    let bad_res: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary(
+        @mutable nodes[..],
+        @summaries[..],
+        reloc_res.next_len,
+        99u32,
+        1u32,
+        cache,
+        @mutable spill[..]
+    );
+    require_true(bad_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+}
+
+public machine test_signature_prefix_trie_and_inductive_block_boundaries(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    let _touch_stamp: u32 = cache.stamp;
+    let ord0: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 0u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let ord1: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 1u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let ord2: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 2u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let ord3: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 3u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let ind0: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 10u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_INDUCTIVE
+    };
+    let ind1: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 11u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_INDUCTIVE
+    };
+    let ctor0: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 12u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_CONSTRUCTOR
+    };
+    let rec0: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 13u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_RECURSOR
+    };
+
+    // 1. Safe common prefix trims at inductive-block boundaries.
+    let full_ind: [|tw|::Declaration; 4] = [ord0, ind0, ctor0, rec0];
+    let extended_ind: [|tw|::Declaration; 5] = [ord0, ind0, ctor0, rec0, ord1];
+    let trunc_ind: [|tw|::Declaration; 3] = [ord0, ind0, ctor0];
+    require_true(|dsc|::signature_safe_common_prefix_len(@full_ind[..], 4u64, @extended_ind[..]) == 4u64);
+    require_true(|dsc|::signature_safe_common_prefix_len(@full_ind[..], 4u64, @trunc_ind[..]) == 1u64);
+
+    let mutual_ind: [|tw|::Declaration; 4] = [ind0, ind1, ctor0, rec0];
+    let trunc_mutual: [|tw|::Declaration; 1] = [ind0];
+    require_true(|dsc|::signature_safe_common_prefix_len(@mutual_ind[..], 4u64, @trunc_mutual[..]) == 0u64);
+
+    // 2. Flat SignaturePrefixTrie multi-branch prefix sharing + mutual inductive safety.
+    mutable trie: |dsc|::SignaturePrefixTrie = |dsc|::prefix_trie_init();
+    mutable trie_nodes: [|dsc|::PrefixTrieNode; 32];
+
+    let m_ord: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
+    let m_ind0: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 0u32, num_constructors: 1u32 };
+    let m_ind1: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 1u32, num_constructors: 0u32 };
+
+    let sig_a: [|tw|::Declaration; 3] = [ord0, ord1, ord2];
+    let meta_a: [|spe|::InductiveBlockMeta; 3] = [m_ord, m_ord, m_ord];
+    require_true(|dsc|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_a[..], @meta_a[..], |dsc|::NO_TRIE_NODE, 0u64));
+
+    let sig_b: [|tw|::Declaration; 3] = [ord0, ord1, ord3];
+    let hit_b: |dsc|::PrefixTrieLookup = |dsc|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..]);
+    require_true(hit_b.found && hit_b.prefix_len == 2u64 && hit_b.owner_signature == 0u32);
+    require_true(|dsc|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_b[..], @meta_a[..], hit_b.node_index, hit_b.prefix_len));
+    require_true(trie.node_len == 4u64);
+
+    // Insert [ord0, ind0, ind1, ctor0, rec0] sharing ord0.
+    let sig_ind: [|tw|::Declaration; 5] = [ord0, ind0, ind1, ctor0, rec0];
+    let meta_ind: [|spe|::InductiveBlockMeta; 5] = [m_ord, m_ind0, m_ind1, m_ord, m_ord];
+    let hit_ind0: |dsc|::PrefixTrieLookup = |dsc|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..]);
+    require_true(hit_ind0.found && hit_ind0.prefix_len == 1u64);
+    require_true(|dsc|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_ind[..], @meta_ind[..], hit_ind0.node_index, hit_ind0.prefix_len));
+
+    // Negative twin: truncated [ord0, ind0] and [ord0, ind0, ind1, ctor0] ONLY reuse [ord0] (len 1).
+    let q_trunc1: [|tw|::Declaration; 2] = [ord0, ind0];
+    let q_trunc2: [|tw|::Declaration; 4] = [ord0, ind0, ind1, ctor0];
+    let h_t1: |dsc|::PrefixTrieLookup = |dsc|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc1[..]);
+    let h_t2: |dsc|::PrefixTrieLookup = |dsc|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc2[..]);
+    require_true(h_t1.found && h_t1.prefix_len == 1u64);
+    require_true(h_t2.found && h_t2.prefix_len == 1u64);
+
+    // Positive twin: complete mutual inductive block + extension reuses all 5 decls!
+    let q_full: [|tw|::Declaration; 6] = [ord0, ind0, ind1, ctor0, rec0, ord2];
+    let h_full: |dsc|::PrefixTrieLookup = |dsc|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_full[..]);
+    require_true(h_full.found && h_full.prefix_len == 5u64);
+
+    // Negative twin: insufficient trie node capacity returns false cleanly.
+    mutable tiny_trie: |dsc|::SignaturePrefixTrie = |dsc|::prefix_trie_init();
+    mutable tiny_nodes: [|dsc|::PrefixTrieNode; 1];
+    require_true(!|dsc|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], @meta_a[..], |dsc|::NO_TRIE_NODE, 0u64));
+}
