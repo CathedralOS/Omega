@@ -23,6 +23,8 @@ use {interpreter_activation_funding}/activation_funding.omg as funding;
 use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
 use {interpreter_activation_funding}/step_control_and_spills.omg as funding_step;
 use {interpreter_execution_capabilities}/execution_capabilities.omg as caps;
+use {interpreter_host_filesystem}/filesystem.omg as hfs_core;
+use {interpreter_host_imports}/hosted_entry_and_execution.omg as hhi_hee;
 use {interpreter_execution_capabilities}/execution_state_and_loop.omg as exec_loop;
 use {interpreter_vm_and_processor}/vm_dispatch.omg as vm_disp;
 use {interpreter_call_frames}/call_frames.omg as cframes;
@@ -1257,4 +1259,30 @@ public machine test_memory_primitives_providers_and_references_wiring()
         16u64
     );
     assert_true(bad.status == |memrec|::MEMORY_ERR_PRIMITIVES_PROVIDERS_OR_REFS);
+}
+
+public machine test_wired_host_subsystems_readiness()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let ok: |hb|::HostSubsystemsReadinessOutcome = |hb|::verify_host_subsystems_readiness(
+        |hfs_core|::DELEGATION_MAPPED,
+        257i64,
+        19i64,
+        4i64,
+        228u64,
+        |hhi_hee|::ENTRY_SCHEMA_NONE
+    );
+    assert_true(ok.error_code == |hb|::RUNTIME_ERR_OK && ok.filesystem_confined && ok.linux_openat_resolved && ok.division_quotient == 4i64 && ok.clock_matched);
+
+    // Negative twin: division by zero fails closed.
+    let bad: |hb|::HostSubsystemsReadinessOutcome = |hb|::verify_host_subsystems_readiness(
+        |hfs_core|::DELEGATION_MAPPED,
+        257i64,
+        19i64,
+        0i64,
+        228u64,
+        |hhi_hee|::ENTRY_SCHEMA_NONE
+    );
+    assert_true(bad.error_code == |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
 }

@@ -6,6 +6,7 @@ use allocation_admission.omg as aa;
 use borrowed_geometry.omg as bg;
 use borrowed_storage_and_vm.omg as bsv;
 use clock_admission.omg as ca;
+use storage_allocation_entrypoints.omg as sa_ep;
 
 public trait StorageAllocationTests {
     machine run()
@@ -1124,4 +1125,31 @@ public machine test_virtual_memory_selection_signature_and_ledger_wired_dispatch
         3u64
     );
     require_true(win_free.status == |bsv|::VM_EFF_OK_SIGNED && win_free.signed_result == 1i64);
+}
+
+public machine test_wired_all_storage_allocation_entrypoints()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+{
+    require_true(|sa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true) == |aa|::ALLOC_ADMIT_OK);
+    require_true(|sa_ep|::sa_validate_allocation_word_envelope(true, 4u64, 8u64, true) == |aa|::ALLOC_ADMIT_ERR_WORD_ENVELOPE);
+    let ledger: |al|::LedgerState = |sa_ep|::sa_ledger_new();
+    mutable hosts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let admit_res: |al|::HostAdmitResult = |sa_ep|::sa_admit_host_address(ledger, @mutable hosts[..], 4096u64);
+    require_true(admit_res.err == |al|::LEDGER_OK && admit_res.state.host_count == 1u64);
+    let segs: [|bg|::PathSegment; 1] = [|bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 0u64 }];
+    let recs: [|bg|::DiscriminatorRecord; 0] = [];
+    let pool: [|bg|::PathSegment; 0] = [];
+    let act: |bg|::ActiveCheckResult = |sa_ep|::sa_geometry_is_active(@segs[..], @recs[..], @pool[..]);
+    require_true(act.err == |bg|::GEOM_OK && act.active);
+    mutable ivs: [|bsv|::ByteRangeInterval; 2] = [
+        |bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 8u64 },
+        |bsv|::ByteRangeInterval { start_offset: 8u64, end_offset: 16u64 }
+    ];
+    let merged_len: u64 = |sa_ep|::sa_coalesce_sorted_intervals(@mutable ivs[..], 2u64);
+    require_true(merged_len == 1u64);
+    require_true(|sa_ep|::sa_range_is_covered_coalesced(@ivs[..], merged_len, 4u64, 12u64));
+    require_true(!|sa_ep|::sa_range_is_covered_coalesced(@ivs[..], merged_len, 12u64, 24u64));
+    let clk: |ca|::ClockSelectionResult = |sa_ep|::sa_select_clock_syscall(|ca|::TARGET_LINUX_X64, 228u64);
+    require_true(clk.matched && clk.implementation == |ca|::CLOCK_IMPL_READ_TIMESPEC);
 }

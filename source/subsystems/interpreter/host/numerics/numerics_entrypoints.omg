@@ -1,0 +1,48 @@
+// Package facade wiring all 6 canonical `interpreter_host_numerics` modules:
+// `affine_transform`, `c_integer_word`, `c_string_length_and_parsing`,
+// `integer_division`, `scalar_codec_and_native_word`, and `scalar_record`.
+
+use affine_transform.omg as affine;
+use c_integer_word.omg as cword;
+use c_string_length_and_parsing.omg as cstr;
+use integer_division.omg as idiv;
+use scalar_codec_and_native_word.omg as scnw;
+use scalar_record.omg as srec;
+
+public machine num_empty_affine_import(
+) -> |affine|::AffineTransformImport {
+    |affine|::empty_affine_import()
+}
+
+public machine num_evaluate_c_integer_word(
+    function_kind: u8,
+    argument_value: i64
+) -> |cword|::CIntegerWordEvalOutcome {
+    |cword|::evaluate_c_integer_word(function_kind, argument_value)
+}
+
+public machine num_empty_c_string_length_import(
+) -> |cstr|::CStringLengthImport {
+    |cstr|::empty_c_string_length_import()
+}
+
+public machine num_evaluate_host_integer_division(
+    numerator: i64,
+    denominator: i64
+) -> |idiv|::IntegerDivisionEvalOutcome {
+    |idiv|::evaluate_host_integer_division(numerator, denominator)
+}
+
+public machine num_closed_scalar_extent(
+    spec: |scnw|::ScalarCarrierSpec
+) -> |scnw|::CodecExtentResult
+    ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64)
+{
+    |scnw|::closed_scalar_extent(spec)
+}
+
+public machine num_c_word_class(
+    scalar: |srec|::WordScalarSpec
+) -> u8 {
+    |srec|::c_word_class(scalar)
+}
