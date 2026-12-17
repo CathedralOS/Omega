@@ -15,6 +15,7 @@ use descriptor_io.omg as dio;
 use borrowed_storage.omg as bs;
 use host_numeric.omg as hn;
 use host_cpu_features.omg as hcf;
+use runtime_abi_entrypoints.omg as rabi_ep;
 
 public data Trap [copy] {}
 
@@ -1327,4 +1328,55 @@ public machine test_host_cpu_features_observation_boundaries(
     ).available);
     // Unsupported host profile (UEFI) fails closed even if requested == host.
     require_true(!|hcf|::capture_host_cpu_features(|hcf|::PROFILE_UEFI_X64, |hcf|::PROFILE_UEFI_X64, |hcf|::CPU_FEATURE_ISA_X86_64, x86_observed).available);
+}
+
+public machine test_wired_all_runtime_abi_entrypoints(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+{
+    let nt: |ra|::NativeTarget = |ra|::NativeTarget {
+        architecture: |ra|::ARCH_X86_64,
+        object_format: |ra|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let owner: |ao|::OptExecutionOwnerHome = |rabi_ep|::rabi_execution_owner_home_for_target(7u64, nt);
+    require_true(owner.some && owner.value.ty == 7u64);
+    let zd: [u8; 32] = |rabi_ep|::rabi_zero_digest32();
+    require_true(zd[0u64] == 0u8 && zd[31u64] == 0u8);
+    let lib_name: [u8; 12] = [
+        107u8,
+        101u8,
+        114u8,
+        110u8,
+        101u8,
+        108u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let exp_name: [u8; 4] = [69u8, 120u8, 105u8, 116u8];
+    let pe_dig: |dio|::ForeignLocatorDigest = |rabi_ep|::rabi_digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @lib_name[..], @exp_name[..]);
+    require_true(pe_dig.ok);
+    require_true(|rabi_ep|::rabi_x86_feature_bit(|hcf|::X86_FEAT_SSE2) == |hcf|::X86_SET_BASELINE_BITS);
+    require_true(|rabi_ep|::rabi_x86_feature_bit(0u8) == 0u32);
+    let aff_ok: |hn|::HostAffineTransformResult = |rabi_ep|::rabi_host_affine_transform(true, 1.0f64, 0.0f64, 0.0f64, 1.0f64, 2.0f64, 3.0f64);
+    require_true(aff_ok.available);
+    let aff_no: |hn|::HostAffineTransformResult = |rabi_ep|::rabi_host_affine_transform(false, 1.0f64, 0.0f64, 0.0f64, 1.0f64, 2.0f64, 3.0f64);
+    require_true(!aff_no.available);
+    require_true(|rabi_ep|::rabi_classful_internet_address(127u32, 1u32) == 16777343u32);
+    let fdl: |ra|::FatDescriptorLayout = |rabi_ep|::rabi_fat_descriptor_layout(nt);
+    require_true(fdl.byte_size == 16u64 && fdl.alignment == 8u64);
+    let srl: |sr|::ScalarReferenceLayout = |rabi_ep|::rabi_scalar_reference_layout(8u32);
+    require_true(srl.address_byte_size == 8u32);
+    let iplan: |si|::InstalledInterruptEntryPlan = |rabi_ep|::rabi_interrupt_entry_plan_new(|si|::FRAME_NO_ERROR_CODE);
+    require_true(iplan.frame == |si|::FRAME_NO_ERROR_CODE);
+    let empty_imps: [|wp|::WindowsImportView; 0] = [];
+    let empty_names: [u8; 0] = [];
+    require_true(!|rabi_ep|::rabi_needs_windows_internet_companion(@empty_imps[..], @empty_names[..]));
 }

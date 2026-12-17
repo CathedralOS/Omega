@@ -1,0 +1,87 @@
+// Package facade wiring all 10 canonical `backend_runtime_abi` modules:
+// `activation_owners`, `borrowed_storage`, `descriptor_io`, `host_cpu_features`,
+// `host_numeric`, `network_address`, `runtime_abi`, `scalar_reference`,
+// `static_interrupts`, and `windows_provider`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use activation_owners.omg as ao;
+use borrowed_storage.omg as bs;
+use descriptor_io.omg as dio;
+use host_cpu_features.omg as hcf;
+use host_numeric.omg as hn;
+use network_address.omg as na;
+use runtime_abi.omg as ra;
+use scalar_reference.omg as sr;
+use static_interrupts.omg as si;
+use windows_provider.omg as wp;
+
+public machine rabi_execution_owner_home_for_target(
+    ty: u64,
+    target: |ra|::NativeTarget
+) -> |ao|::OptExecutionOwnerHome {
+    |ao|::execution_owner_home_for_target(ty, target)
+}
+
+public machine rabi_zero_digest32(
+) -> [u8; 32] {
+    |bs|::zero_digest32()
+}
+
+public machine rabi_digest_pe_by_name(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    library: @[u8],
+    export_name: @[u8]
+) -> |dio|::ForeignLocatorDigest {
+    |dio|::digest_pe_by_name(enc, target, library, export_name)
+}
+
+public machine rabi_x86_feature_bit(
+    feature_tag: u8
+) -> u32 {
+    |hcf|::x86_feature_bit(feature_tag)
+}
+
+public machine rabi_host_affine_transform(
+    target_is_macos: bool,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    tx: f64,
+    ty: f64
+) -> |hn|::HostAffineTransformResult {
+    |hn|::host_affine_transform(target_is_macos, a, b, c, d, tx, ty)
+}
+
+public machine rabi_classful_internet_address(
+    network: u32,
+    host: u32
+) -> u32 {
+    |na|::classful_internet_address(network, host)
+}
+
+public machine rabi_fat_descriptor_layout(
+    target: |ra|::NativeTarget
+) -> |ra|::FatDescriptorLayout {
+    |ra|::fat_descriptor_layout(target)
+}
+
+public machine rabi_scalar_reference_layout(
+    pointer_size: u32
+) -> |sr|::ScalarReferenceLayout {
+    |sr|::scalar_reference_layout_for_pointer_width(pointer_size)
+}
+
+public machine rabi_interrupt_entry_plan_new(
+    frame: u8
+) -> |si|::InstalledInterruptEntryPlan {
+    |si|::interrupt_entry_plan_new(frame)
+}
+
+public machine rabi_needs_windows_internet_companion(
+    imports: @[|wp|::WindowsImportView],
+    names: @[u8]
+) -> bool {
+    |wp|::needs_windows_internet_companion(imports, names)
+}

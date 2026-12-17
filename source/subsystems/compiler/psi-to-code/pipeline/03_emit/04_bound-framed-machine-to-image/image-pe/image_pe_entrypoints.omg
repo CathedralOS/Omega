@@ -1,0 +1,75 @@
+// Package facade wiring all 8 canonical `backend_image_pe` modules:
+// `emit_pe`, `headers`, `imports`, `sections`, `shared_component`,
+// `unwind`, `unwind_records`, and `windows_provider`.
+
+use emit_pe.omg as epe;
+use headers.omg as hdr;
+use imports.omg as imp;
+use sections.omg as sec;
+use shared_component.omg as sc;
+use unwind.omg as unw;
+use unwind_records.omg as ur;
+use windows_provider.omg as wp;
+
+public machine pe_emit_container(
+    spec: |epe|::PeContainerSpec,
+    text_bytes: @[u8],
+    rdata_bytes: @[u8],
+    data_bytes: @[u8],
+    reloc_bytes: @[u8],
+    out: @mutable [u8]
+) -> |epe|::PeEmitResult
+    ensures result.bytes_written <= out.length
+{
+    |epe|::emit_pe_container(spec, text_bytes, rdata_bytes, data_bytes, reloc_bytes, out)
+}
+
+public machine pe_isa_machine_code(
+    isa: u8
+) -> u16 {
+    |hdr|::pe_isa_machine(isa)
+}
+
+public machine pe_import_name_is_valid(
+    name: @[u8]
+) -> bool {
+    |imp|::pe_import_name_valid(name)
+}
+
+public machine pe_align_to_u64(
+    value: u64,
+    alignment: u64
+) -> |sec|::OptU64 {
+    |sec|::align_to_u64(value, alignment)
+}
+
+public machine pe_directory_rva_of(
+    directory_rva: u32,
+    offset: u64
+) -> |sec|::OptU32 {
+    |sc|::directory_rva_of(directory_rva, offset)
+}
+
+public machine pe_ranges_sorted_disjoint(
+    ranges: @[|unw|::FunctionRangeSpan]
+) -> bool {
+    |unw|::ranges_sorted_non_overlapping(ranges)
+}
+
+public machine pe_decode_x64_unwind_info(
+    buf: @[u8],
+    pos: u64,
+    saved_out: @mutable [|ur|::X64SavedRegister]
+) -> |ur|::X64DecodeResult {
+    |ur|::decode_x64_unwind_info_into(buf, pos, saved_out)
+}
+
+public machine pe_emit_windows_internet_provider(
+    make_bytes: @[u8],
+    host_bytes: @[u8],
+    out: @mutable [u8]
+) -> |wp|::ProviderEmitResult
+    ensures result.bytes_written <= out.length
+{
+    |wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
+}
