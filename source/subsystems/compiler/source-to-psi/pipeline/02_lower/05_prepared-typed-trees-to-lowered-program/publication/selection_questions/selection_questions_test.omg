@@ -2,6 +2,7 @@
 // questions: completed_operators and capture validation.
 use capture.omg as cap;
 use completed_operators.omg as ops;
+use selection_questions_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -298,4 +299,19 @@ public machine test_single_designated_input_and_template_proof_fact_fast_paths()
     // Owner with non-ok applied theory or no type params -> false.
     expect_true(!|cap|::proof_fact_owned_by_template_domain(40u64, 11u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, true, @applied[..], 2u64));
     expect_true(!|cap|::proof_fact_owned_by_template_domain(60u64, 11u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, false, @applied[..], 2u64));
+}
+
+public machine test_selection_questions_entrypoints_wiring()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    let tgt: |cap|::TargetClassification = |entry|::classify_selection_target(false, false, true, true, 10u64, 20u64);
+    expect_true((tgt.kind == |cap|::TARGET_DECLARATION) && (tgt.symbol_id == 10u64));
+
+    mutable reads: [|ops|::CompletedOperatorRead; 2] = [
+        |ops|::CompletedOperatorRead { owner_id: 1u64, expression_id: 2u64, occurrence: 0u64 },
+        |ops|::CompletedOperatorRead { owner_id: 1u64, expression_id: 2u64, occurrence: 0u64 }
+    ];
+    let n: u64 = |entry|::finish_reads(@mutable reads[..], 2u64);
+    expect_true((n == 1u64) && |entry|::contains_read(@reads[..], n, 1u64, 2u64, 0u64));
 }

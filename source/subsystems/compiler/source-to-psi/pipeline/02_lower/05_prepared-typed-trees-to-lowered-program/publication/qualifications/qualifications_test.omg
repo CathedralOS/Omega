@@ -1,5 +1,6 @@
 use routes.omg as r;
 use catalog.omg as c;
+use qualifications_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -1103,4 +1104,27 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
         @set_slots[..]
     );
     assert_true(!missing_set.found);
+}
+
+public machine test_qualifications_entrypoints_wiring()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let domains: [|c|::ScalarDomainRow; 1] = [|c|::ScalarDomainRow { id: 7u64, semantic_domain: 1u64, carrier: 1u64, has_predicate: true, has_establishment_routes: true }];
+    let hit: |c|::FoundIdx = |entry|::find_scalar_domain_idx(@domains[..], 7u64);
+    assert_true(hit.found && (hit.index == 0u64));
+
+    let a: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
+        kind: 1u64,
+        declaration_id: 1u64,
+        callable_identity_id: 1u64,
+        original_ordinal: 0u64
+    };
+    let b: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
+        kind: 1u64,
+        declaration_id: 2u64,
+        callable_identity_id: 1u64,
+        original_ordinal: 1u64
+    };
+    assert_true(|entry|::route_lt(a, b) && |entry|::route_eq(a, a));
 }

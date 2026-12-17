@@ -1,0 +1,34 @@
+use result_lifetimes.omg as rl;
+use source_views.omg as sv;
+
+public machine make_region_fixed(
+    index: u32
+) -> |rl|::RegionKey {
+    |rl|::make_region_fixed(index)
+}
+
+public machine region_key_eq(
+    a: |rl|::RegionKey,
+    b: |rl|::RegionKey
+) -> bool {
+    |rl|::region_key_eq(a, b)
+}
+
+public machine should_validate_selected_results(
+    selection_count: u64
+) -> bool {
+    |rl|::should_validate_selected_results(selection_count)
+}
+
+public machine loan_index_range_at(
+    rows: @[|rl|::IndexedLoanPointRow],
+    target_point: u64
+) -> |rl|::LoanPointRange {
+    |rl|::loan_index_range_at(rows, target_point)
+}
+
+public machine resolve_source_view(
+    input: @|sv|::SourceViewInput
+) -> |sv|::SourceViewResult {
+    |sv|::resolve_source_view(input)
+}

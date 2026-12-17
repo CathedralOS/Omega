@@ -1,5 +1,6 @@
 use calls.omg as c;
 use reads.omg as r;
+use calls_and_places_entrypoints.omg as entry;
 
 public trait Stage05LowerCallsAndPlacesTests {
     machine run()
@@ -807,4 +808,17 @@ public machine test_element_demands_inline_and_open_spill()
     assert_true(ordered[3u64].segment_index == 39u64 && ordered[3u64].root_id == 139u64);
     assert_true(ordered[32u64].segment_index == 10u64 && ordered[32u64].root_id == 110u64);
     assert_true(ordered[33u64].record_id == 2u64 && ordered[33u64].root_id == 888u64);
+}
+
+public machine test_calls_and_places_entrypoints_wiring()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+{
+    mutable svcs: [u64; 3] = [30u64, 10u64, 30u64];
+    let n: u64 = |entry|::sort_and_dedup_service_tail(@mutable svcs[..], 0u64, 3u64);
+    assert_true((n == 2u64) && (svcs[0u64] == 10u64) && (svcs[1u64] == 30u64));
+
+    let type_ids: [u64; 2] = [100u64, 200u64];
+    let hit: |r|::FoundTypeIdx = |entry|::find_structural_type_idx(@type_ids[..], 200u64);
+    assert_true(hit.found && (hit.index == 1u64));
 }

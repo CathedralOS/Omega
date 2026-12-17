@@ -1,0 +1,42 @@
+use calls.omg as c;
+use reads.omg as r;
+
+public machine select_call_operation_kind(
+    target_kind: u64,
+    result_kind: u64,
+    structural_count: u64
+) -> u64 {
+    |c|::select_call_operation_kind(target_kind, result_kind, structural_count)
+}
+
+public machine sort_and_dedup_service_tail(
+    services: @mutable [u64],
+    tail_start: u64,
+    tail_end: u64
+) -> u64
+    requires tail_start <= tail_end && tail_end <= services.length
+{
+    |c|::sort_and_dedup_service_tail(services, tail_start, tail_end)
+}
+
+public machine readable_contents(
+    root_access: u64,
+    steps: @[|r|::PathStep],
+    step_count: u64
+) -> bool {
+    |r|::readable_contents(root_access, steps, step_count)
+}
+
+public machine find_structural_type_idx(
+    type_ids: @[u64],
+    target_id: u64
+) -> |r|::FoundTypeIdx
+    ensures result.found == false || result.index < type_ids.length
+{
+    |r|::find_structural_type_idx(type_ids, target_id)
+}
+
+public machine new_erased_field_index_table(
+) -> |r|::ErasedFieldIndexTable {
+    |r|::new_erased_field_index_table()
+}

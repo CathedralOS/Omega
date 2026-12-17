@@ -1,0 +1,42 @@
+use machine_order.omg as order;
+use ranking.omg as rank;
+
+public machine walk_refusal_new(
+    error_kind: u64,
+    site_kind: u64,
+    site_id: u64,
+    at_join: bool
+) -> |order|::WalkRefusal {
+    |order|::walk_refusal_new(error_kind, site_kind, site_id, at_join)
+}
+
+public machine new_changed_machine_set(
+) -> |order|::ChangedMachineSet {
+    |order|::new_changed_machine_set()
+}
+
+public machine dedup_sorted_deps(
+    deps: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= deps.length
+    ensures result <= count
+{
+    |order|::dedup_sorted_deps(deps, count)
+}
+
+public machine same_rank_computation(
+    nodes: @[|rank|::RankOpNode],
+    left: u64,
+    right: u64,
+    budget: u64
+) -> |rank|::SameRankResult {
+    |rank|::same_rank_computation(nodes, left, right, budget)
+}
+
+public machine check_fixed_rank_bound(
+    before: |rank|::RankValue,
+    after: |rank|::RankValue
+) -> u64 {
+    |rank|::check_fixed_rank_bound(before, after)
+}

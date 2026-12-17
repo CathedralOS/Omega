@@ -1,5 +1,6 @@
 use projections.omg as pr;
 use identity.omg as id;
+use projections_and_identity_entrypoints.omg as entry;
 
 public trait Stage05ProjectionsAndIdentityTests {
     machine run()
@@ -150,4 +151,16 @@ public machine test_wrapped_identity_binder_elision()
 
     // Invalid type ref returns Foreign.
     require_ok(|id|::resolve_wrapped_identity_arg(@binders[..], 2u64, 1u64, false, false).status == |pr|::STATUS_FOREIGN);
+}
+
+public machine test_projections_and_identity_entrypoints_wiring()
+    satisfies Stage05ProjectionsAndIdentityTests::run
+    crashes? Trap
+{
+    let peel: |pr|::RegionPeelResult = |entry|::peel_outer_region(2u64);
+    require_ok(peel.needs_intern && (peel.inner_len == 1u64));
+
+    let binders: [u64; 1] = [|id|::BINDER_TYPE];
+    let r: |id|::WrappedIdentityResult = |entry|::resolve_wrapped_identity_arg(@binders[..], 0u64, 1u64, false, true);
+    require_ok((r.status == |pr|::STATUS_OK) && (r.arg_index == 0u64));
 }

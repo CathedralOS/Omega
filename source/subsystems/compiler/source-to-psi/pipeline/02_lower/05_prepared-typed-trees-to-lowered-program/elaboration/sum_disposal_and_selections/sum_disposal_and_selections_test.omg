@@ -1,5 +1,6 @@
 use sum_disposal_reachability.omg;
 use provider_selection_validation.omg;
+use sum_disposal_and_selections_entrypoints.omg as entry;
 
 public trait Stage05SumDisposalAndSelectionsTests {
     machine run()
@@ -313,4 +314,14 @@ public machine test_case_cleanup_reverse_chain_and_missing_child_bfs()
     assert_equal_bool(flags[2u64], true);
     assert_equal_bool(flags[3u64], true);
     assert_equal_bool(flags[4u64], false);
+}
+
+public machine test_sum_disposal_and_selections_entrypoints_wiring()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|entry|::should_probe_static_providers(1u64), true);
+    assert_equal_bool(|entry|::should_probe_static_providers(0u64), false);
+    assert_equal_bool(|entry|::should_scan_sum_disposal(true, 0u64), false);
+    assert_equal_bool(|entry|::should_scan_sum_disposal(true, 2u64), true);
 }

@@ -1,5 +1,6 @@
 use place_overlap.omg;
 use specialization_waves.omg;
+use place_overlap_and_waves_entrypoints.omg as entry;
 
 public trait Stage05PlaceOverlapAndWavesTests {
     machine run()
@@ -309,4 +310,15 @@ public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 3u32, 0u32) == 333u64, true);
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 5u32, 1u32) == 555u64, true);
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], r4.new_count, 4u32, 0u32) == 0u64, true);
+}
+
+public machine test_place_touch_and_waves_entrypoints_wiring()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+{
+    let places: [|place_overlap|::ExactPlaceNode; 1] = [|place_overlap|::ExactPlaceNode { is_root: true, root_identifier: 0u32, parent_place: |place_overlap|::PLACE_ABSENT, segment_kind: 0u32, segment_value: 0u32 }];
+    assert_equal_u32(|entry|::root_place_of(@places[..], 0u32), 0u32);
+    assert_equal_bool(|entry|::places_may_touch(@places[..], 0u32, 0u32), true);
+    assert_equal_u32(|entry|::classify_boundary_publish_gate(0u32, 0u32), |specialization_waves|::BOUNDARY_GATE_SKIP_EMPTY);
+    assert_equal_bool(|entry|::should_run_specialization_fixpoint(2u64), true);
 }

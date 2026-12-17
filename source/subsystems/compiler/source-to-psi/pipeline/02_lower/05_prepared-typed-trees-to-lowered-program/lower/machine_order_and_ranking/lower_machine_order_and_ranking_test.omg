@@ -1,5 +1,6 @@
 use machine_order.omg as order;
 use ranking.omg as rank;
+use machine_order_and_ranking_entrypoints.omg as entry;
 
 public trait Stage05LowerMachineOrderAndRankingTests {
     machine run()
@@ -581,4 +582,16 @@ public machine test_flat_csr_scc_wave_schedule()
     assert_true(summary.wave_count == 2u64 && summary.total_active_slots == 3u64);
     assert_true(wave_offsets[0u64] == 0u64 && wave_offsets[1u64] == 2u64 && wave_offsets[2u64] == 3u64);
     assert_true(wave_values[0u64] == 1u64 && wave_values[1u64] == 2u64 && wave_values[2u64] == 3u64);
+}
+
+public machine test_machine_order_and_ranking_entrypoints_wiring()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+{
+    mutable deps: [u64; 3] = [2u64, 2u64, 5u64];
+    let n: u64 = |entry|::dedup_sorted_deps(@mutable deps[..], 3u64);
+    assert_true((n == 2u64) && (deps[0u64] == 2u64) && (deps[1u64] == 5u64));
+
+    let rv: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 7u64 };
+    assert_true(|entry|::check_fixed_rank_bound(rv, rv) == |rank|::fixed_bound_ok_same_value());
 }
