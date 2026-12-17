@@ -1,0 +1,15 @@
+// Parent facade wiring `parsed_files` into `compiler_driver_parse_source_batch`.
+
+use {compiler_driver_parsed_files}/parsed_files.omg as pf;
+
+public machine psb_select_single_parsed_file_ok(
+    source_id: u64,
+    matches_selected_metadata: bool,
+    expected_selected_count: u64
+) -> bool {
+    let files: [|pf|::ParsedFileOccurrence; 1] = [|pf|::ParsedFileOccurrence { source_id: source_id, matches_selected_metadata: matches_selected_metadata, has_package_identity: true, package_rank: 0u64, logical_name_rank: 0u64, path_rank: 0u64 }];
+    mutable seen: [u64; 1] = [0u64];
+    mutable order: [u64; 1] = [0u64];
+    let status: |pf|::SelectionStatus = |pf|::take_selected_items(@files[..], expected_selected_count, @mutable seen[..], @mutable order[..]);
+    status in |pf|::SelectionStatus::Selected
+}

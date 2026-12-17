@@ -3,6 +3,7 @@ use {symbol_table}/source_selection.omg as sources;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_source_text}/source_text.omg;
 use compile_build.omg as build_mod;
+use compile_build_entrypoints.omg as cbe;
 
 public trait CompilerDriverCompileBuildTests {
     machine run()
@@ -428,4 +429,12 @@ public machine test_collect_evaluated_constant_reads_filters_toolchain_and_track
         @mutable tiny[..]
     );
     require_true(cap_res.status == |build_mod|::BUILD_INVOCATION_CAPACITY && cap_res.count == 1u64 && !cap_res.all_evaluated);
+}
+
+public machine test_wired_build_imports_and_source_activation()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    require_true(|cbe|::cb_span_key_less(1u64, 0u64, 10u64, 1u64, 5u64, 10u64));
+    require_true(!|cbe|::cb_span_key_less(2u64, 0u64, 10u64, 1u64, 5u64, 10u64));
 }

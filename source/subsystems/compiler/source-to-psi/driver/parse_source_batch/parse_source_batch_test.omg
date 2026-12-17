@@ -7,6 +7,7 @@ use toolchain_store.omg;
 use parsed_unit_table.omg as units;
 use import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
+use parse_source_batch_entrypoints.omg as psbe;
 
 public trait CompilerDriverParseSourceBatchTests {
     machine run()
@@ -767,4 +768,13 @@ public machine test_forked_catalogue_isolation_and_shared_parsed_unit_batches()
         @mixed_fresh[0..0],
         @mutable mixed_resolved[..]
     ));
+}
+
+public machine test_wired_parsed_files_subpackage()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    require_true(|psbe|::psb_select_single_parsed_file_ok(1u64, true, 1u64));
+    require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, false, 1u64));
+    require_true(!|psbe|::psb_select_single_parsed_file_ok(1u64, true, 2u64));
 }
