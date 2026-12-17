@@ -151,27 +151,31 @@ fn compute_known_zero_extended_bytes(
             }
         }
     }
-    if !copy_edges.is_empty() {
-        let (offsets, edge_indices) =
-            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize);
+    if !copy_edges.is_empty()
+        && let Some((offsets, edge_indices)) =
+            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize)
+    {
         let mut in_worklist = vec![false; vreg_count];
-        let mut worklist = std::collections::VecDeque::new();
+        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
         for (vreg_index, &w) in width.iter().enumerate() {
             if w < 8 && offsets[vreg_index] < offsets[vreg_index + 1] {
                 in_worklist[vreg_index] = true;
-                worklist.push_back(vreg_index);
+                worklist.push_back(vreg_index as u32);
             }
         }
-        while let Some(src_index) = worklist.pop_front() {
+        while let Some(src_u32) = worklist.pop_front() {
+            let src_index = src_u32 as usize;
             in_worklist[src_index] = false;
             let src_width = width[src_index];
-            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
-                let dst_index = copy_edges[edge_index].1.0 as usize;
+            let start = offsets[src_index] as usize;
+            let end = offsets[src_index + 1] as usize;
+            for &edge_index in &edge_indices[start..end] {
+                let dst_index = copy_edges[edge_index as usize].1.0 as usize;
                 if dst_index < vreg_count && src_width < width[dst_index] {
                     width[dst_index] = src_width;
                     if offsets[dst_index] < offsets[dst_index + 1] && !in_worklist[dst_index] {
                         in_worklist[dst_index] = true;
-                        worklist.push_back(dst_index);
+                        worklist.push_back(dst_index as u32);
                     }
                 }
             }
@@ -184,8 +188,11 @@ fn build_vreg_edge_csr<T>(
     vreg_count: usize,
     edges: &[T],
     edge_src: impl Fn(&T) -> usize,
-) -> (Vec<usize>, Vec<usize>) {
-    let mut offsets = vec![0usize; vreg_count + 1];
+) -> Option<(Vec<u32>, Vec<u32>)> {
+    if vreg_count > u32::MAX as usize || edges.len() > u32::MAX as usize {
+        return None;
+    }
+    let mut offsets = vec![0u32; vreg_count + 1];
     for edge in edges {
         let src_index = edge_src(edge);
         if src_index < vreg_count {
@@ -195,18 +202,18 @@ fn build_vreg_edge_csr<T>(
     for vreg_index in 0..vreg_count {
         offsets[vreg_index + 1] += offsets[vreg_index];
     }
-    let total_edges = offsets[vreg_count];
+    let total_edges = offsets[vreg_count] as usize;
     let mut cursor = offsets[..vreg_count].to_vec();
-    let mut edge_indices = vec![0usize; total_edges];
+    let mut edge_indices = vec![0u32; total_edges];
     for (edge_index, edge) in edges.iter().enumerate() {
         let src_index = edge_src(edge);
         if src_index < vreg_count {
-            let write_slot = cursor[src_index];
-            edge_indices[write_slot] = edge_index;
-            cursor[src_index] = write_slot + 1;
+            let write_slot = cursor[src_index] as usize;
+            edge_indices[write_slot] = edge_index as u32;
+            cursor[src_index] += 1;
         }
     }
-    (offsets, edge_indices)
+    Some((offsets, edge_indices))
 }
 
 fn can_take_return_fixed_use(function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
@@ -488,21 +495,25 @@ pub(super) fn forward_local_slot_loads(
     if !has_local_addr_root {
         return false;
     }
-    if !addr_edges.is_empty() {
-        let (offsets, edge_indices) =
-            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize);
-        let mut worklist = std::collections::VecDeque::new();
+    if !addr_edges.is_empty()
+        && let Some((offsets, edge_indices)) =
+            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize)
+    {
+        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
         for (vreg_index, slot_entry) in local_addr.iter().enumerate() {
             if slot_entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index);
+                worklist.push_back(vreg_index as u32);
             }
         }
-        while let Some(src_index) = worklist.pop_front() {
+        while let Some(src_u32) = worklist.pop_front() {
+            let src_index = src_u32 as usize;
             let Some((slot, off)) = local_addr[src_index] else {
                 continue;
             };
-            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
-                let (_, dst, delta) = addr_edges[edge_index];
+            let start = offsets[src_index] as usize;
+            let end = offsets[src_index + 1] as usize;
+            for &edge_index in &edge_indices[start..end] {
+                let (_, dst, delta) = addr_edges[edge_index as usize];
                 let dst_idx = dst.0 as usize;
                 if dst_idx < vreg_count
                     && local_addr[dst_idx].is_none()
@@ -510,28 +521,33 @@ pub(super) fn forward_local_slot_loads(
                 {
                     local_addr[dst_idx] = Some((slot, new_off));
                     if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_idx as u32);
                     }
                 }
             }
         }
     }
-    if has_param_ptr && !param_edges.is_empty() {
-        let (offsets, edge_indices) =
-            build_vreg_edge_csr(vreg_count, &param_edges, |(src, _)| src.0 as usize);
-        let mut worklist = std::collections::VecDeque::new();
+    if has_param_ptr
+        && !param_edges.is_empty()
+        && let Some((offsets, edge_indices)) =
+            build_vreg_edge_csr(vreg_count, &param_edges, |(src, _)| src.0 as usize)
+    {
+        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
         for (vreg_index, &is_param) in param_ptr.iter().enumerate() {
             if is_param && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index);
+                worklist.push_back(vreg_index as u32);
             }
         }
-        while let Some(src_index) = worklist.pop_front() {
-            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
-                let dst_idx = param_edges[edge_index].1.0 as usize;
+        while let Some(src_u32) = worklist.pop_front() {
+            let src_index = src_u32 as usize;
+            let start = offsets[src_index] as usize;
+            let end = offsets[src_index + 1] as usize;
+            for &edge_index in &edge_indices[start..end] {
+                let dst_idx = param_edges[edge_index as usize].1.0 as usize;
                 if dst_idx < vreg_count && !param_ptr[dst_idx] {
                     param_ptr[dst_idx] = true;
                     if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_idx as u32);
                     }
                 }
             }
@@ -1156,25 +1172,30 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
             }
         }
     }
-    if any_const && !copy_edges.is_empty() {
-        let (offsets, edge_indices) =
-            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize);
-        let mut worklist = std::collections::VecDeque::new();
+    if any_const
+        && !copy_edges.is_empty()
+        && let Some((offsets, edge_indices)) =
+            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize)
+    {
+        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
         for (vreg_index, entry) in const_u64.iter().enumerate() {
             if entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index);
+                worklist.push_back(vreg_index as u32);
             }
         }
-        while let Some(src_index) = worklist.pop_front() {
+        while let Some(src_u32) = worklist.pop_front() {
+            let src_index = src_u32 as usize;
             let Some(val) = const_u64[src_index] else {
                 continue;
             };
-            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
-                let dst_idx = copy_edges[edge_index].1.0 as usize;
+            let start = offsets[src_index] as usize;
+            let end = offsets[src_index + 1] as usize;
+            for &edge_index in &edge_indices[start..end] {
+                let dst_idx = copy_edges[edge_index as usize].1.0 as usize;
                 if dst_idx < vreg_count && const_u64[dst_idx].is_none() {
                     const_u64[dst_idx] = Some(val);
                     if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_idx as u32);
                     }
                 }
             }
@@ -1242,6 +1263,32 @@ pub(super) fn eliminate_dead_local_slot_stores(
         }
         candidate_slots.dedup();
     }
+    const NO_SLOT_INDEX: u32 = u32::MAX;
+    if candidate_slots.len() >= NO_SLOT_INDEX as usize {
+        return false;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct SlotOffset {
+        slot_idx: u32,
+        byte_offset: u32,
+    }
+    impl SlotOffset {
+        const NONE: Self = Self {
+            slot_idx: NO_SLOT_INDEX,
+            byte_offset: 0,
+        };
+        fn is_some(self) -> bool {
+            self.slot_idx != NO_SLOT_INDEX
+        }
+        fn get(self) -> Option<(usize, u32)> {
+            (self.slot_idx != NO_SLOT_INDEX).then_some((self.slot_idx as usize, self.byte_offset))
+        }
+    }
+    let lookup_local_addr =
+        |table: &[SlotOffset], reg: VirtualRegisterId| -> Option<(usize, u32)> {
+            table.get(reg.0 as usize).copied().and_then(SlotOffset::get)
+        };
 
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
@@ -1295,7 +1342,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
     // Propagate SSA `FrameAddress(Local(slot), off)` through `CopyI64` and
     // `AddressOffset` chains; any malformed/non-SSA/overflowing derivation
     // marks its slot escaped and unclean.
-    let mut local_addr: Vec<Option<(usize, u32)>> = vec![None; vreg_count];
+    let mut local_addr: Vec<SlotOffset> = vec![SlotOffset::NONE; vreg_count];
     let mut any_local_addr_root = false;
     let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
@@ -1317,7 +1364,10 @@ pub(super) fn eliminate_dead_local_slot_stores(
                                 && !is_entry_fixed(function, dst)
                                 && (dst.0 as usize) < vreg_count
                             {
-                                local_addr[dst.0 as usize] = Some((s_idx, byte_offset));
+                                local_addr[dst.0 as usize] = SlotOffset {
+                                    slot_idx: s_idx as u32,
+                                    byte_offset,
+                                };
                                 any_local_addr_root = true;
                             } else {
                                 escaped[s_idx] = true;
@@ -1377,20 +1427,26 @@ pub(super) fn eliminate_dead_local_slot_stores(
         }
     }
     if any_local_addr_root && !addr_edges.is_empty() {
-        let (offsets, edge_indices) =
-            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize);
-        let mut worklist = std::collections::VecDeque::new();
+        let Some((offsets, edge_indices)) =
+            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize)
+        else {
+            return false;
+        };
+        let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
         for (vreg_index, entry) in local_addr.iter().enumerate() {
             if entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
-                worklist.push_back(vreg_index);
+                worklist.push_back(vreg_index as u32);
             }
         }
-        while let Some(src_index) = worklist.pop_front() {
-            let Some((s_idx, base_off)) = local_addr[src_index] else {
+        while let Some(src_u32) = worklist.pop_front() {
+            let src_index = src_u32 as usize;
+            let Some((s_idx, base_off)) = local_addr[src_index].get() else {
                 continue;
             };
-            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
-                let (_, dst, delta) = addr_edges[edge_index];
+            let start = offsets[src_index] as usize;
+            let end = offsets[src_index + 1] as usize;
+            for &edge_index in &edge_indices[start..end] {
+                let (_, dst, delta) = addr_edges[edge_index as usize];
                 let dst_idx = dst.0 as usize;
                 if !usage.is_ssa_value(dst)
                     || is_entry_fixed(function, dst)
@@ -1405,15 +1461,19 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     addr_clean[s_idx] = false;
                     continue;
                 };
-                if local_addr[dst_idx].is_none() {
-                    local_addr[dst_idx] = Some((s_idx, total_off));
+                let target = SlotOffset {
+                    slot_idx: s_idx as u32,
+                    byte_offset: total_off,
+                };
+                if !local_addr[dst_idx].is_some() {
+                    local_addr[dst_idx] = target;
                     if offsets[dst_idx] < offsets[dst_idx + 1] {
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_idx as u32);
                     }
-                } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
+                } else if local_addr[dst_idx] != target {
                     escaped[s_idx] = true;
                     addr_clean[s_idx] = false;
-                    if let Some((other_idx, _)) = local_addr[dst_idx] {
+                    if let Some((other_idx, _)) = local_addr[dst_idx].get() {
                         escaped[other_idx] = true;
                         addr_clean[other_idx] = false;
                     }
@@ -1425,11 +1485,11 @@ pub(super) fn eliminate_dead_local_slot_stores(
     // Any spill-address metadata pointing to a derived local address escapes it.
     for vreg in &function.virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
-            if let Some((s_idx, _)) = local_addr.get(register.0 as usize).copied().flatten() {
+            if let Some((s_idx, _)) = lookup_local_addr(&local_addr, register) {
                 escaped[s_idx] = true;
                 never_elide[s_idx] = true;
             }
-            if let Some((s_idx, _)) = local_addr.get(vreg.id.0 as usize).copied().flatten() {
+            if let Some((s_idx, _)) = lookup_local_addr(&local_addr, vreg.id) {
                 escaped[s_idx] = true;
                 never_elide[s_idx] = true;
             }
@@ -1447,7 +1507,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
         .max()
         .unwrap_or(0);
     let mut recognized_slot_inst = vec![false; max_inst_id];
-    let mut raw_slot_reads: Vec<(usize, u32, u32)> = Vec::new();
+    let mut raw_slot_reads: Vec<(u32, u32, u32)> = Vec::new();
 
     // Protect any instruction referenced by the origin of a virtual register
     // that still has a use, edge transport, or non-SSA definition.
@@ -1487,10 +1547,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 }
                 for op in &inst.operands {
                     if op.access != RegisterOperandAccess::Def
-                        && let Some((val_slot, _)) = local_addr
-                            .get(op.virtual_register.0 as usize)
-                            .copied()
-                            .flatten()
+                        && let Some((val_slot, _)) =
+                            lookup_local_addr(&local_addr, op.virtual_register)
                     {
                         escaped[val_slot] = true;
                     }
@@ -1502,7 +1560,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
             {
                 if let Some(end) = byte_offset.checked_add(width) {
                     recognized_slot_inst[inst.id.0 as usize] = true;
-                    raw_slot_reads.push((s_idx, byte_offset, end));
+                    raw_slot_reads.push((s_idx as u32, byte_offset, end));
                 } else {
                     escaped[s_idx] = true;
                 }
@@ -1534,17 +1592,13 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.implicit_defs.is_empty()
             {
                 // Operand 1 (value stored) must never leak a local address!
-                if let Some((val_slot, _)) = local_addr
-                    .get(inst.operands[1].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                if let Some((val_slot, _)) =
+                    lookup_local_addr(&local_addr, inst.operands[1].virtual_register)
                 {
                     escaped[val_slot] = true;
                 }
-                if let Some((s_idx, addr_off)) = local_addr
-                    .get(inst.operands[0].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                if let Some((s_idx, addr_off)) =
+                    lookup_local_addr(&local_addr, inst.operands[0].virtual_register)
                 {
                     if addr_off
                         .checked_add(store_off)
@@ -1567,16 +1621,14 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
             {
-                if let Some((s_idx, addr_off)) = local_addr
-                    .get(inst.operands[0].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                if let Some((s_idx, addr_off)) =
+                    lookup_local_addr(&local_addr, inst.operands[0].virtual_register)
                 {
                     if let Some(total_off) = addr_off.checked_add(load_off)
                         && let Some(end) = total_off.checked_add(load_size)
                     {
                         recognized_slot_inst[inst.id.0 as usize] = true;
-                        raw_slot_reads.push((s_idx, total_off, end));
+                        raw_slot_reads.push((s_idx as u32, total_off, end));
                     } else {
                         escaped[s_idx] = true;
                     }
@@ -1591,17 +1643,13 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
             {
-                if let Some((cnt_slot, _)) = local_addr
-                    .get(inst.operands[1].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                if let Some((cnt_slot, _)) =
+                    lookup_local_addr(&local_addr, inst.operands[1].virtual_register)
                 {
                     escaped[cnt_slot] = true;
                 }
-                if let Some((s_idx, addr_off)) = local_addr
-                    .get(inst.operands[0].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
+                if let Some((s_idx, addr_off)) =
+                    lookup_local_addr(&local_addr, inst.operands[0].virtual_register)
                 {
                     let const_len = const_u64
                         .get(inst.operands[1].virtual_register.0 as usize)
@@ -1624,11 +1672,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
 
             // Any other instruction touching a `local_addr` register escapes its slot.
             for op in &inst.operands {
-                if let Some((s_idx, _)) = local_addr
-                    .get(op.virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
-                {
+                if let Some((s_idx, _)) = lookup_local_addr(&local_addr, op.virtual_register) {
                     escaped[s_idx] = true;
                 }
             }
@@ -1636,11 +1680,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
 
         // Terminator operands and successor edges escape any local slot or address they touch.
         for op in &terminator_instruction(&block.terminator).operands {
-            if let Some((s_idx, _)) = local_addr
-                .get(op.virtual_register.0 as usize)
-                .copied()
-                .flatten()
-            {
+            if let Some((s_idx, _)) = lookup_local_addr(&local_addr, op.virtual_register) {
                 escaped[s_idx] = true;
             }
         }
@@ -1652,8 +1692,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 } = binding.transport
                 {
                     for reg in [argument, parameter] {
-                        if let Some((s_idx, _)) = local_addr.get(reg.0 as usize).copied().flatten()
-                        {
+                        if let Some((s_idx, _)) = lookup_local_addr(&local_addr, reg) {
                             escaped[s_idx] = true;
                         }
                     }
@@ -1667,9 +1706,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         destination,
                         ..
                     } => {
-                        if let Some((s_idx, _)) =
-                            local_addr.get(argument.0 as usize).copied().flatten()
-                        {
+                        if let Some((s_idx, _)) = lookup_local_addr(&local_addr, argument) {
                             escaped[s_idx] = true;
                         }
                         mark_escaped(&mut escaped, &candidate_slots, destination);
@@ -1682,9 +1719,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     } => {
                         match base {
                             SelectedAddressBase::Register(reg) => {
-                                if let Some((s_idx, _)) =
-                                    local_addr.get(reg.0 as usize).copied().flatten()
-                                {
+                                if let Some((s_idx, _)) = lookup_local_addr(&local_addr, reg) {
                                     escaped[s_idx] = true;
                                 }
                             }
@@ -1702,9 +1737,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         mark_escaped(&mut escaped, &candidate_slots, slot);
                     }
                     SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
-                        if let Some((s_idx, _)) =
-                            local_addr.get(pointer.0 as usize).copied().flatten()
-                        {
+                        if let Some((s_idx, _)) = lookup_local_addr(&local_addr, pointer) {
                             escaped[s_idx] = true;
                         }
                     }
@@ -1716,9 +1749,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     } = payload.transport
                     {
                         for reg in [argument, parameter] {
-                            if let Some((s_idx, _)) =
-                                local_addr.get(reg.0 as usize).copied().flatten()
-                            {
+                            if let Some((s_idx, _)) = lookup_local_addr(&local_addr, reg) {
                                 escaped[s_idx] = true;
                             }
                         }
@@ -1754,17 +1785,19 @@ pub(super) fn eliminate_dead_local_slot_stores(
         || entry_block_without_predecessors(function),
         |cfg| cfg.entry_idx.filter(|_| !cfg.entry_has_preds),
     );
-    let entry_pre_escape_idx: Option<(usize, Vec<usize>)> = entry_without_preds.map(|e_idx| {
+    let entry_pre_escape_idx: Option<(usize, Vec<u32>)> = entry_without_preds.and_then(|e_idx| {
         let block = &function.blocks[e_idx];
-        let mut first_escape = vec![block.instructions.len(); candidate_slots.len()];
+        let block_len_u32 = u32::try_from(block.instructions.len()).ok()?;
+        let mut first_escape = vec![block_len_u32; candidate_slots.len()];
         for (i_pos, inst) in block.instructions.iter().enumerate() {
+            let i_pos_u32 = i_pos as u32;
             if let Some(slot) = inst.kind.local_slot()
                 && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
                 && frame_load_byte_size_and_offset(inst.kind).is_none()
                 && frame_store_byte_size_and_offset(inst.kind).is_none()
                 && let Some(s_idx) = slot_index(&candidate_slots, slot)
             {
-                first_escape[s_idx] = first_escape[s_idx].min(i_pos);
+                first_escape[s_idx] = first_escape[s_idx].min(i_pos_u32);
             }
             let is_safe_addr_inst = matches!(
                 inst.kind,
@@ -1778,22 +1811,18 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 if op.access == RegisterOperandAccess::Def {
                     continue;
                 }
-                let Some((s_idx, _)) = local_addr
-                    .get(op.virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
-                else {
+                let Some((s_idx, _)) = lookup_local_addr(&local_addr, op.virtual_register) else {
                     continue;
                 };
                 let safe_pos = is_safe_addr_inst
                     && (op_pos == 0
                         || (op_pos == 1 && inst.kind == SelectedInstructionKind::CopyBytes));
                 if !safe_pos {
-                    first_escape[s_idx] = first_escape[s_idx].min(i_pos);
+                    first_escape[s_idx] = first_escape[s_idx].min(i_pos_u32);
                 }
             }
         }
-        (e_idx, first_escape)
+        Some((e_idx, first_escape))
     });
 
     if escaped.iter().all(|&e| e) && entry_pre_escape_idx.is_none() {
@@ -1801,13 +1830,17 @@ pub(super) fn eliminate_dead_local_slot_stores(
     }
 
     // Build flat CSR read-range table lazily only for non-escaping slots.
-    let mut slot_read_offsets: Vec<usize> = Vec::new();
+    let mut slot_read_offsets: Vec<u32> = Vec::new();
     let mut slot_read_ranges: Vec<(u32, u32)> = Vec::new();
     if !raw_slot_reads.is_empty() && escaped.iter().any(|&e| !e) {
+        if raw_slot_reads.len() > u32::MAX as usize {
+            return false;
+        }
         let slot_count = candidate_slots.len();
-        let mut counts = vec![0usize; slot_count + 1];
+        let mut counts = vec![0u32; slot_count + 1];
         let mut total_kept = 0usize;
-        for &(s_idx, _, _) in &raw_slot_reads {
+        for &(s_idx_u32, _, _) in &raw_slot_reads {
+            let s_idx = s_idx_u32 as usize;
             if !escaped[s_idx] {
                 counts[s_idx + 1] += 1;
                 total_kept += 1;
@@ -1819,11 +1852,12 @@ pub(super) fn eliminate_dead_local_slot_stores(
             }
             let mut ranges = vec![(0u32, 0u32); total_kept];
             let mut write_cursor = counts[..slot_count].to_vec();
-            for &(s_idx, start_off, end_off) in &raw_slot_reads {
+            for &(s_idx_u32, start_off, end_off) in &raw_slot_reads {
+                let s_idx = s_idx_u32 as usize;
                 if !escaped[s_idx] {
-                    let pos = write_cursor[s_idx];
+                    let pos = write_cursor[s_idx] as usize;
                     ranges[pos] = (start_off, end_off);
-                    write_cursor[s_idx] = pos + 1;
+                    write_cursor[s_idx] += 1;
                 }
             }
             slot_read_offsets = counts;
@@ -1862,14 +1896,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 continue;
             }
             if inst.kind == SelectedInstructionKind::CopyBytes && inst.operands.len() == 5 {
-                let src_slot = local_addr
-                    .get(inst.operands[0].virtual_register.0 as usize)
-                    .copied()
-                    .flatten();
-                let dst_slot = local_addr
-                    .get(inst.operands[1].virtual_register.0 as usize)
-                    .copied()
-                    .flatten();
+                let src_slot = lookup_local_addr(&local_addr, inst.operands[0].virtual_register);
+                let dst_slot = lookup_local_addr(&local_addr, inst.operands[1].virtual_register);
                 if let Some((s_src, _)) = src_slot
                     && !written_after.is_empty()
                 {
@@ -1880,7 +1908,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     && src_slot.map(|(s, _)| s) != Some(s_dst)
                     && !never_elide[s_dst]
                     && addr_clean[s_dst]
-                    && (!escaped[s_dst] || entry_escape.is_some_and(|fe| i_pos < fe[s_dst]))
+                    && (!escaped[s_dst]
+                        || entry_escape.is_some_and(|fe| (i_pos as u32) < fe[s_dst]))
                     && let Some(len) = const_u64
                         .get(inst.operands[2].virtual_register.0 as usize)
                         .copied()
@@ -1907,15 +1936,13 @@ pub(super) fn eliminate_dead_local_slot_stores(
             } else if let Some((load_size, load_off)) = pointer_load_byte_size_and_offset(inst.kind)
                 && inst.operands.len() == 2
             {
-                local_addr
-                    .get(inst.operands[0].virtual_register.0 as usize)
-                    .copied()
-                    .flatten()
-                    .and_then(|(s_idx, addr_off)| {
+                lookup_local_addr(&local_addr, inst.operands[0].virtual_register).and_then(
+                    |(s_idx, addr_off)| {
                         let start = addr_off.checked_add(load_off)?;
                         let end = start.checked_add(load_size)?;
                         Some((s_idx, start, end))
-                    })
+                    },
+                )
             } else {
                 None
             };
@@ -1944,23 +1971,18 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     pointer_store_byte_size_and_offset(inst.kind)
                     && inst.operands.len() == 2
                 {
-                    local_addr
-                        .get(inst.operands[0].virtual_register.0 as usize)
-                        .copied()
-                        .flatten()
-                        .and_then(|(s_idx, addr_off)| {
+                    lookup_local_addr(&local_addr, inst.operands[0].virtual_register).and_then(
+                        |(s_idx, addr_off)| {
                             let start = addr_off.checked_add(byte_offset)?;
                             let end = start.checked_add(store_size)?;
                             Some((s_idx, start, end, false))
-                        })
+                        },
+                    )
                 } else if inst.kind == SelectedInstructionKind::ZeroBytes
                     && inst.operands.len() == 3
                 {
-                    local_addr
-                        .get(inst.operands[0].virtual_register.0 as usize)
-                        .copied()
-                        .flatten()
-                        .and_then(|(s_idx, addr_off)| {
+                    lookup_local_addr(&local_addr, inst.operands[0].virtual_register).and_then(
+                        |(s_idx, addr_off)| {
                             let len = const_u64
                                 .get(inst.operands[1].virtual_register.0 as usize)
                                 .copied()
@@ -1971,7 +1993,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                             }
                             let end = addr_off.checked_add(len)?;
                             (end <= slot_sizes[s_idx]).then_some((s_idx, addr_off, end, true))
-                        })
+                        },
+                    )
                 } else {
                     None
                 };
@@ -1988,10 +2011,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 {
                     for op in &inst.operands {
                         if op.access != RegisterOperandAccess::Def
-                            && let Some((touched_idx, _)) = local_addr
-                                .get(op.virtual_register.0 as usize)
-                                .copied()
-                                .flatten()
+                            && let Some((touched_idx, _)) =
+                                lookup_local_addr(&local_addr, op.virtual_register)
                         {
                             let slot = candidate_slots[touched_idx];
                             written_after.retain(|&(s, _, _)| s != slot);
@@ -2004,14 +2025,15 @@ pub(super) fn eliminate_dead_local_slot_stores(
             let non_escaping = !escaped[s_idx];
             let entry_pre_escape = !never_elide[s_idx]
                 && addr_clean[s_idx]
-                && entry_escape.is_some_and(|fe| i_pos < fe[s_idx]);
+                && entry_escape.is_some_and(|fe| (i_pos as u32) < fe[s_idx]);
             if !non_escaping && !entry_pre_escape {
                 continue;
             }
             let slot = candidate_slots[s_idx];
             let dead_unread = non_escaping
                 && (slot_read_offsets.is_empty()
-                    || !slot_read_ranges[slot_read_offsets[s_idx]..slot_read_offsets[s_idx + 1]]
+                    || !slot_read_ranges
+                        [slot_read_offsets[s_idx] as usize..slot_read_offsets[s_idx + 1] as usize]
                         .iter()
                         .any(|&(r_start, r_end)| r_start < end && start < r_end));
             let dead_overwritten = is_range_covered(&written_after, slot, start, end);
