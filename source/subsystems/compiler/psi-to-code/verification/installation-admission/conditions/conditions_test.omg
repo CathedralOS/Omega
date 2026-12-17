@@ -12,6 +12,7 @@ use {wire}/codec_bytes.omg as cb;
 use environment.omg as env;
 use interrupt_stack.omg as ist;
 use review.omg as rev;
+use conditions_entrypoints.omg as entry;
 
 public data ConditionsTestBufs {
     writer: |rw|::RecordWriter;
@@ -544,4 +545,25 @@ public machine test_description_and_interrupt_stack_validation(
     req.bridge_bytes = 1u32;
     let ov: |tp|::OptU64 = |ist|::requirement_required_bytes(@req);
     require_true(!ov.some);
+}
+
+public machine test_wired_all_installation_conditions_entrypoints(
+    _bufs: @mutable ConditionsTestBufs
+)
+    satisfies InstallationConditionsTests::run
+    crashes? Trap
+{
+    mutable row: |env|::InstallationEnvironmentAssumption;
+    row.condition_tag = |env|::CONDITION_BOOTSTRAP;
+    require_true(|entry|::installation_conditions_is_bootstrap(@row));
+
+    mutable req: |ist|::InstalledInterruptStackRequirement;
+    req.body_bytes = 64u64;
+    req.bridge_bytes = 16u32;
+    req.call_stack_bias = 8u32;
+    let own: |tp|::OptU64 = |entry|::installation_conditions_requirement_own_bytes(@req);
+    require_true(own.some && own.value == 88u64);
+
+    let tag: u16 = |entry|::installation_conditions_profile_to_review_tag(|tp|::PROFILE_LINUX_X64);
+    require_true(tag != |rev|::INVALID_PROFILE_TAG);
 }

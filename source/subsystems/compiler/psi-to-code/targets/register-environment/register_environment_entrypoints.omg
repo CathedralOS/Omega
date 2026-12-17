@@ -1,0 +1,27 @@
+// Canonical facade entrypoints for the backend_register_environment package.
+// Wires all 3 sibling modules (alpha, catalog, register_environment).
+
+use {backend_target}/target_profile.omg as tp;
+use alpha.omg as al;
+use catalog.omg as cat;
+use register_environment.omg as re;
+
+public machine register_environment_alpha_register(
+    view_id: u16
+) -> |al|::AlphaRegisterLookup
+    reaches none
+{
+    |al|::alpha_register(view_id)
+}
+
+public machine register_environment_aarch64_reserves_platform_register(
+    target: |tp|::NativeTarget
+) -> bool {
+    |cat|::aarch64_reserves_platform_register(target)
+}
+
+public machine register_environment_frame_abi_preservation_convention(
+    target: |tp|::NativeTarget
+) -> |re|::OptU8 {
+    |re|::frame_abi_preservation_convention(target)
+}

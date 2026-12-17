@@ -17,6 +17,8 @@ use simd/simd_v128.omg as simd;
 use binary/validator_binary.omg as vb;
 use components/wit_and_wasi_p2.omg as wwp;
 use components/wit_kebab_and_render.omg as wkr;
+use wasm_envelope.omg as wenv;
+use wasm_entrypoints.omg as entry;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
@@ -2081,4 +2083,18 @@ public machine test_component_allocator_uses_the_validated_private_memory(
     state.ops_pool[99].imm1 = 1;
     let bad_copy: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, @mutable state);
     require_ok(bad_copy == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+}
+
+public machine test_wired_all_wasm_direct_entrypoints(
+    _bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable state: |emit|::WasmWorkspace;
+    let count: u64 = |entry|::wasm_core_module_plan_exports(|emit|::CoreEntry::Function, 0u32, 0u32, "main", @mutable state);
+    require_ok(count == 1u64);
+    require_ok(|entry|::wasm_integer_arithmetic_accepts(|ir|::ABSTRACT_OP_INTEGER_ARITHMETIC));
+    let spec: |wenv|::WasmClosureSpec = |entry|::wasm_default_closure_spec();
+    require_ok(spec.boundary_id_a == 1u64 && spec.include_proc_exit);
 }

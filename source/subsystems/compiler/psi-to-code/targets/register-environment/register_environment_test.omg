@@ -6,6 +6,7 @@ use {backend_register_model}/reservation_profiles.omg as rp;
 use catalog.omg as cat;
 use register_environment.omg as re;
 use alpha.omg as al;
+use register_environment_entrypoints.omg as entry;
 
 public data RegEnvTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -624,4 +625,21 @@ public machine test_alpha_physical_register_model_and_allocation_window(
             }
         }
     }
+}
+
+public machine test_wired_all_register_environment_entrypoints(
+    _bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+{
+    let lk: |al|::AlphaRegisterLookup = |entry|::register_environment_alpha_register(5u16);
+    require_true(lk.found && lk.register == 5u8);
+
+    let darwin_arm64: |tp|::NativeTarget = |tp|::native_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO, 0u64, 0u64);
+    require_true(|entry|::register_environment_aarch64_reserves_platform_register(darwin_arm64));
+
+    let linux_x64: |tp|::NativeTarget = |tp|::native_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF, 0u64, 0u64);
+    let conv: |re|::OptU8 = |entry|::register_environment_frame_abi_preservation_convention(linux_x64);
+    require_true(conv.some && conv.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
 }

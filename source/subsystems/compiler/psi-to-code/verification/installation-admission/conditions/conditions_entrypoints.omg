@@ -1,0 +1,25 @@
+// Canonical facade entrypoints for the installation_conditions package.
+// Wires all 3 sibling modules (environment, interrupt_stack, review).
+
+use {backend_target}/target_profile.omg as tp;
+use environment.omg as env;
+use interrupt_stack.omg as ist;
+use review.omg as rev;
+
+public machine installation_conditions_is_bootstrap(
+    row: @|env|::InstallationEnvironmentAssumption
+) -> bool {
+    |env|::is_bootstrap(row)
+}
+
+public machine installation_conditions_requirement_own_bytes(
+    req: @|ist|::InstalledInterruptStackRequirement
+) -> |tp|::OptU64 {
+    |ist|::requirement_own_bytes(req)
+}
+
+public machine installation_conditions_profile_to_review_tag(
+    profile: u8
+) -> u16 {
+    |rev|::profile_to_review_tag(profile)
+}
