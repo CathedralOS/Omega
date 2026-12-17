@@ -1,24 +1,16 @@
 use crate::{Record, RecordError, RecordLimits};
 use std::any::TypeId;
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::hash::{BuildHasher, Hasher};
+use std::hash::{Hash, Hasher};
 
 type SharedValueKey = (TypeId, usize, usize);
 
 const INLINE_SHARED_CAPACITY: usize = 8;
+const INITIAL_TABLE_SLOTS: usize = 32;
 
-#[derive(Default)]
-struct BuildSharedKeyHasher;
-
-impl BuildHasher for BuildSharedKeyHasher {
-    type Hasher = SharedKeyHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        SharedKeyHasher(0)
-    }
+#[inline]
+fn empty_shared_key() -> SharedValueKey {
+    (TypeId::of::<()>(), 0, 0)
 }
 
 struct SharedKeyHasher(u64);
@@ -70,23 +62,70 @@ impl Hasher for SharedKeyHasher {
     }
 }
 
+#[inline]
+fn hash_shared_key(key: SharedValueKey) -> usize {
+    let mut hasher = SharedKeyHasher(0);
+    key.0.hash(&mut hasher);
+    hasher.mix(key.1 as u64);
+    hasher.mix(key.2 as u64);
+    hasher.0 as usize
+}
+
 /// Inline-first shared-object table avoiding heap allocation and hashing for
-/// small records and `encode_beside`, spilling to a fast-hashed map past 8 entries.
+/// small records and `encode_beside`, spilling to a flat open-addressed table
+/// past 8 entries (valid shared identities are 1-based; `0` marks an empty slot).
 enum SharedValues {
     Inline {
         entries: [(SharedValueKey, u64); INLINE_SHARED_CAPACITY],
         len: usize,
     },
-    Map(HashMap<SharedValueKey, u64, BuildSharedKeyHasher>),
+    Table {
+        slots: Vec<(SharedValueKey, u64)>,
+        len: usize,
+    },
 }
 
 impl SharedValues {
     #[inline]
     fn new() -> Self {
         Self::Inline {
-            entries: [((TypeId::of::<()>(), 0, 0), 0); INLINE_SHARED_CAPACITY],
+            entries: [(empty_shared_key(), 0); INLINE_SHARED_CAPACITY],
             len: 0,
         }
+    }
+
+    #[inline]
+    fn find_slot(slots: &[(SharedValueKey, u64)], key: SharedValueKey) -> (usize, u64) {
+        let mask = slots.len() - 1;
+        let mut slot_index = hash_shared_key(key) & mask;
+        loop {
+            let (existing_key, existing_identity) = slots[slot_index];
+            if existing_identity == 0 || existing_key == key {
+                return (slot_index, existing_identity);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert_into_slots(slots: &mut [(SharedValueKey, u64)], key: SharedValueKey, identity: u64) {
+        let mask = slots.len() - 1;
+        let mut slot_index = hash_shared_key(key) & mask;
+        while slots[slot_index].1 != 0 {
+            slot_index = (slot_index + 1) & mask;
+        }
+        slots[slot_index] = (key, identity);
+    }
+
+    fn grow_table(slots: &mut Vec<(SharedValueKey, u64)>) {
+        let new_len = slots.len().saturating_mul(2).max(INITIAL_TABLE_SLOTS);
+        let mut grown = vec![(empty_shared_key(), 0); new_len];
+        for &(existing_key, existing_identity) in slots.iter() {
+            if existing_identity != 0 {
+                Self::insert_into_slots(&mut grown, existing_key, existing_identity);
+            }
+        }
+        *slots = grown;
     }
 
     #[inline]
@@ -97,8 +136,15 @@ impl SharedValues {
                 *len += 1;
             }
             Self::Inline { .. } => unreachable!("fresh writer always fits external entry inline"),
-            Self::Map(map) => {
-                map.insert(key, 1);
+            Self::Table { slots, len } => {
+                if (*len + 1) * 10 > slots.len() * 7 {
+                    Self::grow_table(slots);
+                }
+                let (slot_index, existing_identity) = Self::find_slot(slots, key);
+                slots[slot_index] = (key, 1);
+                if existing_identity == 0 {
+                    *len += 1;
+                }
             }
         }
     }
@@ -107,7 +153,12 @@ impl SharedValues {
     fn clear(&mut self) {
         match self {
             Self::Inline { len, .. } => *len = 0,
-            Self::Map(map) => map.clear(),
+            Self::Table { slots, len } => {
+                if *len != 0 {
+                    slots.fill((empty_shared_key(), 0));
+                    *len = 0;
+                }
+            }
         }
     }
 }
@@ -451,43 +502,50 @@ impl RecordWriter {
                     entries[*len] = (shared_value_key, new_identity);
                     *len += 1;
                 } else {
-                    let mut map = HashMap::with_capacity_and_hasher(
-                        INLINE_SHARED_CAPACITY * 2,
-                        BuildSharedKeyHasher,
-                    );
+                    let mut slots = vec![(empty_shared_key(), 0); INITIAL_TABLE_SLOTS];
                     for &(existing_key, existing_identity) in &entries[..*len] {
-                        map.insert(existing_key, existing_identity);
+                        SharedValues::insert_into_slots(
+                            &mut slots,
+                            existing_key,
+                            existing_identity,
+                        );
                     }
-                    map.insert(shared_value_key, new_identity);
-                    self.shared_values = SharedValues::Map(map);
+                    SharedValues::insert_into_slots(&mut slots, shared_value_key, new_identity);
+                    self.shared_values = SharedValues::Table {
+                        slots,
+                        len: *len + 1,
+                    };
                 }
                 Ok((new_identity, true))
             }
-            SharedValues::Map(map) => {
-                let current_len = map.len();
-                match map.entry(shared_value_key) {
-                    Entry::Occupied(existing) => Ok((*existing.get(), false)),
-                    Entry::Vacant(vacant) => {
-                        if self
-                            .external
-                            .is_some_and(|(external, _)| external == value_type)
-                        {
-                            return Err(make_error(
-                                "a second value of the externally supplied type",
-                            ));
-                        }
-                        self.remaining_elements = self
-                            .remaining_elements
-                            .checked_sub(1)
-                            .ok_or_else(|| make_error("shared object limit exceeded"))?;
-                        let new_identity = u64::try_from(current_len)
-                            .ok()
-                            .and_then(|value| value.checked_add(1))
-                            .ok_or_else(|| make_error("shared object identity overflow"))?;
-                        vacant.insert(new_identity);
-                        Ok((new_identity, true))
-                    }
+            SharedValues::Table { slots, len } => {
+                let (slot_index, existing_identity) =
+                    SharedValues::find_slot(slots, shared_value_key);
+                if existing_identity != 0 {
+                    return Ok((existing_identity, false));
                 }
+                if self
+                    .external
+                    .is_some_and(|(external, _)| external == value_type)
+                {
+                    return Err(make_error("a second value of the externally supplied type"));
+                }
+                self.remaining_elements = self
+                    .remaining_elements
+                    .checked_sub(1)
+                    .ok_or_else(|| make_error("shared object limit exceeded"))?;
+                let new_identity = u64::try_from(*len)
+                    .ok()
+                    .and_then(|value| value.checked_add(1))
+                    .ok_or_else(|| make_error("shared object identity overflow"))?;
+                if (*len + 1) * 10 > slots.len() * 7 {
+                    SharedValues::grow_table(slots);
+                    SharedValues::insert_into_slots(slots, shared_value_key, new_identity);
+                } else {
+                    slots[slot_index] = (shared_value_key, new_identity);
+                }
+                *len += 1;
+                Ok((new_identity, true))
             }
         }
     }
