@@ -1,0 +1,1646 @@
+// 1:1 port of Rust instruction-selection `selection/scalar_graph/arithmetic/`:
+//   - `boolean_value.rs`: `emit` (static fold, immediate compare with LE->LT rewrite,
+//     register compare, branchless mixed-signedness 64-bit integer compare, BooleanNot),
+//     `emit_branch_comparison`, and `merge_static_branch_provenance`
+//   - `ieee_comparison.rs`: branchless IEEE-754 Binary32/Binary64 comparison emission
+//     (NaN-aware ordering, signed-zero equality, Greater/GreaterOrEqual operand swap)
+//   - `integer_conversion.rs::emit`: IntegerWiden, IntegerExactCast, and
+//     ScalarRepresentationView lowering with ConversionAliasPlan zero-copy elision
+
+use boolean_value_and_conversion.omg as bvc;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as aps;
+use {arithmetic_policies_and_shifts}/conversion_alias_plan.omg as cap;
+
+// ============================================================================
+// Status codes & operation tags
+// ============================================================================
+
+public const BVC_OK: u8 = 0u8;
+public const BVC_ERR_CUSTODY: u8 = 1u8;
+public const BVC_ERR_UNSUPPORTED_SHAPE: u8 = 2u8;
+public const BVC_ERR_CAPACITY: u8 = 3u8;
+
+public const BVC_OP_COMPARE: u8 = 0u8;
+public const BVC_OP_BOOLEAN_NOT: u8 = 1u8;
+
+// ============================================================================
+// Selected instruction kinds, definitions, provenance, and state
+// ============================================================================
+
+public data BvcInstKind [copy] {
+    case MaterializeI64;
+    case CompareI64;
+    case CompareI64Zero;
+    case CompareI64Immediate;
+    case MaterializeBoolean;
+    case NormalizeCarrier;
+}
+
+public data BvcInst [copy] {
+    kind: BvcInstKind;
+    constraint_key: u32;
+    operation: u64;
+    aux_u64: u64;
+    sub_kind: u8;
+    operand_count: u8;
+    op0: u32;
+    op1: u32;
+}
+
+public data BvcScalarDef [copy] {
+    value: u64;
+    vreg: u32;
+    definition_site: u32;
+    scalar_type: |aps|::ScalarTypeDesc;
+    is_address: bool;
+}
+
+public data BvcConstraintKeys [copy] {
+    materialize_i64: u32;
+    compare_i64: u32;
+    compare_i64_zero: u32;
+    compare_i64_immediate: u32;
+    materialize_boolean: u32;
+    copy_i64: u32;
+    zero_ext_u8: u32;
+    zero_ext_u16: u32;
+    zero_ext_u32: u32;
+    sign_ext_i8: u32;
+    sign_ext_i16: u32;
+    sign_ext_i32: u32;
+    extend_integer_word: u32;
+}
+
+public data BvcEmitState [copy] {
+    next_vreg: u32;
+    inst_len: u64;
+    def_len: u64;
+    pending_op_len: u64;
+    pending_work_count: u64;
+    branch_compare_inverted: bool;
+    has_static_branch_result: bool;
+    static_branch_result: bool;
+    has_compare_i64_immediate: bool;
+    keys: BvcConstraintKeys;
+}
+
+public data BvcVregRes [copy] {
+    status: u8;
+    vreg: u32;
+    aliased: bool;
+}
+
+public data BvcResolvedScalar [copy] {
+    found: bool;
+    vreg: u32;
+    scalar_type: |aps|::ScalarTypeDesc;
+    is_address: bool;
+}
+
+public data BvcProvenanceRow [copy] {
+    operation: u64;
+    has_result: bool;
+    result_value: u64;
+    work_count: u64;
+}
+
+public data BvcProvenanceCounts [copy] {
+    op_len: u64;
+    val_len: u64;
+    work_total: u64;
+}
+
+// ============================================================================
+// Operation input specifications
+// ============================================================================
+
+public data BooleanValueSpec [copy] {
+    operation: u64;
+    op_kind: u8;
+    predicate: u64;
+    left_value: u64;
+    right_value: u64;
+    left_type: |aps|::ScalarTypeDesc;
+    right_type: |aps|::ScalarTypeDesc;
+    left_has_internal_shape: bool;
+    has_row_result: bool;
+    result_value: u64;
+    result_def_site: u32;
+    result_type: |aps|::ScalarTypeDesc;
+    // Static fold info (from ImmediateConstants::static_compare)
+    has_static_fold: bool;
+    static_fold_result: bool;
+    static_left_folded: bool;
+    static_right_folded: bool;
+    left_required: bool;
+    right_required: bool;
+    // Immediate compare fold info (from ImmediateConstants::compare_immediate)
+    has_immediate_fold: bool;
+    immediate_operand_value: u64;
+    immediate_constant_value: u64;
+    immediate_constant_elided: bool;
+    immediate_value: u64;
+    immediate_invert_branch: bool;
+    prefer_less_than_flags: bool;
+}
+
+public data IeeeCompareSpec [copy] {
+    operation: u64;
+    relation: u64;
+    is_f64: bool;
+    left_value: u64;
+    right_value: u64;
+    has_row_result: bool;
+    result_value: u64;
+    result_def_site: u32;
+    result_type: |aps|::ScalarTypeDesc;
+}
+
+public data IntegerConversionSpec [copy] {
+    operation: u64;
+    conversion_kind: u64;
+    operand_value: u64;
+    source_type: |aps|::ScalarTypeDesc;
+    has_row_result: bool;
+    result_value: u64;
+    result_def_site: u32;
+    result_type: |aps|::ScalarTypeDesc;
+    work_count: u64;
+}
+
+// ============================================================================
+// Type equality, state helpers, and instruction emitters
+// ============================================================================
+
+public machine scalar_desc_eq(
+    a: |aps|::ScalarTypeDesc,
+    b: |aps|::ScalarTypeDesc
+) -> bool {
+    a.tag == b.tag && a.signed == b.signed && a.bits == b.bits
+}
+
+machine bvc_alloc(
+    st: @mutable BvcEmitState
+) -> u32 {
+    let id: u32 = st.next_vreg;
+    match id < 4294967295u32 {
+        true -> {
+            st.next_vreg = id + 1u32;
+            id
+        },
+        false -> id
+    }
+}
+
+machine bvc_push_inst(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    inst: BvcInst
+) -> u8 {
+    let idx: u64 = st.inst_len;
+    match idx >= insts.length {
+        true -> BVC_ERR_CAPACITY,
+        false -> {
+            insts[idx] = inst;
+            st.inst_len = idx + 1u64;
+            BVC_OK
+        }
+    }
+}
+
+machine bvc_push_def(
+    st: @mutable BvcEmitState,
+    defs: @mutable [BvcScalarDef],
+    value: u64,
+    vreg: u32,
+    site: u32,
+    scalar_type: |aps|::ScalarTypeDesc,
+    is_address: bool
+) -> u8 {
+    let idx: u64 = st.def_len;
+    match idx >= defs.length {
+        true -> BVC_ERR_CAPACITY,
+        false -> {
+            defs[idx] = BvcScalarDef {
+                value: value,
+                vreg: vreg,
+                definition_site: site,
+                scalar_type: scalar_type,
+                is_address: is_address
+            };
+            st.def_len = idx + 1u64;
+            BVC_OK
+        }
+    }
+}
+
+machine bvc_push_pending_op(
+    st: @mutable BvcEmitState,
+    pending_ops: @mutable [u64],
+    op: u64,
+    work_count: u64
+) -> u8 {
+    let idx: u64 = st.pending_op_len;
+    match idx >= pending_ops.length {
+        true -> BVC_ERR_CAPACITY,
+        false -> {
+            pending_ops[idx] = op;
+            st.pending_op_len = idx + 1u64;
+            let cur_w: u64 = st.pending_work_count;
+            let max_u64: u64 = 18446744073709551615u64;
+            st.pending_work_count = match work_count <= max_u64 - cur_w {
+                true -> cur_w + work_count,
+                false -> max_u64
+            };
+            BVC_OK
+        }
+    }
+}
+
+machine resolve_def_loop(
+    defs: @mutable [BvcScalarDef],
+    limit: u64,
+    idx: u64,
+    target_value: u64
+) -> BvcResolvedScalar
+    requires limit <= defs.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> BvcResolvedScalar {
+                found: false,
+                vreg: 0u32,
+                scalar_type: |aps|::ScalarTypeDesc { tag: 0u64, signed: false, bits: 0u64 },
+                is_address: false
+            },
+        true -> {
+            let entry: BvcScalarDef = defs[idx];
+            match entry.value == target_value {
+                true -> BvcResolvedScalar {
+                        found: true,
+                        vreg: entry.vreg,
+                        scalar_type: entry.scalar_type,
+                        is_address: entry.is_address
+                    },
+                false -> resolve_def_loop(defs, limit, idx + 1u64, target_value)
+            }
+        }
+    }
+}
+
+public machine resolve_def(
+    defs: @mutable [BvcScalarDef],
+    def_len: u64,
+    target_value: u64
+) -> BvcResolvedScalar {
+    let limit: u64 = match def_len <= defs.length {
+        true -> def_len,
+        false -> defs.length
+    };
+    resolve_def_loop(defs, limit, 0u64, target_value)
+}
+
+machine norm_key(
+    keys: BvcConstraintKeys,
+    norm: u64
+) -> u32 {
+    match norm == |aps|::NORM_COPY_I64 {
+        true -> keys.copy_i64,
+        false ->
+            match norm == |aps|::NORM_ZEXT_U8 {
+                true -> keys.zero_ext_u8,
+                false ->
+                    match norm == |aps|::NORM_ZEXT_U16 {
+                        true -> keys.zero_ext_u16,
+                        false ->
+                            match norm == |aps|::NORM_ZEXT_U32 {
+                                true -> keys.zero_ext_u32,
+                                false ->
+                                    match norm == |aps|::NORM_SEXT_I8 {
+                                        true -> keys.sign_ext_i8,
+                                        false ->
+                                            match norm == |aps|::NORM_SEXT_I16 {
+                                                true -> keys.sign_ext_i16,
+                                                false ->
+                                                    match norm == |aps|::NORM_SEXT_I32 {
+                                                        true -> keys.sign_ext_i32,
+                                                        false ->
+                                                            match norm == |aps|::NORM_EXTEND_INTEGER_WORD {
+                                                                true -> keys.extend_integer_word,
+                                                                false -> 0u32
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_const_u64(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    val: u64
+) -> BvcVregRes {
+    let k: u32 = st.keys.materialize_i64;
+    match k == 0u32 {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false -> {
+            let out: u32 = bvc_alloc(st);
+            let s: u8 = bvc_push_inst(
+                st,
+                insts,
+                BvcInst {
+                    kind: BvcInstKind::MaterializeI64,
+                    constraint_key: k,
+                    operation: operation,
+                    aux_u64: val,
+                    sub_kind: 0u8,
+                    operand_count: 1u8,
+                    op0: out,
+                    op1: 0u32
+                }
+            );
+            BvcVregRes { status: s, vreg: out, aliased: false }
+        }
+    }
+}
+
+machine emit_cmp_and_mat(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    lhs: u32,
+    rhs: u32,
+    mat_kind: u64
+) -> BvcVregRes {
+    let k_cmp: u32 = st.keys.compare_i64;
+    let k_mat: u32 = st.keys.materialize_boolean;
+    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false -> {
+            let s0: u8 = bvc_push_inst(
+                st,
+                insts,
+                BvcInst {
+                    kind: BvcInstKind::CompareI64,
+                    constraint_key: k_cmp,
+                    operation: operation,
+                    aux_u64: 0u64,
+                    sub_kind: 0u8,
+                    operand_count: 2u8,
+                    op0: lhs,
+                    op1: rhs
+                }
+            );
+            match s0 != BVC_OK {
+                true -> BvcVregRes { status: s0, vreg: 0u32, aliased: false },
+                false -> {
+                    let out: u32 = bvc_alloc(st);
+                    let s1: u8 = bvc_push_inst(
+                        st,
+                        insts,
+                        BvcInst {
+                            kind: BvcInstKind::MaterializeBoolean,
+                            constraint_key: k_mat,
+                            operation: operation,
+                            aux_u64: mat_kind,
+                            sub_kind: mat_kind as u8,
+                            operand_count: 1u8,
+                            op0: out,
+                            op1: 0u32
+                        }
+                    );
+                    BvcVregRes { status: s1, vreg: out, aliased: false }
+                }
+            }
+        }
+    }
+}
+
+machine emit_cmp_zero_and_mat(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    operand: u32,
+    mat_kind: u64
+) -> BvcVregRes {
+    let k_cmp: u32 = st.keys.compare_i64_zero;
+    let k_mat: u32 = st.keys.materialize_boolean;
+    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false -> {
+            let s0: u8 = bvc_push_inst(
+                st,
+                insts,
+                BvcInst {
+                    kind: BvcInstKind::CompareI64Zero,
+                    constraint_key: k_cmp,
+                    operation: operation,
+                    aux_u64: 0u64,
+                    sub_kind: 0u8,
+                    operand_count: 1u8,
+                    op0: operand,
+                    op1: 0u32
+                }
+            );
+            match s0 != BVC_OK {
+                true -> BvcVregRes { status: s0, vreg: 0u32, aliased: false },
+                false -> {
+                    let out: u32 = bvc_alloc(st);
+                    let s1: u8 = bvc_push_inst(
+                        st,
+                        insts,
+                        BvcInst {
+                            kind: BvcInstKind::MaterializeBoolean,
+                            constraint_key: k_mat,
+                            operation: operation,
+                            aux_u64: mat_kind,
+                            sub_kind: mat_kind as u8,
+                            operand_count: 1u8,
+                            op0: out,
+                            op1: 0u32
+                        }
+                    );
+                    BvcVregRes { status: s1, vreg: out, aliased: false }
+                }
+            }
+        }
+    }
+}
+
+machine emit_normalize_carrier(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    input: u32,
+    scalar_type: |aps|::ScalarTypeDesc
+) -> BvcVregRes {
+    let norm: u64 = |aps|::integer_carrier_normalization(scalar_type);
+    match norm == |aps|::NORM_COPY_I64 {
+        true -> BvcVregRes { status: BVC_OK, vreg: input, aliased: true },
+        false ->
+            match norm == |aps|::NORM_NONE || norm > 8u64 {
+                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                false -> {
+                    let k: u32 = norm_key(st.keys, norm);
+                    match k == 0u32 {
+                        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                        false -> {
+                            let out: u32 = bvc_alloc(st);
+                            let s: u8 = bvc_push_inst(
+                                st,
+                                insts,
+                                BvcInst {
+                                    kind: BvcInstKind::NormalizeCarrier,
+                                    constraint_key: k,
+                                    operation: operation,
+                                    aux_u64: scalar_type.bits,
+                                    sub_kind: norm as u8,
+                                    operand_count: 2u8,
+                                    op0: input,
+                                    op1: out
+                                }
+                            );
+                            BvcVregRes { status: s, vreg: out, aliased: false }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ============================================================================
+// Part 1: boolean_value.rs — emit, mixed_integer, emit_branch_comparison,
+//         merge_static_branch_provenance
+// ============================================================================
+
+machine emit_mixed_integer(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    spec: BooleanValueSpec,
+    left_reg: u32,
+    right_reg: u32,
+    left_is_addr: bool,
+    right_is_addr: bool
+) -> BvcVregRes {
+    let types_ok: bool = spec.left_type.tag == |aps|::SCALAR_INT && spec.right_type.tag == |aps|::SCALAR_INT && !left_is_addr && !right_is_addr
+        && spec.left_type.bits > 0u64 && spec.left_type.bits <= 64u64 && spec.right_type.bits > 0u64 && spec.right_type.bits <= 64u64 && spec.predicate <= |bvc|::PRED_LESS_OR_EQUAL;
+    match !types_ok {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false -> {
+            let nl: BvcVregRes = emit_normalize_carrier(st, insts, spec.operation, left_reg, spec.left_type);
+            match nl.status != BVC_OK {
+                true -> nl,
+                false -> {
+                    let nr: BvcVregRes = emit_normalize_carrier(st, insts, spec.operation, right_reg, spec.right_type);
+                    match nr.status != BVC_OK {
+                        true -> nr,
+                        false ->
+                            match spec.left_type.signed == spec.right_type.signed {
+                                true -> {
+                                    let res: BvcVregRes = emit_cmp_and_mat(
+                                        st,
+                                        insts,
+                                        spec.operation,
+                                        nl.vreg,
+                                        nr.vreg,
+                                        |bvc|::materialize_comparison(spec.predicate, spec.left_type.signed)
+                                    );
+                                    match res.status != BVC_OK {
+                                        true -> res,
+                                        false -> {
+                                            let sd: u8 = bvc_push_def(st, defs, spec.result_value, res.vreg, spec.result_def_site, spec.result_type, false);
+                                            BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let zero: BvcVregRes = emit_const_u64(st, insts, spec.operation, 0u64);
+                                    match zero.status != BVC_OK {
+                                        true -> zero,
+                                        false -> {
+                                            let signed_left: bool = spec.left_type.signed;
+                                            let signed_reg: u32 = match signed_left {
+                                                true -> nl.vreg,
+                                                false -> nr.vreg
+                                            };
+                                            let signed_left_order: bool = signed_left && spec.predicate != |bvc|::PRED_EQUAL;
+                                            let sc: BvcVregRes = match signed_left_order {
+                                                true -> emit_cmp_and_mat(st, insts, spec.operation, zero.vreg, signed_reg, |bvc|::MAT_I64_LE),
+                                                false -> emit_cmp_and_mat(st, insts, spec.operation, signed_reg, zero.vreg, |bvc|::MAT_I64_LT)
+                                            };
+                                            match sc.status != BVC_OK {
+                                                true -> sc,
+                                                false -> {
+                                                    let raw: BvcVregRes = emit_cmp_and_mat(
+                                                        st,
+                                                        insts,
+                                                        spec.operation,
+                                                        nl.vreg,
+                                                        nr.vreg,
+                                                        |bvc|::materialize_comparison(spec.predicate, false)
+                                                    );
+                                                    match raw.status != BVC_OK {
+                                                        true -> raw,
+                                                        false -> {
+                                                            let final_mat: u64 = match signed_left_order {
+                                                                true -> |bvc|::MAT_U64_LE,
+                                                                false -> |bvc|::MAT_U64_LT
+                                                            };
+                                                            let fin: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, sc.vreg, raw.vreg, final_mat);
+                                                            match fin.status != BVC_OK {
+                                                                true -> fin,
+                                                                false -> {
+                                                                    let sd: u8 = bvc_push_def(
+                                                                        st,
+                                                                        defs,
+                                                                        spec.result_value,
+                                                                        fin.vreg,
+                                                                        spec.result_def_site,
+                                                                        spec.result_type,
+                                                                        false
+                                                                    );
+                                                                    BvcVregRes { status: sd, vreg: fin.vreg, aliased: false }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_live_static_operands(
+    defs: @mutable [BvcScalarDef],
+    def_len: u64,
+    spec: BooleanValueSpec
+) -> bool {
+    let left_ok: bool = match !spec.static_left_folded && spec.left_required {
+        false -> true,
+        true -> {
+            let rl: BvcResolvedScalar = resolve_def(defs, def_len, spec.left_value);
+            rl.found && scalar_desc_eq(rl.scalar_type, spec.left_type)
+        }
+    };
+    let right_ok: bool = match !spec.static_right_folded && spec.right_required {
+        false -> true,
+        true -> {
+            let rr: BvcResolvedScalar = resolve_def(defs, def_len, spec.right_value);
+            rr.found && scalar_desc_eq(rr.scalar_type, spec.right_type)
+        }
+    };
+    left_ok && right_ok
+}
+
+machine bvc_scalar_tag(
+    desc: |aps|::ScalarTypeDesc
+) -> u64 {
+    match desc.tag == |aps|::SCALAR_BOOL {
+        true -> |bvc|::SCALAR_BOOL,
+        false ->
+            match desc.tag == |aps|::SCALAR_INT {
+                true -> |bvc|::SCALAR_INT,
+                false -> |bvc|::SCALAR_OTHER
+            }
+    }
+}
+
+public machine emit_boolean_value(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    spec: BooleanValueSpec
+) -> BvcVregRes {
+    match !spec.has_row_result || spec.result_type.tag != |aps|::SCALAR_BOOL {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false ->
+            match spec.op_kind == BVC_OP_BOOLEAN_NOT {
+                true -> {
+                    let cur_len: u64 = st.def_len;
+                    let inp: BvcResolvedScalar = resolve_def(defs, cur_len, spec.left_value);
+                    match !inp.found || inp.scalar_type.tag != |aps|::SCALAR_BOOL {
+                        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                        false -> {
+                            let res: BvcVregRes = emit_cmp_zero_and_mat(st, insts, spec.operation, inp.vreg, |bvc|::MAT_EQ);
+                            match res.status != BVC_OK {
+                                true -> res,
+                                false -> {
+                                    let sd: u8 = bvc_push_def(st, defs, spec.result_value, res.vreg, spec.result_def_site, spec.result_type, false);
+                                    BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                                }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match spec.op_kind != BVC_OP_COMPARE {
+                        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                        false ->
+                            match spec.has_static_fold {
+                                true -> {
+                                    let cur_len: u64 = st.def_len;
+                                    match !check_live_static_operands(defs, cur_len, spec) {
+                                        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                                        false -> {
+                                            let imm: u64 = match spec.static_fold_result {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            };
+                                            let res: BvcVregRes = emit_const_u64(st, insts, spec.operation, imm);
+                                            match res.status != BVC_OK {
+                                                true -> res,
+                                                false -> {
+                                                    let sd: u8 = bvc_push_def(
+                                                        st,
+                                                        defs,
+                                                        spec.result_value,
+                                                        res.vreg,
+                                                        spec.result_def_site,
+                                                        spec.result_type,
+                                                        false
+                                                    );
+                                                    BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match spec.has_immediate_fold {
+                                        true -> {
+                                            let cur_len: u64 = st.def_len;
+                                            let op_res: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_operand_value);
+                                            let const_ok: bool = match spec.immediate_constant_elided {
+                                                true -> true,
+                                                false -> {
+                                                    let rc: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_constant_value);
+                                                    rc.found && scalar_desc_eq(rc.scalar_type, spec.left_type)
+                                                }
+                                            };
+                                            let sgn: |bvc|::SignednessResult = |bvc|::comparison_signedness(
+                                                bvc_scalar_tag(spec.left_type),
+                                                spec.left_type.signed,
+                                                spec.left_has_internal_shape,
+                                                spec.predicate
+                                            );
+                                            match !op_res.found || !const_ok || !scalar_desc_eq(op_res.scalar_type, spec.left_type) || !scalar_desc_eq(
+                                                    spec.left_type,
+                                                    spec.right_type
+                                                ) || !sgn.ok {
+                                                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                                                false -> {
+                                                    let plan: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(
+                                                        spec.predicate,
+                                                        spec.left_type.tag == |aps|::SCALAR_INT,
+                                                        sgn.signed,
+                                                        spec.immediate_operand_value == spec.left_value,
+                                                        spec.immediate_value,
+                                                        spec.prefer_less_than_flags,
+                                                        st.has_compare_i64_immediate
+                                                    );
+                                                    let res: BvcVregRes = match plan.cmp_kind == |bvc|::CMP_ZERO {
+                                                        true -> emit_cmp_zero_and_mat(st, insts, spec.operation, op_res.vreg, plan.materialize_kind),
+                                                        false -> {
+                                                            let k_ci: u32 = st.keys.compare_i64_immediate;
+                                                            let k_mat: u32 = st.keys.materialize_boolean;
+                                                            match k_ci == 0u32 || k_mat == 0u32 || plan.materialize_kind > 4u64 {
+                                                                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                                                                false -> {
+                                                                    let s0: u8 = bvc_push_inst(
+                                                                        st,
+                                                                        insts,
+                                                                        BvcInst {
+                                                                            kind: BvcInstKind::CompareI64Immediate,
+                                                                            constraint_key: k_ci,
+                                                                            operation: spec.operation,
+                                                                            aux_u64: plan.effective_imm,
+                                                                            sub_kind: 0u8,
+                                                                            operand_count: 1u8,
+                                                                            op0: op_res.vreg,
+                                                                            op1: 0u32
+                                                                        }
+                                                                    );
+                                                                    match s0 != BVC_OK {
+                                                                        true -> BvcVregRes { status: s0, vreg: 0u32, aliased: false },
+                                                                        false -> {
+                                                                            let out: u32 = bvc_alloc(st);
+                                                                            let s1: u8 = bvc_push_inst(
+                                                                                st,
+                                                                                insts,
+                                                                                BvcInst {
+                                                                                    kind: BvcInstKind::MaterializeBoolean,
+                                                                                    constraint_key: k_mat,
+                                                                                    operation: spec.operation,
+                                                                                    aux_u64: plan.materialize_kind,
+                                                                                    sub_kind: plan.materialize_kind as u8,
+                                                                                    operand_count: 1u8,
+                                                                                    op0: out,
+                                                                                    op1: 0u32
+                                                                                }
+                                                                            );
+                                                                            BvcVregRes { status: s1, vreg: out, aliased: false }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    };
+                                                    match res.status != BVC_OK {
+                                                        true -> res,
+                                                        false -> {
+                                                            let sd: u8 = bvc_push_def(
+                                                                st,
+                                                                defs,
+                                                                spec.result_value,
+                                                                res.vreg,
+                                                                spec.result_def_site,
+                                                                spec.result_type,
+                                                                false
+                                                            );
+                                                            BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let cur_len: u64 = st.def_len;
+                                            let rl: BvcResolvedScalar = resolve_def(defs, cur_len, spec.left_value);
+                                            let rr: BvcResolvedScalar = resolve_def(defs, cur_len, spec.right_value);
+                                            match !rl.found || !rr.found || !scalar_desc_eq(rl.scalar_type, spec.left_type) || !scalar_desc_eq(
+                                                    rr.scalar_type,
+                                                    spec.right_type
+                                                ) {
+                                                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                                                false ->
+                                                    match !scalar_desc_eq(rl.scalar_type, rr.scalar_type) {
+                                                        true -> emit_mixed_integer(st, insts, defs, spec, rl.vreg, rr.vreg, rl.is_address, rr.is_address),
+                                                        false -> {
+                                                            let sgn: |bvc|::SignednessResult = |bvc|::comparison_signedness(
+                                                                bvc_scalar_tag(spec.left_type),
+                                                                spec.left_type.signed,
+                                                                spec.left_has_internal_shape,
+                                                                spec.predicate
+                                                            );
+                                                            match !sgn.ok {
+                                                                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                                                                false -> {
+                                                                    let res: BvcVregRes = emit_cmp_and_mat(
+                                                                        st,
+                                                                        insts,
+                                                                        spec.operation,
+                                                                        rl.vreg,
+                                                                        rr.vreg,
+                                                                        |bvc|::materialize_comparison(spec.predicate, sgn.signed)
+                                                                    );
+                                                                    match res.status != BVC_OK {
+                                                                        true -> res,
+                                                                        false -> {
+                                                                            let sd: u8 = bvc_push_def(
+                                                                                st,
+                                                                                defs,
+                                                                                spec.result_value,
+                                                                                res.vreg,
+                                                                                spec.result_def_site,
+                                                                                spec.result_type,
+                                                                                false
+                                                                            );
+                                                                            BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine emit_branch_comparison(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    spec: BooleanValueSpec,
+    allow_static_fold: bool
+) -> u8 {
+    let sgn: |bvc|::SignednessResult = |bvc|::comparison_signedness(
+        bvc_scalar_tag(spec.left_type),
+        spec.left_type.signed,
+        spec.left_has_internal_shape,
+        spec.predicate
+    );
+    match !spec.has_row_result || spec.op_kind != BVC_OP_COMPARE || spec.result_type.tag != |aps|::SCALAR_BOOL || !scalar_desc_eq(
+            spec.left_type,
+            spec.right_type
+        ) || !sgn.ok {
+        true -> BVC_ERR_UNSUPPORTED_SHAPE,
+        false ->
+            match allow_static_fold && spec.has_static_fold {
+                true -> {
+                    let cur_len: u64 = st.def_len;
+                    match !check_live_static_operands(defs, cur_len, spec) {
+                        true -> BVC_ERR_UNSUPPORTED_SHAPE,
+                        false -> {
+                            st.branch_compare_inverted = false;
+                            st.has_static_branch_result = true;
+                            st.static_branch_result = spec.static_fold_result;
+                            BVC_OK
+                        }
+                    }
+                },
+                false -> {
+                    st.has_static_branch_result = false;
+                    match spec.has_immediate_fold {
+                        true -> {
+                            let cur_len: u64 = st.def_len;
+                            let op_res: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_operand_value);
+                            let const_ok: bool = match spec.immediate_constant_elided {
+                                true -> true,
+                                false -> {
+                                    let rc: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_constant_value);
+                                    rc.found && scalar_desc_eq(rc.scalar_type, spec.left_type)
+                                }
+                            };
+                            match !op_res.found || !const_ok || !scalar_desc_eq(op_res.scalar_type, spec.left_type) {
+                                true -> BVC_ERR_UNSUPPORTED_SHAPE,
+                                false -> {
+                                    st.branch_compare_inverted = spec.immediate_invert_branch;
+                                    match spec.immediate_value == 0u64 {
+                                        true -> {
+                                            let k_z: u32 = st.keys.compare_i64_zero;
+                                            match k_z == 0u32 {
+                                                true -> BVC_ERR_UNSUPPORTED_SHAPE,
+                                                false ->
+                                                    bvc_push_inst(
+                                                        st,
+                                                        insts,
+                                                        BvcInst {
+                                                            kind: BvcInstKind::CompareI64Zero,
+                                                            constraint_key: k_z,
+                                                            operation: spec.operation,
+                                                            aux_u64: 0u64,
+                                                            sub_kind: 0u8,
+                                                            operand_count: 1u8,
+                                                            op0: op_res.vreg,
+                                                            op1: 0u32
+                                                        }
+                                                    )
+                                            }
+                                        },
+                                        false -> {
+                                            let k_i: u32 = st.keys.compare_i64_immediate;
+                                            match k_i == 0u32 {
+                                                true -> BVC_ERR_UNSUPPORTED_SHAPE,
+                                                false ->
+                                                    bvc_push_inst(
+                                                        st,
+                                                        insts,
+                                                        BvcInst {
+                                                            kind: BvcInstKind::CompareI64Immediate,
+                                                            constraint_key: k_i,
+                                                            operation: spec.operation,
+                                                            aux_u64: spec.immediate_value,
+                                                            sub_kind: 0u8,
+                                                            operand_count: 1u8,
+                                                            op0: op_res.vreg,
+                                                            op1: 0u32
+                                                        }
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            st.branch_compare_inverted = false;
+                            let cur_len: u64 = st.def_len;
+                            let rl: BvcResolvedScalar = resolve_def(defs, cur_len, spec.left_value);
+                            let rr: BvcResolvedScalar = resolve_def(defs, cur_len, spec.right_value);
+                            let k_c: u32 = st.keys.compare_i64;
+                            match !rl.found || !rr.found || !scalar_desc_eq(rl.scalar_type, spec.left_type) || !scalar_desc_eq(rr.scalar_type, rl.scalar_type)
+                                    || k_c == 0u32 {
+                                true -> BVC_ERR_UNSUPPORTED_SHAPE,
+                                false -> {
+                                    // LessOrEqual swaps operands [right, left] so branch uses GE/LT flags.
+                                    let swap: bool = spec.predicate == |bvc|::PRED_LESS_OR_EQUAL;
+                                    let p0: u32 = match swap {
+                                        true -> rr.vreg,
+                                        false -> rl.vreg
+                                    };
+                                    let p1: u32 = match swap {
+                                        true -> rl.vreg,
+                                        false -> rr.vreg
+                                    };
+                                    bvc_push_inst(
+                                        st,
+                                        insts,
+                                        BvcInst {
+                                            kind: BvcInstKind::CompareI64,
+                                            constraint_key: k_c,
+                                            operation: spec.operation,
+                                            aux_u64: 0u64,
+                                            sub_kind: 0u8,
+                                            operand_count: 2u8,
+                                            op0: p0,
+                                            op1: p1
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine contains_u64_loop(
+    arr: @mutable [u64],
+    limit: u64,
+    idx: u64,
+    target: u64
+) -> bool
+    requires limit <= arr.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                false -> contains_u64_loop(arr, limit, idx + 1u64, target)
+            }
+    }
+}
+
+machine merge_not_rows_loop(
+    not_rows: @[BvcProvenanceRow],
+    idx: u64,
+    ops: @mutable [u64],
+    vals: @mutable [u64],
+    counts: @mutable BvcProvenanceCounts
+) -> u8
+    requires idx <= not_rows.length
+    terminates by not_rows.length - idx
+{
+    match idx < not_rows.length {
+        false -> BVC_OK,
+        true -> {
+            let row: BvcProvenanceRow = not_rows[idx];
+            let op_i: u64 = counts.op_len;
+            match op_i >= ops.length {
+                true -> BVC_ERR_CAPACITY,
+                false -> {
+                    ops[op_i] = row.operation;
+                    counts.op_len = op_i + 1u64;
+                    let s_val: u8 = match !row.has_result {
+                        true -> BVC_OK,
+                        false -> {
+                            let vi: u64 = counts.val_len;
+                            match vi >= vals.length {
+                                true -> BVC_ERR_CAPACITY,
+                                false -> {
+                                    vals[vi] = row.result_value;
+                                    counts.val_len = vi + 1u64;
+                                    BVC_OK
+                                }
+                            }
+                        }
+                    };
+                    match s_val != BVC_OK {
+                        true -> s_val,
+                        false -> {
+                            let max_u64: u64 = 18446744073709551615u64;
+                            let cur_w: u64 = counts.work_total;
+                            counts.work_total = match row.work_count <= max_u64 - cur_w {
+                                true -> cur_w + row.work_count,
+                                false -> max_u64
+                            };
+                            merge_not_rows_loop(not_rows, idx + 1u64, ops, vals, counts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine merge_static_branch_provenance(
+    not_rows: @[BvcProvenanceRow],
+    condition: u64,
+    ops: @mutable [u64],
+    vals: @mutable [u64],
+    counts: @mutable BvcProvenanceCounts
+) -> u8 {
+    let s: u8 = merge_not_rows_loop(not_rows, 0u64, ops, vals, counts);
+    match s != BVC_OK {
+        true -> s,
+        false ->
+            match not_rows.length == 0u64 {
+                false -> BVC_OK,
+                true -> {
+                    let vlen: u64 = counts.val_len;
+                    let lim: u64 = match vlen <= vals.length {
+                        true -> vlen,
+                        false -> vals.length
+                    };
+                    match contains_u64_loop(vals, lim, 0u64, condition) {
+                        true -> BVC_OK,
+                        false ->
+                            match vlen >= vals.length {
+                                true -> BVC_ERR_CAPACITY,
+                                false -> {
+                                    vals[vlen] = condition;
+                                    counts.val_len = vlen + 1u64;
+                                    BVC_OK
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// ============================================================================
+// Part 2: ieee_comparison.rs — exact branchless IEEE-754 Binary32/64 lowering
+// ============================================================================
+
+machine ieee_not(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    val: u32
+) -> BvcVregRes {
+    emit_cmp_zero_and_mat(st, insts, operation, val, |bvc|::MAT_EQ)
+}
+
+machine ieee_and(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    lhs: u32,
+    rhs: u32
+) -> BvcVregRes {
+    let comp: BvcVregRes = ieee_not(st, insts, operation, lhs);
+    match comp.status != BVC_OK {
+        true -> comp,
+        false -> emit_cmp_and_mat(st, insts, operation, comp.vreg, rhs, |bvc|::MAT_U64_LT)
+    }
+}
+
+machine ieee_or(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    lhs: u32,
+    rhs: u32
+) -> BvcVregRes {
+    let comp: BvcVregRes = ieee_not(st, insts, operation, lhs);
+    match comp.status != BVC_OK {
+        true -> comp,
+        false -> emit_cmp_and_mat(st, insts, operation, comp.vreg, rhs, |bvc|::MAT_U64_LE)
+    }
+}
+
+machine ieee_is_zero(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    val: u32,
+    zero: u32,
+    sign: u32
+) -> BvcVregRes {
+    let pos: BvcVregRes = emit_cmp_and_mat(st, insts, operation, val, zero, |bvc|::MAT_EQ);
+    match pos.status != BVC_OK {
+        true -> pos,
+        false -> {
+            let neg: BvcVregRes = emit_cmp_and_mat(st, insts, operation, val, sign, |bvc|::MAT_EQ);
+            match neg.status != BVC_OK {
+                true -> neg,
+                false -> ieee_or(st, insts, operation, pos.vreg, neg.vreg)
+            }
+        }
+    }
+}
+
+machine ieee_signed_bits(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    val: u32,
+    is_f64: bool
+) -> BvcVregRes {
+    match is_f64 {
+        true -> BvcVregRes { status: BVC_OK, vreg: val, aliased: true },
+        false -> {
+            let k: u32 = st.keys.copy_i64;
+            match k == 0u32 {
+                true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+                false -> {
+                    let out: u32 = bvc_alloc(st);
+                    let s: u8 = bvc_push_inst(
+                        st,
+                        insts,
+                        BvcInst {
+                            kind: BvcInstKind::NormalizeCarrier,
+                            constraint_key: k,
+                            operation: operation,
+                            aux_u64: 32u64,
+                            sub_kind: |aps|::NORM_SEXT_I32 as u8,
+                            operand_count: 2u8,
+                            op0: val,
+                            op1: out
+                        }
+                    );
+                    BvcVregRes { status: s, vreg: out, aliased: false }
+                }
+            }
+        }
+    }
+}
+
+machine ieee_ordered(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    operation: u64,
+    raw: u32,
+    signed_val: u32,
+    pos_inf: u32,
+    neg_inf: u32
+) -> BvcVregRes {
+    let pos: BvcVregRes = emit_cmp_and_mat(st, insts, operation, signed_val, pos_inf, |bvc|::MAT_I64_LE);
+    match pos.status != BVC_OK {
+        true -> pos,
+        false -> {
+            let neg: BvcVregRes = emit_cmp_and_mat(st, insts, operation, raw, neg_inf, |bvc|::MAT_U64_LE);
+            match neg.status != BVC_OK {
+                true -> neg,
+                false -> ieee_and(st, insts, operation, pos.vreg, neg.vreg)
+            }
+        }
+    }
+}
+
+machine emit_ieee_finish_ordered_lt(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    spec: IeeeCompareSpec,
+    zero_reg: u32,
+    left_signed: u32,
+    right_signed: u32,
+    ordered_reg: u32,
+    equal_reg: u32
+) -> BvcVregRes {
+    let ln: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, left_signed, zero_reg, |bvc|::MAT_I64_LT);
+    match ln.status != BVC_OK {
+        true -> ln,
+        false -> {
+            let rn: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, right_signed, zero_reg, |bvc|::MAT_I64_LT);
+            match rn.status != BVC_OK {
+                true -> rn,
+                false -> {
+                    let bn: BvcVregRes = ieee_and(st, insts, spec.operation, ln.vreg, rn.vreg);
+                    match bn.status != BVC_OK {
+                        true -> bn,
+                        false -> {
+                            let slt: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, left_signed, right_signed, |bvc|::MAT_I64_LT);
+                            match slt.status != BVC_OK {
+                                true -> slt,
+                                false -> {
+                                    let so: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, slt.vreg, bn.vreg, |bvc|::MAT_EQ);
+                                    match so.status != BVC_OK {
+                                        true -> so,
+                                        false -> {
+                                            let rl: BvcVregRes = ieee_not(st, insts, spec.operation, so.vreg);
+                                            match rl.status != BVC_OK {
+                                                true -> rl,
+                                                false -> {
+                                                    let un: BvcVregRes = ieee_not(st, insts, spec.operation, equal_reg);
+                                                    match un.status != BVC_OK {
+                                                        true -> un,
+                                                        false -> {
+                                                            let l0: BvcVregRes = ieee_and(st, insts, spec.operation, rl.vreg, un.vreg);
+                                                            match l0.status != BVC_OK {
+                                                                true -> l0,
+                                                                false -> {
+                                                                    let less: BvcVregRes = ieee_and(st, insts, spec.operation, ordered_reg, l0.vreg);
+                                                                    match less.status != BVC_OK {
+                                                                        true -> less,
+                                                                        false -> {
+                                                                            let fin: BvcVregRes = match spec.relation == |aps|::FLOAT_REL_LE || spec.relation == |aps|::FLOAT_REL_GE {
+                                                                                true -> ieee_or(st, insts, spec.operation, less.vreg, equal_reg),
+                                                                                false -> less
+                                                                            };
+                                                                            match fin.status != BVC_OK {
+                                                                                true -> fin,
+                                                                                false -> {
+                                                                                    let sd: u8 = bvc_push_def(
+                                                                                        st,
+                                                                                        defs,
+                                                                                        spec.result_value,
+                                                                                        fin.vreg,
+                                                                                        spec.result_def_site,
+                                                                                        spec.result_type,
+                                                                                        false
+                                                                                    );
+                                                                                    BvcVregRes { status: sd, vreg: fin.vreg, aliased: false }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_ieee_float_compare(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    spec: IeeeCompareSpec
+) -> BvcVregRes {
+    let expected_tag: u64 = match spec.is_f64 {
+        true -> |aps|::SCALAR_F64,
+        false -> |aps|::SCALAR_F32
+    };
+    let cur_len: u64 = st.def_len;
+    let rl: BvcResolvedScalar = resolve_def(defs, cur_len, spec.left_value);
+    let rr: BvcResolvedScalar = resolve_def(defs, cur_len, spec.right_value);
+    let valid: bool = spec.has_row_result && spec.result_type.tag == |aps|::SCALAR_BOOL && spec.relation <= |aps|::FLOAT_REL_GE && rl.found && rr.found
+        && rl.scalar_type.tag == expected_tag && rr.scalar_type.tag == expected_tag;
+    match !valid {
+        true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
+        false -> {
+            let swap: bool = spec.relation == |aps|::FLOAT_REL_GT || spec.relation == |aps|::FLOAT_REL_GE;
+            let lreg: u32 = match swap {
+                true -> rr.vreg,
+                false -> rl.vreg
+            };
+            let rreg: u32 = match swap {
+                true -> rl.vreg,
+                false -> rr.vreg
+            };
+            let sign: u64 = match spec.is_f64 {
+                true -> |aps|::SIGN_BIT_U64,
+                false -> |aps|::F32_SIGN_BIT
+            };
+            let inf: u64 = match spec.is_f64 {
+                true -> |aps|::F64_INF_BITS,
+                false -> |aps|::F32_INF_BITS
+            };
+            let zero: BvcVregRes = emit_const_u64(st, insts, spec.operation, 0u64);
+            match zero.status != BVC_OK {
+                true -> zero,
+                false -> {
+                    let sreg: BvcVregRes = emit_const_u64(st, insts, spec.operation, sign);
+                    match sreg.status != BVC_OK {
+                        true -> sreg,
+                        false -> {
+                            let pinf: BvcVregRes = emit_const_u64(st, insts, spec.operation, inf);
+                            match pinf.status != BVC_OK {
+                                true -> pinf,
+                                false -> {
+                                    let ninf: BvcVregRes = emit_const_u64(st, insts, spec.operation, sign | inf);
+                                    match ninf.status != BVC_OK {
+                                        true -> ninf,
+                                        false -> {
+                                            let ls: BvcVregRes = ieee_signed_bits(st, insts, spec.operation, lreg, spec.is_f64);
+                                            match ls.status != BVC_OK {
+                                                true -> ls,
+                                                false -> {
+                                                    let rs: BvcVregRes = ieee_signed_bits(st, insts, spec.operation, rreg, spec.is_f64);
+                                                    match rs.status != BVC_OK {
+                                                        true -> rs,
+                                                        false -> {
+                                                            let lo: BvcVregRes = ieee_ordered(st, insts, spec.operation, lreg, ls.vreg, pinf.vreg, ninf.vreg);
+                                                            match lo.status != BVC_OK {
+                                                                true -> lo,
+                                                                false -> {
+                                                                    let ro: BvcVregRes = ieee_ordered(
+                                                                        st,
+                                                                        insts,
+                                                                        spec.operation,
+                                                                        rreg,
+                                                                        rs.vreg,
+                                                                        pinf.vreg,
+                                                                        ninf.vreg
+                                                                    );
+                                                                    match ro.status != BVC_OK {
+                                                                        true -> ro,
+                                                                        false -> {
+                                                                            let ord: BvcVregRes = ieee_and(st, insts, spec.operation, lo.vreg, ro.vreg);
+                                                                            match ord.status != BVC_OK {
+                                                                                true -> ord,
+                                                                                false -> {
+                                                                                    let lz: BvcVregRes = ieee_is_zero(
+                                                                                        st,
+                                                                                        insts,
+                                                                                        spec.operation,
+                                                                                        lreg,
+                                                                                        zero.vreg,
+                                                                                        sreg.vreg
+                                                                                    );
+                                                                                    match lz.status != BVC_OK {
+                                                                                        true -> lz,
+                                                                                        false -> {
+                                                                                            let rz: BvcVregRes = ieee_is_zero(
+                                                                                                st,
+                                                                                                insts,
+                                                                                                spec.operation,
+                                                                                                rreg,
+                                                                                                zero.vreg,
+                                                                                                sreg.vreg
+                                                                                            );
+                                                                                            match rz.status != BVC_OK {
+                                                                                                true -> rz,
+                                                                                                false -> {
+                                                                                                    let bz: BvcVregRes = ieee_and(
+                                                                                                        st,
+                                                                                                        insts,
+                                                                                                        spec.operation,
+                                                                                                        lz.vreg,
+                                                                                                        rz.vreg
+                                                                                                    );
+                                                                                                    match bz.status != BVC_OK {
+                                                                                                        true -> bz,
+                                                                                                        false -> {
+                                                                                                            let sb: BvcVregRes = emit_cmp_and_mat(
+                                                                                                                st,
+                                                                                                                insts,
+                                                                                                                spec.operation,
+                                                                                                                lreg,
+                                                                                                                rreg,
+                                                                                                                |bvc|::MAT_EQ
+                                                                                                            );
+                                                                                                            match sb.status != BVC_OK {
+                                                                                                                true -> sb,
+                                                                                                                false -> {
+                                                                                                                    let eq0: BvcVregRes = ieee_or(
+                                                                                                                        st,
+                                                                                                                        insts,
+                                                                                                                        spec.operation,
+                                                                                                                        sb.vreg,
+                                                                                                                        bz.vreg
+                                                                                                                    );
+                                                                                                                    match eq0.status != BVC_OK {
+                                                                                                                        true -> eq0,
+                                                                                                                        false -> {
+                                                                                                                            let eq: BvcVregRes = ieee_and(
+                                                                                                                                st,
+                                                                                                                                insts,
+                                                                                                                                spec.operation,
+                                                                                                                                ord.vreg,
+                                                                                                                                eq0.vreg
+                                                                                                                            );
+                                                                                                                            match eq.status != BVC_OK {
+                                                                                                                                true -> eq,
+                                                                                                                                false ->
+                                                                                                                                    match spec.relation == |aps|::FLOAT_REL_EQ {
+                                                                                                                                        true -> {
+                                                                                                                                            let sd: u8 = bvc_push_def(
+                                                                                                                                                st,
+                                                                                                                                                defs,
+                                                                                                                                                spec.result_value,
+                                                                                                                                                eq.vreg,
+                                                                                                                                                spec.result_def_site,
+                                                                                                                                                spec.result_type,
+                                                                                                                                                false
+                                                                                                                                            );
+                                                                                                                                            BvcVregRes {
+                                                                                                                                                status: sd,
+                                                                                                                                                vreg: eq.vreg,
+                                                                                                                                                aliased: false
+                                                                                                                                            }
+                                                                                                                                        },
+                                                                                                                                        false ->
+                                                                                                                                            match spec.relation == |aps|::FLOAT_REL_NE {
+                                                                                                                                                true -> {
+                                                                                                                                                    let ne: BvcVregRes = ieee_not(
+                                                                                                                                                        st,
+                                                                                                                                                        insts,
+                                                                                                                                                        spec.operation,
+                                                                                                                                                        eq.vreg
+                                                                                                                                                    );
+                                                                                                                                                    match ne.status != BVC_OK {
+                                                                                                                                                        true ->
+                                                                                                                                                            ne,
+                                                                                                                                                        false -> {
+                                                                                                                                                            let sd: u8 = bvc_push_def(
+                                                                                                                                                                st,
+                                                                                                                                                                defs,
+                                                                                                                                                                spec.result_value,
+                                                                                                                                                                ne.vreg,
+                                                                                                                                                                spec.result_def_site,
+                                                                                                                                                                spec.result_type,
+                                                                                                                                                                false
+                                                                                                                                                            );
+                                                                                                                                                            BvcVregRes {
+                                                                                                                                                                status: sd,
+                                                                                                                                                                vreg: ne.vreg,
+                                                                                                                                                                aliased: false
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                },
+                                                                                                                                                false ->
+                                                                                                                                                    emit_ieee_finish_ordered_lt(
+                                                                                                                                                        st,
+                                                                                                                                                        insts,
+                                                                                                                                                        defs,
+                                                                                                                                                        spec,
+                                                                                                                                                        zero.vreg,
+                                                                                                                                                        ls.vreg,
+                                                                                                                                                        rs.vreg,
+                                                                                                                                                        ord.vreg,
+                                                                                                                                                        eq.vreg
+                                                                                                                                                    )
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Part 3: integer_conversion.rs::emit — conversion lowering + alias elision
+// ============================================================================
+
+public machine emit_integer_conversion(
+    st: @mutable BvcEmitState,
+    insts: @mutable [BvcInst],
+    defs: @mutable [BvcScalarDef],
+    pending_ops: @mutable [u64],
+    alias_states: @[u8],
+    spec: IntegerConversionSpec
+) -> BvcVregRes {
+    let cur_len: u64 = st.def_len;
+    let inp: BvcResolvedScalar = resolve_def(defs, cur_len, spec.operand_value);
+    let kind_ok: bool = spec.conversion_kind <= |aps|::CONV_REP_VIEW && (spec.conversion_kind == |aps|::CONV_REP_VIEW || spec.source_type.tag == |aps|::SCALAR_INT);
+    match !spec.has_row_result || !kind_ok || !inp.found || !scalar_desc_eq(inp.scalar_type, spec.source_type) {
+        true -> BvcVregRes {
+                status: BVC_ERR_UNSUPPORTED_SHAPE,
+                vreg: 0u32,
+                aliased: false
+            },
+        false -> {
+            let norm: u64 = |aps|::conversion_normalization(spec.conversion_kind, spec.source_type, spec.result_type);
+            match norm == |aps|::NORM_NONE || norm > 8u64 {
+                true -> BvcVregRes {
+                        status: BVC_ERR_UNSUPPORTED_SHAPE,
+                        vreg: 0u32,
+                        aliased: false
+                    },
+                false ->
+                    match norm == |aps|::NORM_COPY_I64 && |cap|::can_alias(alias_states, spec.result_value) {
+                        true -> {
+                            // Zero-copy register alias: carry provenance forward and reuse source vreg directly.
+                            let sp: u8 = bvc_push_pending_op(st, pending_ops, spec.operation, spec.work_count);
+                            match sp != BVC_OK {
+                                true -> BvcVregRes { status: sp, vreg: 0u32, aliased: false },
+                                false -> {
+                                    let sd: u8 = bvc_push_def(st, defs, spec.result_value, inp.vreg, spec.result_def_site, spec.result_type, false);
+                                    BvcVregRes { status: sd, vreg: inp.vreg, aliased: true }
+                                }
+                            }
+                        },
+                        false -> {
+                            let k: u32 = norm_key(st.keys, norm);
+                            match k == 0u32 {
+                                true -> BvcVregRes {
+                                        status: BVC_ERR_UNSUPPORTED_SHAPE,
+                                        vreg: 0u32,
+                                        aliased: false
+                                    },
+                                false -> {
+                                    let out: u32 = bvc_alloc(st);
+                                    let se: u8 = bvc_push_inst(
+                                        st,
+                                        insts,
+                                        BvcInst {
+                                            kind: BvcInstKind::NormalizeCarrier,
+                                            constraint_key: k,
+                                            operation: spec.operation,
+                                            aux_u64: spec.result_type.bits,
+                                            sub_kind: norm as u8,
+                                            operand_count: 2u8,
+                                            op0: inp.vreg,
+                                            op1: out
+                                        }
+                                    );
+                                    match se != BVC_OK {
+                                        true -> BvcVregRes { status: se, vreg: 0u32, aliased: false },
+                                        false -> {
+                                            let sd: u8 = bvc_push_def(st, defs, spec.result_value, out, spec.result_def_site, spec.result_type, false);
+                                            BvcVregRes { status: sd, vreg: out, aliased: false }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
