@@ -2661,7 +2661,7 @@ fn lowers_boundary_declaration_and_boundary_call() {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+    let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
         dense_index: &dense_index,
         resolved: &resolved,
@@ -2711,6 +2711,24 @@ fn lowers_boundary_declaration_and_boundary_call() {
             .contract,
         [0; 32],
         "CheckedMachineDeclaration.contract must be non-zero for Stage 07 publication"
+    );
+
+    super::populate_side_table_proof_scope(
+        &mut elaboration,
+        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+    );
+    let scope = &elaboration.module.scalars.scalar_applications.proof_scope;
+    let headers: Vec<_> = scope
+        .callable_headers
+        .iter()
+        .map(|(_, header)| header.declaration)
+        .collect();
+    assert_eq!(
+        headers,
+        [
+            terminal_psi::ProofDeclarationId(1),
+            terminal_psi::ProofDeclarationId(2)
+        ]
     );
 }
 
