@@ -690,13 +690,13 @@ machine emit_fragment_stores_loop(
                                             );
                                             match st_st {
                                                 LcStatus::Ok -> emit_fragment_stores_loop(arr, len, operation_id, destination, src_byte_offset, idx + 1u64, st),
-                                                other -> other
+                                                _ -> st_st
                                             }
                                         },
-                                        other -> other
+                                        _ -> st_pp
                                     }
                                 },
-                                other -> other
+                                _ -> st_fp
                             }
                         }
                     }
@@ -886,7 +886,7 @@ machine emit_cross_references_loop(
             );
             match st_em {
                 LcStatus::Ok -> emit_cross_references_loop(operation_id, place_id, indices, consumed, idx + 1u64, next_reg, st),
-                other -> StepRegResult { status: other, reg: 0u32 }
+                _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
     }
@@ -931,7 +931,7 @@ machine emit_scale_indices_loop(
             );
             match st_em {
                 LcStatus::Ok -> emit_scale_indices_loop(operation_id, place_id, byte_offset, indices, idx + 1u64, next_reg, st),
-                other -> StepRegResult { status: other, reg: 0u32 }
+                _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
     }
@@ -1333,9 +1333,8 @@ machine try_same_block_leaf_copy_alias(
                                                                 pointer_reg: adj,
                                                                 emitted_instruction: st.inst_len > before_insts
                                                             },
-                                                        other ->
-                                                            SameBlockResult {
-                                                                status: other,
+                                                        _ -> SameBlockResult {
+                                                                status: st_ba,
                                                                 matched: false,
                                                                 pointer_reg: 0u32,
                                                                 emitted_instruction: false
@@ -1343,16 +1342,16 @@ machine try_same_block_leaf_copy_alias(
                                                     }
                                                 }
                                             },
-                                        other -> SameBlockResult {
-                                                status: other,
+                                        _ -> SameBlockResult {
+                                                status: sc.status,
                                                 matched: false,
                                                 pointer_reg: 0u32,
                                                 emitted_instruction: false
                                             }
                                     }
                                 },
-                                other -> SameBlockResult {
-                                        status: other,
+                                _ -> SameBlockResult {
+                                        status: xr.status,
                                         matched: false,
                                         pointer_reg: 0u32,
                                         emitted_instruction: false
@@ -1483,7 +1482,7 @@ machine emit_leaf_copy_local_slot_path(
                                             );
                                             match st_cf {
                                                 LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, dst_ptr),
-                                                other -> other
+                                                _ -> st_cf
                                             }
                                         },
                                         LcStatus::CapacityError -> LcStatus::CapacityError,
@@ -1567,16 +1566,16 @@ machine emit_leaf_copy_local_slot_path(
                                                                             };
                                                                             match st_oc {
                                                                                 LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, dst_ptr),
-                                                                                other -> other
+                                                                                _ -> st_oc
                                                                             }
                                                                         },
-                                                                        other -> other
+                                                                        _ -> st_cb
                                                                     }
                                                                 },
-                                                                other -> other
+                                                                _ -> sc.status
                                                             }
                                                         },
-                                                        other -> other
+                                                        _ -> xr.status
                                                     }
                                                 }
                                             }
@@ -1586,7 +1585,7 @@ machine emit_leaf_copy_local_slot_path(
                             }
                         }
                     },
-                other -> other
+                _ -> st_fa
             }
         }
     }
@@ -1636,7 +1635,7 @@ machine emit_leaf_copy_after_shared(
                                     let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
                                     match st_pp {
                                         LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, up.reg_id),
-                                        other -> other
+                                        _ -> st_pp
                                     }
                                 },
                                 false -> {
@@ -1662,7 +1661,7 @@ machine emit_leaf_copy_after_shared(
                                     );
                                     match st_ba {
                                         LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, adj),
-                                        other -> other
+                                        _ -> st_ba
                                     }
                                 }
                             }
@@ -1698,16 +1697,16 @@ machine emit_leaf_copy_after_immutable(
                                             let st_pi: LcStatus = lc_record_pending_indices_loop(indices, 0u64, st);
                                             match st_pi {
                                                 LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, sb.pointer_reg),
-                                                other -> other
+                                                _ -> st_pi
                                             }
                                         },
-                                        other -> other
+                                        _ -> st_pp
                                     }
                                 }
                             },
                         false -> emit_leaf_copy_local_slot_path(input, indices, st)
                     },
-                other -> other
+                _ -> sb.status
             }
         }
     }
@@ -1824,7 +1823,7 @@ machine emit_deferred_reseat(
                             let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
                             match st_pp {
                                 LcStatus::Ok -> lc_push_pointer(st, input.dest_place_id, up.reg_id),
-                                other -> other
+                                _ -> st_pp
                             }
                         },
                         false -> {
@@ -1866,7 +1865,7 @@ machine emit_deferred_reseat(
                                                                     st.packed_vector_len = pv_idx + 1u64;
                                                                     LcStatus::Ok
                                                                 },
-                                                                other -> other
+                                                                _ -> st_pp
                                                             }
                                                         }
                                                     }
@@ -1874,7 +1873,7 @@ machine emit_deferred_reseat(
                                             }
                                         }
                                     },
-                                other -> other
+                                _ -> ff.status
                             }
                         }
                     }
@@ -2015,7 +2014,7 @@ public machine emit_reseat(
                                                         }
                                                     }
                                                 },
-                                                other -> other
+                                                _ -> root_step.status
                                             }
                                         }
                                     }
@@ -2153,9 +2152,9 @@ public machine emit_project_operand(
                                                         byte_offset: input.geometry_byte_offset,
                                                         index_start: input.cross_ref_consumed_indices
                                                     },
-                                                other ->
+                                                _ ->
                                                     LcProjectedOperand {
-                                                        status: other,
+                                                        status: sc.status,
                                                         has_pointer: false,
                                                         pointer_reg: 0u32,
                                                         byte_offset: 0u32,
@@ -2163,9 +2162,9 @@ public machine emit_project_operand(
                                                     }
                                             }
                                         },
-                                        other ->
+                                        _ ->
                                             LcProjectedOperand {
-                                                status: other,
+                                                status: xr.status,
                                                 has_pointer: false,
                                                 pointer_reg: 0u32,
                                                 byte_offset: 0u32,
@@ -2245,7 +2244,7 @@ public machine emit_copy_operand(
                                     }
                                 }
                             },
-                        other -> other
+                        _ -> proj.status
                     }
                 }
             }

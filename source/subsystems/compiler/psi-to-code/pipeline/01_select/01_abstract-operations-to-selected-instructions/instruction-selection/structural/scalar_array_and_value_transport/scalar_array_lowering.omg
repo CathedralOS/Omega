@@ -1985,7 +1985,7 @@ machine emit_elements_loop(
                                                             );
                                                             match st_em {
                                                                 SaEstablishStatus::Ok -> emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st),
-                                                                other -> other
+                                                                _ -> st_em
                                                             }
                                                         },
                                                         false -> {
@@ -2015,7 +2015,7 @@ machine emit_elements_loop(
                                                                     match st_em {
                                                                         SaEstablishStatus::Ok ->
                                                                             emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st),
-                                                                        other -> other
+                                                                        _ -> st_em
                                                                     }
                                                                 }
                                                             }
@@ -2084,10 +2084,10 @@ machine emit_local_slot_path(
                             let st_elems: SaEstablishStatus = emit_elements_loop(input, elements, ptr, 0u64, st);
                             match st_elems {
                                 SaEstablishStatus::Ok -> register_pointer(st, input.established_place_id, ptr),
-                                other -> other
+                                _ -> st_elems
                             }
                         },
-                        other -> other
+                        _ -> st_fa
                     }
                 }
             }
@@ -2183,7 +2183,7 @@ public machine emit_scalar_array_establish(
                     );
                     match st_em {
                         SaEstablishStatus::Ok -> register_pointer(st, input.established_place_id, ptr),
-                        other -> other
+                        _ -> st_em
                     }
                 }
             }
@@ -2229,7 +2229,7 @@ public machine emit_scalar_array_establish(
                                                     );
                                                     match st_off {
                                                         SaEstablishStatus::Ok -> register_pointer(st, input.established_place_id, shifted),
-                                                        other -> other
+                                                        _ -> st_off
                                                     }
                                                 }
                                             }
