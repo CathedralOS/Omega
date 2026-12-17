@@ -154,3 +154,33 @@ public machine foundation_full_prop_rank(
 ) -> u8 {
     |fe|::fe_full_prop_rank(kind)
 }
+
+public machine foundation_memory_ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    |fe|::fe_memory_ordering_valid_for_load(ordering)
+}
+
+public machine foundation_packed_integer_is_valid(
+    primitive: u16
+) -> bool {
+    |fe|::fe_packed_integer_is_valid(primitive)
+}
+
+public machine foundation_stage_is_valid(
+    stage_id: u16
+) -> bool {
+    |fe|::fe_stage_is_valid(stage_id)
+}
+
+public machine foundation_psi_opt_valid(
+    tag: u8
+) -> bool {
+    |fe|::fe_psi_opt_valid(tag)
+}
+
+public machine foundation_clamp_budget_workers(
+    requested: u64
+) -> u64 {
+    |fe|::fe_clamp_budget_workers(requested)
+}

@@ -22,6 +22,24 @@ use semantic-records/storage/authored_storage.omg as astor;
 use semantic-records/storage/storage_records.omg as srec;
 use semantic-records/storage/structural_path_encoding.omg as spe;
 use worker-budget/parallel.omg as par;
+use declaration-identity/fnv_table.omg as dfnv;
+use language-core/intrinsics/atomic.omg as lcat;
+use language-core/intrinsics/packed_integer_intrinsics.omg as lcpk;
+use language-core/machine/register_operations.omg as lcro;
+use language-core/machine/scratch_registers.omg as lcsr;
+use measurements/source.omg as msrc;
+use numerics/float_projection.omg as fproj;
+use numerics/float_semantics.omg as fsem;
+use numerics/integer_bounds.omg as ibnd;
+use optimization-selections/psi_selections.omg as osel;
+use semantic-records/proofs/float_meaning_clauses.omg as fmc;
+use semantic-records/proofs/proof_terms.omg as pterm;
+use semantic-records/proofs/propositions.omg as props;
+use semantic-records/scalars/expression_ops.omg as eops;
+use semantic-records/scalars/scalar_terms.omg as sterms;
+use semantic-records/storage/content.omg as scont;
+use semantic-records/storage/value_ids.omg as vids;
+use worker-budget/worker_budget.omg as wbud;
 
 // 1. check-site/check_site.omg
 public machine fe_check_site_equals(
@@ -191,4 +209,177 @@ public machine fe_par_chunk_count(
     chunk_size: u64
 ) -> u64 {
     |par|::par_chunk_count(slice_len, chunk_size)
+}
+
+// 19. declaration-identity/fnv_table.omg
+public machine fe_span_decl_key_eq(
+    left: |dfnv|::SpanDeclKey,
+    right: |dfnv|::SpanDeclKey
+) -> bool {
+    |dfnv|::span_decl_key_eq(left, right)
+}
+
+public machine fe_span_decl_key_hash(
+    key: |dfnv|::SpanDeclKey
+) -> u64 {
+    |dfnv|::span_decl_key_hash(key)
+}
+
+// 20. language-core/intrinsics/atomic.omg
+public machine fe_memory_ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    |lcat|::memory_ordering_valid_for_load(ordering)
+}
+
+// 21. language-core/intrinsics/packed_integer_intrinsics.omg
+public machine fe_packed_integer_is_valid(
+    primitive: u16
+) -> bool {
+    |lcpk|::packed_integer_is_valid(primitive)
+}
+
+// 22. language-core/machine/register_operations.omg
+public machine fe_sysreg_is_writable(
+    id: u8
+) -> bool {
+    |lcro|::sysreg_is_writable(id)
+}
+
+// 23. language-core/machine/scratch_registers.omg
+public machine fe_asm_scratch_name(
+    slot: u64
+) -> @[u8] {
+    |lcsr|::asm_scratch_name(slot)
+}
+
+// 24. measurements/source.omg
+public machine fe_stage_is_valid(
+    stage_id: u16
+) -> bool {
+    |msrc|::stage_is_valid(stage_id)
+}
+
+public machine fe_stage_label_len(
+    stage_id: u16
+) -> u64 {
+    |msrc|::stage_label_len(stage_id)
+}
+
+// 25. numerics/float_projection.omg
+public machine fe_float_proj_from_source_identity(
+    namespace: @[u8],
+    name: @[u8]
+) -> u8 {
+    |fproj|::float_proj_from_source_identity(namespace, name)
+}
+
+// 26. numerics/float_semantics.omg
+public machine fe_float_format_eq(
+    a: |fsem|::FloatFormat,
+    b: |fsem|::FloatFormat
+) -> bool {
+    |fsem|::float_format_eq(a, b)
+}
+
+// 27. numerics/integer_bounds.omg
+public machine fe_evaluate_integer_bounds(
+    steps: @[|ibnd|::IntegerBoundStep],
+    obs_present: @[bool],
+    obs_values: @[i64]
+) -> |ibnd|::BoundsEvalResult
+    requires obs_present.length == obs_values.length
+{
+    |ibnd|::evaluate_integer_bounds(steps, obs_present, obs_values)
+}
+
+// 28. optimization-selections/psi_selections.omg
+public machine fe_psi_opt_valid(
+    tag: u8
+) -> bool {
+    |osel|::psi_opt_valid(tag)
+}
+
+public machine fe_psi_selections_is_empty(
+    sel: |osel|::PsiOptimizationSelections
+) -> bool {
+    |osel|::psi_selections_is_empty(sel)
+}
+
+// 29. semantic-records/proofs/float_meaning_clauses.omg
+public machine fe_fm_value_eq(
+    a: @|fmc|::FloatMeaningValue,
+    b: @|fmc|::FloatMeaningValue
+) -> bool {
+    |fmc|::fm_value_eq(a, b)
+}
+
+// 30. semantic-records/proofs/proof_terms.omg
+public machine fe_proof_term_rank(
+    kind: u8
+) -> u8 {
+    |pterm|::proof_term_rank(kind)
+}
+
+public machine fe_validate_proof_term_node(
+    node: |pterm|::ProofTermNode
+) -> u8 {
+    |pterm|::validate_proof_term_node(node)
+}
+
+// 31. semantic-records/proofs/propositions.omg
+public machine fe_prop_scalar_type_eq(
+    a: |sc|::ScalarTypeDesc,
+    b: |sc|::ScalarTypeDesc
+) -> bool {
+    |props|::scalar_type_eq(a, b)
+}
+
+// 32. semantic-records/scalars/expression_ops.omg
+public machine fe_integer_math_is_leaf(
+    kind: u8
+) -> bool {
+    |eops|::integer_math_is_leaf(kind)
+}
+
+public machine fe_scalar_term_rank(
+    kind: u8
+) -> u8 {
+    |eops|::scalar_term_rank(kind)
+}
+
+// 33. semantic-records/scalars/scalar_terms.omg
+public machine fe_scalar_type_equals(
+    left_type: |sc|::ScalarTypeDesc,
+    right_type: |sc|::ScalarTypeDesc
+) -> bool {
+    |sterms|::scalar_type_equals(left_type, right_type)
+}
+
+// 34. semantic-records/storage/content.omg
+public machine fe_content_projection_scalar_is_leaf(
+    scalar_kind: u8
+) -> bool {
+    |scont|::content_projection_scalar_is_leaf(scalar_kind)
+}
+
+// 35. semantic-records/storage/value_ids.omg
+public machine fe_value_set_contains(
+    set: @|vids|::ValueIdOccurrenceSet,
+    value_id: u64
+) -> bool {
+    |vids|::value_set_contains(set, value_id)
+}
+
+// 36. worker-budget/worker_budget.omg
+public machine fe_clamp_budget_workers(
+    requested: u64
+) -> u64 {
+    |wbud|::clamp_budget_workers(requested)
+}
+
+public machine fe_default_host_workers(
+    available: u64
+) -> u64 {
+    |wbud|::default_host_workers(available)
 }

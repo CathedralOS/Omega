@@ -16,6 +16,20 @@ use semantic-records/scalars/scalars.omg as sc;
 use semantic-records/storage/authored_storage.omg as astor;
 use semantic-records/storage/storage_records.omg as srec;
 use semantic-records/storage/structural_path_encoding.omg as spe;
+use declaration-identity/fnv_table.omg as dfnv;
+use language-core/intrinsics/atomic.omg as lcat;
+use language-core/intrinsics/packed_integer_intrinsics.omg as lcpk;
+use language-core/machine/register_operations.omg as lcro;
+use measurements/source.omg as msrc;
+use numerics/float_projection.omg as fproj;
+use numerics/float_semantics.omg as fsem;
+use numerics/integer_bounds.omg as ibnd;
+use optimization-selections/psi_selections.omg as osel;
+use semantic-records/proofs/float_meaning_clauses.omg as fmc;
+use semantic-records/proofs/proof_terms.omg as pterm;
+use semantic-records/proofs/propositions.omg as props;
+use semantic-records/scalars/scalar_terms.omg as sterms;
+use semantic-records/storage/value_ids.omg as vids;
 use foundation_entrypoints.omg as fe;
 use foundation_wiring.omg as fw;
 
@@ -253,4 +267,118 @@ public machine test_wired_all_foundation_entrypoints()
     require_true(!|fw|::foundation_scalar_bin_is_valid(255u8));
     require_true(|fw|::foundation_segment_tag_from_byte(|spe|::SEG_TAG_FIELD) == |spe|::SEG_TAG_FIELD);
     require_true(|fw|::foundation_par_chunk_count(10u64, 4u64) == 3u64);
+}
+
+public machine test_wired_remaining_foundation_entrypoints()
+    satisfies FoundationWiringTests::run
+    crashes? Trap
+{
+    // 19. declaration-identity/fnv_table.omg
+    let k1: |dfnv|::SpanDeclKey = |dfnv|::span_decl_key_new(0u32, 8u32, 1u32);
+    let k2: |dfnv|::SpanDeclKey = |dfnv|::span_decl_key_new(4u32, 8u32, 1u32);
+    require_true(|fe|::fe_span_decl_key_eq(k1, k1));
+    require_true(!|fe|::fe_span_decl_key_eq(k1, k2));
+    require_true(|fe|::fe_span_decl_key_hash(k1) != 0u64);
+
+    // 20. language-core/intrinsics/atomic.omg
+    require_true(|fe|::fe_memory_ordering_valid_for_load(|lcat|::MEM_RECEIVE));
+    require_true(!|fe|::fe_memory_ordering_valid_for_load(|lcat|::MEM_PUBLISH));
+    require_true(|fw|::foundation_memory_ordering_valid_for_load(|lcat|::MEM_GLOBAL_ORDER));
+    require_true(!|fw|::foundation_memory_ordering_valid_for_load(255u8));
+
+    // 21. language-core/intrinsics/packed_integer_intrinsics.omg
+    require_true(|fe|::fe_packed_integer_is_valid(|lcpk|::PACKED_WRAPPING_ADD_I16X8));
+    require_true(!|fe|::fe_packed_integer_is_valid(65535u16));
+    require_true(|fw|::foundation_packed_integer_is_valid(0u16));
+    require_true(!|fw|::foundation_packed_integer_is_valid(9999u16));
+
+    // 22. language-core/machine/register_operations.omg
+    require_true(|fe|::fe_sysreg_is_writable(|lcro|::SYSREG_CR0));
+    require_true(!|fe|::fe_sysreg_is_writable(255u8));
+
+    // 23. language-core/machine/scratch_registers.omg
+    require_true(|fe|::fe_asm_scratch_name(0u64).length > 0u64);
+    require_true(|fe|::fe_asm_scratch_name(999u64).length == 0u64);
+
+    // 24. measurements/source.omg
+    require_true(|fe|::fe_stage_is_valid(|msrc|::STAGE_LOAD_FILES));
+    require_true(!|fe|::fe_stage_is_valid(|msrc|::STAGE_NONE));
+    require_true(|fe|::fe_stage_label_len(|msrc|::STAGE_LOAD_FILES) > 0u64);
+    require_true(|fe|::fe_stage_label_len(999u16) == 0u64);
+    require_true(|fw|::foundation_stage_is_valid(|msrc|::STAGE_PUBLISH));
+    require_true(!|fw|::foundation_stage_is_valid(0u16));
+
+    // 25. numerics/float_projection.omg
+    let ns_flt: [u8; 5] = "Float";
+    let fn_m32: [u8; 9] = "meaning32";
+    let fn_bad: [u8; 3] = "bad";
+    require_true(|fe|::fe_float_proj_from_source_identity(@ns_flt[..], @fn_m32[..]) == |fproj|::FLOAT_PROJ_MEANING32);
+    require_true(|fe|::fe_float_proj_from_source_identity(@ns_flt[..], @fn_bad[..]) == |fproj|::FLOAT_PROJ_NONE);
+
+    // 26. numerics/float_semantics.omg
+    let f32_fmt: |fsem|::FloatFormat = |fsem|::float_format_binary32();
+    let f64_fmt: |fsem|::FloatFormat = |fsem|::float_format_binary64();
+    require_true(|fe|::fe_float_format_eq(f32_fmt, f32_fmt));
+    require_true(!|fe|::fe_float_format_eq(f32_fmt, f64_fmt));
+
+    // 27. numerics/integer_bounds.omg
+    let ok_steps: [|ibnd|::IntegerBoundStep; 1] = [|ibnd|::IntegerBoundStep { low: 1i64, high: 5i64, obs_index: 0u32, kind: |ibnd|::STEP_BOUNDS }];
+    let empty_steps: [|ibnd|::IntegerBoundStep; 0] = [];
+    let empty_pres: [bool; 0] = [];
+    let empty_vals: [i64; 0] = [];
+    let ib_ok: |ibnd|::BoundsEvalResult = |fe|::fe_evaluate_integer_bounds(@ok_steps[..], @empty_pres[..], @empty_vals[..]);
+    require_true(ib_ok.status == 0u8 && ib_ok.low == 1i64 && ib_ok.high == 5i64);
+    let ib_bad: |ibnd|::BoundsEvalResult = |fe|::fe_evaluate_integer_bounds(@empty_steps[..], @empty_pres[..], @empty_vals[..]);
+    require_true(ib_bad.status != 0u8);
+
+    // 28. optimization-selections/psi_selections.omg
+    require_true(|fe|::fe_psi_opt_valid(1u8));
+    require_true(!|fe|::fe_psi_opt_valid(255u8));
+    require_true(|fe|::fe_psi_selections_is_empty(|osel|::psi_selections_empty()));
+    require_true(|fw|::foundation_psi_opt_valid(1u8));
+    require_true(!|fw|::foundation_psi_opt_valid(0u8));
+
+    // 29. semantic-records/proofs/float_meaning_clauses.omg
+    let fmv_a: |fmc|::FloatMeaningValue = zero_value::<|fmc|::FloatMeaningValue>();
+    mutable fmv_b: |fmc|::FloatMeaningValue = zero_value::<|fmc|::FloatMeaningValue>();
+    fmv_b.kind = 1u8;
+    require_true(|fe|::fe_fm_value_eq(@fmv_a, @fmv_a));
+    require_true(!|fe|::fe_fm_value_eq(@fmv_a, @fmv_b));
+
+    // 30. semantic-records/proofs/proof_terms.omg
+    require_true(|fe|::fe_proof_term_rank(0u8) == 0u8);
+    require_true(|fe|::fe_proof_term_rank(255u8) == 255u8);
+    let bad_pt: |pterm|::ProofTermNode = zero_value::<|pterm|::ProofTermNode>();
+    require_true(|fe|::fe_validate_proof_term_node(bad_pt) != |pterm|::PROOF_OK);
+
+    // 31. semantic-records/proofs/propositions.omg
+    let p_bool: |sc|::ScalarTypeDesc = |props|::scalar_type_bool();
+    let p_flt: |sc|::ScalarTypeDesc = |props|::scalar_type_float(0u8);
+    require_true(|fe|::fe_prop_scalar_type_eq(p_bool, p_bool));
+    require_true(!|fe|::fe_prop_scalar_type_eq(p_bool, p_flt));
+
+    // 32. semantic-records/scalars/expression_ops.omg
+    require_true(|fe|::fe_integer_math_is_leaf(0u8));
+    require_true(!|fe|::fe_integer_math_is_leaf(255u8));
+    require_true(|fe|::fe_scalar_term_rank(255u8) == 255u8);
+
+    // 33. semantic-records/scalars/scalar_terms.omg
+    let st_bool: |sc|::ScalarTypeDesc = |sterms|::scalar_type_boolean();
+    let st_flt: |sc|::ScalarTypeDesc = |sterms|::scalar_type_ieee_float(0u8);
+    require_true(|fe|::fe_scalar_type_equals(st_bool, st_bool));
+    require_true(!|fe|::fe_scalar_type_equals(st_bool, st_flt));
+
+    // 34. semantic-records/storage/content.omg
+    require_true(|fe|::fe_content_projection_scalar_is_leaf(0u8));
+    require_true(!|fe|::fe_content_projection_scalar_is_leaf(255u8));
+
+    // 35. semantic-records/storage/value_ids.omg
+    let empty_vset: |vids|::ValueIdOccurrenceSet = zero_value::<|vids|::ValueIdOccurrenceSet>();
+    require_true(!|fe|::fe_value_set_contains(@empty_vset, 1u64));
+
+    // 36. worker-budget/worker_budget.omg
+    require_true(|fe|::fe_clamp_budget_workers(0u64) == 1u64);
+    require_true(|fe|::fe_clamp_budget_workers(4u64) == 4u64);
+    require_true(|fe|::fe_default_host_workers(8u64) >= 1u64);
+    require_true(|fw|::foundation_clamp_budget_workers(0u64) == 1u64);
 }
