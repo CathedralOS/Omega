@@ -1,6 +1,6 @@
 //! Erased integer arithmetic and declaration identity both contain scalar
 //! expressions. Their operands use the same machine-local scalar table.
-use super::arena::{Rows, Slices, Span, postorder};
+use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use super::scalar::{TermId, Terms};
 use numerics::float_projection::FloatProjectionContractIdentity;
 use numerics::float_semantics::FloatSemanticContractIdentity;
@@ -33,6 +33,49 @@ impl Mathematics {
     }
 
     pub fn intern(&mut self, term: &IntegerMathTerm, terms: &mut Terms) -> u32 {
+        self.intern_bounded(term, terms, INLINE_RECURSION_DEPTH)
+    }
+
+    fn intern_bounded(&mut self, term: &IntegerMathTerm, terms: &mut Terms, depth: u8) -> u32 {
+        use IntegerMathTerm as T;
+        if depth == 0 {
+            return self.intern_iterative(term, terms);
+        }
+        let next = depth - 1;
+        let node = match term {
+            T::IntegerLiteral(value) => Math::Literal(*value),
+            T::MathValue { source_type, value } => Math::Value(*source_type, *value),
+            T::Embed(value) => Math::Embed(terms.intern(value)),
+            T::Add(a, b) => Math::Add(
+                self.intern_bounded(a, terms, next),
+                self.intern_bounded(b, terms, next),
+            ),
+            T::Subtract(a, b) => Math::Subtract(
+                self.intern_bounded(a, terms, next),
+                self.intern_bounded(b, terms, next),
+            ),
+            T::Multiply(a, b) => Math::Multiply(
+                self.intern_bounded(a, terms, next),
+                self.intern_bounded(b, terms, next),
+            ),
+            T::ShiftLeft { value, count } => Math::ShiftLeft(
+                self.intern_bounded(value, terms, next),
+                self.intern_bounded(count, terms, next),
+            ),
+            T::Quotient(a, b) => Math::Quotient(
+                self.intern_bounded(a, terms, next),
+                self.intern_bounded(b, terms, next),
+            ),
+            T::Remainder(a, b) => Math::Remainder(
+                self.intern_bounded(a, terms, next),
+                self.intern_bounded(b, terms, next),
+            ),
+        };
+        self.0.intern(node)
+    }
+
+    #[cold]
+    fn intern_iterative(&mut self, term: &IntegerMathTerm, terms: &mut Terms) -> u32 {
         use IntegerMathTerm as T;
         postorder(
             term,
@@ -66,6 +109,48 @@ impl Mathematics {
     }
 
     pub fn term(&self, id: u32, terms: &Terms) -> IntegerMathTerm {
+        self.term_bounded(id, terms, INLINE_RECURSION_DEPTH)
+    }
+
+    fn term_bounded(&self, id: u32, terms: &Terms, depth: u8) -> IntegerMathTerm {
+        use IntegerMathTerm as T;
+        if depth == 0 {
+            return self.term_iterative(id, terms);
+        }
+        let next = depth - 1;
+        match *self.0.get(id) {
+            Math::Literal(literal) => T::IntegerLiteral(literal),
+            Math::Value(source_type, value) => T::MathValue { source_type, value },
+            Math::Embed(id) => T::Embed(Box::new(terms.term(id))),
+            Math::Add(a, b) => T::Add(
+                Box::new(self.term_bounded(a, terms, next)),
+                Box::new(self.term_bounded(b, terms, next)),
+            ),
+            Math::Subtract(a, b) => T::Subtract(
+                Box::new(self.term_bounded(a, terms, next)),
+                Box::new(self.term_bounded(b, terms, next)),
+            ),
+            Math::Multiply(a, b) => T::Multiply(
+                Box::new(self.term_bounded(a, terms, next)),
+                Box::new(self.term_bounded(b, terms, next)),
+            ),
+            Math::ShiftLeft(a, b) => T::ShiftLeft {
+                value: Box::new(self.term_bounded(a, terms, next)),
+                count: Box::new(self.term_bounded(b, terms, next)),
+            },
+            Math::Quotient(a, b) => T::Quotient(
+                Box::new(self.term_bounded(a, terms, next)),
+                Box::new(self.term_bounded(b, terms, next)),
+            ),
+            Math::Remainder(a, b) => T::Remainder(
+                Box::new(self.term_bounded(a, terms, next)),
+                Box::new(self.term_bounded(b, terms, next)),
+            ),
+        }
+    }
+
+    #[cold]
+    fn term_iterative(&self, id: u32, terms: &Terms) -> IntegerMathTerm {
         use IntegerMathTerm as T;
         postorder(
             id,
@@ -155,11 +240,9 @@ impl Identities {
                 let operand = match &value.operand {
                     ClauseOperand::Scalar(term) => Operand::Scalar(terms.intern(term)),
                     ClauseOperand::ProjectedInput(input) => {
-                        Operand::ProjectedInput(self.projected_inputs.intern(input.clone()))
+                        Operand::ProjectedInput(self.projected_inputs.intern_ref(input))
                     }
-                    ClauseOperand::Input(input) => {
-                        Operand::Input(self.inputs.intern(input.clone()))
-                    }
+                    ClauseOperand::Input(input) => Operand::Input(self.inputs.intern_ref(input)),
                     ClauseOperand::Formal(formal) => Operand::Formal(*formal),
                     ClauseOperand::Application {
                         declaration,

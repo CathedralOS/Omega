@@ -5,7 +5,7 @@ mod arena;
 mod operands;
 mod scalar;
 
-use self::arena::{Rows, SharedColumn, Slices, Span, postorder};
+use self::arena::{INLINE_RECURSION_DEPTH, Rows, SharedColumn, Slices, Span, postorder};
 use self::operands::{Identities, Identity, Mathematics};
 use self::scalar::{TermId, Terms};
 use numerics::float_projection::FloatProjectionContractIdentity;
@@ -145,9 +145,246 @@ impl MachinePropositions {
         (span, complete)
     }
 
-    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
+    fn record_interned_node(
+        &mut self,
+        term: &Proposition,
+        parts: &[FactId],
+        node: Node,
+        scratch: &mut Vec<ValueId>,
+    ) -> FactId {
         use Proposition as P;
+        let raw = self.rows.intern(node);
+        if raw as usize == self.inputs.len() {
+            let entry = match term {
+                P::Conjunction(_)
+                | P::Disjunction(_)
+                | P::Implication { .. }
+                | P::IsMere(_)
+                | P::Squash(_)
+                | P::Boxed(_)
+                | P::Universal { .. } => self.combine_child_inputs(parts, scratch),
+                P::Truth | P::Falsehood => (Span::EMPTY, true),
+                P::Atom(_)
+                | P::CpuSupports(_)
+                | P::IeeeFloatComparison { .. }
+                | P::StructuralCaseMembership { .. }
+                | P::ContentConservation(_) => (Span::EMPTY, false),
+                _ => {
+                    let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
+                    let mut inline_value_count = 0usize;
+                    let mut using_spill_buffer = false;
+                    let complete = term.visit_value_ids(|value_id| {
+                        if using_spill_buffer {
+                            scratch.push(value_id);
+                        } else if inline_value_count < inline_value_ids.len() {
+                            inline_value_ids[inline_value_count] = value_id;
+                            inline_value_count += 1;
+                        } else {
+                            scratch.clear();
+                            scratch.extend_from_slice(&inline_value_ids);
+                            scratch.push(value_id);
+                            using_spill_buffer = true;
+                        }
+                    });
+                    let span = if using_spill_buffer {
+                        scratch.sort_unstable();
+                        scratch.dedup();
+                        self.input_values.intern(scratch)
+                    } else {
+                        let inline_values = &mut inline_value_ids[..inline_value_count];
+                        if inline_values.len() > 1 {
+                            inline_values.sort_unstable();
+                            let mut unique_value_count = 1usize;
+                            for value_index in 1..inline_values.len() {
+                                if inline_values[value_index]
+                                    != inline_values[unique_value_count - 1]
+                                {
+                                    inline_values[unique_value_count] = inline_values[value_index];
+                                    unique_value_count += 1;
+                                }
+                            }
+                            self.input_values
+                                .intern(&inline_values[..unique_value_count])
+                        } else {
+                            self.input_values.intern(inline_values)
+                        }
+                    };
+                    (span, complete)
+                }
+            };
+            self.inputs.push(entry);
+        }
+        FactId(raw)
+    }
+
+    fn intern_atomic_node(&mut self, term: &Proposition) -> Node {
+        use Proposition as P;
+        match term {
+            P::Truth => Node::Truth,
+            P::Falsehood => Node::Falsehood,
+            P::CpuSupports(feature) => Node::CpuSupports(*feature),
+            P::Atom(id) => Node::Atom(*id),
+            P::Equal(a, b) => Node::Equal(self.terms.intern(a), self.terms.intern(b)),
+            P::LessThan(a, b) => Node::LessThan(self.terms.intern(a), self.terms.intern(b)),
+            P::LessOrEqual(a, b) => Node::LessOrEqual(self.terms.intern(a), self.terms.intern(b)),
+            P::IntegerMathEqual(a, b) => Node::MathEqual(
+                self.math.intern(a, &mut self.terms),
+                self.math.intern(b, &mut self.terms),
+            ),
+            P::IntegerMathLessThan(a, b) => Node::MathLessThan(
+                self.math.intern(a, &mut self.terms),
+                self.math.intern(b, &mut self.terms),
+            ),
+            P::IntegerMathLessOrEqual(a, b) => Node::MathLessOrEqual(
+                self.math.intern(a, &mut self.terms),
+                self.math.intern(b, &mut self.terms),
+            ),
+            P::IeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } => Node::FloatFields(
+                *kind,
+                *format,
+                self.float_fields.intern_ref(left),
+                self.float_fields.intern_ref(right),
+            ),
+            P::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } => Node::FloatScalars(
+                *kind,
+                *format,
+                self.terms.intern(left),
+                self.terms.intern(right),
+            ),
+            P::StructuralCaseMembership { subject, case } => {
+                Node::Case(self.subjects.intern_ref(subject), *case)
+            }
+            P::ContentConservation(content) => Node::Content(self.contents.intern_ref(content)),
+            P::FloatIntegerConversion(c) => Node::Conversion(self.conversions.intern((
+                self.terms.intern(&c.source),
+                self.terms.intern(&c.result),
+                c.projection,
+                c.operation,
+            ))),
+            P::IeeeFloatIntegerExact { source, target } => {
+                Node::FloatIntegerExact(self.terms.intern(source), *target)
+            }
+            P::IntegerIeeeFloatExact { source, target } => {
+                Node::IntegerFloatExact(self.terms.intern(source), *target)
+            }
+            P::DeclarationIdentity(identity) => {
+                Node::Identity(self.identities.intern(identity, &mut self.terms))
+            }
+            P::PortWritten { port, byte } => {
+                Node::PortWritten(self.terms.intern(port), self.terms.intern(byte))
+            }
+            P::ModelSpecificWritten { index, value } => {
+                Node::ModelSpecificWritten(self.terms.intern(index), self.terms.intern(value))
+            }
+            P::Conjunction(_)
+            | P::Disjunction(_)
+            | P::Implication { .. }
+            | P::IsMere(_)
+            | P::Squash(_)
+            | P::Boxed(_)
+            | P::Universal { .. } => unreachable!("compound proposition handled by caller"),
+        }
+    }
+
+    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
         let mut scratch = Vec::new();
+        self.intern_bounded(value, INLINE_RECURSION_DEPTH, &mut scratch)
+    }
+
+    fn intern_bounded(
+        &mut self,
+        term: &Proposition,
+        depth: u8,
+        scratch: &mut Vec<ValueId>,
+    ) -> FactId {
+        use Proposition as P;
+        if depth == 0 {
+            return self.intern_iterative(term, scratch);
+        }
+        let next = depth - 1;
+        match term {
+            P::Conjunction(parts) | P::Disjunction(parts) => {
+                let is_conj = matches!(term, P::Conjunction(_));
+                if parts.len() <= 4 {
+                    let mut inline = [FactId(0); 4];
+                    for (slot, part) in inline.iter_mut().zip(parts) {
+                        *slot = self.intern_bounded(part, next, scratch);
+                    }
+                    let slice = &inline[..parts.len()];
+                    let span = self.members.intern(slice);
+                    let node = if is_conj {
+                        Node::Conjunction(span)
+                    } else {
+                        Node::Disjunction(span)
+                    };
+                    self.record_interned_node(term, slice, node, scratch)
+                } else {
+                    let mut ids = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        ids.push(self.intern_bounded(part, next, scratch));
+                    }
+                    let span = self.members.intern(&ids);
+                    let node = if is_conj {
+                        Node::Conjunction(span)
+                    } else {
+                        Node::Disjunction(span)
+                    };
+                    self.record_interned_node(term, &ids, node, scratch)
+                }
+            }
+            P::Implication {
+                premise,
+                conclusion,
+            } => {
+                let a = self.intern_bounded(premise, next, scratch);
+                let b = self.intern_bounded(conclusion, next, scratch);
+                self.record_interned_node(term, &[a, b], Node::Implication(a, b), scratch)
+            }
+            P::IsMere(body) => {
+                let a = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[a], Node::IsMere(a), scratch)
+            }
+            P::Squash(body) => {
+                let a = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[a], Node::Squash(a), scratch)
+            }
+            P::Boxed(body) => {
+                let a = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[a], Node::Boxed(a), scratch)
+            }
+            P::Universal {
+                carrier,
+                binder,
+                body,
+            } => {
+                let a = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(
+                    term,
+                    &[a],
+                    Node::Universal(*carrier, *binder, a),
+                    scratch,
+                )
+            }
+            _ => {
+                let node = self.intern_atomic_node(term);
+                self.record_interned_node(term, &[], node, scratch)
+            }
+        }
+    }
+
+    #[cold]
+    fn intern_iterative(&mut self, value: &Proposition, scratch: &mut Vec<ValueId>) -> FactId {
+        use Proposition as P;
         postorder(
             value,
             |term, work| match term {
@@ -165,151 +402,20 @@ impl MachinePropositions {
                 let start = output.len() - count;
                 let parts = &output[start..];
                 let node = match term {
-                    P::Truth => Node::Truth,
-                    P::Falsehood => Node::Falsehood,
-                    P::CpuSupports(feature) => Node::CpuSupports(*feature),
-                    P::Atom(id) => Node::Atom(*id),
-                    P::Equal(a, b) => Node::Equal(self.terms.intern(a), self.terms.intern(b)),
-                    P::LessThan(a, b) => Node::LessThan(self.terms.intern(a), self.terms.intern(b)),
-                    P::LessOrEqual(a, b) => {
-                        Node::LessOrEqual(self.terms.intern(a), self.terms.intern(b))
-                    }
-                    P::IntegerMathEqual(a, b) => Node::MathEqual(
-                        self.math.intern(a, &mut self.terms),
-                        self.math.intern(b, &mut self.terms),
-                    ),
-                    P::IntegerMathLessThan(a, b) => Node::MathLessThan(
-                        self.math.intern(a, &mut self.terms),
-                        self.math.intern(b, &mut self.terms),
-                    ),
-                    P::IntegerMathLessOrEqual(a, b) => Node::MathLessOrEqual(
-                        self.math.intern(a, &mut self.terms),
-                        self.math.intern(b, &mut self.terms),
-                    ),
-                    P::IeeeFloatComparison {
-                        kind,
-                        format,
-                        left,
-                        right,
-                    } => Node::FloatFields(
-                        *kind,
-                        *format,
-                        self.float_fields.intern(left.clone()),
-                        self.float_fields.intern(right.clone()),
-                    ),
-                    P::ScalarIeeeFloatComparison {
-                        kind,
-                        format,
-                        left,
-                        right,
-                    } => Node::FloatScalars(
-                        *kind,
-                        *format,
-                        self.terms.intern(left),
-                        self.terms.intern(right),
-                    ),
-                    P::StructuralCaseMembership { subject, case } => {
-                        Node::Case(self.subjects.intern(subject.clone()), *case)
-                    }
                     P::Conjunction(_) => Node::Conjunction(self.members.intern(parts)),
                     P::Disjunction(_) => Node::Disjunction(self.members.intern(parts)),
                     P::Implication { .. } => Node::Implication(parts[0], parts[1]),
-                    P::ContentConservation(content) => {
-                        Node::Content(self.contents.intern(content.clone()))
-                    }
-                    P::FloatIntegerConversion(c) => Node::Conversion(self.conversions.intern((
-                        self.terms.intern(&c.source),
-                        self.terms.intern(&c.result),
-                        c.projection,
-                        c.operation,
-                    ))),
-                    P::IeeeFloatIntegerExact { source, target } => {
-                        Node::FloatIntegerExact(self.terms.intern(source), *target)
-                    }
-                    P::IntegerIeeeFloatExact { source, target } => {
-                        Node::IntegerFloatExact(self.terms.intern(source), *target)
-                    }
-                    P::DeclarationIdentity(identity) => {
-                        Node::Identity(self.identities.intern(identity, &mut self.terms))
-                    }
                     P::IsMere(_) => Node::IsMere(parts[0]),
                     P::Squash(_) => Node::Squash(parts[0]),
                     P::Boxed(_) => Node::Boxed(parts[0]),
                     P::Universal {
                         carrier, binder, ..
                     } => Node::Universal(*carrier, *binder, parts[0]),
-                    P::PortWritten { port, byte } => {
-                        Node::PortWritten(self.terms.intern(port), self.terms.intern(byte))
-                    }
-                    P::ModelSpecificWritten { index, value } => Node::ModelSpecificWritten(
-                        self.terms.intern(index),
-                        self.terms.intern(value),
-                    ),
+                    _ => self.intern_atomic_node(term),
                 };
-                let raw = self.rows.intern(node);
-                if raw as usize == self.inputs.len() {
-                    let entry = match term {
-                        P::Conjunction(_)
-                        | P::Disjunction(_)
-                        | P::Implication { .. }
-                        | P::IsMere(_)
-                        | P::Squash(_)
-                        | P::Boxed(_)
-                        | P::Universal { .. } => self.combine_child_inputs(parts, &mut scratch),
-                        P::Truth | P::Falsehood => (Span::EMPTY, true),
-                        P::Atom(_)
-                        | P::CpuSupports(_)
-                        | P::IeeeFloatComparison { .. }
-                        | P::StructuralCaseMembership { .. }
-                        | P::ContentConservation(_) => (Span::EMPTY, false),
-                        _ => {
-                            let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
-                            let mut inline_value_count = 0usize;
-                            let mut using_spill_buffer = false;
-                            let complete = term.visit_value_ids(|value_id| {
-                                if using_spill_buffer {
-                                    scratch.push(value_id);
-                                } else if inline_value_count < inline_value_ids.len() {
-                                    inline_value_ids[inline_value_count] = value_id;
-                                    inline_value_count += 1;
-                                } else {
-                                    scratch.clear();
-                                    scratch.extend_from_slice(&inline_value_ids);
-                                    scratch.push(value_id);
-                                    using_spill_buffer = true;
-                                }
-                            });
-                            let span = if using_spill_buffer {
-                                scratch.sort_unstable();
-                                scratch.dedup();
-                                self.input_values.intern(&scratch)
-                            } else {
-                                let inline_values = &mut inline_value_ids[..inline_value_count];
-                                if inline_values.len() > 1 {
-                                    inline_values.sort_unstable();
-                                    let mut unique_value_count = 1usize;
-                                    for value_index in 1..inline_values.len() {
-                                        if inline_values[value_index]
-                                            != inline_values[unique_value_count - 1]
-                                        {
-                                            inline_values[unique_value_count] =
-                                                inline_values[value_index];
-                                            unique_value_count += 1;
-                                        }
-                                    }
-                                    self.input_values
-                                        .intern(&inline_values[..unique_value_count])
-                                } else {
-                                    self.input_values.intern(inline_values)
-                                }
-                            };
-                            (span, complete)
-                        }
-                    };
-                    self.inputs.push(entry);
-                }
+                let id = self.record_interned_node(term, parts, node, scratch);
                 output.truncate(start);
-                FactId(raw)
+                id
             },
         )
     }
@@ -319,12 +425,132 @@ impl MachinePropositions {
         Some((self.input_values.get(span), complete))
     }
 
-    pub fn get(&self, id: FactId) -> Option<Proposition> {
+    fn expand_atomic_node(&self, node: Node) -> Proposition {
         use Proposition as P;
+        match node {
+            Node::Truth => P::Truth,
+            Node::Falsehood => P::Falsehood,
+            Node::CpuSupports(feature) => P::CpuSupports(feature),
+            Node::Atom(id) => P::Atom(id),
+            Node::Equal(a, b) => P::Equal(self.terms.term(a), self.terms.term(b)),
+            Node::LessThan(a, b) => P::LessThan(self.terms.term(a), self.terms.term(b)),
+            Node::LessOrEqual(a, b) => P::LessOrEqual(self.terms.term(a), self.terms.term(b)),
+            Node::MathEqual(a, b) => P::IntegerMathEqual(
+                self.math.term(a, &self.terms),
+                self.math.term(b, &self.terms),
+            ),
+            Node::MathLessThan(a, b) => P::IntegerMathLessThan(
+                self.math.term(a, &self.terms),
+                self.math.term(b, &self.terms),
+            ),
+            Node::MathLessOrEqual(a, b) => P::IntegerMathLessOrEqual(
+                self.math.term(a, &self.terms),
+                self.math.term(b, &self.terms),
+            ),
+            Node::FloatFields(kind, format, a, b) => P::IeeeFloatComparison {
+                kind,
+                format,
+                left: self.float_fields.get(a).clone(),
+                right: self.float_fields.get(b).clone(),
+            },
+            Node::FloatScalars(kind, format, a, b) => P::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left: self.terms.term(a),
+                right: self.terms.term(b),
+            },
+            Node::Case(subject, case) => P::StructuralCaseMembership {
+                subject: self.subjects.get(subject).clone(),
+                case,
+            },
+            Node::Content(id) => P::ContentConservation(self.contents.get(id).clone()),
+            Node::Conversion(id) => {
+                let (source, result, projection, operation) = *self.conversions.get(id);
+                P::FloatIntegerConversion(Box::new(FloatIntegerConversion {
+                    source: self.terms.term(source),
+                    result: self.terms.term(result),
+                    projection,
+                    operation,
+                }))
+            }
+            Node::FloatIntegerExact(id, target) => P::IeeeFloatIntegerExact {
+                source: self.terms.term(id),
+                target,
+            },
+            Node::IntegerFloatExact(id, target) => P::IntegerIeeeFloatExact {
+                source: self.terms.term(id),
+                target,
+            },
+            Node::Identity(identity) => {
+                P::DeclarationIdentity(self.identities.value(identity, &self.terms))
+            }
+            Node::PortWritten(port, byte) => P::PortWritten {
+                port: self.terms.term(port),
+                byte: self.terms.term(byte),
+            },
+            Node::ModelSpecificWritten(index, value) => P::ModelSpecificWritten {
+                index: self.terms.term(index),
+                value: self.terms.term(value),
+            },
+            Node::Conjunction(_)
+            | Node::Disjunction(_)
+            | Node::Implication(..)
+            | Node::IsMere(_)
+            | Node::Squash(_)
+            | Node::Boxed(_)
+            | Node::Universal(..) => unreachable!("compound node handled by caller"),
+        }
+    }
+
+    pub fn get(&self, id: FactId) -> Option<Proposition> {
         if id.0 as usize >= self.rows.len() {
             return None;
         }
-        Some(postorder(
+        Some(self.get_bounded(id, INLINE_RECURSION_DEPTH))
+    }
+
+    fn get_bounded(&self, id: FactId, depth: u8) -> Proposition {
+        use Proposition as P;
+        if depth == 0 {
+            return self.get_iterative(id);
+        }
+        let next = depth - 1;
+        let node = *self.rows.get(id.0);
+        match node {
+            Node::Conjunction(span) => P::Conjunction(
+                self.members
+                    .get(span)
+                    .iter()
+                    .map(|&child| self.get_bounded(child, next))
+                    .collect(),
+            ),
+            Node::Disjunction(span) => P::Disjunction(
+                self.members
+                    .get(span)
+                    .iter()
+                    .map(|&child| self.get_bounded(child, next))
+                    .collect(),
+            ),
+            Node::Implication(a, b) => P::Implication {
+                premise: Box::new(self.get_bounded(a, next)),
+                conclusion: Box::new(self.get_bounded(b, next)),
+            },
+            Node::IsMere(a) => P::IsMere(Box::new(self.get_bounded(a, next))),
+            Node::Squash(a) => P::Squash(Box::new(self.get_bounded(a, next))),
+            Node::Boxed(a) => P::Boxed(Box::new(self.get_bounded(a, next))),
+            Node::Universal(carrier, binder, a) => P::Universal {
+                carrier,
+                binder,
+                body: Box::new(self.get_bounded(a, next)),
+            },
+            _ => self.expand_atomic_node(node),
+        }
+    }
+
+    #[cold]
+    fn get_iterative(&self, id: FactId) -> Proposition {
+        use Proposition as P;
+        postorder(
             id,
             |id, work| match *self.rows.get(id.0) {
                 Node::Conjunction(span) | Node::Disjunction(span) => {
@@ -340,71 +566,14 @@ impl MachinePropositions {
                 let start = output.len() - count;
                 let mut children = output.drain(start..);
                 let mut child = || Box::new(children.next().expect("proposition child"));
-                match *self.rows.get(id.0) {
-                    Node::Truth => P::Truth,
-                    Node::Falsehood => P::Falsehood,
-                    Node::CpuSupports(feature) => P::CpuSupports(feature),
-                    Node::Atom(id) => P::Atom(id),
-                    Node::Equal(a, b) => P::Equal(self.terms.term(a), self.terms.term(b)),
-                    Node::LessThan(a, b) => P::LessThan(self.terms.term(a), self.terms.term(b)),
-                    Node::LessOrEqual(a, b) => {
-                        P::LessOrEqual(self.terms.term(a), self.terms.term(b))
-                    }
-                    Node::MathEqual(a, b) => P::IntegerMathEqual(
-                        self.math.term(a, &self.terms),
-                        self.math.term(b, &self.terms),
-                    ),
-                    Node::MathLessThan(a, b) => P::IntegerMathLessThan(
-                        self.math.term(a, &self.terms),
-                        self.math.term(b, &self.terms),
-                    ),
-                    Node::MathLessOrEqual(a, b) => P::IntegerMathLessOrEqual(
-                        self.math.term(a, &self.terms),
-                        self.math.term(b, &self.terms),
-                    ),
-                    Node::FloatFields(kind, format, a, b) => P::IeeeFloatComparison {
-                        kind,
-                        format,
-                        left: self.float_fields.get(a).clone(),
-                        right: self.float_fields.get(b).clone(),
-                    },
-                    Node::FloatScalars(kind, format, a, b) => P::ScalarIeeeFloatComparison {
-                        kind,
-                        format,
-                        left: self.terms.term(a),
-                        right: self.terms.term(b),
-                    },
-                    Node::Case(subject, case) => P::StructuralCaseMembership {
-                        subject: self.subjects.get(subject).clone(),
-                        case,
-                    },
+                let node = *self.rows.get(id.0);
+                match node {
                     Node::Conjunction(_) => P::Conjunction(children.collect()),
                     Node::Disjunction(_) => P::Disjunction(children.collect()),
                     Node::Implication(..) => P::Implication {
                         premise: child(),
                         conclusion: child(),
                     },
-                    Node::Content(id) => P::ContentConservation(self.contents.get(id).clone()),
-                    Node::Conversion(id) => {
-                        let (source, result, projection, operation) = *self.conversions.get(id);
-                        P::FloatIntegerConversion(Box::new(FloatIntegerConversion {
-                            source: self.terms.term(source),
-                            result: self.terms.term(result),
-                            projection,
-                            operation,
-                        }))
-                    }
-                    Node::FloatIntegerExact(id, target) => P::IeeeFloatIntegerExact {
-                        source: self.terms.term(id),
-                        target,
-                    },
-                    Node::IntegerFloatExact(id, target) => P::IntegerIeeeFloatExact {
-                        source: self.terms.term(id),
-                        target,
-                    },
-                    Node::Identity(identity) => {
-                        P::DeclarationIdentity(self.identities.value(identity, &self.terms))
-                    }
                     Node::IsMere(_) => P::IsMere(child()),
                     Node::Squash(_) => P::Squash(child()),
                     Node::Boxed(_) => P::Boxed(child()),
@@ -413,17 +582,10 @@ impl MachinePropositions {
                         binder,
                         body: child(),
                     },
-                    Node::PortWritten(port, byte) => P::PortWritten {
-                        port: self.terms.term(port),
-                        byte: self.terms.term(byte),
-                    },
-                    Node::ModelSpecificWritten(index, value) => P::ModelSpecificWritten {
-                        index: self.terms.term(index),
-                        value: self.terms.term(value),
-                    },
+                    _ => self.expand_atomic_node(node),
                 }
             },
-        ))
+        )
     }
 
     pub fn is_declaration_identity(&self, id: FactId) -> bool {
