@@ -1363,11 +1363,8 @@ pub(crate) fn select_with_descriptors(
                     }
                 }
             }
-            Operation::EstablishReference {
-                result,
-                storage: None,
-                ..
-            } => {
+            Operation::EstablishReference { result, .. }
+            | Operation::EstablishAccessReference { result, .. } => {
                 let byte_size = if let Some((resolver, _)) = &structural_geometry {
                     usize::try_from(
                         resolver
@@ -2517,11 +2514,37 @@ impl<'a> Selector<'a> {
             Operation::EstablishReference {
                 result,
                 source,
-                storage: None,
+                storage,
+                indices,
+                ..
+            } => match storage {
+                None => {
+                    self.establish_reference(
+                        result.place,
+                        source.place,
+                        &source.path,
+                        indices,
+                        false,
+                    )?;
+                }
+                Some(storage) => {
+                    self.establish_storage_reference(
+                        result.place,
+                        source.place,
+                        &source.path,
+                        *storage,
+                        indices,
+                    )?;
+                }
+            },
+            Operation::EstablishAccessReference {
+                result,
+                source,
+                correspondence,
                 indices,
                 ..
             } => {
-                self.establish_reference(result.place, source.place, &source.path, indices, false)?;
+                self.establish_access_reference(result.place, source, correspondence, indices)?;
             }
             Operation::UpgradeMutability {
                 result,
@@ -6395,6 +6418,209 @@ impl<'a> Selector<'a> {
         self.local_address(destination)?;
         self.code.push(Instruction::Store(SCRATCH, TEMP1));
         Ok(())
+    }
+
+    fn establish_storage_reference(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        storage: terminal_psi::ReferenceStorageView,
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        let dest_ty = self.place_type(destination)?;
+        let (access, referent) = {
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha storage reference")?;
+            let decl = resolver
+                .declaration(dest_ty)
+                .map_err(|err| format!("unknown Alpha storage reference type: {err:?}"))?;
+            match decl.shape {
+                StructuralTypeShape::Reference { access, referent } => (access, referent),
+                _ => return Err("Alpha storage reference result is not a reference type".into()),
+            }
+        };
+        if matches!(
+            access,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+        ) && self.readonly_param_places.binary_search(&source).is_ok()
+        {
+            return Err(
+                "Alpha cannot establish a mutable storage reference from a shared borrow".into(),
+            );
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&storage.byte_offset, |&(id, _)| id)
+        {
+            let offset_type = self.value_types[idx].1;
+            if !matches!(
+                offset_type,
+                ClosedScalarType::Integer(integer)
+                    if integer.sign() == IntegerSign::Unsigned && integer.bits() == 64
+            ) {
+                return Err("Alpha storage reference byte offset must be u64".into());
+            }
+        }
+        if path.is_empty() && indices.is_empty() {
+            let deref_local_ref = self.is_scalar_ref_descriptor(source)
+                || (self.param_pointers.binary_search(&source).is_err()
+                    && self.place_type(source).ok().is_some_and(|src_ty| {
+                        self.resolver.as_ref().is_some_and(|resolver| {
+                            matches!(
+                                resolver.declaration(src_ty).map(|decl| &decl.shape),
+                                Ok(StructuralTypeShape::Reference { .. })
+                            )
+                        })
+                    }));
+            self.local_address(source)?;
+            if deref_local_ref {
+                self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            }
+        } else {
+            self.resolve_local_path(source, path, indices)?;
+        }
+        self.code
+            .push(Instruction::Add(SCRATCH, Value(storage.byte_offset)));
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        if self.is_scalar_ref_descriptor(destination) {
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha scalar storage reference")?;
+            let referent_decl = resolver
+                .declaration(referent)
+                .map_err(|err| format!("unknown Alpha storage referent type: {err:?}"))?;
+            let stored = storage
+                .projection_scalar(&referent_decl.shape)
+                .ok_or("Alpha scalar storage reference missing stored scalar type")?;
+            let effective = match referent_decl.shape {
+                StructuralTypeShape::PrimitiveScalar(logical)
+                    if terminal_semantics::reference_storage_byte_width(stored)
+                        == terminal_semantics::reference_storage_byte_width(logical) =>
+                {
+                    logical
+                }
+                _ => stored,
+            };
+            let closed = ClosedScalarType::try_from(effective)
+                .map_err(|_| "Alpha storage reference scalar type is not closed")?;
+            let codec = scalar_codec_for_closed(closed)?;
+            self.local_address(destination)?;
+            self.code.extend([
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Imm(TEMP2, codec),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+            return Ok(());
+        }
+        self.local_address(destination)?;
+        self.code.push(Instruction::Store(SCRATCH, TEMP1));
+        Ok(())
+    }
+
+    fn establish_access_reference(
+        &mut self,
+        destination: PlaceId,
+        source: &terminal_psi::StructuralArgument,
+        correspondence: &abstract_operations::AccessReferenceBacking,
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        if source.access == StructuralAccess::Owned {
+            return Err("Alpha EstablishAccessReference requires a borrowed source".into());
+        }
+        let dest_ty = self.place_type(destination)?;
+        let (access, referent) = {
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha EstablishAccessReference")?;
+            let decl = resolver
+                .declaration(dest_ty)
+                .map_err(|err| format!("unknown Alpha access reference type: {err:?}"))?;
+            match decl.shape {
+                StructuralTypeShape::Reference { access, referent } => (access, referent),
+                _ => return Err("Alpha access reference result is not a reference type".into()),
+            }
+        };
+        if matches!(
+            access,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+        ) && (source.access == StructuralAccess::SharedBorrow
+            || self
+                .readonly_param_places
+                .binary_search(&source.place)
+                .is_ok())
+        {
+            return Err(
+                "Alpha cannot establish a mutable access reference from a shared borrow".into(),
+            );
+        }
+        match correspondence {
+            abstract_operations::AccessReferenceBacking::OrdinaryRam(_) => {
+                self.establish_reference(destination, source.place, &source.path, indices, false)
+            }
+            abstract_operations::AccessReferenceBacking::Resident(backing) => {
+                let base_identity = {
+                    let resolver = self
+                        .resolver
+                        .as_ref()
+                        .ok_or("missing structural contract for Alpha resident access reference")?;
+                    let owner_decl = resolver.declaration(backing.owner).map_err(|err| {
+                        format!("unknown Alpha resident access owner type: {err:?}")
+                    })?;
+                    let StructuralTypeShape::Record { fields, .. } = &owner_decl.shape else {
+                        return Err("Alpha resident access owner must be a record".into());
+                    };
+                    fields
+                        .iter()
+                        .find(|field| field.id == backing.roles.base)
+                        .ok_or("Alpha resident access owner missing base field")?
+                        .identity
+                };
+                let mut path = Vec::with_capacity(source.path.len() + 1);
+                path.extend_from_slice(&source.path);
+                path.push(StructuralPathSegment::Field(base_identity));
+                self.resolve_local_path(source.place, &path, indices)?;
+                self.code.push(Instruction::Load(TEMP1, SCRATCH));
+                if self.is_scalar_ref_descriptor(destination) {
+                    let resolver = self
+                        .resolver
+                        .as_ref()
+                        .ok_or("missing structural contract for Alpha resident scalar reference")?;
+                    let referent_decl = resolver.declaration(referent).map_err(|err| {
+                        format!("unknown Alpha resident scalar referent type: {err:?}")
+                    })?;
+                    let StructuralTypeShape::PrimitiveScalar(scalar) = referent_decl.shape else {
+                        return Err(
+                            "Alpha resident scalar access reference referent is not a scalar"
+                                .into(),
+                        );
+                    };
+                    let closed = ClosedScalarType::try_from(scalar)
+                        .map_err(|_| "Alpha resident scalar access reference is not closed")?;
+                    let codec = scalar_codec_for_closed(closed)?;
+                    self.local_address(destination)?;
+                    self.code.extend([
+                        Instruction::Store(SCRATCH, TEMP1),
+                        Instruction::Add(SCRATCH, STRIDE),
+                        Instruction::Imm(TEMP2, codec),
+                        Instruction::Store(SCRATCH, TEMP2),
+                    ]);
+                    return Ok(());
+                }
+                self.local_address(destination)?;
+                self.code.push(Instruction::Store(SCRATCH, TEMP1));
+                Ok(())
+            }
+            abstract_operations::AccessReferenceBacking::BorrowedExtent(_) => Err(
+                "Alpha EstablishAccessReference does not allow direct BorrowedExtent backing"
+                    .into(),
+            ),
+        }
     }
 
     fn upgrade_mutability(

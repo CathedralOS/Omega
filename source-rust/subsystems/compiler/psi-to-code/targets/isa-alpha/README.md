@@ -61,8 +61,10 @@ primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
 structural arrays (`EstablishStructuralArray`), local and borrowed scalar and
 structural element views (`ElementViewFixedArray`, `EstablishElementView`,
 `ElementViewSubslice`, `ElementViewLength`, `ElementViewRead`,
-`ElementViewWrite`), local references (`EstablishReference`,
-`ReleaseReference`, including `Referent` dereferencing), projected paths
+`ElementViewWrite`), local references (`EstablishReference` including
+byte-window and same-width scalar storage views, `EstablishAccessReference` for
+ordinary-RAM and resident access views, `ReleaseReference`, and `Referent`
+dereferencing), projected paths
 (`Field`, `Case`, `FixedIndex`, `RuntimeIndex`, and `Referent` across scalar
 reads/stores, field reads/stores, leaf copies, structural stores, and call
 arguments), borrowed structural function parameters (`@T`, `@mutable T`, `@[T]`,
