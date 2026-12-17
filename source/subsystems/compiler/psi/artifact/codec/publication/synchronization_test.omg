@@ -404,3 +404,343 @@ public machine test_sync_publication_and_calling_policy_review()
     );
     require_true(pkg_has_entry.status == |sync|::POLICY_ERR_REQUIRES_ENTRYLESS);
 }
+
+machine fill_digest32(
+    value: u8
+) -> [u8; 32] {
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}
+
+// Mirrors `synchronization/transfers.rs` (`#19068`) and `review_registrations`:
+// positive + negative twins for Build dependency wait graphs, direct suspension
+// crossings, and bijective callback binder registration review.
+public machine test_sync_build_waits_and_callback_registrations()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // 1. Build dependency waits (`#19068`):
+    //    Machine 10 (entry, may_suspend) -> direct call (op 100, crossing 1) to machine 20 (may_suspend)
+    //    Machine 20 -> boundary wait (op 200, crossing 2) on provider unit boundary 7.
+    let wait_machines: [|sync|::SyncMachineRow; 2] = [
+        |sync|::SyncMachineRow {
+            machine_id: 10u64,
+            block_start: 0u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        },
+        |sync|::SyncMachineRow {
+            machine_id: 20u64,
+            block_start: 1u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: true,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false
+        }
+    ];
+    let wait_blocks: [|sync|::SyncBlockRow; 2] = [
+        |sync|::SyncBlockRow {
+            op_start: 0u64,
+            op_count: 1u64,
+            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+            exit_boundary_id: 0u64,
+            has_assembly_exit: false,
+            has_cleanup_invoke: false
+        },
+        |sync|::SyncBlockRow {
+            op_start: 1u64,
+            op_count: 1u64,
+            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+            exit_boundary_id: 0u64,
+            has_assembly_exit: false,
+            has_cleanup_invoke: false
+        }
+    ];
+    let wait_boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 7u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: false, is_local_provider_publication: false, is_pending_package_provider: false }];
+    let wait_transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: true, is_provider_execution: true }];
+    let wait_sync_ops: [|sync|::SyncOperationRow; 2] = [
+        |sync|::SyncOperationRow {
+            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+            has_suspension_crossing: true,
+            is_policy_allowed: true,
+            has_direct_callee: true,
+            direct_callee_id: 20u64
+        },
+        |sync|::SyncOperationRow {
+            row: |sync|::sync_row_boundary_call(7u64),
+            has_suspension_crossing: true,
+            is_policy_allowed: false,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let wait_transfer_ops: [|sync|::TransferOperationRow; 2] = [
+        |sync|::TransferOperationRow {
+            operation_id: 100u64,
+            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+            has_suspension_crossing: true,
+            crossing_id: 1u64,
+            has_direct_callee: true,
+            direct_callee_id: 20u64
+        },
+        |sync|::TransferOperationRow {
+            operation_id: 200u64,
+            row: |sync|::sync_row_boundary_call(7u64),
+            has_suspension_crossing: true,
+            crossing_id: 2u64,
+            has_direct_callee: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let waits: [|sync|::BuildCallSite; 1] = [|sync|::BuildCallSite { machine_id: 20u64, operation_id: 200u64, boundary_id: 7u64 }];
+    let plans: [|sync|::SuspensionCallPlanRow; 2] = [
+        |sync|::SuspensionCallPlanRow {
+            operation_id: 100u64,
+            crossing_id: 1u64,
+            target_kind: |sync|::SUSP_TARGET_MACHINE,
+            target_id: 20u64
+        },
+        |sync|::SuspensionCallPlanRow {
+            operation_id: 200u64,
+            crossing_id: 2u64,
+            target_kind: |sync|::SUSP_TARGET_BOUNDARY,
+            target_id: 7u64
+        }
+    ];
+    let sites: [|sync|::SuspensionCallSiteRow; 2] = [
+        |sync|::SuspensionCallSiteRow {
+            operation_id: 100u64,
+            crossing_id: 1u64,
+            target_kind: |sync|::SUSP_TARGET_MACHINE,
+            target_id: 20u64
+        },
+        |sync|::SuspensionCallSiteRow {
+            operation_id: 200u64,
+            crossing_id: 2u64,
+            target_kind: |sync|::SUSP_TARGET_BOUNDARY,
+            target_id: 7u64
+        }
+    ];
+    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 10u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: true,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
+        declared_plan_count: 2u64,
+        has_task_activation_demands: false,
+        has_callable_descriptors: false,
+        has_provider_candidates: false,
+        has_callback_applications: false,
+        has_installed_interrupts: false,
+        has_invocation_scope: true
+    };
+    mutable covered: [bool; 4] = [false, false, false, false];
+
+    // Positive: exact emitted wait site + matching suspension plan/site passes.
+    let ok_res: |sync|::SyncReviewResult = |sync|::review_build_waits(
+        @summary,
+        @tables,
+        @wait_boundaries[..],
+        @wait_transfer_boundaries[..],
+        @wait_machines[..],
+        @wait_blocks[..],
+        @wait_sync_ops[..],
+        @wait_transfer_ops[..],
+        @waits[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    );
+    require_true(ok_res.admitted);
+
+    // Negative: missing invocation scope refused.
+    mutable no_scope: |sync|::TransferModuleTables = tables;
+    no_scope.has_invocation_scope = false;
+    require_true(!|sync|::review_build_waits(
+        @summary,
+        @no_scope,
+        @wait_boundaries[..],
+        @wait_transfer_boundaries[..],
+        @wait_machines[..],
+        @wait_blocks[..],
+        @wait_sync_ops[..],
+        @wait_transfer_ops[..],
+        @waits[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    ).admitted);
+
+    // Negative: wrong emitted wait operation ID refused.
+    let wrong_waits: [|sync|::BuildCallSite; 1] = [|sync|::BuildCallSite { machine_id: 20u64, operation_id: 999u64, boundary_id: 7u64 }];
+    require_true(!|sync|::review_build_waits(
+        @summary,
+        @tables,
+        @wait_boundaries[..],
+        @wait_transfer_boundaries[..],
+        @wait_machines[..],
+        @wait_blocks[..],
+        @wait_sync_ops[..],
+        @wait_transfer_ops[..],
+        @wrong_waits[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    ).admitted);
+
+    // Negative: non-unit boundary result refused.
+    let non_unit_tb: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: false, is_provider_execution: true }];
+    require_true(!|sync|::review_build_waits(
+        @summary,
+        @tables,
+        @wait_boundaries[..],
+        @non_unit_tb[..],
+        @wait_machines[..],
+        @wait_blocks[..],
+        @wait_sync_ops[..],
+        @wait_transfer_ops[..],
+        @waits[..],
+        @plans[..],
+        @sites[..],
+        @mutable covered[..]
+    ).admitted);
+
+    // Negative: mismatched site target ID refused.
+    mutable bad_sites: [|sync|::SuspensionCallSiteRow; 2] = sites;
+    bad_sites[1u64].target_id = 8u64;
+    require_true(!|sync|::review_build_waits(
+        @summary,
+        @tables,
+        @wait_boundaries[..],
+        @wait_transfer_boundaries[..],
+        @wait_machines[..],
+        @wait_blocks[..],
+        @wait_sync_ops[..],
+        @wait_transfer_ops[..],
+        @waits[..],
+        @plans[..],
+        @bad_sites[..],
+        @mutable covered[..]
+    ).admitted);
+
+    // 2. Callback registration binder review (`review_callback_registrations`):
+    let pub_c: [u8; 32] = fill_digest32(42u8);
+    let body_c: [u8; 32] = fill_digest32(84u8);
+    let binder: |sync|::CallbackBinderSiteRow = |sync|::CallbackBinderSiteRow {
+        registrar_machine_id: 10u64,
+        registrar_operation_id: 50u64,
+        static_machine_ordinal: 0u32,
+        invokes_synchronously: false,
+        storage_unresolved: false,
+        requirement_digest: 777u64
+    };
+    let app: |sync|::CallbackApplicationRow = |sync|::CallbackApplicationRow {
+        registrar_machine_id: 10u64,
+        registrar_operation_id: 50u64,
+        static_machine_ordinal: 0u32,
+        has_boundary: true,
+        boundary_id: 3u64,
+        entry_admitted: true,
+        requirement_digest: 777u64,
+        requirement_non_empty: true,
+        published_contract_digest: pub_c,
+        owner_application_digest: 888u64,
+        owner_application_non_empty: true,
+        body_declaration_id: 500u64,
+        body_contract_digest: body_c
+    };
+    let inb: |sync|::CallbackInboundBoundaryRow = |sync|::CallbackInboundBoundaryRow {
+        boundary_id: 3u64,
+        has_declaration: true,
+        identity_digest: 777u64,
+        source_contract_digest: pub_c,
+        has_calling_abi: true,
+        declaring_application_digest: 888u64
+    };
+    let body: |sync|::CallbackBodyDeclRow = |sync|::CallbackBodyDeclRow {
+        machine_id: 30u64,
+        declaration_id: 500u64,
+        contract_digest: body_c
+    };
+    let cand: |sync|::CallbackProviderCandidateRow = |sync|::CallbackProviderCandidateRow { boundary_id: 3u64, candidate_machine_id: 30u64 };
+
+    let binders: [|sync|::CallbackBinderSiteRow; 1] = [binder];
+    let apps: [|sync|::CallbackApplicationRow; 1] = [app];
+    let inbounds: [|sync|::CallbackInboundBoundaryRow; 1] = [inb];
+    let bodies: [|sync|::CallbackBodyDeclRow; 1] = [body];
+    let candidates: [|sync|::CallbackProviderCandidateRow; 1] = [cand];
+    mutable matched: [bool; 2] = [false, false];
+
+    // Positive: exact bijective match passes.
+    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_REVIEW_OK);
+
+    // Negative: duplicate application slot rejected.
+    let dup_apps: [|sync|::CallbackApplicationRow; 2] = [app, app];
+    require_true(|sync|::review_callback_registrations(@binders[..], @dup_apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_DUPLICATE);
+
+    // Negative: synchronous binder rejected.
+    mutable sync_binder: |sync|::CallbackBinderSiteRow = binder;
+    sync_binder.invokes_synchronously = true;
+    let sync_binders: [|sync|::CallbackBinderSiteRow; 1] = [sync_binder];
+    require_true(|sync|::review_callback_registrations(@sync_binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_SYNCHRONOUS);
+
+    // Negative: ambiguous duplicate callback body rejected.
+    let dup_bodies: [|sync|::CallbackBodyDeclRow; 2] = [body, body];
+    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @dup_bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY);
+
+    // Negative: missing provider candidate rejected.
+    let no_cands: [|sync|::CallbackProviderCandidateRow; 0] = [];
+    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @bodies[..], @no_cands[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_MISSING_PROVIDER_CANDIDATE);
+
+    // Negative: extra unmatched callback application rejected.
+    let no_binders: [|sync|::CallbackBinderSiteRow; 0] = [];
+    require_true(|sync|::review_callback_registrations(@no_binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_UNMATCHED_APPLICATION);
+}
