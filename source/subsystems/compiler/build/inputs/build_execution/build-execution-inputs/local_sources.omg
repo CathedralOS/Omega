@@ -154,7 +154,7 @@ machine collect(
 }
 
 data InstalledPages {
-    ids: [u64; |authored|::FILE_COUNT];
+    ids: [u64; |authored|::CATALOG_FILE_COUNT];
     count: u64;
     used: u64;
 }
