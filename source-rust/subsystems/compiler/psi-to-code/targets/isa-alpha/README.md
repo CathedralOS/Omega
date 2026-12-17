@@ -58,24 +58,26 @@ structural element views (`ElementViewFixedArray`, `EstablishElementView`,
 `ReleaseReference`, including `Referent` dereferencing), projected paths
 (`Field`, `Case`, `FixedIndex`, `RuntimeIndex`, and `Referent` across scalar
 reads/stores, field reads/stores, leaf copies, structural stores, and borrowed
-call arguments), borrowed structural function parameters (`@T`, `@mutable T`,
-`@[T]`, `@mutable [T]`, `@[u8]`, `@mutable [u8]`, including fixed-array view
-descriptor staging and caller-frame preservation), local and borrowed records
-(establish, read, and store across packed/authored 1/2/4/8-byte scalar fields
-and nested structural fields), local and borrowed sums/cases (`Tagged` and
-`ZeroSentinel` `EstablishCase`, `StructuralCaseMembership`, case-qualified
-field reads, and `Terminator::StructuralCase` dispatch with payload delivery),
-zeroed local structural storage, local structural leaf copies and field stores,
-local byte sequence literals (stored with canonical 16-byte `(ptr, len)`
-descriptors so leaf copies and structural field stores preserve views), bounded
-owned byte buffers, and byte subslices (`length`, `read`, `write`, `store`,
-`subslice`, `concat`, `equal`, and `NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8`
-predicates), built-in hosted byte output via Alpha `WRITE` (`0x12`), control
-flow, direct calls, edge and return cleanup calls, no-normal calls, empty-type
-elimination, returns and traps. Structural block parameters, owned structural
-parameters, structural results, borrowed scalar references, foreign or indirect
-calls, and runtime services remain unsupported. A full compiler build requires
-more than this subset.
+call arguments), borrowed structural function parameters (`@T`, `@mutable T`, `@[T]`,
+`@mutable [T]`, `@[u8]`, `@mutable [u8]`, including fixed-array view descriptor
+staging and caller-frame preservation), owned and borrowed structural block
+parameters and edge/case `structural_bindings` (with cycle-safe parallel
+staging), local and borrowed records (establish, read, and store across
+packed/authored 1/2/4/8-byte scalar fields and nested structural fields), local
+and borrowed sums/cases (`Tagged` and `ZeroSentinel` `EstablishCase`,
+`StructuralCaseMembership`, case-qualified field reads, and
+`Terminator::StructuralCase` dispatch with payload and structural-binding
+delivery), zeroed local structural storage, local structural leaf copies and
+field stores, local byte sequence literals (stored with canonical 16-byte
+`(ptr, len)` descriptors so leaf copies and structural field stores preserve
+views), bounded owned byte buffers, and byte subslices (`length`, `read`,
+`write`, `store`, `subslice`, `concat`, `equal`, and
+`NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates), built-in hosted byte
+output via Alpha `WRITE` (`0x12`), control flow, direct calls, edge and return
+cleanup calls, no-normal calls, empty-type elimination, returns and traps.
+Owned structural function parameters, structural results, borrowed scalar
+references, foreign or indirect calls, and runtime services remain unsupported.
+A full compiler build requires more than this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and

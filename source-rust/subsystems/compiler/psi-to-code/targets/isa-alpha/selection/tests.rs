@@ -11,8 +11,11 @@ fn selector() -> Selector<'static> {
         locals: vec![],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
         place_types: vec![],
         array_locals: vec![],
         structural_arrays: vec![],
@@ -885,6 +888,7 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
     let block = |index, target| Block {
         id: id(index),
         parameters: vec![],
+        has_structural_parameters: false,
         code: vec![
             Instruction::Label(Label::Block(machine, id(index))),
             jump(target),
@@ -1900,6 +1904,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
             target: b(10),
             case_tag: 0,
             payloads: vec![],
+            structural_bindings: &[],
             cleanup_calls: &[],
         },
         CaseBranch {
@@ -1917,6 +1922,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                     scalar_type: i32_closed,
                 },
             ],
+            structural_bindings: &[],
             cleanup_calls: &[],
         },
     ];
@@ -2038,6 +2044,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                 target: b(20),
                 case_tag: 0,
                 payloads: vec![],
+                structural_bindings: &[],
                 cleanup_calls: &[],
             },
             CaseBranch {
@@ -2048,6 +2055,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                     destination: v(2),
                     scalar_type: u64_closed,
                 }],
+                structural_bindings: &[],
                 cleanup_calls: &[],
             },
         ];
@@ -2776,8 +2784,11 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
         place_types: vec![
             (p(1), arr_u16_ty),
             (p(2), view_u16_shared),
@@ -2885,8 +2896,11 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         ],
         param_pointers: vec![],
         readonly_param_places: vec![],
+        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
         place_types: vec![
             (p(1), rec_ty),
             (p(2), rec_ty),
@@ -3042,8 +3056,11 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         ],
         param_pointers: vec![p(5)],
         readonly_param_places: vec![p(5)],
+        block_structural_params: vec![],
         call_descriptor_base: 0,
         call_descriptor_count: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
         place_types: vec![
             (p(1), rec_ty),
             (p(2), rec_ty),
@@ -3169,5 +3186,231 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     assert_eq!(
         eval_selected_with_locals(&sel_param.code, &proj_inputs, v(5), 14).unwrap(),
         (-42i64) as u64
+    );
+}
+
+#[test]
+fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let p = |id: u64| PlaceId::new(id).unwrap();
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let f = |id: u64| StructuralFieldId::new(id).unwrap();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+    let rec_ty = StructuralTypeId::new(1).unwrap();
+    let rows = vec![StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(1),
+        quotient_carrier: None,
+        id: rec_ty,
+        identity: TerminalIdentityIndex(1),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::Record {
+            fields: vec![
+                StructuralFieldDeclaration {
+                    declaration_identity: TerminalIdentityIndex(10),
+                    inline_carrier: None,
+                    id: f(1),
+                    identity: TerminalIdentityIndex(10),
+                    field_type: StructuralFieldType::Scalar(u64_scalar),
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                },
+                StructuralFieldDeclaration {
+                    declaration_identity: TerminalIdentityIndex(11),
+                    inline_carrier: None,
+                    id: f(2),
+                    identity: TerminalIdentityIndex(11),
+                    field_type: StructuralFieldType::Scalar(u64_scalar),
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                },
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+        scalar_restriction: None,
+        requires: vec![],
+    }];
+    let binding =
+        |parameter: PlaceId, place: PlaceId, access: StructuralAccess| LegalizedStructuralBinding {
+            semantic: abstract_operations::AbstractStructuralBinding {
+                parameter,
+                argument: StructuralArgument {
+                    place,
+                    access,
+                    path: vec![],
+                },
+            },
+            indices: vec![],
+        };
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let mut rec_fields = Vec::new();
+    for place in [p(1), p(2), p(3), p(4)] {
+        collect_record_fields(&resolver, place, rec_ty, &mut rec_fields).unwrap();
+    }
+    rec_fields.sort_unstable_by_key(|&(key, _)| key);
+
+    let mut sel = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(resolver),
+        locals: vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)],
+        param_pointers: vec![p(3), p(4), p(5)],
+        readonly_param_places: vec![p(3)],
+        block_structural_params: vec![
+            (p(1), BlockParamKind::Owned { byte_size: 16 }),
+            (p(2), BlockParamKind::Owned { byte_size: 16 }),
+            (
+                p(3),
+                BlockParamKind::Borrowed {
+                    access: StructuralAccess::SharedBorrow,
+                    structural_type: rec_ty,
+                },
+            ),
+            (
+                p(4),
+                BlockParamKind::Borrowed {
+                    access: StructuralAccess::SharedBorrow,
+                    structural_type: rec_ty,
+                },
+            ),
+            (
+                p(5),
+                BlockParamKind::Borrowed {
+                    access: StructuralAccess::MutableBorrow,
+                    structural_type: rec_ty,
+                },
+            ),
+        ],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
+        owned_binding_scratch_base: 7,
+        owned_binding_scratch_words: 4,
+        place_types: vec![
+            (p(1), rec_ty),
+            (p(2), rec_ty),
+            (p(3), rec_ty),
+            (p(4), rec_ty),
+            (p(5), rec_ty),
+        ],
+        array_locals: vec![],
+        structural_arrays: vec![],
+        element_views: vec![],
+        record_fields: rec_fields,
+        sum_cases: vec![],
+        byte_locals: vec![],
+        value_types: vec![],
+        code: vec![],
+        next_label: 0,
+    };
+
+    // Fail-closed: cannot bind shared-borrow place p(3) to mutable block parameter p(5).
+    assert!(
+        sel.emit_structural_bindings(&[binding(p(5), p(3), StructuralAccess::SharedBorrow)], 0,)
+            .is_err()
+    );
+
+    // Initialize p(1) = {11, 22}, p(2) = {33, 44}, bind p(3) -> p(1), p(4) -> p(2).
+    sel.establish_fields(
+        p(1),
+        None,
+        &[
+            RecordFieldInitializer {
+                field: f(1),
+                value: RecordFieldValue::Scalar {
+                    value: v(1),
+                    range_obligation: None,
+                },
+            },
+            RecordFieldInitializer {
+                field: f(2),
+                value: RecordFieldValue::Scalar {
+                    value: v(2),
+                    range_obligation: None,
+                },
+            },
+        ],
+    )
+    .unwrap();
+    sel.establish_fields(
+        p(2),
+        None,
+        &[
+            RecordFieldInitializer {
+                field: f(1),
+                value: RecordFieldValue::Scalar {
+                    value: v(3),
+                    range_obligation: None,
+                },
+            },
+            RecordFieldInitializer {
+                field: f(2),
+                value: RecordFieldValue::Scalar {
+                    value: v(4),
+                    range_obligation: None,
+                },
+            },
+        ],
+    )
+    .unwrap();
+    sel.emit_structural_bindings(
+        &[
+            binding(p(3), p(1), StructuralAccess::SharedBorrow),
+            binding(p(4), p(2), StructuralAccess::SharedBorrow),
+        ],
+        0,
+    )
+    .unwrap();
+    // Simultaneous swap of owned p(1) <-> p(2) AND borrowed pointers p(3) <-> p(4)!
+    // After swap: p(1) = {33, 44}, p(2) = {11, 22}, p(3) points to p(2) ({11, 22}), p(4) points to p(1) ({33, 44}).
+    sel.emit_structural_bindings(
+        &[
+            binding(p(1), p(2), StructuralAccess::Owned),
+            binding(p(2), p(1), StructuralAccess::Owned),
+            binding(p(3), p(4), StructuralAccess::SharedBorrow),
+            binding(p(4), p(3), StructuralAccess::SharedBorrow),
+        ],
+        0,
+    )
+    .unwrap();
+    sel.read_local_field(p(1), None, f(1), v(5)).unwrap();
+    sel.read_local_field(p(2), None, f(2), v(6)).unwrap();
+    sel.read_local_field(p(3), None, f(1), v(7)).unwrap();
+    sel.read_local_field(p(4), None, f(2), v(8)).unwrap();
+    let inputs = [
+        (v(1), 11),
+        (v(2), 22),
+        (v(3), 33),
+        (v(4), 44),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 0),
+        (v(8), 0),
+    ];
+    let _ = u64_closed;
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(5), 12).unwrap(),
+        33
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(6), 12).unwrap(),
+        22
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(7), 12).unwrap(),
+        11
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(8), 12).unwrap(),
+        44
     );
 }

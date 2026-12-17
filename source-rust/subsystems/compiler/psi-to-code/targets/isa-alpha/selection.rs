@@ -15,7 +15,8 @@ use legalized_operations::{
     LegalizedScalarArgument as Argument, LegalizedScalarCall, LegalizedScalarFunction,
     LegalizedScalarInstruction, LegalizedScalarInstructionKind as Operation,
     LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator as Terminator, LegalizedStructuralCaseSuccessor,
+    LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
+    LegalizedStructuralCaseSuccessor,
 };
 use semantic_vocabulary::{
     BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralCaseId,
@@ -65,7 +66,19 @@ struct CaseBranch<'a> {
     target: BlockId,
     case_tag: u64,
     payloads: Vec<CasePayloadLoad>,
+    structural_bindings: &'a [LegalizedStructuralBinding],
     cleanup_calls: &'a [(target_vocabulary::CallSiteOwner, LegalizedScalarCall)],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlockParamKind {
+    Borrowed {
+        access: StructuralAccess,
+        structural_type: StructuralTypeId,
+    },
+    Owned {
+        byte_size: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +116,11 @@ struct Selector<'a> {
     locals: Vec<(PlaceId, usize)>,
     param_pointers: Vec<PlaceId>,
     readonly_param_places: Vec<PlaceId>,
+    block_structural_params: Vec<(PlaceId, BlockParamKind)>,
     call_descriptor_base: usize,
     call_descriptor_count: usize,
+    owned_binding_scratch_base: usize,
+    owned_binding_scratch_words: usize,
     place_types: Vec<(PlaceId, StructuralTypeId)>,
     array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
     structural_arrays: Vec<(PlaceId, StructuralArrayLayout)>,
@@ -120,6 +136,7 @@ struct Selector<'a> {
 struct Block {
     id: BlockId,
     parameters: Vec<ValueId>,
+    has_structural_parameters: bool,
     code: Vec<Instruction>,
 }
 
@@ -146,6 +163,7 @@ impl SelectedFunction {
         for block in &self.blocks {
             if block.id != self.entry
                 && block.parameters.is_empty()
+                && !block.has_structural_parameters
                 && let [
                     Instruction::Label(_),
                     Instruction::Jump(Label::Block(_, next)),
@@ -698,13 +716,12 @@ fn resolve_structural_array_layout(
 }
 
 pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunction, String> {
-    if function.block_structural_parameters().next().is_some()
-        || function
-            .structural
-            .as_ref()
-            .is_some_and(|contract| contract.result.is_some())
+    if function
+        .structural
+        .as_ref()
+        .is_some_and(|contract| contract.result.is_some())
     {
-        return Err("Alpha does not support structural block parameters or results".into());
+        return Err("Alpha does not support structural results".into());
     }
     if function.call_plan.policy != CallingPolicy::Alpha
         || function
@@ -763,6 +780,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     let mut locals: Vec<(PlaceId, usize)> = Vec::new();
     let mut param_pointers: Vec<PlaceId> = Vec::new();
     let mut readonly_param_places: Vec<PlaceId> = Vec::new();
+    let mut block_structural_params: Vec<(PlaceId, BlockParamKind)> = Vec::new();
     let mut structural_param_moves: Vec<(PlaceId, Register)> = Vec::new();
     let mut place_types: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
@@ -812,6 +830,55 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             )?;
             structural_param_moves.push((parameter.target.place, reg));
         }
+    }
+    for param in function.block_structural_parameters() {
+        match param.access {
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow => {
+                reserve_words(param.place, WORD_BYTES as usize)?;
+                param_pointers.push(param.place);
+                if param.access == StructuralAccess::SharedBorrow {
+                    readonly_param_places.push(param.place);
+                }
+                block_structural_params.push((
+                    param.place,
+                    BlockParamKind::Borrowed {
+                        access: param.access,
+                        structural_type: param.structural_type,
+                    },
+                ));
+            }
+            StructuralAccess::Owned => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha owned block parameter")?;
+                let shape = resolver
+                    .shape(param.structural_type)
+                    .map_err(|err| format!("invalid Alpha block parameter shape: {err:?}"))?;
+                let byte_size = usize::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha owned block parameter exceeds frame geometry")?;
+                reserve_words(param.place, byte_size)?;
+                block_structural_params.push((
+                    param.place,
+                    BlockParamKind::Owned {
+                        byte_size: shape.byte_size,
+                    },
+                ));
+            }
+        }
+        place_types.push((param.place, param.structural_type));
+        register_local_structural_metadata(
+            param.place,
+            param.structural_type,
+            structural_geometry.as_ref(),
+            &mut array_locals,
+            &mut structural_arrays,
+            &mut element_views,
+            &mut record_fields,
+            &mut sum_cases,
+            &mut byte_locals,
+        )?;
     }
     let mut max_call_descriptors = 0usize;
     for instruction in function.instructions() {
@@ -1016,12 +1083,92 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             _ => {}
         }
     }
+    block_structural_params.sort_unstable_by_key(|&(place, _)| place);
+    let mut max_owned_binding_scratch_words = 0usize;
+    let count_call_descriptors = |call: &LegalizedScalarCall| -> usize {
+        call.arguments
+            .iter()
+            .filter(|arg| {
+                matches!(
+                    arg,
+                    Argument::Structural { target, .. } if target.fixed_array_length.is_some()
+                )
+            })
+            .count()
+    };
+    let mut record_edge_bindings = |bindings: &[LegalizedStructuralBinding]| -> Result<(), String> {
+        let mut owned_count = 0usize;
+        let mut owned_words = 0usize;
+        for binding in bindings {
+            if let Ok(pos) = block_structural_params
+                .binary_search_by_key(&binding.semantic.parameter, |&(place, _)| place)
+                && let BlockParamKind::Owned { byte_size } = block_structural_params[pos].1
+            {
+                owned_count += 1;
+                let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                owned_words = owned_words
+                    .checked_add(words)
+                    .ok_or("Alpha owned structural binding scratch overflow")?;
+            }
+        }
+        if owned_count >= 2 {
+            max_owned_binding_scratch_words = max_owned_binding_scratch_words.max(owned_words);
+        }
+        Ok(())
+    };
+    for block in &function.blocks {
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => {
+                for (_, cleanup) in &successor.cleanup_calls {
+                    max_call_descriptors =
+                        max_call_descriptors.max(count_call_descriptors(cleanup));
+                }
+                record_edge_bindings(&successor.structural_bindings)?;
+            }
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                for successor in [when_true, when_false] {
+                    for (_, cleanup) in &successor.cleanup_calls {
+                        max_call_descriptors =
+                            max_call_descriptors.max(count_call_descriptors(cleanup));
+                    }
+                    record_edge_bindings(&successor.structural_bindings)?;
+                }
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    for (_, cleanup) in &case.cleanup_calls {
+                        max_call_descriptors =
+                            max_call_descriptors.max(count_call_descriptors(cleanup));
+                    }
+                    record_edge_bindings(&case.structural_bindings)?;
+                }
+            }
+            Terminator::ReturnCleanup { calls, .. } => {
+                for (_, cleanup) in calls {
+                    max_call_descriptors =
+                        max_call_descriptors.max(count_call_descriptors(cleanup));
+                }
+            }
+            Terminator::InvokeNoNormal { call, .. } => {
+                max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
+            }
+            _ => {}
+        }
+    }
     let call_descriptor_base = next_local_word;
     let descriptor_words = max_call_descriptors
         .checked_mul(2)
         .ok_or("Alpha call descriptor slot count overflow")?;
     next_local_word = next_local_word
         .checked_add(descriptor_words)
+        .ok_or("Alpha local frame slot count overflow")?;
+    let owned_binding_scratch_base = next_local_word;
+    next_local_word = next_local_word
+        .checked_add(max_owned_binding_scratch_words)
         .ok_or("Alpha local frame slot count overflow")?;
     locals.sort_unstable_by_key(|&(place, _)| place);
     if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -1042,8 +1189,11 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         locals,
         param_pointers,
         readonly_param_places,
+        block_structural_params,
         call_descriptor_base,
         call_descriptor_count: max_call_descriptors,
+        owned_binding_scratch_base,
+        owned_binding_scratch_words: max_owned_binding_scratch_words,
         place_types,
         array_locals,
         structural_arrays,
@@ -1102,6 +1252,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         blocks.push(Block {
             id: block.id,
             parameters,
+            has_structural_parameters: !block.structural_parameters.is_empty(),
             code: std::mem::take(&mut selector.code),
         });
     }
@@ -2468,9 +2619,6 @@ impl<'a> Selector<'a> {
     ) -> Result<(), String> {
         let mut branches = Vec::with_capacity(cases.len());
         for case in cases {
-            if !case.structural_bindings.is_empty() {
-                return Err("Alpha cannot transfer structural case block arguments".into());
-            }
             let payloads = case
                 .payloads
                 .iter()
@@ -2484,6 +2632,7 @@ impl<'a> Selector<'a> {
                 target: case.target,
                 case_tag: case.case_tag,
                 payloads,
+                structural_bindings: &case.structural_bindings,
                 cleanup_calls: &case.cleanup_calls,
             });
         }
@@ -2570,6 +2719,9 @@ impl<'a> Selector<'a> {
                 let staging = Fixed(FIRST_STAGING + index as u8);
                 self.load_le_bytes_to(staging, width, signed)?;
                 writes.push(Instruction::Mov(Value(payload.destination), staging));
+            }
+            if !case.structural_bindings.is_empty() {
+                self.emit_structural_bindings(case.structural_bindings, case.payloads.len() as u8)?;
             }
             self.code.extend(writes);
             self.code
@@ -4084,12 +4236,149 @@ impl<'a> Selector<'a> {
         }
     }
 
-    fn successor(&mut self, successor: &LegalizedScalarSuccessor) -> Result<(), String> {
-        if !successor.structural_bindings.is_empty() {
-            return Err("Alpha cannot transfer structural block arguments".into());
+    fn emit_structural_bindings(
+        &mut self,
+        bindings: &[LegalizedStructuralBinding],
+        staging_offset: u8,
+    ) -> Result<(), String> {
+        if bindings.is_empty() {
+            return Ok(());
         }
+        let mut borrowed_writes: Vec<(PlaceId, Register)> = Vec::new();
+        let mut owned_bindings: Vec<(&LegalizedStructuralBinding, u32)> = Vec::new();
+        let mut next_staging = usize::from(FIRST_STAGING) + usize::from(staging_offset);
+        for binding in bindings {
+            let parameter = binding.semantic.parameter;
+            let argument = &binding.semantic.argument;
+            let kind = self
+                .block_structural_params
+                .binary_search_by_key(&parameter, |&(place, _)| place)
+                .map(|pos| self.block_structural_params[pos].1)
+                .map_err(|_| format!("unknown Alpha structural block parameter {parameter:?}"))?;
+            match kind {
+                BlockParamKind::Borrowed {
+                    access,
+                    structural_type,
+                } => {
+                    if matches!(
+                        access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) && (argument.access == StructuralAccess::SharedBorrow
+                        || self
+                            .readonly_param_places
+                            .binary_search(&argument.place)
+                            .is_ok())
+                    {
+                        return Err(
+                            "Alpha cannot bind a shared borrow to a mutable block parameter".into(),
+                        );
+                    }
+                    if next_staging >= 256 {
+                        return Err("Alpha staging register bank exhausted".into());
+                    }
+                    let staging = Fixed(next_staging as u8);
+                    next_staging += 1;
+                    if !argument.path.is_empty() || !binding.indices.is_empty() {
+                        self.resolve_local_path(argument.place, &argument.path, &binding.indices)?;
+                    } else {
+                        self.local_address(argument.place)?;
+                        let deref_reference =
+                            self.place_type(argument.place)
+                                .ok()
+                                .is_some_and(|root_type| {
+                                    root_type != structural_type
+                                        && self.resolver.as_ref().is_some_and(|resolver| {
+                                            resolver.declaration(root_type).ok().is_some_and(
+                                                |decl| {
+                                                    matches!(
+                                                        decl.shape,
+                                                        StructuralTypeShape::Reference { .. }
+                                                    )
+                                                },
+                                            )
+                                        })
+                                });
+                        if deref_reference {
+                            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                        }
+                    }
+                    self.code.push(Instruction::Mov(staging, SCRATCH));
+                    borrowed_writes.push((parameter, staging));
+                }
+                BlockParamKind::Owned { byte_size } => {
+                    owned_bindings.push((binding, byte_size));
+                }
+            }
+        }
+        if owned_bindings.len() == 1 {
+            let (binding, byte_size) = owned_bindings[0];
+            let parameter = binding.semantic.parameter;
+            let argument = &binding.semantic.argument;
+            if byte_size > 0
+                && !(parameter == argument.place
+                    && argument.path.is_empty()
+                    && binding.indices.is_empty())
+            {
+                if !argument.path.is_empty() || !binding.indices.is_empty() {
+                    self.resolve_local_path(argument.place, &argument.path, &binding.indices)?;
+                } else {
+                    self.local_address(argument.place)?;
+                }
+                self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+                self.local_address(parameter)?;
+                self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                self.emit_copy_ptr_bytes(byte_size);
+            }
+        } else if owned_bindings.len() >= 2 {
+            let mut staged: Vec<(PlaceId, usize, u32)> = Vec::with_capacity(owned_bindings.len());
+            let mut scratch_cursor = 0usize;
+            for (binding, byte_size) in owned_bindings {
+                if byte_size == 0 {
+                    continue;
+                }
+                let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                if scratch_cursor + words > self.owned_binding_scratch_words {
+                    return Err("Alpha owned structural binding scratch exhausted".into());
+                }
+                let scratch_slot = self.owned_binding_scratch_base + scratch_cursor;
+                scratch_cursor += words;
+                let argument = &binding.semantic.argument;
+                if !argument.path.is_empty() || !binding.indices.is_empty() {
+                    self.resolve_local_path(argument.place, &argument.path, &binding.indices)?;
+                } else {
+                    self.local_address(argument.place)?;
+                }
+                self.code.extend([
+                    Instruction::Mov(TEMP2, SCRATCH),
+                    Instruction::LocalAddress(scratch_slot),
+                    Instruction::Mov(TEMP1, SCRATCH),
+                ]);
+                self.emit_copy_ptr_bytes(byte_size);
+                staged.push((binding.semantic.parameter, scratch_slot, byte_size));
+            }
+            for (parameter, scratch_slot, byte_size) in staged {
+                self.code.extend([
+                    Instruction::LocalAddress(scratch_slot),
+                    Instruction::Mov(TEMP2, SCRATCH),
+                ]);
+                self.local_address(parameter)?;
+                self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+                self.emit_copy_ptr_bytes(byte_size);
+            }
+        }
+        for (parameter, staging) in borrowed_writes {
+            self.raw_local_slot_address(parameter)?;
+            self.code.push(Instruction::Store(SCRATCH, staging));
+        }
+        Ok(())
+    }
+
+    fn successor(&mut self, successor: &LegalizedScalarSuccessor) -> Result<(), String> {
         for (_, cleanup) in &successor.cleanup_calls {
             self.call(cleanup, None, None)?;
+        }
+        if !successor.structural_bindings.is_empty() {
+            self.emit_structural_bindings(&successor.structural_bindings, 0)?;
         }
         self.parallel_copy(
             successor
