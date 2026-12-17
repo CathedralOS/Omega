@@ -3,6 +3,7 @@
 // `package_manager_transaction_primitives`.
 
 use proposal_encode.omg as pe;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
 use {package_manager_transaction_review_and_state}/change_decisions_render.omg as tx_cdr;
@@ -151,4 +152,40 @@ public machine tx_assemble_change_decisions_report(
     error_out: @mutable [u8]
 ) -> |tx_cdr|::ChangeDecisionsReportOutcome {
     |tx_cdr|::assemble_change_decisions_report(targets, audits, text_pool, resume, missing_baseline, byte_limit, report_out, error_out)
+}
+
+public machine tx_admit_package_command(
+    input: @|tx_life|::CommandAdmissionInput
+) -> u8 {
+    |tx_life|::admit_package_command(input)
+}
+
+public machine tx_resolve_command_targets(
+    requested: @[u64],
+    accepted: @[u64],
+    has_host_target: bool,
+    host_target: u64,
+    output: @mutable [u64]
+) -> |tx_life|::TargetResolveOutcome
+    ensures result.count <= output.length
+{
+    |tx_life|::resolve_command_targets(requested, accepted, has_host_target, host_target, output)
+}
+
+public machine tx_validate_completion_reviews(
+    reviews: @[|tx_life|::CompletionReviewReceipt],
+    expected_targets: @[u64],
+    command_identity_token: u64
+) -> u8 {
+    |tx_life|::validate_completion_reviews(reviews, expected_targets, command_identity_token)
+}
+
+public machine tx_format_published_footer(
+    package_count: u64,
+    target_count: u64,
+    output: @mutable [u8]
+) -> |tx_life|::FooterWriteOutcome
+    ensures result.written <= output.length
+{
+    |tx_life|::format_published_footer(package_count, target_count, output)
 }

@@ -1,5 +1,6 @@
 // Functional tests for `pm_transaction_planning_and_proposal`.
 
+use command_lifecycle.omg as cl;
 use transaction_planning_and_proposal.omg as tp;
 
 public data Bufs {
@@ -328,4 +329,154 @@ machine test_proposal_targets_envelope_and_source_diff(
         @mutable bufs.out_selected[..]
     );
     require_true(unsorted_ambig.status == |tp|::SELECT_ERR_AMBIGUOUS_NAME && bufs.out_selected[0] == 555 && bufs.out_selected[1] == 666);
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true -> {
+            let l: u8 = left[byte_index];
+            let r: u8 = right[byte_index];
+            match l == r {
+                true -> bytes_eq_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+machine test_command_lifecycle_admission_targets_and_completion(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    // 1. Command admission gate positive & negative twins.
+    let fresh_install: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
+        command: |cl|::CMD_INSTALL,
+        has_build_inputs: true,
+        requested_target_count: 1u64,
+        has_recovered_publication: false,
+        recovered_kind: |cl|::KIND_INSTALL,
+        has_pending_proposal: false,
+        pending_proposal_kind: |cl|::KIND_INSTALL,
+        before_build_changed: false,
+        before_lock_changed: false,
+        original_content_changed: false
+    };
+    require_true(|cl|::admit_package_command(@fresh_install) == |cl|::ADMIT_REVIEW);
+
+    mutable resume_ok: |cl|::CommandAdmissionInput = fresh_install;
+    resume_ok.command = |cl|::CMD_RESUME_UPDATE;
+    resume_ok.has_build_inputs = false;
+    resume_ok.requested_target_count = 0u64;
+    resume_ok.has_pending_proposal = true;
+    resume_ok.pending_proposal_kind = |cl|::KIND_UPDATE;
+    require_true(|cl|::admit_package_command(@resume_ok) == |cl|::ADMIT_REVIEW);
+
+    // Recovered publication completes immediately on matching command, refuses mismatched command.
+    mutable resume_rec: |cl|::CommandAdmissionInput = resume_ok;
+    resume_rec.has_recovered_publication = true;
+    resume_rec.recovered_kind = |cl|::KIND_UPDATE;
+    require_true(|cl|::admit_package_command(@resume_rec) == |cl|::ADMIT_PUBLISHED_RECOVERED);
+    require_true(bytes_eq(|cl|::admission_message(|cl|::ADMIT_PUBLISHED_RECOVERED), "Recovered the reviewed build.omg and omega.lock."));
+    resume_rec.recovered_kind = |cl|::KIND_INSTALL;
+    require_true(|cl|::admit_package_command(@resume_rec) == |cl|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
+
+    // Negative admission twins: build inputs on resume/discard, targets on resume, pending on fresh install,
+    // missing pending on resume, mismatched pending kind, changed build/lock/source.
+    mutable bad_inputs: |cl|::CommandAdmissionInput = resume_ok;
+    bad_inputs.has_build_inputs = true;
+    require_true(|cl|::admit_package_command(@bad_inputs) == |cl|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
+
+    mutable bad_targets: |cl|::CommandAdmissionInput = resume_ok;
+    bad_targets.requested_target_count = 1u64;
+    require_true(|cl|::admit_package_command(@bad_targets) == |cl|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
+
+    mutable bad_pending: |cl|::CommandAdmissionInput = fresh_install;
+    bad_pending.has_pending_proposal = true;
+    require_true(|cl|::admit_package_command(@bad_pending) == |cl|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
+
+    mutable bad_missing: |cl|::CommandAdmissionInput = resume_ok;
+    bad_missing.has_pending_proposal = false;
+    require_true(|cl|::admit_package_command(@bad_missing) == |cl|::ADMIT_ERR_NO_PENDING_REVIEW);
+
+    mutable bad_kind: |cl|::CommandAdmissionInput = resume_ok;
+    bad_kind.pending_proposal_kind = |cl|::KIND_INSTALL;
+    require_true(|cl|::admit_package_command(@bad_kind) == |cl|::ADMIT_ERR_PENDING_OTHER_COMMAND);
+
+    mutable bad_files: |cl|::CommandAdmissionInput = resume_ok;
+    bad_files.before_lock_changed = true;
+    require_true(|cl|::admit_package_command(@bad_files) == |cl|::ADMIT_ERR_PROJECT_FILES_CHANGED);
+
+    mutable bad_src: |cl|::CommandAdmissionInput = resume_ok;
+    bad_src.original_content_changed = true;
+    require_true(|cl|::admit_package_command(@bad_src) == |cl|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
+
+    // 2. Sorted target-set union (positive & negative twins matching Rust `resolve_target_profiles`).
+    let req_unsorted: [u64; 2] = [15u64, 3u64];
+    let acc_sorted: [u64; 2] = [4u64, 15u64];
+    mutable out_targets: [u64; 4];
+    let merged: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets(@req_unsorted[..], @acc_sorted[..], true, 4u64, @mutable out_targets[..]);
+    require_true(merged.status == |cl|::TARGET_RESOLVE_OK && merged.count == 3u64);
+    require_true(out_targets[0u64] == 3u64 && out_targets[1u64] == 4u64 && out_targets[2u64] == 15u64);
+
+    // Host fallback when both requested and accepted are empty.
+    let host_only: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets(
+        @req_unsorted[0u64..0u64],
+        @acc_sorted[0u64..0u64],
+        true,
+        6u64,
+        @mutable out_targets[..]
+    );
+    require_true(host_only.status == |cl|::TARGET_RESOLVE_OK && host_only.count == 1u64 && out_targets[0u64] == 6u64);
+
+    // Negative target-set twins: missing host profile, duplicate requested target, unsorted accepted, undersized output.
+    require_true(|cl|::resolve_command_targets(@req_unsorted[0u64..0u64], @acc_sorted[0u64..0u64], false, 0u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    let dup_req: [u64; 2] = [4u64, 4u64];
+    require_true(|cl|::resolve_command_targets(@dup_req[..], @acc_sorted[0u64..0u64], true, 4u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
+    let unsorted_acc: [u64; 2] = [15u64, 4u64];
+    require_true(|cl|::resolve_command_targets(@req_unsorted[..], @unsorted_acc[..], true, 4u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    mutable tiny_targets: [u64; 2];
+    require_true(|cl|::resolve_command_targets(@req_unsorted[..], @acc_sorted[..], true, 4u64, @mutable tiny_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
+
+    // 3. Completion review receipts & canonical outcome footers.
+    let expected_t: [u64; 2] = [3u64, 4u64];
+    let ok_reviews: [|cl|::CompletionReviewReceipt; 2] = [
+        |cl|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
+        |cl|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
+    ];
+    require_true(|cl|::validate_completion_reviews(@ok_reviews[..], @expected_t[..], 42u64) == |cl|::COMPLETE_REVIEWS_OK);
+    require_true(|cl|::validate_completion_reviews(@ok_reviews[0u64..1u64], @expected_t[..], 42u64) == |cl|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
+    require_true(|cl|::validate_completion_reviews(@ok_reviews[..], @expected_t[..], 99u64) == |cl|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
+    let swapped_t: [u64; 2] = [4u64, 3u64];
+    require_true(|cl|::validate_completion_reviews(@ok_reviews[..], @swapped_t[..], 42u64) == |cl|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
+    require_true(|cl|::completion_review_error_message(|cl|::COMPLETE_REVIEWS_ERR_WRONG_TARGET).length > 0u64);
+    require_true(|cl|::review_blocked_footer_bytes().length > 0u64);
+    require_true(|cl|::restricted_build_pending_report_bytes().length > 0u64);
+
+    mutable footer_buf: [u8; 128];
+    let footer: |cl|::FooterWriteOutcome = |cl|::format_published_footer(5u64, 2u64, @mutable footer_buf[..]);
+    require_true(footer.ok && bytes_eq(@footer_buf[0u64..footer.written], "\nPublished build.omg and omega.lock for 5 packages across 2 targets."));
+    mutable tiny_footer: [u8; 16];
+    require_true(!|cl|::format_published_footer(5u64, 2u64, @mutable tiny_footer[..]).ok);
+    let _bufs_used: u64 = bufs.targets.length;
 }
