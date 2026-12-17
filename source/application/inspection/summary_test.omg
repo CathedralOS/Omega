@@ -1,0 +1,556 @@
+use diagnostics.omg as diag;
+use summary.omg as sum;
+
+public trait TerminalSummaryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_equal_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine assert_bytes_eq(
+    actual: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    assert_true(actual.length == expected.length);
+    match actual.length == expected.length {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_equal_loop(actual, expected, 0u64))
+    }
+}
+
+machine assert_shape_eq(
+    text_pool: @[u8],
+    shape: |sum|::StructuralTypeShapeRow,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+    let res: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable buf[..], 0u64, text_pool, shape);
+    assert_true(res.ok);
+    assert_bytes_eq(@buf[0u64..res.written], expected);
+}
+
+public machine test_format_type_shape_all_variants_and_overflow()
+    satisfies TerminalSummaryTests::run
+    crashes? Trap
+{
+    let pool: [u8; 10] = "U64CellU32";
+    let span_u64: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 3u64 };
+    let span_cell: |sum|::TextSpan = |sum|::TextSpan { offset: 3u64, length: 7u64 };
+    let empty_span: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 0u64 };
+
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::TypeParameter,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "unresolved type parameter"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Opaque,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "opaque"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::BorrowingOpaque,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 2u64,
+            count_b: 0u64
+        },
+        "opaque (2 retained lifetime parameters)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Reference,
+            referent_type_id: 7u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "reference(referent=type:7,access=Shared)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Reference,
+            referent_type_id: 8u64,
+            access: |sum|::ReferenceAccessKind::Mutable,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "reference(referent=type:8,access=Mutable)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Reference,
+            referent_type_id: 9u64,
+            access: |sum|::ReferenceAccessKind::WriteOnly,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "reference(referent=type:9,access=WriteOnly)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::PrimitiveScalar,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: span_u64,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "primitive_scalar(U64)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::AtomicCell,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: span_cell,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "atomic_cell(CellU32)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::ByteSeqBorrowedView,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "byte_sequence(borrowed_view)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::ByteSeqBoundedView,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 64u64,
+            count_b: 0u64
+        },
+        "byte_sequence(bounded_view,capacity=64)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::ByteSeqBoundedOwned,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 128u64,
+            count_b: 0u64
+        },
+        "byte_sequence(bounded_owned,capacity=128)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Record,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 3u64,
+            count_b: 0u64
+        },
+        "record(fields=3)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::FixedArray,
+            referent_type_id: 4u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 16u64,
+            count_b: 0u64
+        },
+        "fixed_array(element=type:4,length=16)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::ElementView,
+            referent_type_id: 5u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        },
+        "element_view(element=type:5)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Sum,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 4u64,
+            count_b: 0u64
+        },
+        "sum(cases=4)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Mixed,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 2u64,
+            count_b: 5u64
+        },
+        "mixed(fields=2,cases=5)"
+    );
+    assert_shape_eq(
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::TargetSum,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 1u64,
+            count_b: 3u64
+        },
+        "target_sum(fields=1,cases=3)"
+    );
+
+    // Negative twin: too-small output buffer fails closed.
+    mutable tiny: [u8; 5];
+    let overflow: |sum|::SummaryWriteResult = |sum|::format_type_shape(
+        @mutable tiny[..],
+        0u64,
+        @pool[..],
+        |sum|::StructuralTypeShapeRow {
+            kind: |diag|::TypeShapeSummaryKind::Opaque,
+            referent_type_id: 0u64,
+            access: |sum|::ReferenceAccessKind::Shared,
+            detail_span: empty_span,
+            count_a: 0u64,
+            count_b: 0u64
+        }
+    );
+    assert_true(!overflow.ok);
+}
+
+public machine test_format_terminal_summary_full_module_and_fail_closed()
+    satisfies TerminalSummaryTests::run
+    crashes? Trap
+{
+    // Identity table:
+    // 0: "app::State" (0..10)
+    // 1: "app::Valid" (10..20)
+    // 2: "sys::Io" (20..27)
+    // 3: "app::Bnd" (27..35)
+    // 4: "app::Req" (35..43)
+    // 5: "app::Prov" (43..52)
+    // 6: "app::Cand" (52..61)
+    // 7: "ProofA" (61..67)
+    let id_bytes: [u8; 67] = "app::Stateapp::Validsys::Ioapp::Bndapp::Reqapp::Provapp::CandProofA";
+    let id_spans: [|sum|::TextSpan; 8] = [
+        |sum|::TextSpan { offset: 0u64, length: 10u64 },
+        |sum|::TextSpan { offset: 10u64, length: 10u64 },
+        |sum|::TextSpan { offset: 20u64, length: 7u64 },
+        |sum|::TextSpan { offset: 27u64, length: 8u64 },
+        |sum|::TextSpan { offset: 35u64, length: 8u64 },
+        |sum|::TextSpan { offset: 43u64, length: 9u64 },
+        |sum|::TextSpan { offset: 52u64, length: 9u64 },
+        |sum|::TextSpan { offset: 61u64, length: 6u64 }
+    ];
+
+    // Text pool:
+    // "None" (0..4)
+    // "[]" (4..6)
+    // "One" (6..9)
+    // "Nop" (9..12)
+    // "AccessIn" (12..20)
+    // "Res0" (20..24)
+    // "BParam0" (24..31)
+    // "Halt" (31..35)
+    let text_pool: [u8; 35] = "None[]OneNopAccessInRes0BParam0Halt";
+    let sp_none: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 4u64 };
+    let sp_empty_vec: |sum|::TextSpan = |sum|::TextSpan { offset: 4u64, length: 2u64 };
+    let sp_one: |sum|::TextSpan = |sum|::TextSpan { offset: 6u64, length: 3u64 };
+    let sp_nop: |sum|::TextSpan = |sum|::TextSpan { offset: 9u64, length: 3u64 };
+    let sp_acc: |sum|::TextSpan = |sum|::TextSpan { offset: 12u64, length: 8u64 };
+    let sp_res: |sum|::TextSpan = |sum|::TextSpan { offset: 20u64, length: 4u64 };
+    let sp_bp: |sum|::TextSpan = |sum|::TextSpan { offset: 24u64, length: 7u64 };
+    let sp_halt: |sum|::TextSpan = |sum|::TextSpan { offset: 31u64, length: 4u64 };
+    let sp_zero: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 0u64 };
+
+    let candidates: [|sum|::ProviderCandidateRow; 1] = [|sum|::ProviderCandidateRow { boundary_id: 3u64, requirement_identity: 4u64, provider_identity: 5u64, candidate_identity: 6u64, candidate_machine_id: 1u64 }];
+    let access_inputs: [|sum|::TextSpan; 1] = [sp_acc];
+    let types: [|sum|::StructuralTypeRow; 1] = [|sum|::StructuralTypeRow { id: 10u64, identity: 0u64, shape: |sum|::StructuralTypeShapeRow { kind: |diag|::TypeShapeSummaryKind::Record, referent_type_id: 0u64, access: |sum|::ReferenceAccessKind::Shared, detail_span: sp_zero, count_a: 2u64, count_b: 0u64 }, copyable: true }];
+    let domains: [|sum|::StructuralDomainRow; 1] = [|sum|::StructuralDomainRow { id: 20u64, identity: 1u64, carrier_type_id: 10u64, content_projection_span: sp_none }];
+    let services: [|sum|::ServiceRow; 1] = [|sum|::ServiceRow { id: 5u64, identity: 2u64, parents_start: 0u64, parents_len: 1u64 }];
+    let service_parents_pool: [u64; 1] = [1u64];
+    let service_ids_pool: [u64; 1] = [5u64];
+    let boundary_reqs: [|sum|::BoundaryRequirementRow; 1] = [|sum|::BoundaryRequirementRow { argument_index: 0u64, domain_id: 20u64, path_span: sp_empty_vec }];
+    let boundaries: [|sum|::BoundaryMachineRow; 1] = [|sum|::BoundaryMachineRow { id: 3u64, identity: 3u64, has_attachment: true, attachment_type_id: 10u64, services_start: 0u64, services_len: 1u64, requires_start: 0u64, requires_len: 1u64 }];
+    let cycles_pool: [u64; 1] = [9u64];
+    let proof_formals_pool: [|sum|::ProofFormalRow; 2] = [
+        |sum|::ProofFormalRow {
+            source: |diag|::ProofFormalSourceKind::ValueParameter,
+            position: 0u64,
+            type_identity: 7u64
+        },
+        |sum|::ProofFormalRow {
+            source: |diag|::ProofFormalSourceKind::GenericParameter,
+            position: 1u64,
+            type_identity: 99u64
+        }
+    ];
+    let struct_params_pool: [|sum|::StructuralParameterRow; 1] = [|sum|::StructuralParameterRow { place_id: 0u64, structural_type_id: 10u64, multiplicity_span: sp_one, qual_start: 0u64, qual_len: 1u64, projected_qual_span: sp_empty_vec }];
+    let qual_domains_pool: [u64; 1] = [20u64];
+    let claims_pool: [|sum|::EntryClaimRow; 1] = [|sum|::EntryClaimRow { claim_id: 4u64, input_place_id: 0u64 }];
+    let block_struct_params_pool: [|sum|::TextSpan; 1] = [sp_bp];
+    let arg_places_pool: [u64; 1] = [0u64];
+    let transfers_pool: [|sum|::ClaimTransferRow; 1] = [|sum|::ClaimTransferRow { claim_id: 4u64, argument_index: 0u64 }];
+    let ops_pool: [|sum|::OperationRow; 4] = [
+        |sum|::OperationRow {
+            id: 100u64,
+            kind: |sum|::OperationSummaryKind::CallUnit,
+            has_structural_result: true,
+            structural_result_span: sp_res,
+            callee_or_boundary_or_service_id: 1u64,
+            runtime_scalars_span: sp_empty_vec,
+            erased_scalars_span: sp_empty_vec,
+            erased_proofs_span: sp_empty_vec,
+            arg_places_start: 0u64,
+            arg_places_len: 1u64,
+            transfers_start: 0u64,
+            transfers_len: 1u64,
+            port: 0u16,
+            port_value: 0u8,
+            other_kind_span: sp_zero
+        },
+        |sum|::OperationRow {
+            id: 101u64,
+            kind: |sum|::OperationSummaryKind::BoundaryCall,
+            has_structural_result: false,
+            structural_result_span: sp_zero,
+            callee_or_boundary_or_service_id: 3u64,
+            runtime_scalars_span: sp_zero,
+            erased_scalars_span: sp_zero,
+            erased_proofs_span: sp_zero,
+            arg_places_start: 0u64,
+            arg_places_len: 1u64,
+            transfers_start: 0u64,
+            transfers_len: 1u64,
+            port: 0u16,
+            port_value: 0u8,
+            other_kind_span: sp_zero
+        },
+        |sum|::OperationRow {
+            id: 102u64,
+            kind: |sum|::OperationSummaryKind::PortWrite,
+            has_structural_result: false,
+            structural_result_span: sp_zero,
+            callee_or_boundary_or_service_id: 5u64,
+            runtime_scalars_span: sp_zero,
+            erased_scalars_span: sp_zero,
+            erased_proofs_span: sp_zero,
+            arg_places_start: 0u64,
+            arg_places_len: 0u64,
+            transfers_start: 0u64,
+            transfers_len: 0u64,
+            port: 1016u16,
+            port_value: 65u8,
+            other_kind_span: sp_zero
+        },
+        |sum|::OperationRow {
+            id: 103u64,
+            kind: |sum|::OperationSummaryKind::Other,
+            has_structural_result: false,
+            structural_result_span: sp_zero,
+            callee_or_boundary_or_service_id: 0u64,
+            runtime_scalars_span: sp_zero,
+            erased_scalars_span: sp_zero,
+            erased_proofs_span: sp_zero,
+            arg_places_start: 0u64,
+            arg_places_len: 0u64,
+            transfers_start: 0u64,
+            transfers_len: 0u64,
+            port: 0u16,
+            port_value: 0u8,
+            other_kind_span: sp_nop
+        }
+    ];
+    let blocks_pool: [|sum|::BlockRow; 2] = [
+        |sum|::BlockRow {
+            id: 0u64,
+            runtime_scalars_span: sp_empty_vec,
+            erased_scalars_span: sp_empty_vec,
+            erased_proofs_start: 0u64,
+            erased_proofs_len: 1u64,
+            struct_params_start: 0u64,
+            struct_params_len: 1u64,
+            ops_start: 0u64,
+            ops_len: 4u64,
+            terminator_kind: |sum|::TerminatorSummaryKind::ReturnUnit,
+            terminator_edge_id: 7u64,
+            terminator_detail_span: sp_empty_vec
+        },
+        |sum|::BlockRow {
+            id: 1u64,
+            runtime_scalars_span: sp_empty_vec,
+            erased_scalars_span: sp_empty_vec,
+            erased_proofs_start: 0u64,
+            erased_proofs_len: 0u64,
+            struct_params_start: 0u64,
+            struct_params_len: 0u64,
+            ops_start: 0u64,
+            ops_len: 0u64,
+            terminator_kind: |sum|::TerminatorSummaryKind::Other,
+            terminator_edge_id: 0u64,
+            terminator_detail_span: sp_halt
+        }
+    ];
+    let machines: [|sum|::MachineRow; 1] = [|sum|::MachineRow { id: 1u64, has_attachment: true, attachment_type_id: 10u64, result_kind: |diag|::TerminalResultKind::Unit, services_start: 0u64, services_len: 1u64, cycles_start: 0u64, cycles_len: 1u64, runtime_scalars_span: sp_empty_vec, erased_scalars_span: sp_empty_vec, erased_proofs_start: 0u64, erased_proofs_len: 2u64, struct_params_start: 0u64, struct_params_len: 1u64, claims_start: 0u64, claims_len: 1u64, blocks_start: 0u64, blocks_len: 2u64 }];
+
+    mutable out: [u8; 4096];
+    let res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+        @mutable out[..],
+        "app::main",
+        "MachineId(1)",
+        @id_bytes[..],
+        @id_spans[..],
+        @text_pool[..],
+        @candidates[..],
+        @access_inputs[..],
+        @types[..],
+        @domains[..],
+        @services[..],
+        @service_parents_pool[..],
+        @boundaries[..],
+        @boundary_reqs[..],
+        @machines[..],
+        @service_ids_pool[..],
+        @cycles_pool[..],
+        @proof_formals_pool[..],
+        @struct_params_pool[..],
+        @qual_domains_pool[..],
+        @claims_pool[..],
+        @blocks_pool[..],
+        @block_struct_params_pool[..],
+        @ops_pool[..],
+        @arg_places_pool[..],
+        @transfers_pool[..]
+    );
+    assert_true(res.ok);
+
+    assert_bytes_eq(
+        @out[0u64..res.written],
+        "psi selected_machine=app::main entry=MachineId(1)\nprovider_candidate boundary=boundary:3 requirement=app::Req provider=app::Prov candidate=app::Cand callable=machine:1\naccess_input AccessIn\ntype id=type:10 identity=app::State shape=record(fields=2) copyable=true\ndomain id=domain:20 identity=app::Valid carrier=type:10 content_projection=None\nservice id=service:5 identity=sys::Io parents=[service:1]\nboundary id=boundary:3 identity=app::Bnd attachment=app::State services=[service:5:sys::Io] requirements=[argument:0:domain:20:path:[]]\nmachine id=machine:1 attachment=app::State result=unit services=[service:5:sys::Io]\ncontrol_cycle machine=machine:1 component=9 ranking=natural\nsignature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[source:parameter:0:ProofA,source:generic:1:unknown]\nparameter machine=machine:1 index=0 place=place:0 type=app::State multiplicity=One qualifications=[domain:20] projected_qualifications=[]\nclaim machine=machine:1 id=claim:4 input=place:0\nblock_signature machine=machine:1 block=block:0 runtime_scalars=[] erased_scalars=[] erased_proofs=[source:parameter:0:ProofA]\nblock_parameter machine=machine:1 block=block:0 index=0 declaration=BParam0\nstructural_result machine=machine:1 operation=operation:100 result=Res0\ncall_lanes machine=machine:1 block=block:0 operation=operation:100 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\noperation machine=machine:1 block=block:0 id=operation:100 kind=CallUnit callee=machine:1 callee_attachment=app::State arguments=[place:0] transfers=[claim:4->argument:0]\noperation machine=machine:1 block=block:0 id=operation:101 kind=BoundaryCall boundary=boundary:3 boundary_identity=app::Bnd arguments=[place:0] completion_receipts=[claim:4->argument:0]\noperation machine=machine:1 block=block:0 id=operation:102 kind=PortWrite service=service:5 service_identity=sys::Io port=0x03f8 value=0x41\noperation machine=machine:1 block=block:0 id=operation:103 kind=Nop\nterminator machine=machine:1 block=block:0 kind=ReturnUnit edge=edge:7 cleanup_actions=[]\nblock_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\nterminator machine=machine:1 block=block:1 kind=Halt\n"
+    );
+
+    // Negative twin: insufficient output buffer fails closed.
+    mutable short_out: [u8; 64];
+    let short_res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+        @mutable short_out[..],
+        "app::main",
+        "MachineId(1)",
+        @id_bytes[..],
+        @id_spans[..],
+        @text_pool[..],
+        @candidates[..],
+        @access_inputs[..],
+        @types[..],
+        @domains[..],
+        @services[..],
+        @service_parents_pool[..],
+        @boundaries[..],
+        @boundary_reqs[..],
+        @machines[..],
+        @service_ids_pool[..],
+        @cycles_pool[..],
+        @proof_formals_pool[..],
+        @struct_params_pool[..],
+        @qual_domains_pool[..],
+        @claims_pool[..],
+        @blocks_pool[..],
+        @block_struct_params_pool[..],
+        @ops_pool[..],
+        @arg_places_pool[..],
+        @transfers_pool[..]
+    );
+    assert_true(!short_res.ok);
+
+    // Negative twin: out-of-bounds proof_formals CSR slice fails closed.
+    mutable oob_buf: [u8; 64];
+    let oob_res: |sum|::SummaryWriteResult = |sum|::format_proof_formals(
+        @mutable oob_buf[..],
+        0u64,
+        @id_bytes[..],
+        @id_spans[..],
+        @proof_formals_pool[..],
+        1u64,
+        5u64
+    );
+    assert_true(!oob_res.ok);
+}
