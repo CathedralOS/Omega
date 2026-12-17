@@ -1448,8 +1448,13 @@ fn lower_from_side_tables_internal(
     };
 
     let mut collected_calls = Vec::new();
-    let (bodies, scratch_stats) =
-        lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
+    let mut names = terminal_check_tables::CheckingRows::default();
+    let (bodies, scratch_stats) = lower_machine_bodies(
+        &mut context,
+        &mut signatures,
+        &mut collected_calls,
+        &mut names,
+    )?;
 
     if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
         let output = mathematics.ok_or_else(|| {
@@ -1488,12 +1493,13 @@ fn lower_from_side_tables_internal(
         publication,
     )?;
 
+    elaboration.names = names;
     if !context.indexed.theorems.is_empty() {
         // Associate a kernel law only with the very contract from which it
         // was built. A routed contract can have different premises or goals.
         for machine in &elaboration.module.machines {
             let id = machine.id;
-            let plan = context
+            context
                 .machine_plans
                 .get(id.get() as usize - 1)
                 .filter(|plan| plan.machine_id == id)
@@ -1504,19 +1510,7 @@ fn lower_from_side_tables_internal(
                         Unserved::Machine("missing source plan for indexed law"),
                     )
                 })?;
-            let declaration = context.machine_decl(plan.source).ok_or_else(|| {
-                refuse(
-                    id,
-                    Construct::Machine,
-                    Unserved::Machine("missing source declaration for indexed law"),
-                )
-            })?;
             elaboration.machines.push(indexed::machine_symbol(id));
-            elaboration.names.push(crate::MachineNames {
-                machine: declaration.name.as_str(context.syntax).to_owned(),
-                declared: Some(declaration.name.source_span()),
-                ..Default::default()
-            });
             if let Some((_, _, _, theorem)) =
                 context.indexed.theorems.iter().find(|row| row.0 == id)
             {

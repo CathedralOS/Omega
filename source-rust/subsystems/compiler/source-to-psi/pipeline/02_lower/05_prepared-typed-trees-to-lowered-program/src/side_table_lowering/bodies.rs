@@ -58,6 +58,7 @@ pub struct SideTableScratchStats {
 /// (`clear()` resets length to 0 while preserving allocated capacities).
 #[derive(Default)]
 pub(crate) struct BodyLoweringScratch {
+    names: crate::MachineNames,
     pub(crate) scope: SlotScope,
     pub(crate) spec_type_args: Vec<u32>,
     pub(crate) saved_subjects: Vec<(Handle<MatchSubjectCapture>, Expression)>,
@@ -143,6 +144,7 @@ pub(crate) fn lower_const_initializer_body(
         return_reference_access: None,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls: &mut collected_calls,
+        names: &mut crate::MachineNames::default(),
         self_substitution: None,
         borrowed_local_names: Vec::new(),
         active_dispatch_case: None,
@@ -167,6 +169,7 @@ pub(crate) fn lower_machine_bodies(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
     collected_calls: &mut Vec<SideTableCallSite>,
+    names: &mut terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
 ) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
     let mut scratch = BodyLoweringScratch::default();
@@ -207,6 +210,7 @@ pub(crate) fn lower_machine_bodies(
             sig_mut.ranking = Some(ranking_clause);
         }
         let pushed_id = bodies.push(body);
+        names.push(std::mem::take(&mut scratch.names));
         debug_assert_eq!(pushed_id, plan.machine_id);
     }
 
@@ -389,6 +393,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     return_reference_access: Option<language_core::ReferenceAccess>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
+    names: &'a mut crate::MachineNames,
     self_substitution: Option<Expression>,
     borrowed_local_names: Vec<String>,
     active_dispatch_case: Option<usize>,
@@ -413,6 +418,8 @@ fn lower_single_machine(
     })?;
 
     scratch.reset_for_machine(signature);
+    scratch.names.machine = machine_decl.name.as_str(context.syntax).to_owned();
+    scratch.names.declared = Some(machine_decl.name.source_span());
     if context
         .indexed
         .theorems
@@ -541,6 +548,7 @@ fn lower_single_machine(
         return_reference_access,
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
+        names: &mut scratch.names,
         self_substitution: None,
         borrowed_local_names,
         active_dispatch_case: None,
@@ -1888,7 +1896,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.syntax.expressions.expression(local.initial_value),
                         ExpressionNode::Cast(cast) if cast.form.recast_access().is_some()
                     );
-                let is_stored_ref_local = is_ref && (local.is_mutable || is_recast_init);
                 let mut value_type = self
                     .context
                     .lower_type_for_reference(
@@ -1904,6 +1911,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Statement("unit local binding not supported"),
                         )
                     })?;
+                let is_slice_view_local = matches!(
+                    value_type,
+                    ValueType::Record(rec_id, _, _)
+                        if matches!(
+                            self.context.records.get(rec_id).map(|rec| &rec.shape),
+                            Some(
+                                StorageShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                ) | StorageShape::ElementView { .. }
+                            )
+                        )
+                );
+                // An immutable binding can still hold an exclusive loan. Give
+                // the checker a descriptor whose lifetime follows the binding.
+                // Slice views already carry their own loan.
+                let borrows_place = is_ref
+                    && local.initial_value.is_valid()
+                    && matches!(self.context.syntax.expressions.expression(local.initial_value),
+                        ExpressionNode::Borrow(borrow) if borrow.access != language_core::ReferenceAccess::Shared)
+                    && !is_slice_view_local;
+                let is_stored_ref_local =
+                    is_ref && (local.is_mutable || is_recast_init || borrows_place);
                 if is_stored_ref_local {
                     let stored_access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
@@ -2047,18 +2076,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Some(StorageShape::Reference { .. })
                             )
                     );
-                    let is_slice_view_local = matches!(
-                        value_type,
-                        ValueType::Record(rec_id, _, _)
-                            if matches!(
-                                self.context.records.get(rec_id).map(|rec| &rec.shape),
-                                Some(
-                                    StorageShape::ByteSequence(
-                                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                                    ) | StorageShape::ElementView { .. }
-                                )
-                            )
-                    );
                     if is_slice_view_local
                         && matches!(
                             init_expr.kind,
@@ -2111,6 +2128,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     if is_stored_ref_local {
                         let init_source = init_expr.source;
+                        if let Some(span) = init_source.span() {
+                            let binder = self
+                                .names
+                                .intern_local_binder(local.name.as_str(self.context.syntax));
+                            self.names.push_binding(span, binder);
+                        }
                         self.coerce_reference_field_value(&mut init_expr, value_type, init_source);
                     }
                     if local.relevance == language_core::BindingRelevance::Erased {
@@ -5387,6 +5410,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         arg_pos,
                         callee_sig_info.as_ref(),
                     );
+                    if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
+                        let syntax = self.context.syntax;
+                        let lender = syntax
+                            .expressions
+                            .expression(arg_handle)
+                            .display_name(syntax);
+                        self.names.push_loan(call_span, arg_pos, &lender);
+                    }
                     arguments.push(adapted);
                 }
                 if let Some((parameters, _)) = &callee_sig_info {
