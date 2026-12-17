@@ -475,6 +475,48 @@ public machine check_product(
         !(blocks? |build_sources|::retain(source, @workspace.parsed, logical_path, prefix, inventory, inputs, true) in |batch|::BatchResult::Complete) ->
             SourceCheck::InvalidImports,
         !|build_sources|::prepare_product(logical_path, inputs) -> SourceCheck::InvalidImports,
+        _ -> {
+            let checked: SourceCheck = check_assembled_product(source, inputs, workspace);
+            match accepted(checked) {
+                true -> {
+                    unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+                    warn_pages(inputs, 1);
+                },
+                false -> {}
+            };
+            checked
+        }
+    }
+}
+
+public machine check_bound_source(
+    source: @[u8],
+    logical_path: @[u8],
+    member: |custody|::SourceFile,
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    terminates?
+    crashes? Trap
+{
+    transition {
+        workspace.parsed.roots.import_count == 0 -> check_source(source, workspace),
+        !|build_sources|::prepare_member(source, logical_path, member, @workspace.parsed, inputs) -> SourceCheck::InvalidImports,
+        _ -> check_assembled_product(source, inputs, workspace)
+    }
+}
+
+// Standalone and Build-bound Products share the same imported-page check.
+machine check_assembled_product(
+    source: @[u8],
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck
+    terminates?
+    crashes? Trap
+{
+    workspace.verdict.admitted = false;
+    transition {
         !(|build_sources|::resolve_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved) in |resolver|::ModuleResult::Complete) ->
             SourceCheck::InvalidImports,
         !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
@@ -494,11 +536,7 @@ public machine check_product(
                             SourceCheck::InvalidImports,
                         !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
                             finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
-                        _ -> {
-                            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
-                            warn_pages(inputs, 1);
-                            finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
-                        }
+                        _ -> finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
                     }
                 }
             }
@@ -2994,9 +3032,33 @@ public machine prepare_application(
                 _ -> {
                     let ready: bool = match stage.is_successor {
                         true ->
-                            blocks? finish_application(command, logical_path, planned, request.check_only, inputs, parsed, inventory, prefix, target, product),
+                            blocks? finish_application(
+                                command,
+                                logical_path,
+                                planned,
+                                request.check_only,
+                                inputs,
+                                parsed,
+                                inventory,
+                                prefix,
+                                target,
+                                @mutable child.inputs,
+                                product
+                            ),
                         false ->
-                            blocks? finish_application(command, root_display, planned, request.check_only, inputs, parsed, inventory, prefix, target, product)
+                            blocks? finish_application(
+                                command,
+                                root_display,
+                                planned,
+                                request.check_only,
+                                inputs,
+                                parsed,
+                                inventory,
+                                prefix,
+                                target,
+                                @mutable child.inputs,
+                                product
+                            )
                     };
                     let used: u64 = product.files.used;
                     transition {
@@ -3026,6 +3088,7 @@ machine finish_application(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
+    product_inputs: @mutable |build_sources|::Workspace,
     product: @mutable |bound|::Workspace
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -3044,7 +3107,7 @@ machine finish_application(
             let diagnosed: bool = match product.selected.count != 0 {
                 false -> false,
                 true -> {
-                    let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product);
+                    let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product_inputs, product);
                     !(prepared in |bound|::Preparation::Ready) && report_binding_failure(command, display_path, inputs, prefix, product)
                 }
             };
@@ -3067,7 +3130,7 @@ machine finish_application(
             false
         },
         |local|::PlanResult::Planned -> {
-            let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product);
+            let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product_inputs, product);
             transition {
                 prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
                     // A source run owns its arguments. Emitted artifacts

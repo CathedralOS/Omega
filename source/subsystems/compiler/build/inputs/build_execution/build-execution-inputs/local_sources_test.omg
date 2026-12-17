@@ -177,6 +177,39 @@ machine entry(
     }
 }
 
+public machine test_bound_member_selects_core_without_opening_another_local_file()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    mutable files: [|custody|::SourceFile; 32];
+    mutable bytes: [u8; 1048576];
+    mutable prepared: |prelude|::PreparedSources;
+    entry(@mutable files[..], @mutable bytes[..]);
+    check(|local_sources|::begin("main.omg", @mutable input));
+    let root: |ids|::Identifier = token(5, 10);
+    let option: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 38)];
+    let policy: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 48)];
+    check(|local_sources|::request("use {omega}/language/core/types/option.omg;", 0, 1, root, @option[..], 0, @mutable input));
+    check(|local_sources|::request("use {omega}/language/core/numeric/numeric_policy.omg;", 0, 1, root, @policy[..], 2, @mutable input));
+    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..8], 8, @mutable prepared));
+    check(prepared.file_count == 0 && prepared.import_count == 0);
+    check(|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+    check(prepared.file_count >= 3 && prepared.import_count >= 2 && prepared.units.count == 0);
+    check(prepared.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
+    check(prepared.imports[0].declaration_source_id == 1 && prepared.imports[1].declaration_source_id == 2);
+    check(prepared.imports[1].import_ordinal == 2 && files[1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+    check(files[2].dependency_scope == |provenance|::DEP_SCOPE_PRODUCT);
+    let original: |authored|::EntryImports = input;
+    check(request("main", 0, 1, 3, @mutable input));
+    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+    check(prepared.file_count == 0 && prepared.import_count == 0);
+    check(prepared.roots.deferred_bodies in |sources|::DeferredBodies::None);
+    input = original;
+    check(request("helper", 0, 1, 3, @mutable input));
+    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+}
+
 public machine test_product_core_aliases_share_a_page_and_retain_nested_imports()
     satisfies LocalSourceTests::run
     crashes? Trap

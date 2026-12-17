@@ -3,6 +3,7 @@
 // target in the same command.
 use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
+use project_build/project_build.omg as project;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
 use {build_entry}/product/product_imports.omg as deferred;
@@ -168,6 +169,7 @@ public machine prepare(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     target: u8,
+    product_inputs: @mutable |build|::Workspace,
     workspace: @mutable Workspace
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -217,7 +219,7 @@ public machine prepare(
                                     workspace.capture_failed = true;
                                     Preparation::ReadFailed
                                 },
-                                _ -> check_member(@inputs.files[0], @source[first..limit], target, workspace)
+                                _ -> check_member(@inputs.files[0], @source[first..limit], target, product_inputs, workspace)
                             }
                         }
                     }
@@ -316,8 +318,10 @@ machine check_member(
     build_file: @|custody|::SourceFile,
     alias: @[u8],
     target: u8,
+    product_inputs: @mutable |build|::Workspace,
     workspace: @mutable Workspace
 ) -> Preparation
+    terminates?
     crashes? Trap
 {
     // read() captured the exact relative path and bytes authorized by the
@@ -343,11 +347,21 @@ machine check_member(
             transition {
                 !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> Preparation::InvalidEncoding,
                 !(|syntax|::parse_page(source, 0, 1, false, @mutable workspace.checked.parsed) in |syntax|::ParseResult::Complete) -> Preparation::ParseFailed,
-                workspace.checked.parsed.roots.import_count != 0 -> Preparation::NestedImports,
+                member.path.start != 0 || member.path.len != start -> Preparation::InvalidSource,
                 _ -> {
-                    let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable workspace.checked);
+                    let checked: |project|::SourceCheck = |project|::check_bound_source(
+                        source,
+                        @workspace.pool[..start],
+                        member,
+                        product_inputs,
+                        @mutable workspace.checked
+                    );
                     transition {
-                        !(checked in |frontend|::ParseThroughCheckResult::Complete) -> Preparation::CheckFailed { outcome: checked },
+                        !|project|::accepted(checked) ->
+                            match checked {
+                                |project|::SourceCheck::Finished { outcome,.. } -> Preparation::CheckFailed { outcome: outcome },
+                                _ -> Preparation::NestedImports
+                            },
                         (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
                             Preparation::InvalidParameters,
                         _ -> {
