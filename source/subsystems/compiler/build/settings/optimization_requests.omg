@@ -13,10 +13,27 @@ public const ROLLBACK_OK: u8 = 0u8;
 public const ROLLBACK_ERR_UNKNOWN_NAME: u8 = 1u8;
 public const ROLLBACK_ERR_DUPLICATE_RULE: u8 = 2u8;
 
+// RollbackScope tags (`rollback/request.rs`).
+public const ROLLBACK_SCOPE_CHECK: u8 = 0u8;
+public const ROLLBACK_SCOPE_PSI: u8 = 1u8;
+public const ROLLBACK_SCOPE_NATIVE: u8 = 2u8;
+
+// RollbackScope validation result status tags.
+public const ROLLBACK_SCOPE_OK: u8 = 0u8;
+public const ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK: u8 = 1u8;
+public const ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE: u8 = 2u8;
+public const ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE: u8 = 3u8;
+public const ROLLBACK_SCOPE_ERR_INVALID_MASK: u8 = 4u8;
+
 public const OPT_ALL_MASK: u128 = |cat|::OPT_ALL_MASK;
 
 public data OptimizationRollback [copy] {
     requested_disabled: |osel|::OptimizationSelections;
+}
+
+public data RollbackScopeValidationResult [copy] {
+    status: u8;
+    offending_tag: u8;
 }
 
 public data OptimizationRollbackBuildResult [copy] {
@@ -56,10 +73,70 @@ public machine rollback_disable_all(
     }
 }
 
+// Expand the all-rules shorthand only over portable Psi phases (`rollback/request.rs::disable_all_psi`).
+public machine rollback_disable_all_psi(
+) -> OptimizationRollback {
+    OptimizationRollback {
+        requested_disabled: |osel|::OptimizationSelections { mask: |cat|::OPT_PHASE_MASK_PSI }
+    }
+}
+
 public machine rollback_is_empty(
     rollback: OptimizationRollback
 ) -> bool {
     |osel|::opt_selections_is_empty(rollback.requested_disabled)
+}
+
+// Validate a rollback request against the requested product scope (`rollback/request.rs::RollbackScope::validate`).
+public machine rollback_scope_validate(
+    scope: u8,
+    rollback: OptimizationRollback
+) -> RollbackScopeValidationResult {
+    let mask: u128 = rollback.requested_disabled.mask;
+    transition (mask & OPT_ALL_MASK) != mask {
+        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_ERR_INVALID_MASK, offending_tag: 0u8 },
+        false ->
+            match scope {
+                0u8 ->
+                    match mask == 0u128 {
+                        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
+                        false -> RollbackScopeValidationResult {
+                                status: ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK,
+                                offending_tag: 0u8
+                            }
+                    },
+                1u8 -> {
+                    let native_mask: u128 = mask & |cat|::OPT_POST_TERMINAL_MASK;
+                    match native_mask == 0u128 {
+                        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
+                        false ->
+                            RollbackScopeValidationResult {
+                                status: ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE,
+                                offending_tag: find_first_tag(native_mask, 1u8)
+                            }
+                    }
+                },
+                2u8 -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
+                _ -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE, offending_tag: 0u8 }
+            }
+    }
+
+    machine find_first_tag(
+        bits: u128,
+        tag: u8
+    ) -> u8
+        requires tag >= 1u8 && tag <= 70u8
+        terminates by 70u8 - tag
+    {
+        transition tag <= 69u8 {
+            true ->
+                match (bits & |cat|::opt_bit(tag)) != 0u128 {
+                    true -> tag,
+                    false -> find_first_tag(bits, tag + 1u8)
+                },
+            false -> 0u8
+        }
+    }
 }
 
 public machine rollback_from_tags(
