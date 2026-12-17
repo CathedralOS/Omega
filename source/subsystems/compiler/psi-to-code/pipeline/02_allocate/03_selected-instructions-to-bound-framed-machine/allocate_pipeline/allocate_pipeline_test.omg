@@ -992,3 +992,32 @@ public machine test_call_result_words_interfere_and_reach_return(
     bufs.selected.terminators[0].high_result_vreg = 4;
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
 }
+
+public machine test_indirect_result_reserves_storage_and_shifts_only_x86_arguments(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+    bufs.selected.functions[0].indirect_result = true;
+    bufs.selected.instructions[1].result_storage_bytes = 24;
+    let sysv: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(sysv == |bound_ir|::ALLOC_OK);
+    require_ok(bufs.bound.functions[0].indirect_result && bufs.bound.functions[0].frame_size_bytes >= 24);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 6 && bufs.bound.arguments.rows[0].target.register == 6);
+    let microsoft: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
+    require_ok(microsoft == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].frame_size_bytes >= 56);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 2 && bufs.bound.arguments.rows[0].target.register == 2);
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
+    let arm: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(arm == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].frame_size_bytes >= 40);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 0 && bufs.bound.arguments.rows[0].target.register == 0);
+    bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_RESULT_POINTER;
+    bufs.selected.instructions[0].source_left_vreg = 0;
+    bufs.selected.instructions[0].source_right_vreg = 0;
+    let capture: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(capture == |bound_ir|::ALLOC_OK && bufs.bound.instructions[0].source_left_preg == 8);
+    bufs.selected.functions[0].indirect_result = false;
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
+}

@@ -65,6 +65,8 @@ public const SEL_OP_MNEG: u8 = 45u8;
 public const SEL_OP_UBFX: u8 = 46u8;
 public const SEL_OP_SBFX: u8 = 47u8;
 public const SEL_OP_EXTEND_INTEGER_WORD: u8 = 54;
+// Copy the hidden result address before any call can clobber it.
+public const SEL_OP_RESULT_POINTER: u8 = 56;
 public const SEL_OP_BIT_OP: u8 = 55u8;
 public const SEL_OP_SATURATING_INTEGER: u8 = 53u8;
 public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
@@ -180,6 +182,7 @@ public machine contains_arguments(
 }
 
 public data SelectedFunctionEntry [copy] {
+    indirect_result: bool;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
@@ -206,6 +209,8 @@ public data TrappingInteger [copy] {
 }
 
 public data SelectedInstructionEntry [copy] {
+    // A nonzero extent requests a caller-owned, frame-local result slot.
+    result_storage_bytes: u16;
     opcode: u8;
     trapping: TrappingInteger;
     saturating: |arithmetic|::SaturatingForm;

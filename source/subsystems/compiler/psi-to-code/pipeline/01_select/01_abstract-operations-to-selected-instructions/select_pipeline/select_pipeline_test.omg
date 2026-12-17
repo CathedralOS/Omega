@@ -8,6 +8,7 @@ use {native_abstract_operations}/control_flow.omg as abstract_cf;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use select_pipeline.omg as stage01;
 use record_results.omg as record;
+use indirect_results.omg as indirect;
 
 public data SelectTestBufs {
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -1269,11 +1270,18 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let projection: u64 = out.instruction_count +| 1;
     require_ok(|record|::unpack(@pair, out, 20, 5));
     require_ok(projection < out.instructions.length && out.instructions[projection].source_left_vreg == 21);
-    let too_large: [u8; 3] = [
+    let in_memory: [u8; 3] = [
         |abstract_ir|::SCALAR_TYPE_U8,
         |abstract_ir|::SCALAR_TYPE_U64,
         |abstract_ir|::SCALAR_TYPE_U8
     ];
-    let overflow: |record|::Layout = |record|::layout(@too_large[..]);
-    require_ok(overflow.count == 0);
+    mutable slot: |record|::Layout = |record|::layout(@in_memory[..]);
+    require_ok(slot.count == 3 && slot.bytes == 24 && slot.offsets[2] == 16);
+    require_ok(|record|::pack_word(@slot, @regs[..], out, false, 20) == |selected_ir|::MAX_SELECTED_VREGS);
+    require_ok(!|record|::unpack(@slot, out, 20, 5));
+    slot.indirect = true;
+    require_ok(|indirect|::returned(@slot, out, 18, @regs[..], 20));
+    require_ok(|indirect|::project(@slot, out, 20, 5));
+    require_ok(!|indirect|::project(@slot, out, 7, 5));
+    require_ok(!|indirect|::returned(@slot, out, 0, @regs[..], 20));
 }

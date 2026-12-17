@@ -1,0 +1,148 @@
+// A call borrows its frame's result slot until these loads finish. A
+// returning function writes the caller's slot via its retained address.
+// Decompose odd byte sizes into aligned accesses without touching a
+// neighbouring field or padding beyond the declared result.
+use record_results.omg as record;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
+
+public machine project(
+    plan: @|record|::Layout,
+    out: @mutable |selected|::SelectedInstructionProgram,
+    pointer: u64,
+    destination: u64
+) -> bool {
+    let empty: [u64; 0] = [];
+    destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
+        plan,
+        out,
+        pointer,
+        @empty[..],
+        destination,
+        pointer +| 1,
+        0,
+        plan.count
+    )
+}
+
+public machine returned(
+    plan: @|record|::Layout,
+    out: @mutable |selected|::SelectedInstructionProgram,
+    pointer: u64,
+    sources: @[u64],
+    scratch: u64
+) -> bool {
+    sources.length == plan.count && transfer(plan, out, pointer, sources, 0, scratch, 0, plan.count)
+}
+
+machine transfer(
+    plan: @|record|::Layout,
+    out: @mutable |selected|::SelectedInstructionProgram,
+    pointer: u64,
+    sources: @[u64],
+    destination: u64,
+    scratch: u64,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
+        remaining == 0 -> true,
+        index >= plan.types.length || index >= plan.offsets.length -> false,
+        _ -> {
+            let ty: u8 = plan.types[index];
+            let bits: u16 = |ir|::integer_bits(ty);
+            let bytes: u64 = ((bits as u64) + 7) >> 3;
+            let offset: u64 = plan.offsets[index] as u64;
+            let loading: bool = destination != 0;
+            mutable next: u64 = scratch;
+            let value: u64 = match {
+                loading -> scratch,
+                index >= sources.length -> |selected|::MAX_SELECTED_VREGS,
+                _ -> |word|::normalize(out, sources[index], |ir|::integer_type(bits, false), @mutable next)
+            };
+            transition {
+                bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS -> false,
+                !pieces(out, pointer, value, loading, next +| 1, offset, 0, bytes) -> false,
+                loading && !|word|::append(out, |word|::transfer(value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) -> false,
+                _ -> transfer(plan, out, pointer, sources, destination, scratch, index + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine pieces(
+    out: @mutable |selected|::SelectedInstructionProgram,
+    pointer: u64,
+    value: u64,
+    loading: bool,
+    scratch: u64,
+    offset: u64,
+    start: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        start >= 8 || offset > 511 -> false,
+        _ -> {
+            let width: u8 = match {
+                remaining >= 8 -> 8,
+                remaining >= 4 -> 4,
+                remaining >= 2 -> 2,
+                _ -> 1
+            };
+            let part: u64 = match start == 0 {
+                true -> value,
+                false -> scratch
+            };
+            let memory: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                opcode: match loading {
+                    true -> |selected|::SEL_OP_LOAD_MEM,
+                    false -> |selected|::SEL_OP_STORE_MEM
+                },
+                register_class: |selected|::SEL_REG_CLASS_GPR64,
+                source_left_vreg: pointer,
+                source_right_vreg: match loading {
+                    true -> 0,
+                    false -> part
+                },
+                destination_vreg: match loading {
+                    true -> part,
+                    false -> 0
+                },
+                memory_offset: (offset + start) as u32,
+                memory_width_bytes: width,
+                ..
+            };
+            let amount: u64 = start * 8;
+            let shift: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                opcode: match loading {
+                    true -> |selected|::SEL_OP_SHL_RI,
+                    false -> |selected|::SEL_OP_SHR_U_RI
+                },
+                register_class: |selected|::SEL_REG_CLASS_GPR64,
+                destination_vreg: part,
+                source_left_vreg: match loading {
+                    true -> part,
+                    false -> value
+                },
+                immediate_value: amount,
+                shift_amount: amount as u8,
+                ..
+            };
+            transition {
+                part >= |selected|::MAX_SELECTED_VREGS || width == 0 || (width as u64) > remaining -> false,
+                !loading && start != 0 && !|word|::append(out, shift) -> false,
+                !|word|::append(out, memory) -> false,
+                loading && start != 0 && (!|word|::append(out, shift) || !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: value, source_left_vreg: value, source_right_vreg: part,.. })) ->
+                    false,
+                _ -> pieces(out, pointer, value, loading, scratch, offset, start + (width as u64), remaining - (width as u64))
+            }
+        }
+    }
+}

@@ -866,22 +866,33 @@ public machine is_scalar_int_width(
     byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32
 }
 
-// Zero denotes an indirect or unsupported integer record result.
-public machine integer_result_words(
+// Integer-only record placement. Empty and unsupported results have
+// neither a register bank nor an indirect result location.
+public data IntegerResult [copy] {
+    words: u8;
+    indirect: bool;
+}
+
+public machine integer_result(
     profile: u8,
     byte_size: u64
-) -> u8 {
+) -> IntegerResult {
     let unresolved: |tp|::NativeTarget = |tp|::native_target(255, 255, 0, 0);
     let policy: u8 = policy_native_for_target(|tp|::profile_native_target(profile, unresolved));
     transition {
-        byte_size == 0 || byte_size > 16 -> 0,
+        byte_size == 0 || byte_size > 4294967295 -> IntegerResult { .. },
         policy == POLICY_SYSTEM_V_AMD64 || policy_is_aapcs64(policy) ->
-            match byte_size <= 8 {
-                true -> 1,
-                false -> 2
+            match {
+                byte_size <= 8 -> IntegerResult { words: 1, .. },
+                byte_size <= 16 -> IntegerResult { words: 2, .. },
+                _ -> IntegerResult { indirect: true, .. }
             },
-        policy == POLICY_MICROSOFT_X64 && is_scalar_int_width(byte_size as u32) -> 1,
-        _ -> 0
+        policy == POLICY_MICROSOFT_X64 ->
+            match is_scalar_int_width(byte_size as u32) {
+                true -> IntegerResult { words: 1, .. },
+                false -> IntegerResult { indirect: true, .. }
+            },
+        _ -> IntegerResult { .. }
     }
 }
 
