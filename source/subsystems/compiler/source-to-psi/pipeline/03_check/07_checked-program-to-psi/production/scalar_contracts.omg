@@ -538,6 +538,103 @@ machine body_within_codec_guarantee_fragment(
     }
 }
 
+// Boolean equalities are lowered as singleton intervals. They are not
+// integer propositions. Check the actual returned constant or a direct
+// call to an earlier machine whose identical equality was already checked.
+machine boolean_result(
+    program: @|ir|::LoweredProgram,
+    machine_slot: u64,
+    input: @|codec|::CanonicalPublishInput,
+    first_block: u64,
+    interval: |ir|::EntryRange
+) -> bool {
+    let expected: u64 = match interval {
+        |ir|::EntryRange::Bounded { minimum, maximum } ->
+            match {
+                minimum == 0 && maximum == 0 -> 0,
+                minimum == 1 && maximum == 1 -> 1,
+                _ -> 2
+            },
+        _ -> 2
+    };
+    transition {
+        expected > 1 || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
+        _ -> {
+            let body: |scalar|::ScalarBlock = input.blocks.rows[first_block];
+            let end: u64 = body.first_op +| body.op_count;
+            let last: u64 = end -| 1;
+            let result: u64 = match body.exit {
+                |scalar|::ScalarExit::Return { value,.. } -> value,
+                _ -> 0
+            };
+            transition {
+                result == 0 || end <= body.first_op || last >= input.op_count || last >= input.ops.length -> false,
+                _ -> {
+                    let producer: |scalar|::ScalarOperation = input.ops[last];
+                    let base: u64 = input.machine_count -| machine_slot;
+                    let callee: u64 = producer.callee -| base;
+                    let called_slot: u64 = callee -| 1;
+                    transition {
+                        producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
+                        producer.kind == |scalar|::BOOLEAN_CONSTANT -> producer.constant == expected,
+                        producer.kind != |scalar|::SCALAR_CALL || callee == 0 || called_slot >= machine_slot -> false,
+                        called_slot >= program.guarantees.length || called_slot >= program.result_ranges.length -> false,
+                        !(program.guarantees[called_slot] in |ir|::ScalarGuarantee::Other) -> false,
+                        _ ->
+                            match program.result_ranges[called_slot] {
+                                |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == expected as i128 && maximum == minimum,
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A checked result embedding names a one-based local. Only publish the
+// equality when the exit actually returns that immutable parameter's wire ID.
+machine emit_parameter_identity(
+    program: @|ir|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    first_block: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    transition {
+        machine_slot >= program.result_embeddings.length || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
+        _ -> {
+            let parameter: u64 = program.result_embeddings[machine_slot] as u64;
+            let slot: u64 = parameter -| 1;
+            let result: u64 = match input.blocks.rows[first_block].exit {
+                |scalar|::ScalarExit::Return { value,.. } -> value,
+                _ -> 0
+            };
+            transition {
+                parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) -> false,
+                slot >= local_val.length || slot >= local_types.length || !program.locals[slot].is_param || program.locals[slot].is_mutable -> false,
+                local_val[slot] == 0 || !|scalar|::same_type(local_types[slot], return_scalar_type) -> false,
+                _ ->
+                    result == local_val[slot] && |codec|::push_contract_ensure(
+                        input,
+                        |facts|::ScalarContractProp {
+                            relation_tag: |facts|::SCALAR_PROP_EQUAL,
+                            left_value_id: declared_result_id,
+                            right_value_id: result,
+                            carrier: return_scalar_type,
+                            ..
+                        }
+                    )
+            }
+        }
+    }
+}
+
 public machine emit(
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
@@ -549,6 +646,7 @@ public machine emit(
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     declared_mask: u8,
+    guaranteed_crash: bool,
     first_block: u64,
     block_count: u64,
     block_ext_count: u64,
@@ -593,7 +691,15 @@ public machine emit(
                         interval
                     );
                     transition clause {
-                        |ir|::ScalarGuarantee::Pending -> invalid,
+                        // A literal false postcondition is represented by
+                        // impossible_return. The wire's must-crash check
+                        // independently verifies every exit and its cause.
+                        |ir|::ScalarGuarantee::Pending ->
+                            match stage06_proved && program.impossible_return[machine_slot] && guaranteed_crash && declared_mask != 0 && block_ext_count == 0
+                                    && interval in |ir|::EntryRange::Unrestricted {
+                                true -> make_emitted(first_req, req_count, first_ens, 0, false),
+                                false -> invalid
+                            },
                         |ir|::ScalarGuarantee::Relation { .. } -> {
                             transition {
                                 !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
@@ -605,12 +711,30 @@ public machine emit(
                         |ir|::ScalarGuarantee::Other -> {
                             transition {
                                 !stage06_proved -> invalid,
+                                |scalar|::is_boolean(return_scalar_type) && declared_result_id != 0 && block_count == 1 && block_ext_count == 0 && boolean_result(program, machine_slot, input, first_block, interval) ->
+                                    make_emitted(first_req, req_count, first_ens, 0, false),
                                 !integer_result ->
                                     match interval in |ir|::EntryRange::Unrestricted {
                                         true -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                         false -> invalid
                                     },
                                 declared_mask != 0u8 && interval in |ir|::EntryRange::Unrestricted -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                interval in |ir|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
+                                    match emit_parameter_identity(
+                                            program,
+                                            machine_slot,
+                                            param_start,
+                                            param_count,
+                                            local_val,
+                                            local_types,
+                                            declared_result_id,
+                                            return_scalar_type,
+                                            first_block,
+                                            input
+                                        ) {
+                                        true -> make_emitted(first_req, req_count, first_ens, 1, false),
+                                        false -> invalid
+                                    },
                                 !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
