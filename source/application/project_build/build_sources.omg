@@ -501,18 +501,8 @@ public machine restart_root(
     }
 }
 
-// Reservations include helpers. Only a path reserved as a stage entry
-// may start the selected Build. Both paths use the same captured reader.
-public machine captured_entry(
-    path: @[u8],
-    workspace: @Workspace
-) -> |successor|::Selection {
-    captured(path, true, @workspace.successors)
-}
-
 machine captured(
     path: @[u8],
-    entry: bool,
     frozen: @Successors
 ) -> |successor|::Selection {
     let slot: u64 = |authored|::local_slot(@frozen.reservations.requests, path);
@@ -521,7 +511,6 @@ machine captured(
     transition {
         count > frozen.captured.files.length || used > frozen.pool.length -> |successor|::Selection::InvalidCapture,
         slot >= count || slot >= frozen.reservations.entries.length -> |successor|::Selection::Missing,
-        entry && !frozen.reservations.entries[slot] -> |successor|::Selection::Missing,
         _ -> |successor|::captured(path, slot, @frozen.captured.files[..count], @frozen.pool[..used])
     }
 }
@@ -639,35 +628,9 @@ public machine retain_child(
     }
 }
 
-// A local successor reads its own reservations. A planned successor
-// reads the preparing stage's reservations in a separate workspace.
 data Retained<'source, 'catalog> [copy] {
     case Local;
-    case Planned(frozen: @'source Successors);
     case Bundled(bytes: @'source[u8], entries: @'catalog[|member|::Entry]);
-}
-
-public machine retain_planned(
-    body: |custody|::TextSpan,
-    parent: @Workspace,
-    parsed: @mutable |syntax|::ParsedText,
-    workspace: @mutable Workspace
-) -> |batch|::BatchResult
-    terminates?
-    crashes? Trap
-{
-    let used: u64 = parent.successors.captured.used;
-    workspace.child = true;
-    workspace.source_length = 0;
-    workspace.retained = 0;
-    transition {
-        used > parent.successors.pool.length || body.start > used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
-        body.len > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
-        _ -> {
-            copy_into(@mutable workspace.pool[..], @parent.successors.pool[body.start..body.start + body.len], 0);
-            parse_retained(body.len, Retained::Planned { frozen: @parent.successors }, parsed, workspace)
-        }
-    }
 }
 
 machine store_captured(
@@ -678,7 +641,7 @@ machine store_captured(
     slot: u64
 ) -> bool {
     let used: u64 = frozen.captured.used;
-    transition captured(path, false, frozen) {
+    transition captured(path, frozen) {
         |successor|::Selection::Selected { source } ->
             used <= frozen.pool.length && source.start <= used && source.len <= used - source.start && |local|::store(
                 path,
@@ -781,7 +744,6 @@ machine load_retained<'source, 'catalog>(
                     let path: @[u8] = @requests.paths[span.start..span.start + span.len];
                     let stored: bool = match origin {
                         Retained::Local -> store_captured(frozen, path, pool, captured, slot),
-                        Retained::Planned { frozen as parent } -> store_captured(parent, path, pool, captured, slot),
                         Retained::Bundled { bytes, entries } ->
                             match |member|::file(bytes, entries, path) {
                                 |member|::FileLookup::Found { file } ->
@@ -1439,7 +1401,7 @@ public machine select_entry(
     inputs.entered_machine = |execution|::TypedMachineCandidate { .. };
     inputs.entered_kind = 0;
     let id: u64 = selected.symbol_id;
-    transition inputs.child && selected.status == |execution|::ADMIT_OK && id > 0 && id <= resolved.symbol_kind.length && count <= candidates.length {
+    transition selected.status == |execution|::ADMIT_OK && id > 0 && id <= resolved.symbol_kind.length && count <= candidates.length {
         true -> {
             inputs.entered_kind = resolved.symbol_kind[id - 1];
             inputs.entered_machine = admitted_machine(@candidates[..count], id, 0);

@@ -1,6 +1,6 @@
 //! Linux x86-64. Run with mbx run -p xtask --example compiler_parity -- [--interchange] <rust-cli> <hosted-cli>.
 //! Use --interchange to test saved Psi in both directions instead of source calls and proofs.
-//! Use --supplied for two bundled libraries handed to an interpreted successor.
+//! Use --supplied for bundled packages handed across successive Build activations.
 //! Add --explicit-alias after --supplied to require renaming the first dependency.
 //! From the repository root, use --self-host <stage-1-cli> <new-directory> to
 //! build and launch the next two generations, keeping the binaries for replay.
@@ -652,10 +652,14 @@ machine build(builder: @mutable BuildPlan) {{
         );
         fs::write(
             library.join("packages.tsv"),
-            "alpha\tfirst_dir\nbeta\tsecond_dir\n",
+            "alpha\tfirst_dir\nbeta\tsecond_dir\ngamma\tthird_dir\n",
         )
         .unwrap();
-        for (name, folder, answer) in [("alpha", "first_dir", 41), ("beta", "second_dir", 2)] {
+        for (name, folder, answer) in [
+            ("alpha", "first_dir", 41),
+            ("beta", "second_dir", 2),
+            ("gamma", "third_dir", 13),
+        ] {
             let root = library.join(folder);
             fs::create_dir(&root).unwrap();
             fs::write(
@@ -700,17 +704,47 @@ machine build(builder: @mutable BuildPlan) {{
         )
         .unwrap();
         let mut failures = 0;
-        for expected in [41, 2] {
+        // Only the middle Build registers gamma. Its successor cannot
+        // reach either outcome by reusing the original receiver or pages.
+        for (hops, expected) in [(1, 41), (1, 2), (2, 13), (2, 12)] {
+            let (imports, action, first_answer) = if hops == 2 {
+                fs::write(
+                    project.join("final.omg"),
+                    format!(
+                        r#"use {{gamma}}/value.omg;
+machine build(builder: @mutable BuildPlan) {{
+    transition |value|::answer() == {expected} && builder.arguments.length == 0 {{
+        true -> {{ builder.product = BuildProduct::Package {{ name: "verified" }}; }},
+        false -> {{}}
+    }}
+}}"#
+                    ),
+                )
+                .unwrap();
+                (
+                    "use {omega}/build/dependency.omg;",
+                    r#"_ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "gamma" }));
+            builder.product = BuildProduct::InterpretedBuild { entry: "final.omg" };"#,
+                    41,
+                )
+            } else {
+                (
+                    "",
+                    r#"builder.product = BuildProduct::Package { name: "verified" };"#,
+                    expected,
+                )
+            };
             fs::write(
                 project.join("next.omg"),
                 format!(
                     r#"use {{{first}}}/value.omg as selected;
 use {{beta}}/value.omg as other;
+{imports}
 machine build(builder: @mutable BuildPlan) {{
     let first: u64 = |selected|::answer();
     let second: u64 = |other|::answer();
-    transition first == {expected} && second == 2 && builder.arguments.length == 0 {{
-        true -> {{ builder.product = BuildProduct::Package {{ name: "verified" }}; }},
+    transition first == {first_answer} && second == 2 && builder.arguments.length == 0 {{
+        true -> {{ {action} }},
         false -> {{}}
     }}
 }}"#
@@ -736,14 +770,16 @@ machine build(builder: @mutable BuildPlan) {{
                     .env("OMEGA_LIBRARY_ROOT", &library)
                     .output()
                     .unwrap();
-                let valid = if expected == 41 {
+                let valid = if matches!(expected, 41 | 13) {
                     result.status.success() && result.stderr.is_empty()
                 } else {
                     result.status.code() == Some(1)
                         && message(&result).contains("Build returned no project role")
                 };
                 if !valid || project.join(out).join("omega-program").exists() {
-                    eprintln!("{cli:?} supplied package, first == {expected}: {result:?}");
+                    eprintln!(
+                        "{cli:?} supplied package, hops={hops}, expected={expected}: {result:?}"
+                    );
                     failures += 1;
                 }
             }
@@ -1220,7 +1256,7 @@ public machine start() crashes? Trap {
     if supplied {
         let failures = supplied_packages(&root.0, &args, explicit_alias);
         assert_eq!(failures, 0, "supplied package checks failed");
-        println!("All four supplied package checks passed");
+        println!("All eight supplied package checks passed");
         return;
     }
     let mut failures = 0;
