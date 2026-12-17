@@ -3,6 +3,7 @@ use io/filesystem_and_stdio.omg as fs_stdio;
 use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
+use serial_synchronization.omg as ser;
 use wasm/topology_and_wasm_intrinsics.omg as topo;
 
 public trait InterpreterHostImportsExtraTests {
@@ -717,4 +718,310 @@ public machine test_windows_stdio_and_adapter_synchronization_classification()
     let win_fs: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]);
     require_true(win_fs.status == |hid|::DISPATCH_STATUS_ADMITTED && win_fs.selected_adapter == |hid|::ADAPTER_WINDOWS_FILESYSTEM_MAPPED);
     require_true(|hid|::classify_bound_adapter_synchronization(win_fs.selected_adapter, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
+}
+
+public machine test_serial_resolution_and_row_allowlist()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Exhaustive sweep of `resolution_valid` across all 256 fact values for host (0) and guest (u64::MAX) targets.
+    verify_resolution_sweep(0u64);
+
+    // Atomic tags 71..=75 require fact 9 in both live and dormant bodies; tag 76 is always refused.
+    require_true(|ser|::row_allowed(71u8, 9u8, true));
+    require_true(|ser|::row_allowed(75u8, 9u8, false));
+    require_true(!|ser|::row_allowed(71u8, 0u8, false));
+    require_true(!|ser|::row_allowed(76u8, 9u8, true));
+
+    // Catalog call (111, 10) is admitted; any other fact on 111 is refused.
+    require_true(|ser|::row_allowed(111u8, 10u8, true));
+    require_true(|ser|::row_allowed(111u8, 10u8, false));
+    require_true(!|ser|::row_allowed(111u8, 0u8, false));
+
+    // Only an uninstalled import (38, 253) may appear in a dormant body, and never in a live body.
+    require_true(|ser|::row_allowed(38u8, 253u8, false));
+    require_true(!|ser|::row_allowed(38u8, 253u8, true));
+    require_true(!|ser|::row_allowed(38u8, 252u8, false));
+    require_true(!|ser|::row_allowed(38u8, 255u8, false));
+    require_true(!|ser|::row_allowed(255u8, 0u8, false));
+
+    // Sorted flat binding and offer lookups (zero BTreeMap / BTreeSet).
+    let bindings: [|ser|::SerialBinding; 3] = [
+        |ser|::SerialBinding { boundary_id: 7u64, is_exit: false, fact: 6u8, target: 0u64 },
+        |ser|::SerialBinding { boundary_id: 11u64, is_exit: true, fact: 3u8, target: 42u64 },
+        |ser|::SerialBinding { boundary_id: 12u64, is_exit: true, fact: 5u8, target: 0u64 }
+    ];
+    require_true(|ser|::binding_lookup_sorted(@bindings[..], 7u64, false) == 0u64);
+    require_true(|ser|::binding_lookup_sorted(@bindings[..], 11u64, true) == 1u64);
+    require_true(|ser|::binding_lookup_sorted(@bindings[..], 11u64, false) == |ser|::INDEX_ABSENT);
+    require_true(|ser|::binding_lookup_sorted(@bindings[..], 99u64, true) == |ser|::INDEX_ABSENT);
+
+    let offers: [|ser|::SerialOffer; 2] = [
+        |ser|::SerialOffer { boundary_id: 11u64, candidate_machine_id: 42u64 },
+        |ser|::SerialOffer { boundary_id: 19u64, candidate_machine_id: 7u64 }
+    ];
+    require_true(|ser|::offer_exists_sorted(@offers[..], 11u64, 42u64));
+    require_true(|ser|::offer_exists_sorted(@offers[..], 19u64, 7u64));
+    require_true(!|ser|::offer_exists_sorted(@offers[..], 11u64, 7u64));
+
+    machine verify_resolution_sweep(
+        fact_u64: u64
+    )
+        requires fact_u64 <= 256u64
+        terminates by 256u64 - fact_u64
+        crashes? Trap
+    {
+        match fact_u64 == 256u64 {
+            true -> {},
+            false -> {
+                let fact: u8 = fact_u64 as u8;
+                let expect_host_call: bool = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 253u8;
+                require_true(|ser|::resolution_valid(false, fact, 0u64) == expect_host_call);
+                require_true(|ser|::resolution_valid(true, fact, 0u64) == (fact == 5u8));
+                require_true(|ser|::resolution_valid(false, fact, 18446744073709551615u64) == (fact == 2u8));
+                require_true(|ser|::resolution_valid(true, fact, 18446744073709551615u64) == (fact == 3u8));
+                verify_resolution_sweep(fact_u64 + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_serial_projection_sparse_cycles_and_live_catalog()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let empty_cat: [u64; 0] = [];
+    mutable id_slots: [|ser|::IdSlot; 4];
+    mutable live_flags: [bool; 4];
+    mutable worklist: [u64; 4];
+
+    // Sample graph: 42 <-> 7 (live cycle), u64::MAX dormant with (38, 253).
+    let calls_ok: [u64; 2] = [7u64, 42u64];
+    let rows_ok: [|ser|::SerialSyncRow; 7] = [
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 },
+        |ser|::SerialSyncRow { tag: 121u8, fact: 1u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 2u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 3u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 4u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 5u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 253u8 }
+    ];
+    let bodies_ok: [|ser|::SerialBodySlice; 3] = [
+        |ser|::SerialBodySlice {
+            id: 42u64,
+            calls_start: 0u64,
+            calls_len: 1u64,
+            rows_start: 0u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: 7u64,
+            calls_start: 1u64,
+            calls_len: 1u64,
+            rows_start: 3u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: max_u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 6u64,
+            rows_len: 1u64
+        }
+    ];
+    let res_ok: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        42u64,
+        @bodies_ok[..],
+        @calls_ok[..],
+        @rows_ok[..],
+        @empty_cat[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_ok.status == |ser|::SYNC_OK && res_ok.live_body_count == 2u64);
+
+    // Negative twin 1: entering at the dormant body with (38, 253) must refuse as UNSUPPORTED_SYNC.
+    let res_dormant_entry: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        max_u64,
+        @bodies_ok[..],
+        @calls_ok[..],
+        @rows_ok[..],
+        @empty_cat[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_dormant_entry.status == |ser|::SYNC_ERR_UNSUPPORTED_SYNC && res_dormant_entry.offending_machine == max_u64 && res_dormant_entry.offending_tag == 38u8
+        && res_dormant_entry.offending_fact == 253u8);
+
+    // Negative twin 2: unknown entry ID, zero body ID, and duplicate body ID are refused.
+    let res_unknown_entry: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        2u64,
+        @bodies_ok[..],
+        @calls_ok[..],
+        @rows_ok[..],
+        @empty_cat[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_unknown_entry.status == |ser|::SYNC_ERR_INVALID_PROVISION);
+
+    let bodies_dup: [|ser|::SerialBodySlice; 3] = [
+        |ser|::SerialBodySlice {
+            id: 42u64,
+            calls_start: 0u64,
+            calls_len: 1u64,
+            rows_start: 0u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: 7u64,
+            calls_start: 1u64,
+            calls_len: 1u64,
+            rows_start: 3u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: 7u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 6u64,
+            rows_len: 1u64
+        }
+    ];
+    let res_dup: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        42u64,
+        @bodies_dup[..],
+        @calls_ok[..],
+        @rows_ok[..],
+        @empty_cat[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_dup.status == |ser|::SYNC_ERR_INVALID_PROVISION);
+
+    // Negative twin 3: live catalog call expands descriptor 11 -> u64::MAX, refusing (38, 253) on u64::MAX.
+    let calls_cat: [u64; 3] = [7u64, 42u64, max_u64];
+    let rows_cat: [|ser|::SerialSyncRow; 9] = [
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 },
+        |ser|::SerialSyncRow { tag: 121u8, fact: 1u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 2u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 3u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 4u8 },
+        |ser|::SerialSyncRow { tag: 111u8, fact: 10u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 253u8 },
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 },
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 }
+    ];
+    let bodies_cat: [|ser|::SerialBodySlice; 4] = [
+        |ser|::SerialBodySlice {
+            id: 42u64,
+            calls_start: 0u64,
+            calls_len: 1u64,
+            rows_start: 0u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: 7u64,
+            calls_start: 1u64,
+            calls_len: 1u64,
+            rows_start: 3u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: max_u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 6u64,
+            rows_len: 1u64
+        },
+        |ser|::SerialBodySlice {
+            id: 11u64,
+            calls_start: 2u64,
+            calls_len: 1u64,
+            rows_start: 7u64,
+            rows_len: 1u64
+        }
+    ];
+    let cat_with_11: [u64; 3] = [42u64, 7u64, 11u64];
+    let res_cat_refused: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        42u64,
+        @bodies_cat[..],
+        @calls_cat[..],
+        @rows_cat[..],
+        @cat_with_11[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_cat_refused.status == |ser|::SYNC_ERR_UNSUPPORTED_SYNC && res_cat_refused.offending_machine == max_u64 && res_cat_refused.offending_tag == 38u8
+        && res_cat_refused.offending_fact == 253u8);
+
+    // Positive twin: once u64::MAX uses an admitted row (0, 0), all 4 bodies are live and admitted.
+    let bodies_cat_ok: [|ser|::SerialBodySlice; 4] = [
+        |ser|::SerialBodySlice {
+            id: 42u64,
+            calls_start: 0u64,
+            calls_len: 1u64,
+            rows_start: 0u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: 7u64,
+            calls_start: 1u64,
+            calls_len: 1u64,
+            rows_start: 3u64,
+            rows_len: 3u64
+        },
+        |ser|::SerialBodySlice {
+            id: max_u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 8u64,
+            rows_len: 1u64
+        },
+        |ser|::SerialBodySlice {
+            id: 11u64,
+            calls_start: 2u64,
+            calls_len: 1u64,
+            rows_start: 7u64,
+            rows_len: 1u64
+        }
+    ];
+    let res_cat_ok: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        42u64,
+        @bodies_cat_ok[..],
+        @calls_cat[..],
+        @rows_cat[..],
+        @cat_with_11[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_cat_ok.status == |ser|::SYNC_OK && res_cat_ok.live_body_count == 4u64);
+
+    // Arithmetic, timer, and synchronous adapters (38, 6/8/11/12) need zero guest callees.
+    let empty_calls: [u64; 0] = [];
+    let adapter_rows: [|ser|::SerialSyncRow; 4] = [
+        |ser|::SerialSyncRow { tag: 38u8, fact: 6u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 8u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 11u8 },
+        |ser|::SerialSyncRow { tag: 38u8, fact: 12u8 }
+    ];
+    let adapter_bodies: [|ser|::SerialBodySlice; 1] = [|ser|::SerialBodySlice { id: 42u64, calls_start: 0u64, calls_len: 0u64, rows_start: 0u64, rows_len: 4u64 }];
+    let res_adapters: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        42u64,
+        @adapter_bodies[..],
+        @empty_calls[..],
+        @adapter_rows[..],
+        @empty_cat[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..]
+    );
+    require_true(res_adapters.status == |ser|::SYNC_OK && res_adapters.live_body_count == 1u64);
 }
