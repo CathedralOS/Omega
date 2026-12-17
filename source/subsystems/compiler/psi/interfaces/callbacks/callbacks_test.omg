@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine callback_roster_and_interrupt_test()
+public machine callback_roster_and_interrupt_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
 {
@@ -144,7 +144,7 @@ machine callback_roster_and_interrupt_test()
     expect(|cd|::count_admitted_interrupt_callbacks(reg, @apps[..]) == 2u64);
 }
 
-machine calling_abi_validation_test()
+public machine calling_abi_validation_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
 {
@@ -254,7 +254,7 @@ machine calling_abi_validation_test()
     expect(|cp|::validate_calling_abi_identity(bad_kind_decl, @bad_kind_ops[..], @identities[..], 5u64) == |cp|::ABI_IDENTITY_INVALID_OPERAND_KIND);
 }
 
-machine reference_result_regions_test()
+public machine reference_result_regions_test()
     satisfies PsiInterfacesCallbacksTests::run
     crashes? Trap
 {

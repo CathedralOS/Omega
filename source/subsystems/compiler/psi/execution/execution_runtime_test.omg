@@ -21,7 +21,7 @@ machine expect(
     }
 }
 
-machine execution_contracts_and_packages_test()
+public machine execution_contracts_and_packages_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {
@@ -192,7 +192,7 @@ machine execution_contracts_and_packages_test()
     expect(wn == 4u64 && witnesses[0u64] == 10u64 && witnesses[1u64] == 20u64 && witnesses[2u64] == 30u64 && witnesses[3u64] == 40u64);
 }
 
-machine suspension_plan_value_ids_and_fingerprint_test()
+public machine suspension_plan_value_ids_and_fingerprint_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {
@@ -276,7 +276,7 @@ machine suspension_plan_value_ids_and_fingerprint_test()
     expect(fp1 == fp2 && fp1 != 0u64);
 }
 
-machine unoptimized_behavior_and_task_activation_test()
+public machine unoptimized_behavior_and_task_activation_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
 {

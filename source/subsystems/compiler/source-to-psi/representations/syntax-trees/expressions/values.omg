@@ -165,7 +165,7 @@ public const EXPRESSION_HANDLE_CAPACITY: u64 = 22528u64;
 public const EXPRESSION_CAPACITY: u64 = 39936u64;
 // A qualified call can use several path members per expression.
 // The binary and division proofs use 17,971 members on one page.
-const PATH_MEMBER_CAPACITY: u64 = 18432u64;
+public const PATH_MEMBER_CAPACITY: u64 = 18432u64;
 // The system provider manifest has over 500 static applications in one file.
 public const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
