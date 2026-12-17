@@ -1,0 +1,303 @@
+// Unit & parity tests for `instruction_introspection.omg`
+// (`effect_introspection.rs` + `slot_introspection.rs`).
+
+use instruction_introspection.omg as ii;
+
+public data IntrospectionTestBufs {
+    desc: |ii|::SelectedInstructionKindDesc;
+}
+
+public trait IntrospectionTests {
+    machine run(
+        bufs: @mutable IntrospectionTestBufs
+    )
+        crashes? Trap;
+}
+
+public data IntrospectionTestFn = machine(bufs: @mutable IntrospectionTestBufs) crashes? Trap;
+
+public machine with_introspection_bufs<const Test: IntrospectionTestFn>()
+    crashes? Trap
+{
+    mutable bufs: IntrospectionTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine mk_desc(
+    tag: u16
+) -> |ii|::SelectedInstructionKindDesc {
+    |ii|::SelectedInstructionKindDesc {
+        tag: tag,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    }
+}
+
+public machine test_effect_introspection_barriers_writes_pure_and_terminators(
+    bufs: @mutable IntrospectionTestBufs
+)
+    satisfies IntrospectionTests::run
+    crashes? Trap
+{
+    let _unused: u16 = bufs.desc.tag;
+    // Barriers (CallUnit, CallScalar, TailCall, NormalizedForeignCall, AtomicFence, Crash)
+    // must be call_or_barrier, may_write_memory, never pure/LICM/if-convert/load-preserving.
+    let barriers: [u16; 6] = [
+        |ii|::SIK_CALL_UNIT,
+        |ii|::SIK_CALL_SCALAR,
+        |ii|::SIK_TAIL_CALL,
+        |ii|::SIK_NORMALIZED_FOREIGN_CALL,
+        |ii|::SIK_ATOMIC_FENCE,
+        |ii|::SIK_CRASH
+    ];
+    check_barriers(@barriers, 0u64);
+
+    // Memory writes must may_write_memory and never preserve external loads.
+    let writes: [u16; 5] = [
+        |ii|::SIK_STORE,
+        |ii|::SIK_STORE64,
+        |ii|::SIK_PACKED_STORE_128_FRAME,
+        |ii|::SIK_COPY_BYTES,
+        |ii|::SIK_ZERO_BYTES
+    ];
+    check_writes(@writes, 0u64);
+
+    // StreamingCopy is both Write AND call_or_barrier (unlike CopyBytes).
+    require_true(|ii|::is_call_or_barrier(mk_desc(|ii|::SIK_STREAMING_COPY)));
+    require_true(!|ii|::is_call_or_barrier(mk_desc(|ii|::SIK_COPY_BYTES)));
+
+    // Pure ops & reads preserve external loads.
+    let copy: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_COPY_I64);
+    let copy_dce: |ii|::OptBool = |ii|::is_pure_dce_eligible(copy);
+    require_true(copy_dce.some && copy_dce.value);
+    require_true(|ii|::is_licm_safe(copy) && |ii|::is_if_convert_pure(copy) && |ii|::preserves_external_loads(copy) && !|ii|::clobbers_flags(copy));
+
+    let cmp: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_COMPARE_I64);
+    require_true(|ii|::is_pure_flag_setter(cmp) && |ii|::clobbers_flags(cmp) && |ii|::preserves_external_loads(cmp));
+
+    // PackedLoad128 / PackedLoad256 are Read + ReadOnlyPackedLoad + preserve external loads.
+    let pl128: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_PACKED_LOAD_128);
+    let pl256: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_PACKED_LOAD_256);
+    require_true(|ii|::memory_effect(pl128) == |ii|::MEM_EFFECT_READ && |ii|::rematerialization_class(pl128) == |ii|::REMAT_READ_ONLY_PACKED_LOAD);
+    require_true(|ii|::memory_effect(pl256) == |ii|::MEM_EFFECT_READ && |ii|::rematerialization_class(pl256) == |ii|::REMAT_READ_ONLY_PACKED_LOAD);
+    require_true(|ii|::preserves_external_loads(pl128) && |ii|::preserves_external_loads(pl256));
+
+    // Rematerialization distinctions: MaterializeI64 vs PackedMaterializeZero vs FrameAddress(Spill vs Local vs Incoming) vs ImageAddress.
+    require_true(|ii|::is_pure_constant_rematerialization(mk_desc(|ii|::SIK_MATERIALIZE_I64)));
+    require_true(|ii|::is_pure_constant_rematerialization(mk_desc(|ii|::SIK_PACKED_MATERIALIZE_ZERO_256)));
+    require_true(!|ii|::is_pure_constant_rematerialization(copy));
+
+    let fa_local: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_FRAME_ADDRESS,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_LOCAL,
+            local_kind: |ii|::LOCAL_SLOT_ORDINARY,
+            slot_index: 1u32
+        },
+        byte_offset: 8u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let fa_spill: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_FRAME_ADDRESS,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_LOCAL,
+            local_kind: |ii|::LOCAL_SLOT_SPILL,
+            slot_index: 1u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let fa_inc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_FRAME_ADDRESS,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_INCOMING,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    require_true(|ii|::rematerialization_class(fa_local) == |ii|::REMAT_LOCAL_FRAME_ADDRESS);
+    require_true(|ii|::rematerialization_class(fa_spill) == |ii|::REMAT_NONE);
+    require_true(|ii|::rematerialization_class(fa_inc) == |ii|::REMAT_INCOMING_FRAME_ADDRESS);
+
+    // Control-flow terminators vs non-terminators + fail-closed unknown tag.
+    require_true(|ii|::is_control_flow_terminator(mk_desc(|ii|::SIK_JUMP)));
+    require_true(|ii|::is_control_flow_terminator(mk_desc(|ii|::SIK_RETURN_SCALAR)));
+    require_true(|ii|::is_control_flow_terminator(mk_desc(|ii|::SIK_CONDITIONAL_BRANCH)));
+    require_true(!|ii|::is_control_flow_terminator(mk_desc(|ii|::SIK_CALL_UNIT)));
+    require_true(!|ii|::is_control_flow_terminator(cmp));
+
+    // Negative twin: unrecognized tag fails closed as CallOrBarrier + may_trap.
+    let unknown: |ii|::SelectedInstructionKindDesc = mk_desc(9999u16);
+    require_true(|ii|::is_call_or_barrier(unknown) && |ii|::may_trap(unknown) && |ii|::may_write_memory(unknown) && !|ii|::preserves_external_loads(unknown));
+
+    machine check_barriers(
+        tags: @[u16; 6],
+        idx: u64
+    )
+        requires idx <= 6u64
+        crashes? Trap
+        terminates by 6u64 - idx
+    {
+        transition idx < 6u64 {
+            true -> {
+                let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
+                require_true(|ii|::is_call_or_barrier(d));
+                require_true(|ii|::may_write_memory(d));
+                require_true(!|ii|::is_pure_dce_eligible(d).some);
+                require_true(!|ii|::is_licm_safe(d));
+                require_true(!|ii|::is_if_convert_pure(d));
+                require_true(!|ii|::preserves_external_loads(d));
+                check_barriers(tags, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_writes(
+        tags: @[u16; 5],
+        idx: u64
+    )
+        requires idx <= 5u64
+        crashes? Trap
+        terminates by 5u64 - idx
+    {
+        transition idx < 5u64 {
+            true -> {
+                let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
+                require_true(|ii|::may_write_memory(d));
+                require_true(!|ii|::is_pure_dce_eligible(d).some);
+                require_true(!|ii|::is_licm_safe(d));
+                require_true(!|ii|::is_if_convert_pure(d));
+                require_true(!|ii|::preserves_external_loads(d));
+                check_writes(tags, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine test_slot_and_pointer_access_introspection_and_remapping(
+    bufs: @mutable IntrospectionTestBufs
+)
+    satisfies IntrospectionTests::run
+    crashes? Trap
+{
+    // Pointer access windows for loads & stores + non-pointer rejection.
+    let store4: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_STORE,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 12u32,
+        byte_size: 4u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let pa_store: |ii|::PointerAccess = |ii|::pointer_access(store4);
+    require_true(pa_store.some && pa_store.writes && pa_store.byte_offset == 12u32 && pa_store.byte_width == 4u64);
+
+    let load_pair: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_PACKED_LOAD_128_PAIR,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 32u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let pa_load: |ii|::PointerAccess = |ii|::pointer_access(load_pair);
+    require_true(pa_load.some && !pa_load.writes && pa_load.byte_offset == 32u32 && pa_load.byte_width == 32u64);
+    require_true(!|ii|::pointer_access(mk_desc(|ii|::SIK_COPY_I64)).some);
+
+    // Direct frame slot load/store/address & IncomingFrameLoad rematerialization.
+    bufs.desc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_LOAD64_FRAME,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_INCOMING,
+            local_kind: 0u8,
+            slot_index: 2u32
+        },
+        byte_offset: 16u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let dfa: |ii|::DirectFrameAccess = |ii|::direct_frame_access(bufs.desc);
+    require_true(dfa.some && !dfa.writes && dfa.byte_offset == 16u32 && dfa.byte_width == 8u64);
+    require_true(|ii|::rematerialization_class(bufs.desc) == |ii|::REMAT_INCOMING_FRAME_LOAD);
+    require_true(!|ii|::writes_frame_slot(bufs.desc).some);
+    require_true(!|ii|::local_slot(bufs.desc).some);
+
+    // Remap frame slot to Local(Ordinary, 7) @ offset 24.
+    let new_local_frame: |ii|::FrameStorageSlotId = |ii|::FrameStorageSlotId {
+        kind: |ii|::FRAME_SLOT_LOCAL,
+        local_kind: |ii|::LOCAL_SLOT_ORDINARY,
+        slot_index: 7u32
+    };
+    require_true(|ii|::remap_frame_slot_mut(@mutable bufs.desc, new_local_frame, 24u32));
+    require_true(bufs.desc.byte_offset == 24u32 && |ii|::local_slot(bufs.desc).some && |ii|::local_slot(bufs.desc).slot.slot_index == 7u32);
+    require_true(|ii|::rematerialization_class(bufs.desc) == |ii|::REMAT_NONE);
+
+    // Dedicated local slots: SaveFloatingControl writes_frame_slot == Some(Local), RestoreFloatingControl == None.
+    bufs.desc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_SAVE_FLOATING_CONTROL,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_LOCAL,
+            local_kind: |ii|::LOCAL_SLOT_BOUNDARY,
+            slot_index: 5u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let wf_save: |ii|::OptFrameSlot = |ii|::writes_frame_slot(bufs.desc);
+    require_true(wf_save.some && wf_save.slot.kind == |ii|::FRAME_SLOT_LOCAL && wf_save.slot.slot_index == 5u32);
+    require_true(!|ii|::frame_slot_access(bufs.desc).some);
+    require_true(!|ii|::direct_frame_access(bufs.desc).some);
+    require_true(|ii|::remap_local_slot_mut(@mutable bufs.desc, |ii|::LocalStorageSlotId { local_kind: |ii|::LOCAL_SLOT_BOUNDARY, slot_index: 9u32 }));
+    require_true(|ii|::local_slot(bufs.desc).slot.slot_index == 9u32);
+
+    // Negative twin: RestoreFloatingControl does not write_frame_slot, and remap_frame_slot_mut rejects dedicated local.
+    bufs.desc.tag = |ii|::SIK_RESTORE_FLOATING_CONTROL;
+    require_true(!|ii|::writes_frame_slot(bufs.desc).some);
+    require_true(!|ii|::remap_frame_slot_mut(@mutable bufs.desc, new_local_frame, 0u32));
+
+    // FrameSlotAccessKind predicates: Store disallows incoming; Load & Address allow incoming.
+    let k_load: |ii|::FrameSlotAccessKind = |ii|::FrameSlotAccessKind { kind: |ii|::SLOT_ACCESS_LOAD, byte_width: 8u8 };
+    let k_store: |ii|::FrameSlotAccessKind = |ii|::FrameSlotAccessKind { kind: |ii|::SLOT_ACCESS_STORE, byte_width: 8u8 };
+    let k_addr: |ii|::FrameSlotAccessKind = |ii|::FrameSlotAccessKind { kind: |ii|::SLOT_ACCESS_ADDRESS, byte_width: 0u8 };
+    require_true(|ii|::frame_slot_access_reads(k_load) && |ii|::frame_slot_access_allows_incoming(k_load) && |ii|::frame_slot_access_direct_byte_width(k_load).some);
+    require_true(|ii|::frame_slot_access_writes(k_store) && !|ii|::frame_slot_access_allows_incoming(k_store));
+    require_true(|ii|::frame_slot_access_allows_incoming(k_addr) && !|ii|::frame_slot_access_direct_byte_width(k_addr).some);
+}
