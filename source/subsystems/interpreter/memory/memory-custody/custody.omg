@@ -1946,3 +1946,592 @@ public machine stage_window_store_claims(
         false -> stage_window_store_claims_loop(claims, claims.count, dest_is_owned, dest_place, dest_path, value_place, value_path, 0u64, claims)
     }
 }
+
+// =========================================================================
+// Unbounded flat-u32 FIFO intrusive call-claim transfer matching
+// (1:1 mirror of `custody.rs::transfer_claims`, removing the 16-claim
+// `MAX_CLAIMS` stack cap and O(P * (E + T)) per-argument count scans).
+// =========================================================================
+
+public const EMPTY_EXPECTED_NODE_U32: u32 = 4294967295u32;
+
+public data ExpectedEntryNode [copy] {
+    entry_index: u32;
+    next_node: u32;
+}
+
+public data IntrusiveTransferMatchOutcome [copy] {
+    status: u8;
+    matched_count: u64;
+}
+
+machine find_claim_in_sorted_slice(
+    entries: @[LiveClaimRow],
+    count: u64,
+    claim_id: u64
+) -> ClaimLookup
+    requires count <= entries.length
+    reaches none
+{
+    transition count == 0u64 {
+        true -> ClaimLookup { found: false, index: 0u64 },
+        false -> {
+            let pos: u64 = claim_lower_bound_loop(entries, 0u64, count, claim_id);
+            transition pos < count && entries[pos].claim_id == claim_id {
+                true -> ClaimLookup { found: true, index: pos },
+                false -> ClaimLookup { found: false, index: pos }
+            }
+        }
+    }
+}
+
+machine fill_u32_custody_loop(
+    buf: @mutable [u32],
+    count: u64,
+    val: u32,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+    reaches none
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            buf[idx] = val;
+            fill_u32_custody_loop(buf, count, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bool_custody_loop(
+    buf: @mutable [bool],
+    count: u64,
+    val: bool,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+    reaches none
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            buf[idx] = val;
+            fill_bool_custody_loop(buf, count, val, idx + 1u64)
+        }
+    }
+}
+
+machine build_expected_intrusive_loop(
+    callee_entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    callee_params: @[StructuralParamSpec],
+    param_count: u64,
+    expected_counts: @mutable [u32],
+    expected_head: @mutable [u32],
+    expected_tail: @mutable [u32],
+    expected_nodes: @mutable [ExpectedEntryNode],
+    entry_idx: u64,
+    node_count: u64
+) -> IntrusiveTransferMatchOutcome
+    requires entry_count <= callee_entry_claims.length && entry_count <= expected_nodes.length && entry_count < 4294967295u64
+    requires param_count <= callee_params.length && param_count <= expected_counts.length
+    requires param_count <= expected_head.length && param_count <= expected_tail.length
+    requires entry_idx <= entry_count && node_count <= entry_idx
+    ensures result.matched_count <= entry_count
+    terminates by entry_count - entry_idx
+    reaches none
+{
+    transition entry_idx >= entry_count {
+        true -> IntrusiveTransferMatchOutcome { status: CUSTODY_OK, matched_count: node_count },
+        false -> {
+            let entry: EntryClaimSpec = callee_entry_claims[entry_idx];
+            let lookup: ParamLookup = find_param_by_place_loop(callee_params, param_count, entry.input_place, 0u64);
+            let param_idx: u64 = lookup.index;
+            transition lookup.found && param_idx < param_count {
+                false -> IntrusiveTransferMatchOutcome {
+                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                        matched_count: 0u64
+                    },
+                true -> {
+                    let param: StructuralParamSpec = callee_params[param_idx];
+                    transition param.multiplicity == |af|::MULT_UNRESTRICTED || !param.has_value {
+                        true -> IntrusiveTransferMatchOutcome {
+                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                matched_count: 0u64
+                            },
+                        false -> {
+                            transition !entry.is_active {
+                                true ->
+                                    build_expected_intrusive_loop(
+                                        callee_entry_claims,
+                                        entry_count,
+                                        callee_params,
+                                        param_count,
+                                        expected_counts,
+                                        expected_head,
+                                        expected_tail,
+                                        expected_nodes,
+                                        entry_idx + 1u64,
+                                        node_count
+                                    ),
+                                false -> {
+                                    let cur_count: u32 = expected_counts[param_idx];
+                                    transition cur_count < 4294967295u32 {
+                                        false -> IntrusiveTransferMatchOutcome {
+                                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                                matched_count: 0u64
+                                            },
+                                        true -> {
+                                            expected_nodes[node_count] = ExpectedEntryNode {
+                                                entry_index: entry_idx as u32,
+                                                next_node: EMPTY_EXPECTED_NODE_U32
+                                            };
+                                            let prev_tail: u32 = expected_tail[param_idx];
+                                            let node_id: u32 = node_count as u32;
+                                            transition prev_tail == EMPTY_EXPECTED_NODE_U32 {
+                                                true -> {
+                                                    expected_head[param_idx] = node_id;
+                                                    expected_tail[param_idx] = node_id;
+                                                    expected_counts[param_idx] = cur_count + 1u32;
+                                                    build_expected_intrusive_loop(
+                                                        callee_entry_claims,
+                                                        entry_count,
+                                                        callee_params,
+                                                        param_count,
+                                                        expected_counts,
+                                                        expected_head,
+                                                        expected_tail,
+                                                        expected_nodes,
+                                                        entry_idx + 1u64,
+                                                        node_count + 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    let tail_slot: u64 = prev_tail as u64;
+                                                    transition tail_slot < node_count {
+                                                        false ->
+                                                            IntrusiveTransferMatchOutcome {
+                                                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                                                matched_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            expected_nodes[tail_slot].next_node = node_id;
+                                                            expected_tail[param_idx] = node_id;
+                                                            expected_counts[param_idx] = cur_count + 1u32;
+                                                            build_expected_intrusive_loop(
+                                                                callee_entry_claims,
+                                                                entry_count,
+                                                                callee_params,
+                                                                param_count,
+                                                                expected_counts,
+                                                                expected_head,
+                                                                expected_tail,
+                                                                expected_nodes,
+                                                                entry_idx + 1u64,
+                                                                node_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_and_validate_transfers_intrusive_loop(
+    transfers: @[ClaimTransferSpec],
+    transfer_count: u64,
+    callee_params: @[StructuralParamSpec],
+    param_count: u64,
+    callee_entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    caller_claims_sorted: @[LiveClaimRow],
+    caller_claim_count: u64,
+    actual_counts: @mutable [u32],
+    idx: u64
+) -> bool
+    requires transfer_count <= transfers.length && idx <= transfer_count
+    requires param_count <= callee_params.length && param_count <= actual_counts.length
+    requires entry_count <= callee_entry_claims.length && caller_claim_count <= caller_claims_sorted.length
+    terminates by transfer_count - idx
+    reaches none
+{
+    transition idx >= transfer_count {
+        true -> true,
+        false -> {
+            let t: ClaimTransferSpec = transfers[idx];
+            transition t.argument_index < param_count {
+                false -> false,
+                true -> {
+                    let param: StructuralParamSpec = callee_params[t.argument_index];
+                    transition entry_claim_exists_for_param_path_loop(callee_entry_claims, entry_count, param.place, t.path, 0u64) {
+                        false -> false,
+                        true -> {
+                            let held: ClaimLookup = find_claim_in_sorted_slice(caller_claims_sorted, caller_claim_count, t.claim_id);
+                            transition !t.is_active {
+                                true -> {
+                                    transition held.found {
+                                        true -> false,
+                                        false ->
+                                            count_and_validate_transfers_intrusive_loop(
+                                                transfers,
+                                                transfer_count,
+                                                callee_params,
+                                                param_count,
+                                                callee_entry_claims,
+                                                entry_count,
+                                                caller_claims_sorted,
+                                                caller_claim_count,
+                                                actual_counts,
+                                                idx + 1u64
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    let cur: u32 = actual_counts[t.argument_index];
+                                    transition held.found && cur < 4294967295u32 {
+                                        false -> false,
+                                        true -> {
+                                            actual_counts[t.argument_index] = cur + 1u32;
+                                            count_and_validate_transfers_intrusive_loop(
+                                                transfers,
+                                                transfer_count,
+                                                callee_params,
+                                                param_count,
+                                                callee_entry_claims,
+                                                entry_count,
+                                                caller_claims_sorted,
+                                                caller_claim_count,
+                                                actual_counts,
+                                                idx + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine counts_equal_u32_loop(
+    expected_counts: @[u32],
+    actual_counts: @[u32],
+    param_count: u64,
+    idx: u64
+) -> bool
+    requires param_count <= expected_counts.length && param_count <= actual_counts.length && idx <= param_count
+    terminates by param_count - idx
+    reaches none
+{
+    transition idx >= param_count {
+        true -> true,
+        false -> {
+            transition expected_counts[idx] == actual_counts[idx] {
+                false -> false,
+                true -> counts_equal_u32_loop(expected_counts, actual_counts, param_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine claim_first_unmatched_expected_node(
+    callee_entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    expected_nodes: @[ExpectedEntryNode],
+    node_count: u64,
+    expected_matched: @mutable [bool],
+    suffix: |af|::PathKey,
+    cursor: u32,
+    budget: u64
+) -> u64
+    requires entry_count <= callee_entry_claims.length
+    requires node_count <= expected_nodes.length && node_count <= expected_matched.length
+    ensures result <= entry_count
+    terminates by budget
+    reaches none
+{
+    transition cursor == EMPTY_EXPECTED_NODE_U32 || budget == 0u64 {
+        true -> entry_count,
+        false -> {
+            let slot: u64 = cursor as u64;
+            transition slot < node_count {
+                false -> entry_count,
+                true -> {
+                    let node: ExpectedEntryNode = expected_nodes[slot];
+                    let e_idx: u64 = node.entry_index as u64;
+                    transition e_idx < entry_count {
+                        false -> entry_count,
+                        true -> {
+                            transition !expected_matched[slot] && |af|::path_eq(callee_entry_claims[e_idx].path, suffix) {
+                                true -> {
+                                    expected_matched[slot] = true;
+                                    e_idx
+                                },
+                                false ->
+                                    claim_first_unmatched_expected_node(
+                                        callee_entry_claims,
+                                        entry_count,
+                                        expected_nodes,
+                                        node_count,
+                                        expected_matched,
+                                        suffix,
+                                        node.next_node,
+                                        budget - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_transfers_intrusive_loop(
+    caller_args: @[StructuralArgSpec],
+    callee_params: @[StructuralParamSpec],
+    param_count: u64,
+    transfers: @[ClaimTransferSpec],
+    transfer_count: u64,
+    callee_entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    caller_claims_sorted: @[LiveClaimRow],
+    caller_claim_count: u64,
+    expected_head: @[u32],
+    expected_nodes: @[ExpectedEntryNode],
+    node_count: u64,
+    expected_matched: @mutable [bool],
+    matched_callee_claims: @mutable [LiveClaimRow],
+    idx: u64,
+    written: u64
+) -> IntrusiveTransferMatchOutcome
+    requires param_count <= caller_args.length && param_count <= callee_params.length && param_count <= expected_head.length
+    requires transfer_count <= transfers.length && idx <= transfer_count
+    requires entry_count <= callee_entry_claims.length && caller_claim_count <= caller_claims_sorted.length
+    requires node_count <= expected_nodes.length && node_count <= expected_matched.length
+    requires written <= matched_callee_claims.length
+    terminates by transfer_count - idx
+    reaches none
+{
+    transition idx >= transfer_count {
+        true -> IntrusiveTransferMatchOutcome { status: CUSTODY_OK, matched_count: written },
+        false -> {
+            let t: ClaimTransferSpec = transfers[idx];
+            transition !t.is_active {
+                true ->
+                    apply_transfers_intrusive_loop(
+                        caller_args,
+                        callee_params,
+                        param_count,
+                        transfers,
+                        transfer_count,
+                        callee_entry_claims,
+                        entry_count,
+                        caller_claims_sorted,
+                        caller_claim_count,
+                        expected_head,
+                        expected_nodes,
+                        node_count,
+                        expected_matched,
+                        matched_callee_claims,
+                        idx + 1u64,
+                        written
+                    ),
+                false -> {
+                    transition t.argument_index < param_count {
+                        false -> IntrusiveTransferMatchOutcome {
+                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                matched_count: 0u64
+                            },
+                        true -> {
+                            let arg: StructuralArgSpec = caller_args[t.argument_index];
+                            let param: StructuralParamSpec = callee_params[t.argument_index];
+                            let held: ClaimLookup = find_claim_in_sorted_slice(caller_claims_sorted, caller_claim_count, t.claim_id);
+                            transition held.found && held.index < caller_claim_count {
+                                false -> IntrusiveTransferMatchOutcome {
+                                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                        matched_count: 0u64
+                                    },
+                                true -> {
+                                    let caller_row: LiveClaimRow = caller_claims_sorted[held.index];
+                                    let stripped: PathStripResult = path_strip_prefix(caller_row.path, arg.path);
+                                    transition caller_row.has_place && caller_row.place == arg.place && stripped.matched && |af|::path_eq(
+                                            stripped.suffix,
+                                            t.path
+                                        ) {
+                                        false -> IntrusiveTransferMatchOutcome {
+                                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                                matched_count: 0u64
+                                            },
+                                        true -> {
+                                            let matched_e_idx: u64 = claim_first_unmatched_expected_node(
+                                                callee_entry_claims,
+                                                entry_count,
+                                                expected_nodes,
+                                                node_count,
+                                                expected_matched,
+                                                stripped.suffix,
+                                                expected_head[t.argument_index],
+                                                node_count
+                                            );
+                                            transition matched_e_idx < entry_count && written < matched_callee_claims.length {
+                                                false -> IntrusiveTransferMatchOutcome {
+                                                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                                        matched_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let entry: EntryClaimSpec = callee_entry_claims[matched_e_idx];
+                                                    matched_callee_claims[written] = live_claim_at(entry.claim_id, param.place, entry.path, param.multiplicity);
+                                                    apply_transfers_intrusive_loop(
+                                                        caller_args,
+                                                        callee_params,
+                                                        param_count,
+                                                        transfers,
+                                                        transfer_count,
+                                                        callee_entry_claims,
+                                                        entry_count,
+                                                        caller_claims_sorted,
+                                                        caller_claim_count,
+                                                        expected_head,
+                                                        expected_nodes,
+                                                        node_count,
+                                                        expected_matched,
+                                                        matched_callee_claims,
+                                                        idx + 1u64,
+                                                        written + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-u32 FIFO intrusive call-claim transfer matcher.
+// Mirrors `custody.rs::transfer_claims` without the 16-claim `MAX_CLAIMS` cap.
+public machine match_transfer_claims_intrusive(
+    caller_claims_sorted: @[LiveClaimRow],
+    caller_claim_count: u64,
+    caller_args: @[StructuralArgSpec],
+    arg_count: u64,
+    transfers: @[ClaimTransferSpec],
+    transfer_count: u64,
+    callee_params: @[StructuralParamSpec],
+    param_count: u64,
+    callee_entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    expected_counts: @mutable [u32],
+    actual_counts: @mutable [u32],
+    expected_head: @mutable [u32],
+    expected_tail: @mutable [u32],
+    expected_nodes: @mutable [ExpectedEntryNode],
+    expected_matched: @mutable [bool],
+    matched_callee_claims: @mutable [LiveClaimRow]
+) -> IntrusiveTransferMatchOutcome
+    reaches none
+{
+    let mismatch: IntrusiveTransferMatchOutcome = IntrusiveTransferMatchOutcome {
+        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+        matched_count: 0u64
+    };
+    transition arg_count == param_count && arg_count <= caller_args.length && param_count <= callee_params.length && transfer_count <= transfers.length
+            && entry_count <= callee_entry_claims.length && caller_claim_count <= caller_claims_sorted.length && entry_count < 4294967295u64 && param_count <= expected_counts.length
+            && param_count <= actual_counts.length && param_count <= expected_head.length && param_count <= expected_tail.length && entry_count <= expected_nodes.length
+            && entry_count <= expected_matched.length {
+        false -> mismatch,
+        true -> {
+            transition transfers_have_duplicate_outer(transfers, transfer_count, 0u64) {
+                true -> mismatch,
+                false -> {
+                    transition entry_count == 0u64 && transfer_count == 0u64 {
+                        true -> IntrusiveTransferMatchOutcome { status: CUSTODY_OK, matched_count: 0u64 },
+                        false -> {
+                            fill_u32_custody_loop(expected_counts, param_count, 0u32, 0u64);
+                            fill_u32_custody_loop(actual_counts, param_count, 0u32, 0u64);
+                            fill_u32_custody_loop(expected_head, param_count, EMPTY_EXPECTED_NODE_U32, 0u64);
+                            fill_u32_custody_loop(expected_tail, param_count, EMPTY_EXPECTED_NODE_U32, 0u64);
+                            let built: IntrusiveTransferMatchOutcome = build_expected_intrusive_loop(
+                                callee_entry_claims,
+                                entry_count,
+                                callee_params,
+                                param_count,
+                                expected_counts,
+                                expected_head,
+                                expected_tail,
+                                expected_nodes,
+                                0u64,
+                                0u64
+                            );
+                            transition built.status == CUSTODY_OK {
+                                false -> mismatch,
+                                true -> {
+                                    transition count_and_validate_transfers_intrusive_loop(
+                                            transfers,
+                                            transfer_count,
+                                            callee_params,
+                                            param_count,
+                                            callee_entry_claims,
+                                            entry_count,
+                                            caller_claims_sorted,
+                                            caller_claim_count,
+                                            actual_counts,
+                                            0u64
+                                        ) {
+                                        false -> mismatch,
+                                        true -> {
+                                            transition counts_equal_u32_loop(@expected_counts[..], @actual_counts[..], param_count, 0u64) {
+                                                false -> mismatch,
+                                                true -> {
+                                                    fill_bool_custody_loop(expected_matched, built.matched_count, false, 0u64);
+                                                    apply_transfers_intrusive_loop(
+                                                        caller_args,
+                                                        callee_params,
+                                                        param_count,
+                                                        transfers,
+                                                        transfer_count,
+                                                        callee_entry_claims,
+                                                        entry_count,
+                                                        caller_claims_sorted,
+                                                        caller_claim_count,
+                                                        @expected_head[..],
+                                                        @expected_nodes[..],
+                                                        built.matched_count,
+                                                        expected_matched,
+                                                        matched_callee_claims,
+                                                        0u64,
+                                                        0u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1002,93 +1002,120 @@ pub(crate) fn transfer_claims(
     ),
     TerminalInterpretError,
 > {
-    if caller_arguments.len() != callee_parameters.len()
-        || transfers
+    if caller_arguments.len() != callee_parameters.len() {
+        return Err(TerminalInterpretError::ClaimTransferMismatch);
+    }
+    if transfers.len() > 1 {
+        if transfers.len() <= 16 {
+            for (index, transfer) in transfers.iter().enumerate() {
+                if transfers[..index]
+                    .iter()
+                    .any(|prior| prior.claim == transfer.claim)
+                {
+                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                }
+            }
+        } else if transfers
             .iter()
             .map(|transfer| transfer.claim)
             .collect::<crate::SortedIdSet<_>>()
             .len()
             != transfers.len()
-    {
-        return Err(TerminalInterpretError::ClaimTransferMismatch);
-    }
-    let mut expected_by_argument: Vec<Vec<&EntryClaim>> = vec![Vec::new(); callee_parameters.len()];
-    for entry_claim in callee_entry_claims {
-        let (index, parameter) = callee_parameters
-            .iter()
-            .enumerate()
-            .find(|(_, parameter)| parameter.place == entry_claim.input)
-            .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-        if parameter.multiplicity == StructuralMultiplicity::Unrestricted
-            || !callee_values.contains_key(&parameter.place)
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
-        if !crate::boundary::structural_inputs::case_membership::case_projection_is_active(
-            structural_types,
-            callee_values,
-            structural_cases,
-            entry_claim.input,
-            &entry_claim.path,
-        )? {
-            continue;
-        }
-        expected_by_argument[index].push(entry_claim);
-    }
-    let mut actual_by_argument: Vec<Vec<&ClaimTransfer>> =
-        vec![Vec::new(); callee_parameters.len()];
-    for transfer in transfers {
-        let arg_index = transfer.argument_index as usize;
-        let parameter = callee_parameters
-            .get(arg_index)
-            .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-        if !callee_entry_claims
-            .iter()
-            .any(|entry| entry.input == parameter.place && entry.path == transfer.path)
-        {
-            return Err(TerminalInterpretError::ClaimTransferMismatch);
-        }
-        let active =
-            crate::boundary::structural_inputs::case_membership::case_projection_is_active(
-                structural_types,
-                callee_values,
-                structural_cases,
-                parameter.place,
-                &transfer.path,
-            )?;
-        if !active {
-            if caller_claims.contains_key(&transfer.claim) {
-                return Err(TerminalInterpretError::ClaimTransferMismatch);
-            }
-            continue;
-        }
-        if !caller_claims.contains_key(&transfer.claim) {
-            return Err(TerminalInterpretError::ClaimTransferMismatch);
-        }
-        actual_by_argument[arg_index].push(transfer);
-    }
-    if expected_by_argument
-        .iter()
-        .zip(&actual_by_argument)
-        .any(|(expected, actual)| expected.is_empty() != actual.is_empty())
-    {
-        return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
 
     let mut remaining = caller_claims.clone();
     let mut callee_claims = crate::SortedIdMap::new();
-    for (argument_index, expected) in expected_by_argument.into_iter().enumerate() {
-        let actual = &actual_by_argument[argument_index];
-        if expected.is_empty() {
-            continue;
+
+    if !callee_entry_claims.is_empty() || !transfers.is_empty() {
+        const EMPTY_EXPECTED_NODE: u32 = u32::MAX;
+        let param_count = callee_parameters.len();
+        let mut expected_counts = vec![0u32; param_count];
+        let mut expected_head = vec![EMPTY_EXPECTED_NODE; param_count];
+        let mut expected_tail = vec![EMPTY_EXPECTED_NODE; param_count];
+        let mut expected_nodes: Vec<(&EntryClaim, u32)> =
+            Vec::with_capacity(callee_entry_claims.len());
+        for entry_claim in callee_entry_claims {
+            let (index, parameter) = callee_parameters
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| parameter.place == entry_claim.input)
+                .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+            if parameter.multiplicity == StructuralMultiplicity::Unrestricted
+                || !callee_values.contains_key(&parameter.place)
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            if !crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                structural_types,
+                callee_values,
+                structural_cases,
+                entry_claim.input,
+                &entry_claim.path,
+            )? {
+                continue;
+            }
+            let node_id = u32::try_from(expected_nodes.len())
+                .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?;
+            if node_id == EMPTY_EXPECTED_NODE {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            expected_nodes.push((entry_claim, EMPTY_EXPECTED_NODE));
+            let prev_tail = expected_tail[index];
+            if prev_tail == EMPTY_EXPECTED_NODE {
+                expected_head[index] = node_id;
+            } else {
+                expected_nodes[prev_tail as usize].1 = node_id;
+            }
+            expected_tail[index] = node_id;
+            expected_counts[index] += 1;
         }
-        if actual.len() != expected.len() {
+
+        let mut actual_counts = vec![0u32; param_count];
+        let mut active_transfers: Vec<&ClaimTransfer> = Vec::with_capacity(transfers.len());
+        for transfer in transfers {
+            let arg_index = transfer.argument_index as usize;
+            let parameter = callee_parameters
+                .get(arg_index)
+                .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+            if !callee_entry_claims
+                .iter()
+                .any(|entry| entry.input == parameter.place && entry.path == transfer.path)
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            let active =
+                crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                    structural_types,
+                    callee_values,
+                    structural_cases,
+                    parameter.place,
+                    &transfer.path,
+                )?;
+            if !active {
+                if caller_claims.contains_key(&transfer.claim) {
+                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                }
+                continue;
+            }
+            if !caller_claims.contains_key(&transfer.claim) {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            actual_counts[arg_index] += 1;
+            active_transfers.push(transfer);
+        }
+
+        if expected_counts != actual_counts {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
-        let caller_place = caller_arguments[argument_index].place;
-        let argument_path = &caller_arguments[argument_index].path;
-        let mut unmatched = expected;
-        for transfer in actual {
+
+        let mut expected_matched = vec![false; expected_nodes.len()];
+        for transfer in active_transfers {
+            let argument_index = transfer.argument_index as usize;
+            let caller_place = caller_arguments[argument_index].place;
+            let argument_path = &caller_arguments[argument_index].path;
             let caller_claim = remaining
                 .remove(&transfer.claim)
                 .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
@@ -1102,11 +1129,19 @@ pub(crate) fn transfer_claims(
             if suffix != transfer.path {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
-            let position = unmatched
-                .iter()
-                .position(|entry_claim| entry_claim.path == suffix)
-                .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-            let entry_claim = unmatched.swap_remove(position);
+            let mut cursor = expected_head[argument_index];
+            let mut matched_entry: Option<&EntryClaim> = None;
+            while cursor != EMPTY_EXPECTED_NODE {
+                let slot = cursor as usize;
+                let (entry_claim, next) = expected_nodes[slot];
+                if !expected_matched[slot] && entry_claim.path == suffix {
+                    expected_matched[slot] = true;
+                    matched_entry = Some(entry_claim);
+                    break;
+                }
+                cursor = next;
+            }
+            let entry_claim = matched_entry.ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
             let parameter = callee_parameters
                 .get(argument_index)
                 .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
