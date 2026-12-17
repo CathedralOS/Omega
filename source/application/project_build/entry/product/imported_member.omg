@@ -24,6 +24,12 @@ public machine slot_id(
     }
 }
 
+// A failed resolution clears all admitted rows. Preserve the occurrence
+// separately so the caller can report the missing member in Build space.
+public data MissingMember {
+    index: u64;
+}
+
 // This route accepts one selected local import in the same package.
 // A Build occurrence cannot grant access to another file's alias.
 public machine collect_local(
@@ -32,9 +38,11 @@ public machine collect_local(
     alias: @[u8],
     member_file: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8 {
     output.count = 0;
+    missing.index = roots.count;
     mutable requests: [|bindings|::RootBindingRequest; |bindings|::MAX_ROOT_BINDINGS];
     mutable rows: [|bindings|::MachineBindingCandidate; 32];
     let count: u64 = roots.count;
@@ -49,12 +57,18 @@ public machine collect_local(
         !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
         count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
-            let prepared: u8 = prepare(roots, build_file, alias, member_file, product, @mutable requests[..], @mutable rows[..], 0);
+            let prepared: u8 = prepare(roots, build_file, alias, member_file, product, missing, @mutable requests[..], @mutable rows[..], 0);
             match prepared == |bindings|::ROOT_BIND_OK {
                 true -> |bindings|::collect_root_bindings(@requests[..count], @rows[..], output),
                 false -> prepared
             }
         }
+    };
+    match status != |bindings|::ROOT_BIND_TARGET_NOT_FOUND {
+        true -> {
+            missing.index = roots.count;
+        },
+        false -> {}
     };
     output.status = status;
     status
@@ -66,6 +80,7 @@ machine prepare(
     alias: @[u8],
     member_file: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable MissingMember,
     requests: @mutable [|bindings|::RootBindingRequest],
     rows: @mutable [|bindings|::MachineBindingCandidate],
     i: u64
@@ -86,24 +101,42 @@ machine prepare(
                 !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
                     |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
                 slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
-                member.length == 0 || name == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
+                member.length == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
                 _ -> {
                     mutable pair: [|bindings|::MachineBindingCandidate; 2];
-                    |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair[..], 0);
+                    // An unknown spelling has no candidates. Let the policy
+                    // visit that empty range in execution order, after any
+                    // earlier missing, hidden, ambiguous or repeated entry.
+                    match name != 0 {
+                        true -> |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair[..], 0),
+                        false -> {}
+                    };
+                    // The spelling can already be interned for a data
+                    // declaration. Keep hidden candidates for the normal
+                    // visibility check and record only a genuinely empty pair.
+                    match pair[0].symbol_id == 0 && missing.index == roots.count {
+                        true -> {
+                            missing.index = i;
+                        },
+                        false -> {}
+                    };
                     rows[start] = pair[0];
                     rows[start + 1] = pair[1];
                     requests[i] = |bindings|::RootBindingRequest {
                         slot_id: slot_id(slot.slot),
                         mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
                         candidate_start: start,
-                        candidate_count: pair.length,
+                        candidate_count: match pair[0].symbol_id == 0 {
+                            true -> 0,
+                            false -> pair.length
+                        },
                         has_non_empty_span: row.start < row.end,
                         occurrence_source_selected: row.source_id == build_file.source_id.index,
                         scope_path_id: name as u64,
                         probe_id: name as u64,
                         ..
                     };
-                    prepare(roots, build_file, alias, member_file, product, requests, rows, i + 1)
+                    prepare(roots, build_file, alias, member_file, product, missing, requests, rows, i + 1)
                 }
             }
         }

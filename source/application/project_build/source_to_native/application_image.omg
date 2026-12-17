@@ -82,31 +82,90 @@ public machine emit_default_application(
                 @mutable workspace.publication,
                 @mutable workspace.artifact[..]
             );
-            transition {
-                portable -> {
-                    let combined: |frontend|::ApplicationPublication = |installed|::publish(
-                        slot,
-                        published,
-                        @mutable workspace.installed_policy,
-                        @mutable workspace.publication.publication,
-                        @mutable workspace.artifact[..]
-                    );
-                    verify_portable_application(combined, slot.owner, workspace)
-                },
-                !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
-                _ ->
-                    emit_image(
-                        @workspace.artifact[..published.written],
-                        slot.owner,
-                        published.entry_machine_id,
-                        published.fingerprint,
-                        @mutable workspace.backend_workspace,
-                        @mutable workspace.verification.ids[..],
-                        @mutable workspace.verification.state.inspection,
-                        image
-                    )
+            finish_application(published, slot, portable, workspace, image)
+        }
+    }
+}
+
+// Check the closed entry against the exact body selected from the executed
+// binding. A free main in the same file is never a substitute.
+public machine publish_bound_application(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo,
+    name: @[u8],
+    expected: u64,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> |frontend|::ApplicationPublication
+    crashes? Trap
+{
+    transition {
+        expected == 0 || name.length == 0 || !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
+            |frontend|::ApplicationPublication { ok: false, .. },
+        _ -> {
+            let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(name, slot.owner, checked, publication, artifact);
+            transition published.ok && published.entry_machine_id == expected {
+                true -> published,
+                false -> |frontend|::ApplicationPublication { ok: false, .. }
             }
         }
+    }
+}
+
+public machine emit_bound_application(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo,
+    name: @[u8],
+    expected: u64,
+    portable: bool,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    crashes? Trap
+{
+    let published: |frontend|::ApplicationPublication = publish_bound_application(
+        checked,
+        slot,
+        name,
+        expected,
+        @mutable workspace.publication,
+        @mutable workspace.artifact[..]
+    );
+    finish_application(published, slot, portable, workspace, image)
+}
+
+machine finish_application(
+    published: |frontend|::ApplicationPublication,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    crashes? Trap
+{
+    transition {
+        portable -> {
+            let combined: |frontend|::ApplicationPublication = |installed|::publish(
+                slot,
+                published,
+                @mutable workspace.installed_policy,
+                @mutable workspace.publication.publication,
+                @mutable workspace.artifact[..]
+            );
+            verify_portable_application(combined, slot.owner, workspace)
+        },
+        !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+        _ ->
+            emit_image(
+                @workspace.artifact[..published.written],
+                slot.owner,
+                published.entry_machine_id,
+                published.fingerprint,
+                @mutable workspace.backend_workspace,
+                @mutable workspace.verification.ids[..],
+                @mutable workspace.verification.state.inspection,
+                image
+            )
     }
 }
 

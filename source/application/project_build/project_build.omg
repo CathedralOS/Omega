@@ -1,23 +1,37 @@
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
+use {build_entry}/host/successor_return.omg as predecessor;
+use {build_entry}/host/bundled_entry.omg as entered;
+use {build_entry}/host/bundled_consumption.omg as consumed;
+use {build_entry}/host/bundled_leaf.omg as leaf;
+use {build_entry}/host/supplied_leaf.omg as incoming;
+use {build_entry}/host/leaf_application.omg as graph;
+use {build_entry}/activation/returned_plan.omg as applied;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
+use project_build/bundled_query.omg;
+use project_build/query_handoff.omg as tracked;
+use project_build/native_inputs.omg as requirements;
+use project_build/native_measurement.omg as measurement;
+use project_build/product_usage.omg as usage;
 use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
 use project_build/path_input.omg as local_child;
 use {build_entry}/host/dependency_requests.omg as requests;
 use project_build/local_query.omg;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/successor_plan.omg as joined;
-use {build_entry}/host/successor_return.omg as predecessor;
 use {build_entry}/host/successor_imports.omg as supplied;
 use {build_entry}/host/successor_batch.omg as pages;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use project_build/successor_bundles.omg as bundles;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
+use project_build/bound_product.omg as bound;
+use {build_entry}/product/local_product.omg as local;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
-use project_build/bundled_query.omg as dispatch;
 use {pm_bundled_build_store}/member.omg;
 use project_build/check_subject.omg as subject;
 use {cli_options}/subcommands.omg as tokens;
@@ -70,6 +84,7 @@ public data SourceCheck [copy] {
 }
 
 public data Project {
+    bound: |bound|::Workspace;
     loaded: bool;
     product: |subject|::Subject;
     children: |bundled|::Workspace;
@@ -88,7 +103,17 @@ public data Project {
 // preparing stage's parsed pages, checked program and receiver intact
 // while a child uses its own compiler and interpreter. Siblings reuse it.
 public data ChildWorkspace {
-    query: |dispatch|::Workspace;
+    query: |bundled_query|::Workspace;
+    native_queue: |requirements|::Queue;
+    measured: |measurement|::Workspace;
+    entries: [|entered|::Evidence; |canonical|::CANONICAL_MAX_STRUCT_OPS];
+    seeds: [|consumed|::Seed; |canonical|::CANONICAL_MAX_STRUCT_OPS];
+    leaves: [|leaf|::Result; |canonical|::CANONICAL_MAX_STRUCT_OPS];
+    library_count: u64;
+    libraries: [|incoming|::Library; |canonical|::CANONICAL_MAX_STRUCT_OPS];
+    issuer: u64;
+    preparing: |entered|::Evidence;
+    successor_entry: |entered|::Evidence;
     cursor: |acquisition|::Cursor;
     inputs: |build_sources|::Workspace;
     frontend_workspace: |frontend|::Stage06Workspace;
@@ -292,6 +317,7 @@ public machine load(
     crashes? Abort
 {
     |bundled|::reset(@mutable project.children);
+    |bound|::begin(@mutable project.bound);
     project.source_check = SourceCheck::Pending;
     project.product.path_len = 0;
     project.product.absent = false;
@@ -614,7 +640,7 @@ machine report_check_failure(
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::TypeRefused { refusal } ->
-                    match |diagnostics|::report_type(@workspace.resolved, refusal, path, package_name, position) {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, path, package_name, position) {
                         true -> false,
                         false -> failure(fallback)
                     },
@@ -675,7 +701,6 @@ machine failure(
 
 public data BuildInputResult [copy] {
     case InvalidSelection;
-    case UnsupportedSuccessor;
     case Capacity;
     case ParseFailed(source_id: u64, error: |syntax|::ParseResult);
     case Resolution(result: |resolver|::ModuleResult);
@@ -687,8 +712,11 @@ public data BuildInputResult [copy] {
     case Verification(location: BuildLocation, refusal: |verdict|::CheckRefusal);
     case ReceiverRefused(status: u64);
     case PublicationRefused(status: u8);
-    case Activation(result: |initial|::Invocation);
+    case Activation(result: |initial|::Invocation, machine_id: u32, written: u64);
     case SuccessorRefused(reason: |successor|::Selection, length: u64);
+    case UnsupportedSuccessor;
+    case Supplied(result: |initial|::Invocation);
+    case ChildFailure;
 }
 
 public machine evaluate_build(
@@ -699,18 +727,44 @@ public machine evaluate_build(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    command: SourceCommand,
+    display: @[u8],
+    root: @[u8],
+    library: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace
 ) -> BuildInputResult
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     |installed|::clear(@mutable runtime.dependencies);
+    child.library_count = 0;
+    child.issuer = 0;
+    |children|::reset(@mutable child.candidates);
     mutable chain: |successor|::ClosedChain;
     transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs) {
         false -> BuildInputResult::InvalidSelection,
         true -> {
             let first: BuildInputResult = evaluate_stage(plan, logical_path, arguments, inputs, frontend_workspace, publication, artifact, runtime);
-            follow(first, plan.selected_target_profile, @mutable chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+            blocks? follow(
+                first,
+                plan.selected_target_profile,
+                @mutable chain,
+                arguments,
+                inputs,
+                frontend_workspace,
+                publication,
+                artifact,
+                runtime,
+                command,
+                display,
+                root,
+                library,
+                child
+            )
         }
     }
 }
@@ -727,14 +781,22 @@ machine follow(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    command: SourceCommand,
+    display: @[u8],
+    root: @[u8],
+    library: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace
 ) -> BuildInputResult
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     mutable unsupported: bool = false;
     let length: u64 = match outcome {
-        BuildInputResult::Activation { result } ->
+        BuildInputResult::Activation { result,.. } ->
             match result {
                 |initial|::Invocation::Completed { destination, proof, tests_disabled,.. } ->
                     match destination {
@@ -753,30 +815,79 @@ machine follow(
     let pending: u64 = |installed|::pending(@runtime.dependencies);
     transition {
         unsupported -> BuildInputResult::UnsupportedSuccessor,
-        length == 0 || pending != 0 -> outcome,
+        length == 0 -> outcome,
         length > runtime.product_text.length -> BuildInputResult::Capacity,
+        child.library_count != 0 -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
         _ -> {
-            let name: [u8; 4096] = runtime.product_text;
-            let path: @[u8] = @name[..length];
-            let selected: |successor|::Selection = |build_sources|::select_successor(path, pending, chain, inputs);
-            transition selected {
-                |successor|::Selection::Selected { source } -> {
-                    let retained: |batch|::BatchResult = |build_sources|::retain_successor(source, @mutable frontend_workspace.parsed, inputs);
-                    let result: BuildInputResult = evaluate_retained(
-                        retained,
-                        path,
-                        target,
-                        true,
-                        arguments,
-                        inputs,
-                        frontend_workspace,
-                        publication,
-                        artifact,
-                        runtime
-                    );
-                    follow(result, target, chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
-                },
-                _ -> BuildInputResult::SuccessorRefused { reason: selected, length: length }
+            let next: Continuation = match pending == 0 {
+                true -> Continuation::Retained,
+                false -> blocks? continue_build(command, display, outcome, inputs, @frontend_workspace.parsed, runtime, library, target, root, child)
+            };
+            transition next {
+                Continuation::Reported -> BuildInputResult::ChildFailure,
+                // Checked packages have already executed in the child's workspace.
+                Continuation::Supplied { result } -> BuildInputResult::Supplied { result: result },
+                Continuation::Retained -> {
+                    transition {
+                        pending != child.library_count -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
+                        _ -> {
+                            let name: [u8; 4096] = runtime.product_text;
+                            let path: @[u8] = @name[..length];
+                            match pending != 0 {
+                                true -> {
+                                    child.successor_entry = |entered|::Evidence::Refused;
+                                    child.preparing = |build_sources|::stage_entry(inputs);
+                                },
+                                false -> {}
+                            };
+                            let selected: |successor|::Selection = match {
+                                pending != 0 && !(child.preparing in |entered|::Evidence::Entered) -> |successor|::Selection::InvalidCapture,
+                                pending < child.library_count -> |successor|::Selection::NeedsJoin,
+                                _ -> |build_sources|::select_successor(path, pending - child.library_count, chain, inputs)
+                            };
+                            transition selected {
+                                |successor|::Selection::Selected { source } -> {
+                                    let retained: |batch|::BatchResult = |build_sources|::retain_successor(source, @mutable frontend_workspace.parsed, inputs);
+                                    let result: BuildInputResult = evaluate_retained(
+                                        retained,
+                                        path,
+                                        target,
+                                        true,
+                                        arguments,
+                                        inputs,
+                                        frontend_workspace,
+                                        publication,
+                                        artifact,
+                                        runtime
+                                    );
+                                    match pending != 0 && result in BuildInputResult::Activation {
+                                        true -> {
+                                            child.successor_entry = |build_sources|::stage_entry(inputs);
+                                        },
+                                        false -> {}
+                                    };
+                                    blocks? follow(
+                                        result,
+                                        target,
+                                        chain,
+                                        arguments,
+                                        inputs,
+                                        frontend_workspace,
+                                        publication,
+                                        artifact,
+                                        runtime,
+                                        command,
+                                        display,
+                                        root,
+                                        library,
+                                        child
+                                    )
+                                },
+                                _ -> BuildInputResult::SuccessorRefused { reason: selected, length: length }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -901,6 +1012,8 @@ machine evaluate_stage(
                         BuildCompilation::Published { machine_id, written, fingerprint } -> {
                             let nested: bool = inputs.child || inputs.successor_name.len != 0;
                             BuildInputResult::Activation {
+                                machine_id: machine_id,
+                                written: written,
                                 result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
                             }
                         }
@@ -1192,9 +1305,10 @@ public machine report_build_input_error(
             match outcome {
                 BuildInputResult::SuccessorRefused { reason as selection, length } ->
                     report_successor(command, root_path, path, selection, product_text, length, @inputs.successors, reason),
-                BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
                 BuildInputResult::UnsupportedSuccessor -> source_error(command, "Terminal Build `build` failed: ", "", "", "", reason),
-                BuildInputResult::Activation { result } -> report_activation(command, path, result, product_text, reason),
+                BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                BuildInputResult::Supplied { result } -> report_activation(command, path, result, product_text, reason),
+                BuildInputResult::Activation { result,.. } -> report_activation(command, path, result, product_text, reason),
                 _ -> source_error(command, "", path, "", ": ", reason)
             },
         BuildLocation::File { source_id, start } -> {
@@ -1309,8 +1423,9 @@ machine build_input_error(
     installed: bool
 ) -> @[u8] {
     transition outcome {
-        BuildInputResult::InvalidSelection -> "invalid Build source selection",
+        BuildInputResult::ChildFailure -> "dependency Build failed",
         BuildInputResult::UnsupportedSuccessor -> "this interpreted successor has an unsupported executable selection or setting",
+        BuildInputResult::InvalidSelection -> "invalid Build source selection",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
         BuildInputResult::ParseFailed { error,.. } ->
             match error {
@@ -1441,7 +1556,8 @@ machine build_input_error(
                 |successor|::Selection::Repeated -> "Build successor repeats the same inputs",
                 _ -> "invalid captured successor source"
             },
-        BuildInputResult::Activation { result } -> |activation|::diagnostic(result)
+        BuildInputResult::Supplied { result } -> |activation|::diagnostic(result),
+        BuildInputResult::Activation { result,.. } -> |activation|::diagnostic(result)
     }
 }
 
@@ -1463,7 +1579,7 @@ machine needs_children(
     outcome: BuildInputResult
 ) -> bool {
     match outcome {
-        BuildInputResult::Activation { result } ->
+        BuildInputResult::Activation { result,.. } ->
             match result {
                 |initial|::Invocation::Completed { destination,.. } ->
                     destination in |returned|::Destination::Named || destination in |returned|::Destination::Successor,
@@ -1518,6 +1634,7 @@ machine child_reason(
 }
 
 data ChildStep<'stage> [copy] {
+    case Retained;
     case Refused(reason: @'stage[u8]);
     case Supplied(result: |initial|::Invocation);
 }
@@ -1539,6 +1656,60 @@ machine closed_supply(
 // Derive the plan from the stage that actually returned, which need not
 // be the first entry selected on the command line. Its parse and text
 // still belong to the parent. No bytes are reopened during the join.
+// Keep the candidate, normalized names and pinned snapshot alive
+// until the final Application has checked its own source graph.
+machine supply_library(
+    host: @|requests|::Host,
+    library: @|bundled|::Workspace,
+    child: @mutable ChildWorkspace
+) -> bool {
+    transition {
+        !library.opened || host.registrations.count != 1 || child.candidates.pending != 1 -> false,
+        host.roots.issued != 0 || host.roots.consumed != 0 || host.roots.committed != 0 || host.roots.service_count != 0 || host.roots.provider_count != 0 ->
+            false,
+        host.roots.group_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0 -> false,
+        _ -> {
+            transition library.library {
+                |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
+                    transition {
+                        count > library.audit.records.length || used > library.bytes.length -> false,
+                        _ -> {
+                            transition child.leaves[0] {
+                                |leaf|::Result::Retained { record } -> {
+                                    let selected: |incoming|::Selection = |incoming|::select(
+                                        record,
+                                        0,
+                                        host,
+                                        @child.candidates,
+                                        @child.plan,
+                                        |hosted|::HostTarget::profile(),
+                                        child.entries[0],
+                                        child.seeds[0],
+                                        digest,
+                                        @library.bytes[..used],
+                                        @library.audit.records[..count]
+                                    );
+                                    transition selected {
+                                        |incoming|::Selection::Supplied { value } -> {
+                                            child.libraries[0] = value;
+                                            child.issuer = host.registrations.owner.activation_id;
+                                            child.library_count = 1;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine plan_children<'stage>(
     outcome: BuildInputResult,
     target: u8,
@@ -1556,7 +1727,7 @@ machine plan_children<'stage>(
     let size: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let result: |initial|::Invocation = match outcome {
-        BuildInputResult::Activation { result as invocation } -> invocation,
+        BuildInputResult::Activation { result as invocation,.. } -> invocation,
         _ -> |initial|::Invocation::InvalidPublication
     };
     let next: bool = match result {
@@ -1591,7 +1762,7 @@ machine plan_children<'stage>(
                     },
                 |joined|::Result::Children { reason } -> ChildStep::Refused { reason: child_reason(reason) },
                 |joined|::Result::InvalidPlan { status } -> ChildStep::Refused { reason: |planner|::plan_status_message(status) },
-                |joined|::Result::Ready { .. } -> {
+                |joined|::Result::Ready { count } -> {
                     let entry: |planner|::ManifestTextSpan = child.plan.entry_path;
                     let limit: u64 = child.plan.normalized_pool_len;
                     transition {
@@ -1645,8 +1816,16 @@ machine plan_children<'stage>(
                                                     },
                                                 Libraries::Typing -> ChildStep::Refused { reason: "cannot type successor Build with supplied packages" },
                                                 Libraries::Selected ->
-                                                    ChildStep::Refused {
-                                                        reason: "successor Build requires checked package libraries and providers"
+                                                    match {
+                                                        count != 1 || request.is_successor || !|applied|::uses_default_proof_limit(@child.plan) ->
+                                                            ChildStep::Refused {
+                                                                reason: "successor Build requires checked package libraries and providers"
+                                                            },
+                                                        !supply_library(host, library, child) ->
+                                                            ChildStep::Refused {
+                                                                reason: "successor Build requires checked package libraries and providers"
+                                                            },
+                                                        _ -> ChildStep::Retained
                                                     },
                                                 Libraries::Checked { entry as selected } -> {
                                                     match prepare_selected(
@@ -1821,6 +2000,20 @@ machine check_aliases(
     }
 }
 
+machine clear_slot(
+    child: @mutable ChildWorkspace,
+    slot: u64
+) {
+    transition slot < child.entries.length && slot < child.seeds.length && slot < child.leaves.length {
+        true -> {
+            child.entries[slot] = |entered|::Evidence::Refused;
+            child.seeds[slot] = |consumed|::Seed::Pending;
+            child.leaves[slot] = |leaf|::Result::Pending;
+        },
+        false -> {}
+    }
+}
+
 // Local acquisition has already parsed the retained pages. A bundled
 // selection names one contiguous member range in the pinned library.
 machine evaluate_selected(
@@ -1833,6 +2026,12 @@ machine evaluate_selected(
     terminates?
     crashes? Trap
 {
+    clear_slot(child, slot);
+    |requirements|::clear(@mutable child.native_queue);
+    child.measured.record = |measurement|::Record::Pending;
+    child.query.trace = |tracked|::Trace { .. };
+    child.query.resolution = |resolver|::ModuleResult::Complete;
+    child.query.typing_result = |typing|::ModuleResult::Complete;
     transition selected {
         |acquisition|::Result::Path { slot as ordinal,.. } -> {
             transition ordinal == slot {
@@ -1862,11 +2061,12 @@ machine evaluate_selected(
                 _ -> 0
             };
             transition {
-                ordinal != slot || !library.opened || library.batch.count != 1 || row.slot != slot -> BuildInputResult::InvalidSelection,
+                slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || ordinal != slot || !library.opened || library.batch.count != 1 || row.slot != slot ->
+                    BuildInputResult::InvalidSelection,
                 row.first != 0 || row.count != count || count == 0 || count > library.batch.members.length || used == 0 || used > library.bytes.length ->
                     BuildInputResult::InvalidSelection,
-                _ ->
-                    evaluate_child(
+                _ -> {
+                    let outcome: BuildInputResult = evaluate_child(
                         row.entry,
                         @library.bytes[..used],
                         @library.batch.members[..count],
@@ -1877,52 +2077,326 @@ machine evaluate_selected(
                         @mutable child.publication,
                         @mutable child.artifact[..],
                         @mutable child.execution
-                    )
+                    );
+                    // A query must resume the exact byte range and entry that
+                    // issued it. Keep the child alive until the last reply.
+                    transition outcome {
+                        BuildInputResult::Activation { result, machine_id, written } -> {
+                            let extent: u64 = child.inputs.prepared.byte_count;
+                            let evidence: |entered|::Evidence = match extent <= child.inputs.pool.length && child.inputs.prepared.file_count != 0 {
+                                false -> |entered|::Evidence::Refused,
+                                true ->
+                                    |entered|::retain(
+                                        @library.bytes[..used],
+                                        row.entry,
+                                        child.inputs.selected,
+                                        child.inputs.entered_machine,
+                                        child.inputs.entered_kind,
+                                        child.inputs.files[0],
+                                        @child.inputs.pool[..extent]
+                                    )
+                            };
+                            child.entries[slot] = evidence;
+                            // Keep one consumption across all Product queries and native
+                            // formations, including declarations that never paused.
+                            match result in |initial|::Invocation::Query || child.execution.dependencies.native.formation_count != 0 {
+                                true -> {
+                                    let live: u64 = child.inputs.prepared.file_count;
+                                    child.query.capture = match live != 0 && live <= child.inputs.files.length && extent <= child.inputs.pool.length {
+                                        false -> |consumed|::Start::Invalid,
+                                        true ->
+                                            |consumed|::begin(
+                                                @library.bytes[..used],
+                                                @library.batch.members[..count],
+                                                row.package_key,
+                                                evidence,
+                                                @child.inputs.files[..live],
+                                                @child.inputs.pool[..extent],
+                                                @child.inputs.prepared.units,
+                                                @child.inputs.selection,
+                                                @mutable child.query.consumption
+                                            )
+                                    };
+                                },
+                                false -> {}
+                            };
+                            transition {
+                                !(evidence in |entered|::Evidence::Entered) -> BuildInputResult::InvalidSelection,
+                                result in |initial|::Invocation::Completed -> {
+                                    let saved: |leaf|::Result = retain_leaf(
+                                        slot,
+                                        machine_id as u64,
+                                        library,
+                                        row,
+                                        @library.bytes[..used],
+                                        @library.batch.members[..count],
+                                        evidence,
+                                        result,
+                                        child
+                                    );
+                                    child.leaves[slot] = saved;
+                                    transition saved in |leaf|::Result::Invalid {
+                                        true -> BuildInputResult::InvalidSelection,
+                                        false -> outcome
+                                    }
+                                },
+                                !(result in |initial|::Invocation::Query) -> outcome,
+                                child.execution.published_entry != machine_id as u64 || child.execution.published_length != written ->
+                                    BuildInputResult::InvalidSelection,
+                                machine_id == 0 || written == 0 || written > child.artifact.length -> BuildInputResult::InvalidSelection,
+                                _ -> {
+                                    let resumed: |initial|::Invocation = |bundled_query|::answer(
+                                        result,
+                                        machine_id as u64,
+                                        @child.artifact[..written],
+                                        @child.publication,
+                                        @child.frontend_workspace.parsed.roots,
+                                        @child.inputs,
+                                        library,
+                                        0,
+                                        slot,
+                                        @mutable child.execution,
+                                        @mutable child.query
+                                    );
+                                    let completed: BuildInputResult = BuildInputResult::Activation { result: resumed, machine_id: machine_id, written: written };
+                                    transition resumed in |initial|::Invocation::Completed {
+                                        false -> completed,
+                                        true -> {
+                                            let saved: |leaf|::Result = retain_leaf(
+                                                slot,
+                                                machine_id as u64,
+                                                library,
+                                                row,
+                                                @library.bytes[..used],
+                                                @library.batch.members[..count],
+                                                evidence,
+                                                resumed,
+                                                child
+                                            );
+                                            child.leaves[slot] = saved;
+                                            transition saved in |leaf|::Result::Invalid {
+                                                true -> BuildInputResult::InvalidSelection,
+                                                false -> completed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> outcome
+                    }
+                }
             }
         },
         _ -> BuildInputResult::InvalidSelection
     }
 }
 
-// collect_one places the selected bundle at index zero and preserves its
-// registration slot. Only that bundle can answer this activation's pause.
-machine evaluate_and_resume(
-    selected: |acquisition|::Result,
+// Only retain a single Build entry whose entire declaration frontier
+// belongs to this member. Each checked batch was captured before reuse.
+// The sibling is parsed independently so it cannot replace their syntax.
+machine retain_leaf(
     slot: u64,
-    target: u8,
+    entry: u64,
     library: @|bundled|::Workspace,
+    row: |bundled|::Source,
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    evidence: |entered|::Evidence,
+    result: |initial|::Invocation,
     child: @mutable ChildWorkspace
-) -> BuildInputResult
-    terminates?
+) -> |leaf|::Result
     crashes? Trap
 {
-    let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
-    let size: u64 = child.execution.published_length;
-    let entry: u64 = child.execution.published_entry;
-    transition outcome {
-        BuildInputResult::Activation { result } -> {
-            transition {
-                !(result in |initial|::Invocation::Query) || !(selected in |acquisition|::Result::Bundled) -> outcome,
-                entry == 0 || size == 0 || size > child.artifact.length -> BuildInputResult::InvalidSelection,
-                _ ->
-                    BuildInputResult::Activation {
-                        result: |dispatch|::answer(
-                            result,
-                            entry,
-                            @child.artifact[..size],
-                            @child.publication,
-                            @child.frontend_workspace.parsed.roots,
-                            @child.inputs,
-                            library,
-                            0,
-                            slot,
-                            @mutable child.execution,
-                            @mutable child.query
-                        )
+    let extent: u64 = child.inputs.prepared.byte_count;
+    let live: u64 = child.inputs.prepared.file_count;
+    let size: u64 = child.inputs.source_length;
+    let queries: u64 = child.query.trace.count;
+    transition {
+        slot >= child.seeds.length || child.cursor.slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
+        live == 0 || live > child.inputs.files.length || size == 0 || size > extent || extent > child.inputs.pool.length -> |leaf|::Result::Invalid,
+        !(row.entry in |member|::EntryPath::Build) -> |leaf|::Result::Pending,
+        child.execution.dependencies.native.formation_count != 0 -> {
+            // Native sites require Product rechecking even if a branch
+            // did not run. Never hand them to the entry-only path.
+            transition |requirements|::capture(
+                    slot,
+                    entry,
+                    library,
+                    @child.publication,
+                    @child.execution,
+                    result,
+                    @child.frontend_workspace,
+                    @child.inputs,
+                    @mutable child.query,
+                    @mutable child.native_queue
+                ) {
+                false -> |leaf|::Result::Invalid,
+                true -> {
+                    let seed: |consumed|::Seed = match child.query.capture {
+                        |consumed|::Start::Pending -> |consumed|::Seed::Pending,
+                        |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
+                        |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
+                    };
+                    child.seeds[slot] = seed;
+                    // The declaration anchors are tied to this snapshot. A separate
+                    // evaluation receipt still has to bind the executed subset.
+                    let record: |measurement|::Record = |measurement|::capture(
+                        snapshot,
+                        members,
+                        row,
+                        |hosted|::HostTarget::profile(),
+                        seed,
+                        @child.native_queue,
+                        @child.execution,
+                        @mutable child.measured
+                    );
+                    child.measured.record = record;
+                    transition record in |measurement|::Record::Invalid {
+                        true -> |leaf|::Result::Invalid,
+                        false -> |leaf|::Result::Pending
                     }
+                }
             }
         },
-        _ -> outcome
+        !|leaf|::settled(@child.execution.dependencies, queries) -> |leaf|::Result::Pending,
+        queries == 0 && (child.frontend_workspace.parsed.roots.count != 1 || child.frontend_workspace.parsed.roots.import_count != 0) -> |leaf|::Result::Pending,
+        queries != 0 && !|tracked|::admitted(@child.query.trace, result, @child.execution.dependencies, @child.frontend_workspace.parsed.roots) ->
+            |leaf|::Result::Pending,
+        _ -> {
+            let roots: |planner|::EntryDeclarations = read_entries(@child.inputs.pool[..size], @child.frontend_workspace.parsed);
+            transition {
+                !|leaf|::separate(roots) -> |leaf|::Result::Pending,
+                _ -> {
+                    transition |member|::file(snapshot, members, "main.omg") {
+                        |member|::FileLookup::Missing -> |leaf|::Result::Pending,
+                        |member|::FileLookup::Invalid -> |leaf|::Result::Invalid,
+                        |member|::FileLookup::Found { file } -> {
+                            transition {
+                                file.directory || file.body > file.limit || file.limit > snapshot.length -> |leaf|::Result::Invalid,
+                                |src|::validate_source_encoding(@snapshot[file.body..file.limit]) in |src|::SourceEncoding::Invalid -> |leaf|::Result::Invalid,
+                                !(|syntax|::parse_page(@snapshot[file.body..file.limit], 0, 1, false, @mutable child.inputs.successor_page) in |syntax|::ParseResult::Complete) ->
+                                    |leaf|::Result::Invalid,
+                                child.inputs.successor_page.roots.count != 0 || child.inputs.successor_page.roots.import_count != 0 -> |leaf|::Result::Pending,
+                                _ -> {
+                                    let product_files: u64 = match queries == 0 {
+                                        true -> 0,
+                                        false -> child.query.consumption.product_files
+                                    };
+                                    let seed: |consumed|::Seed = match {
+                                        queries == 0 ->
+                                            |consumed|::capture(
+                                                snapshot,
+                                                members,
+                                                row.package_key,
+                                                evidence,
+                                                @child.inputs.files[..live],
+                                                @child.inputs.pool[..extent],
+                                                @child.inputs.prepared.units,
+                                                @child.inputs.selection,
+                                                @mutable child.query.consumption
+                                            ),
+                                        _ ->
+                                            match child.query.capture {
+                                                |consumed|::Start::Pending -> |consumed|::Seed::Pending,
+                                                |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
+                                                |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
+                                            }
+                                    };
+                                    child.seeds[slot] = seed;
+                                    |leaf|::retain(
+                                        slot,
+                                        child.cursor.marker,
+                                        child.cursor.member,
+                                        evidence,
+                                        seed,
+                                        roots,
+                                        result,
+                                        @child.execution.dependencies,
+                                        queries,
+                                        product_files,
+                                        @child.execution.product_text[..],
+                                        |hosted|::HostTarget::profile(),
+                                        @mutable child.manifest,
+                                        @mutable child.plan
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A query can fail in a different file and namespace from the Build
+// which requested it. Keep its source coordinate until the parent has
+// reported the error, before visiting another dependency.
+machine report_child(
+    command: SourceCommand,
+    name: @[u8],
+    outcome: BuildInputResult,
+    child: @ChildWorkspace
+)
+    reaches |process|::StandardError
+{
+    transition child.query.resolution {
+        |resolver|::ModuleResult::Refused { source_id, refusal } -> {
+            let reason: @[u8] = match {
+                refusal.kind == |symbols|::REFUSAL_CAPACITY -> "queried Product name table is full",
+                refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in queried Product",
+                refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in queried Product",
+                refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in queried Product",
+                refusal.kind == |symbols|::REFUSAL_INVALID_HANDLE -> "invalid syntax handle in queried Product",
+                refusal.kind == |symbols|::REFUSAL_DEPTH_LIMIT -> "queried Product exceeds name resolution depth",
+                _ -> "could not resolve names in queried Product"
+            };
+            report_query_file(command, name, @child.query.inputs, source_id, refusal.span_start, reason)
+        },
+        |resolver|::ModuleResult::Capacity -> source_error(command, "", name, "", ": ", "queried Product exceeds name resolution storage"),
+        |resolver|::ModuleResult::InvalidPage { .. } -> source_error(command, "", name, "", ": ", "invalid declaration page in queried Product"),
+        |resolver|::ModuleResult::Complete -> {
+            transition child.query.typing_result {
+                |typing|::ModuleResult::Refused { source_id, refusal } ->
+                    report_query_file(command, name, @child.query.inputs, source_id, refusal.span_start, "type error in queried Product"),
+                |typing|::ModuleResult::Capacity -> source_error(command, "", name, "", ": ", "queried Product exceeds type storage"),
+                |typing|::ModuleResult::Complete -> report_build_input_error(command, name, outcome, @child.inputs, @child.execution.product_text[..]),
+                _ -> source_error(command, "", name, "", ": ", "invalid typing inputs in queried Product")
+            }
+        }
+    }
+}
+
+machine report_query_file(
+    command: SourceCommand,
+    name: @[u8],
+    inputs: @|build_sources|::Workspace,
+    id: u64,
+    start: u64,
+    reason: @[u8]
+)
+    reaches |process|::StandardError
+{
+    let used: u64 = inputs.prepared.byte_count;
+    transition {
+        id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs.pool.length -> source_error(command, "", name, "", ": ", reason),
+        _ -> {
+            let path: |custody|::TextSpan = inputs.files[id].path;
+            let text: |custody|::TextSpan = inputs.files[id].source;
+            transition {
+                path.start > used || path.len == 0 || path.len > used - path.start -> source_error(command, "", name, "", ": ", reason),
+                text.start > used || text.len > used - text.start || start > text.len -> source_error(command, "", name, "", ": ", reason),
+                _ ->
+                    report_source_error(
+                        command,
+                        @inputs.pool[path.start..path.start + path.len],
+                        @inputs.pool[text.start..text.start + text.len],
+                        start,
+                        reason
+                    )
+            }
+        }
     }
 }
 
@@ -1997,15 +2471,15 @@ machine visit_children(
                     transition selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> fail_child(command, name, capture_error(selected)),
                         true -> {
-                            let outcome: BuildInputResult = evaluate_and_resume(selected, slot, target, library, child);
+                            let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
                             transition needs_children(outcome) {
                                 false -> {
-                                    report_build_input_error(command, name, outcome, @child.inputs, @child.execution.product_text[..]);
+                                    report_child(command, name, outcome, child);
                                     false
                                 },
                                 true -> {
                                     let retained: |children|::Result = match outcome {
-                                        BuildInputResult::Activation { result } ->
+                                        BuildInputResult::Activation { result,.. } ->
                                             |acquisition|::retain(
                                                 host,
                                                 result,
@@ -2034,13 +2508,14 @@ machine visit_children(
 }
 
 public data Continuation [copy] {
+    case Retained;
     case Reported;
     case Supplied(result: |initial|::Invocation);
 }
 
 // The command keeps the parent receiver, source pages and argument
 // storage intact. A child starts with an empty inventory and arguments.
-public machine continue_build(
+machine continue_build(
     command: SourceCommand,
     path: @[u8],
     outcome: BuildInputResult,
@@ -2101,13 +2576,22 @@ public machine continue_build(
                             source_error(command, "", path, "", ": ", reason);
                             Continuation::Reported
                         },
+                        ChildStep::Retained -> {
+                            transition {
+                                child.library_count == 0 || runtime.dependencies.query_serial != 0 || runtime.dependencies.groups.count != 0 || runtime.dependencies.providers.count != 0 || runtime.dependencies.native.count != 0 -> {
+                                    source_error(command, "", path, "", ": ", "unresolved Build requests on preparing stage");
+                                    Continuation::Reported
+                                },
+                                _ -> Continuation::Retained
+                            }
+                        },
                         ChildStep::Supplied { result } -> {
                             transition command in SourceCommand::Run {
                                 true -> {
                                     report_build_input_error(
                                         command,
                                         path,
-                                        BuildInputResult::Activation { result: result },
+                                        BuildInputResult::Supplied { result: result },
                                         @child.inputs,
                                         @child.execution.product_text[..]
                                     );
@@ -2122,7 +2606,14 @@ public machine continue_build(
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
             |installed|::clear(@mutable child.execution.dependencies);
             child.cursor.selected = |requests|::Source::Unknown;
-            |children|::reset(@mutable child.candidates);
+            match next in Continuation::Retained {
+                true -> {},
+                false -> {
+                    |children|::reset(@mutable child.candidates);
+                    child.library_count = 0;
+                    child.issuer = 0;
+                }
+            };
             next
         }
     }
@@ -2205,6 +2696,401 @@ machine check_named_product(
     }
 }
 
+machine report_binding_position(
+    display_path: @[u8],
+    inputs: @|build_sources|::Workspace,
+    first: u64,
+    end: u64
+)
+    reaches |process|::StandardError
+{
+    let length: u64 = inputs.source_length;
+    transition {
+        first >= end || end > length || length > inputs.pool.length -> {},
+        _ -> {
+            mutable position: [u8; 42];
+            let used: u64 = |src|::format_source_position(@inputs.pool[..length], first, @mutable position[..]);
+            |err|::ErrorConsole::write("    at ");
+            |err|::ErrorConsole::write(display_path);
+            |err|::ErrorConsole::write_line(@position[..used]);
+        }
+    }
+}
+
+machine report_binding_failure(
+    command: SourceCommand,
+    display_path: @[u8],
+    inputs: @|build_sources|::Workspace,
+    prefix: @[u8],
+    product: @|bound|::Workspace
+) -> bool
+    reaches |process|::StandardError
+{
+    let index: u64 = product.unknown;
+    transition {
+        index >= product.selected.count -> report_entry_shape(command, prefix, product, |local|::slot_path(@product.selected, product.wrong_arguments)),
+        index >= product.selected.rows.length -> false,
+        _ -> {
+            let name: @[u8] = |local|::implementation(@product.selected, index);
+            transition name.length == 0 {
+                true -> false,
+                false -> {
+                    source_error(command, "root binding names unknown entry machine `", name, "` in this build source's package", "", "");
+                    report_binding_position(display_path, inputs, product.selected.rows[index].start, product.selected.rows[index].end);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// The selected file is source zero in its own workspace. Resolve its
+// refusal against those bytes, even when a successor selected the file.
+machine report_member_check(
+    command: SourceCommand,
+    prefix: @[u8],
+    product: @|bound|::Workspace,
+    outcome: |frontend|::ParseThroughCheckResult
+) -> bool
+    reaches |process|::StandardError
+{
+    let file: |custody|::TextSpan = product.files.files[0].source;
+    let name: |custody|::TextSpan = product.files.files[0].path;
+    let used: u64 = product.files.used;
+    let owner: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
+    let size: u64 = product.planning.manifest.text_len;
+    transition {
+        used > product.pool.length || file.start > used || file.len != used - file.start -> failure("omega: invalid Product source"),
+        name.start > file.start || name.len == 0 || name.len > file.start - name.start -> failure("omega: invalid Product path"),
+        size > product.planning.manifest.text_pool.length || owner.offset > size || owner.length > size - owner.offset -> failure("omega: invalid Product name"),
+        _ -> {
+            let bytes: @[u8] = @product.pool[file.start..used];
+            let member: @[u8] = @product.pool[name.start..name.start + name.len];
+            let package_name: @[u8] = @product.planning.manifest.text_pool[owner.offset..owner.offset + owner.length];
+            mutable path: [u8; 12288];
+            let end: u64 = |diagnostics|::join_message(@mutable path[..], prefix, member, "", "", "");
+            let problem: @[u8] = source_check_error(outcome);
+            transition {
+                end == 0 || end > path.length -> failure("omega: invalid Product path"),
+                problem.length == 0 -> failure("omega: missing Product refusal"),
+                _ -> {
+                    let check: SourceCheck = SourceCheck::Finished {
+                        outcome: outcome,
+                        position: |diagnostics|::position(bytes, outcome, @product.checked.lowered)
+                    };
+                    match command {
+                        SourceCommand::Run -> |err|::ErrorConsole::write_line("Psi compile FAILED:"),
+                        _ -> {}
+                    };
+                    report_check_failure(check, @path[..end], package_name, @product.checked, problem)
+                }
+            }
+        }
+    }
+}
+
+// The implementation lives in the captured Product file. Its location
+// must not be calculated against the Build that selected the machine.
+machine report_entry_shape(
+    command: SourceCommand,
+    prefix: @[u8],
+    product: @|bound|::Workspace,
+    slot_name: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    let problem: |local|::ArityMismatch = product.mismatch;
+    let first: u64 = problem.name.start;
+    let end: u64 = problem.name.end;
+    let source: |custody|::TextSpan = product.files.files[0].source;
+    let path: |custody|::TextSpan = product.files.files[0].path;
+    let used: u64 = product.files.used;
+    let package_name: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
+    let length: u64 = product.planning.manifest.text_len;
+    transition {
+        first >= end || end > source.len -> false,
+        used > product.pool.length || source.start > used || source.len != used - source.start -> false,
+        path.start > source.start || path.len == 0 || path.len > source.start - path.start -> false,
+        length > product.planning.manifest.text_pool.length || package_name.offset > length || package_name.length > length - package_name.offset -> false,
+        _ -> {
+            let bytes: @[u8] = @product.pool[source.start..used];
+            let description: @[u8] = match problem.expected == 0 {
+                true -> "hosted `ProgramEntry` exposes no arrival parameters, but `",
+                false -> "the installed entry supplies its declared arrival parameters, but `"
+            };
+            mutable number: [u8; 20];
+            let digits: u64 = |src|::append_u64_decimal(@mutable number[..], 0, problem.actual as u64);
+            match {
+                slot_name.length != 0 -> {
+                    mutable label: [u8; 192];
+                    mutable suffix: [u8; 256];
+                    let size: u64 = |local|::argument_type(@product.checked.typed.pool, product.argument_type, @mutable label[..]);
+                    let required: @[u8] = "` to have exact type `@[@[u8]]`";
+                    let used_text: u64 = match {
+                        product.wrong_mode -> |src|::append_bytes(@mutable suffix[..], 0, "` to have the required calling mode"),
+                        size > 0 && size <= label.length -> |diagnostics|::join_message(@mutable suffix[..], required, ", got `", @label[..size], "`", ""),
+                        _ -> |src|::append_bytes(@mutable suffix[..], 0, required)
+                    };
+                    let detail: @[u8] = "` requires visible parameter 0 of entry machine `";
+                    match used_text > 0 && used_text <= suffix.length {
+                        true -> source_error(command, "root slot `", slot_name, detail, @bytes[first..end], @suffix[..used_text]),
+                        false -> source_error(command, "root slot `", slot_name, detail, @bytes[first..end], required)
+                    };
+                },
+                product.unexpected_result ->
+                    source_error(command, "entry machine `", @bytes[first..end], "` returns a value, but `ProgramEntry` has no result", "", ""),
+                _ -> source_error(command, description, @bytes[first..end], "` declares ", @number[..digits], " visible parameters")
+            };
+            mutable position: [u8; 42];
+            let count: u64 = |src|::format_source_position(bytes, first, @mutable position[..]);
+            |err|::ErrorConsole::write("    in package `");
+            |err|::ErrorConsole::write(@product.planning.manifest.text_pool[package_name.offset..package_name.offset + package_name.length]);
+            |err|::ErrorConsole::write("`, ");
+            |err|::ErrorConsole::write(prefix);
+            |err|::ErrorConsole::write(@product.pool[path.start..path.start + path.len]);
+            |err|::ErrorConsole::write_line(@position[..count]);
+            true
+        }
+    }
+}
+
+// Both commands must consume the same returned receiver before opening
+// the selected Product. Unsupported plans keep their original diagnostic.
+// The final receiver no longer owns the preparing receiver's
+// registration table. Rejoin its separate Application plan to the
+// original batch, both entered declarations and the pinned library.
+machine supplied_application(
+    root: @[u8],
+    root_path: @[u8],
+    successor_path: @[u8],
+    target: u8,
+    outcome: BuildInputResult,
+    execution: @|activation|::InterpreterWorkspace,
+    inputs: @|build_sources|::Workspace,
+    library: @|bundled|::Workspace,
+    child: @ChildWorkspace,
+    plan: @|planner|::ValidatedBuildPlan
+) -> bool {
+    let length: u64 = match outcome {
+        BuildInputResult::Activation { result,.. } ->
+            match result {
+                |initial|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Named { length as size,.. } -> size,
+                        _ -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    };
+    let name: |planner|::ManifestTextSpan = plan.product_name;
+    let size: u64 = plan.normalized_pool_len;
+    let entry: |planner|::ManifestTextSpan = child.plan.entry_path;
+    let prior: u64 = child.plan.normalized_pool_len;
+    let profile: u8 = |hosted|::HostTarget::profile();
+    transition {
+        child.library_count != 1 || child.issuer == 0 || child.issuer >= execution.dependencies.last_activation || !library.opened -> false,
+        plan.status != |planner|::PLAN_OK || plan.selected_target_profile != target || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> false,
+        plan.dependency_count != 0 || length == 0 || length > execution.product_text.length || length != name.length -> false,
+        size > plan.normalized_pool.length || name.offset > size || name.length > size - name.offset -> false,
+        prior > child.plan.normalized_pool.length || entry.offset > prior || entry.length > prior - entry.offset -> false,
+        !|targets|::bytes_eq(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], successor_path) -> false,
+        !|build_sources|::entered_stages(root_path, successor_path, child.preparing, child.successor_entry, inputs) -> false,
+        _ -> {
+            let returned_name: @[u8] = @execution.product_text[..length];
+            transition library.library {
+                |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
+                    transition {
+                        count > library.audit.records.length || used > library.bytes.length -> false,
+                        !|targets|::bytes_eq(@plan.normalized_pool[name.offset..name.offset + name.length], returned_name) -> false,
+                        !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, profile, child.entries[0], child.seeds[0], digest, @library.bytes[..used], @library.audit.records[..count]) ->
+                            false,
+                        _ -> |graph|::validate(root, returned_name, target, profile, @child.plan, @child.libraries[0])
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine prepare_application(
+    command: SourceCommand,
+    root_display: @[u8],
+    root_path: @[u8],
+    request: |planner|::BuildPlanRequest,
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace,
+    parsed: @|syntax|::ParsedText,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    children: @mutable |bundled|::Workspace,
+    root: @[u8],
+    child: @mutable ChildWorkspace,
+    product: @mutable |bound|::Workspace
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    product.machine_id = 0;
+    let accepted: bool = match outcome {
+        BuildInputResult::Activation { result,.. } ->
+            !request.is_successor && !request.run_tests && !request.compare_tests && |local|::accepts(
+                result,
+                @execution.dependencies,
+                @execution.product_text[..],
+                |frontend|::build_request_sites(publication),
+                @mutable product.selected
+            ),
+        _ -> false
+    };
+    let logical_path: @[u8] = match accepted {
+        true -> |bound|::author(inputs, root_path),
+        false -> ""
+    };
+    let length: u64 = inputs.source_length;
+    transition {
+        outcome in BuildInputResult::ChildFailure -> false,
+        !accepted -> {
+            // A local entry cannot consume registrations. Keep the returned
+            // receiver and the acquired children together on this path.
+            _ = blocks? continue_build(command, root_display, outcome, inputs, parsed, execution, children, target, root, child);
+            false
+        },
+        logical_path.length == 0 || length == 0 || length > inputs.pool.length -> {
+            source_error(command, "", root_display, "", ": ", "entry binding has no captured Build source");
+            false
+        },
+        _ -> {
+            mutable stage: |planner|::BuildPlanRequest = request;
+            stage.is_successor = !|targets|::bytes_eq(logical_path, root_path);
+            let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..length], parsed);
+            let planned: |local|::PlanResult = match outcome {
+                BuildInputResult::Activation { result,.. } ->
+                    |local|::plan(
+                        entries,
+                        logical_path,
+                        stage,
+                        target,
+                        result,
+                        @execution.product_text[..],
+                        @product.selected,
+                        @parsed.roots.tables.expressions,
+                        @mutable product.planning
+                    ),
+                _ -> |local|::PlanResult::Refused
+            };
+            // Keep the diagnostic borrow tied to a single source. The root
+            // uses the caller's spelling and later stages use the frozen path.
+            transition {
+                child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
+                    fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
+                _ -> {
+                    let ready: bool = match stage.is_successor {
+                        true ->
+                            blocks? finish_application(command, logical_path, planned, request.check_only, inputs, parsed, inventory, prefix, target, product),
+                        false ->
+                            blocks? finish_application(command, root_display, planned, request.check_only, inputs, parsed, inventory, prefix, target, product)
+                    };
+                    let used: u64 = product.files.used;
+                    transition {
+                        !ready -> false,
+                        child.library_count != 0 && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
+                            product.machine_id = 0;
+                            fail_child(command, root_display, "successor Product differs from captured package")
+                        },
+                        _ -> {
+                            |usage|::warn(prefix, product);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_application(
+    command: SourceCommand,
+    display_path: @[u8],
+    planned: |local|::PlanResult,
+    check_only: bool,
+    inputs: @|build_sources|::Workspace,
+    parsed: @|syntax|::ParsedText,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    product: @mutable |bound|::Workspace
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition planned {
+        |local|::PlanResult::InvalidCount -> {
+            mutable message: [u8; 8192];
+            mutable repeated: |rel|::SyntaxSpan;
+            let end: u64 = |local|::slot_error(@product.planning, @product.selected, @mutable message[..], @mutable repeated);
+            // Admission resolves the member before rejecting a
+            // duplicate. Arity is checked only after all rows bind.
+            let diagnosed: bool = match product.selected.count != 0 {
+                false -> false,
+                true -> {
+                    let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product);
+                    !(prepared in |bound|::Preparation::Ready) && report_binding_failure(command, display_path, inputs, prefix, product)
+                }
+            };
+            match {
+                diagnosed -> {},
+                end > 0 && end <= message.length -> {
+                    source_error(command, "", "", "", "", @message[..end]);
+                    report_binding_position(display_path, inputs, repeated.start, repeated.end);
+                },
+                _ -> source_error(command, "", display_path, "", ": ", "no unique checked entry contract for the selected target")
+            };
+            false
+        },
+        |local|::PlanResult::Invalid { status } -> {
+            source_error(command, "", "", "", "", |planner|::plan_status_message(status));
+            false
+        },
+        |local|::PlanResult::Refused -> {
+            source_error(command, "", display_path, "", ": ", "invalid or ambiguous Product entry binding");
+            false
+        },
+        |local|::PlanResult::Planned -> {
+            let prepared: |bound|::Preparation = blocks? |bound|::prepare(inputs, @parsed.roots, inventory, prefix, target, product);
+            transition {
+                prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
+                    // A source run owns its arguments. Emitted artifacts
+                    // still need an installed process entry contract.
+                    product.machine_id = 0;
+                    source_error(command, "", display_path, "", ": ", "Linux CLI entry launch requires process arguments");
+                    false
+                },
+                prepared in |bound|::Preparation::Ready -> product.machine_id != 0 && product.slot.owner == target,
+                report_binding_failure(command, display_path, inputs, prefix, product) -> false,
+                _ ->
+                    match prepared {
+                        |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
+                        _ -> {
+                            source_error(command, "", display_path, "", ": ", |bound|::preparation_message(prepared));
+                            false
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // The invocation and parsed roots must belong to the last checked
 // stage. An earlier Build can name a different entry and role.
 machine select_closed_product(
@@ -2237,6 +3123,7 @@ public machine plan_target(
     root: @[u8],
     manifest_path: @[u8],
     logical_path: @[u8],
+    prefix: @[u8],
     inventory: @|capture|::Inventory,
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
@@ -2247,6 +3134,7 @@ public machine plan_target(
     crashes? Trap
     crashes? Abort
 {
+    project.bound.machine_id = 0;
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     plan_request.check_only = request.mode in |compile|::ProjectBuildModeKind::Check;
     plan_request.offline = request.offline;
@@ -2265,8 +3153,9 @@ public machine plan_target(
             |err|::ErrorConsole::write(": build planning failed: ");
             failure(|planner|::plan_status_message(plan.status))
         },
+        plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
         plan.stage_selection.has_build_root -> {
-            let started: BuildInputResult = evaluate_build(
+            let started: BuildInputResult = blocks? evaluate_build(
                 @plan,
                 logical_path,
                 @inventory.arguments,
@@ -2274,10 +3163,15 @@ public machine plan_target(
                 @mutable project.workspace,
                 @mutable project.emission.publication,
                 @mutable project.emission.artifact[..],
-                @mutable project.execution
+                @mutable project.execution,
+                SourceCommand::Build { verbose: request.verbose },
+                display_path,
+                root,
+                @mutable project.children,
+                @mutable project.child
             );
             let outcome: BuildInputResult = match started {
-                BuildInputResult::Activation { result } -> {
+                BuildInputResult::Activation { result, machine_id, written } -> {
                     match {
                         !(result in |initial|::Invocation::Query) || !plan_request.check_only || project.build_inputs.successor_name.len != 0 -> started,
                         logical_path.length >= manifest_path.length || |tokens|::bytes_equal(logical_path, "main.omg") -> started,
@@ -2297,15 +3191,16 @@ public machine plan_target(
                                 @mutable project.query,
                                 @mutable project.execution
                             );
-                            BuildInputResult::Activation { result: resumed }
+                            BuildInputResult::Activation { result: resumed, machine_id: machine_id, written: written }
                         }
                     }
                 },
                 _ -> started
             };
             let selected: bool = match outcome {
-                BuildInputResult::Activation { result } ->
-                    |installed|::closed_local_check(@project.execution.dependencies) && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
+                BuildInputResult::Activation { result,.. } ->
+                    project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
+                        && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
                         && (project.product.absent || (plan_request.check_only && project.product.path_len != 0)) && select_closed_product(
                         result,
                         @project.execution.product_text[..],
@@ -2317,35 +3212,11 @@ public machine plan_target(
                     ),
                 _ -> false
             };
-            transition selected {
-                true -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
-                false -> {
-                    let command: SourceCommand = SourceCommand::Build { verbose: false };
-                    // The requested successor belongs to the manifest directory.
-                    // Select the call here so each path has one borrow origin.
-                    let next: Continuation = match outcome in BuildInputResult::SuccessorRefused {
-                        true -> {
-                            |children|::reset(@mutable project.child.candidates);
-                            report_build_input_error(command, manifest_path, outcome, @project.build_inputs, @project.execution.product_text[..]);
-                            Continuation::Reported
-                        },
-                        false ->
-                            blocks? continue_build(
-                                command,
-                                display_path,
-                                outcome,
-                                @project.build_inputs,
-                                @project.workspace.parsed,
-                                @mutable project.execution,
-                                @mutable project.children,
-                                plan.selected_target_profile,
-                                root,
-                                @mutable project.child
-                            )
-                    };
-                    transition next {
-                        Continuation::Reported -> false,
-                        Continuation::Supplied { result } -> {
+            transition {
+                selected -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
+                outcome in BuildInputResult::Supplied -> {
+                    transition outcome {
+                        BuildInputResult::Supplied { result } -> {
                             mutable final_request: |planner|::BuildPlanRequest = plan_request;
                             final_request.is_successor = true;
                             let accepted: bool = !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent || (plan_request.check_only
@@ -2364,19 +3235,59 @@ public machine plan_target(
                                     report_build_input_error(
                                         SourceCommand::Build { verbose: request.verbose },
                                         display_path,
-                                        BuildInputResult::Activation { result: result },
+                                        BuildInputResult::Supplied { result: result },
                                         @project.child.inputs,
                                         @project.child.execution.product_text[..]
                                     );
                                     false
                                 }
                             }
+                        },
+                        _ -> false
+                    }
+                },
+                outcome in BuildInputResult::SuccessorRefused -> {
+                    |children|::reset(@mutable project.child.candidates);
+                    report_build_input_error(
+                        SourceCommand::Build { verbose: request.verbose },
+                        manifest_path,
+                        outcome,
+                        @project.build_inputs,
+                        @project.execution.product_text[..]
+                    );
+                    false
+                },
+                _ -> {
+                    let ready: bool = blocks? prepare_application(
+                        SourceCommand::Build { verbose: request.verbose },
+                        display_path,
+                        logical_path,
+                        plan_request,
+                        outcome,
+                        @project.build_inputs,
+                        @project.workspace.parsed,
+                        @mutable project.execution,
+                        @project.emission.publication,
+                        inventory,
+                        prefix,
+                        directory.target,
+                        @mutable project.children,
+                        root,
+                        @mutable project.child,
+                        @mutable project.bound
+                    );
+                    transition {
+                        !ready -> false,
+                        plan_request.check_only -> true,
+                        _ -> {
+                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
+                            blocks? emit_source(project, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
                         }
                     }
                 }
             }
         },
-        plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
+        slot.exists && slot.owner != directory.target -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
         plan_request.check_only -> {
             transition {
@@ -2396,23 +3307,7 @@ public machine plan_target(
             transition check_error.length != 0 {
                 true -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
                 false -> {
-                    let published: bool = match {
-                        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
-                            mutable unused: [u8; 1];
-                            let product: |executable|::Outcome = |executable|::emit_default_application(
-                                @project.workspace,
-                                slot,
-                                true,
-                                @mutable project.emission,
-                                @mutable unused[..0]
-                            );
-                            blocks? publish_product(product, project, directory, false, false, "")
-                        },
-                        _ -> {
-                            mutable none: [|prefix|::IdentitySlot; 1];
-                            blocks? emit_native(project, directory, slot, "", @mutable none[..0], false, false, 65536)
-                        }
-                    };
+                    let published: bool = blocks? emit_source(project, directory, slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi);
                     match published && request.compare_tests {
                         true -> report_empty_comparison(directory.target),
                         false -> {}
@@ -2424,12 +3319,60 @@ public machine plan_target(
     }
 }
 
+machine emit_source(
+    project: @mutable Project,
+    directory: @|output|::Directory,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition portable {
+        true -> {
+            mutable unused: [u8; 1];
+            let product: |executable|::Outcome = emit_application(project, slot, true, @mutable unused[..0]);
+            blocks? publish_product(product, project, directory, false, false, "")
+        },
+        false -> {
+            mutable none: [|semantic|::IdentitySlot; 1];
+            blocks? emit_native(project, directory, slot, "", @mutable none[..0], false, false, 65536)
+        }
+    }
+}
+
+machine emit_application(
+    project: @mutable Project,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool,
+    image: @mutable [u8]
+) -> |executable|::Outcome
+    crashes? Trap
+{
+    transition project.bound.machine_id != 0 {
+        true ->
+            |executable|::emit_bound_application(
+                @project.bound.checked,
+                slot,
+                |bound|::name(@project.bound),
+                project.bound.machine_id,
+                portable,
+                @mutable project.emission,
+                image
+            ),
+        false -> |executable|::emit_default_application(@project.workspace, slot, portable, @mutable project.emission, image)
+    }
+}
+
 public machine compile_saved(
     project: @mutable Project,
     directory: @|output|::Directory,
     batch: bool,
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    ids: @mutable [|semantic|::IdentitySlot],
     manifest: [u8; 32]
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -2450,7 +3393,7 @@ machine emit_attempt(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    ids: @mutable [|semantic|::IdentitySlot],
     from_saved: bool,
     image: @mutable [u8]
 ) -> |executable|::Outcome
@@ -2458,7 +3401,7 @@ machine emit_attempt(
     crashes? Trap
 {
     transition {
-        !from_saved -> |executable|::emit_default_application(@project.workspace, slot, false, @mutable project.emission, image),
+        !from_saved -> emit_application(project, slot, false, image),
         artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, @mutable project.emission, image),
         _ -> |executable|::Outcome::PublicationFailed
     }
@@ -2482,7 +3425,7 @@ machine emit_native(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
-    ids: @mutable [|prefix|::IdentitySlot],
+    ids: @mutable [|semantic|::IdentitySlot],
     from_saved: bool,
     batch: bool,
     size: u64

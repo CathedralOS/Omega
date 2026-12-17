@@ -1,3 +1,4 @@
+use {build_entry}/host/bundled_entry.omg as entered;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
 use {syntax_trees_text}/expressions/values.omg;
@@ -47,6 +48,7 @@ public data Successors {
 // A target may finish on a different stage, even on a failed build.
 // Preserve the root input before the first handoff reuses its storage.
 data RootInput {
+    extent: u64;
     length: u64;
     used: u64;
     retained: u64;
@@ -57,6 +59,9 @@ data RootInput {
 
 public data Workspace {
     child: bool;
+    selected: |execution|::BuildMachineSelectResult;
+    entered_machine: |execution|::TypedMachineCandidate;
+    entered_kind: u8;
     original: RootInput;
     successors: Successors;
     successor_name: |custody|::TextSpan;
@@ -230,19 +235,96 @@ machine admit_pages(
 machine preserve_root(
     workspace: @mutable Workspace
 ) -> bool {
+    let extent: u64 = workspace.prepared.byte_count;
     let size: u64 = workspace.source_length;
     let used: u64 = workspace.captured.used;
     transition {
         workspace.original.length != 0 -> true,
+        extent < used || extent > workspace.pool.length || extent > workspace.original.pool.length -> false,
         size == 0 || size > used || used > workspace.pool.length || used > workspace.original.pool.length -> false,
         _ -> {
-            copy_into(@mutable workspace.original.pool[..], @workspace.pool[..used], 0);
+            copy_into(@mutable workspace.original.pool[..], @workspace.pool[..extent], 0);
+            workspace.original.extent = extent;
             workspace.original.files = workspace.files;
             workspace.original.requests = workspace.requests;
             workspace.original.retained = workspace.retained;
             workspace.original.used = used;
             workspace.original.length = size;
             true
+        }
+    }
+}
+
+public machine stage_entry(
+    inputs: @Workspace
+) -> |entered|::Evidence {
+    let size: u64 = inputs.prepared.byte_count;
+    let path: |custody|::TextSpan = inputs.files[0].path;
+    transition {
+        inputs.prepared.file_count == 0 || size > inputs.pool.length || inputs.files[0].source.len != inputs.source_length -> |entered|::Evidence::Refused,
+        path.start > size || path.len > size - path.start -> |entered|::Evidence::Refused,
+        _ ->
+            |entered|::local(
+                @inputs.pool[path.start..path.start + path.len],
+                inputs.selected,
+                inputs.entered_machine,
+                inputs.entered_kind,
+                inputs.files[0],
+                @inputs.pool[..size]
+            )
+    }
+}
+
+public machine entered_stages(
+    root: @[u8],
+    next: @[u8],
+    first: |entered|::Evidence,
+    last: |entered|::Evidence,
+    inputs: @Workspace
+) -> bool {
+    let length: u64 = inputs.original.length;
+    let size: u64 = inputs.source_length;
+    let before: u64 = inputs.original.extent;
+    let after: u64 = inputs.prepared.byte_count;
+    transition {
+        length == 0 || length > before || before > inputs.original.pool.length || length > inputs.original.pool.length -> false,
+        size == 0 || size > after || after > inputs.pool.length || size > inputs.pool.length -> false,
+        inputs.requests.package_count != 0 || inputs.original.requests.package_count != 0 -> false,
+        _ ->
+            |entered|::matches(first, root, @inputs.original.pool[..before], @inputs.original.pool[..length]) && |entered|::matches(
+                last,
+                next,
+                @inputs.pool[..after],
+                @inputs.pool[..size]
+            )
+    }
+}
+
+// The Product operand must still be the exact page that the preparing
+// stage reserved. A cached path alone cannot attest its contents.
+public machine frozen_product(
+    inputs: @Workspace,
+    file: |custody|::SourceFile,
+    pool: @[u8]
+) -> bool {
+    let path: |custody|::TextSpan = file.path;
+    let count: u64 = inputs.successors.reservations.requests.local_count;
+    let used: u64 = inputs.successors.captured.used;
+    transition {
+        path.len == 0 || path.start > pool.length || path.len > pool.length - path.start -> false,
+        used > inputs.successors.pool.length || count > inputs.successors.captured.files.length -> false,
+        _ -> {
+            let name: @[u8] = @pool[path.start..path.start + path.len];
+            let slot: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
+            transition {
+                slot >= count -> false,
+                _ -> {
+                    transition |successor|::captured(name, slot, @inputs.successors.captured.files[..count], @inputs.successors.pool[..used]) {
+                        |successor|::Selection::Selected { source } -> |custody|::text_span_eq(file.source, pool, source, @inputs.successors.pool[..used]),
+                        _ -> false
+                    }
+                }
+            }
         }
     }
 }
@@ -485,6 +567,7 @@ machine parse_retained<'source, 'catalog>(
     terminates?
     crashes? Trap
 {
+    workspace.captured.product = false;
     workspace.requests = |authored|::EntryImports { .. };
     workspace.prepared = |prelude|::PreparedSources { .. };
     workspace.files[0] = |custody|::SourceFile { .. };
@@ -589,7 +672,7 @@ machine load_retained<'source, 'catalog>(
     }
 }
 
-machine scan_pages(
+public machine scan_pages(
     workspace: @mutable Workspace,
     index: u64,
     end: u64
@@ -615,7 +698,7 @@ machine scan_pages(
     }
 }
 
-machine page_imports(
+public machine page_imports(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     source_id: u64,
@@ -1075,6 +1158,15 @@ public machine resolve_entry(
     inputs: @mutable Workspace,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |resolver|::ModuleResult {
+    resolve_selected(roots, inputs, resolved, false)
+}
+
+public machine resolve_selected(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    declarations_only: bool
+) -> |resolver|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let units: |prelude|::PreludeSources = inputs.prepared.units;
@@ -1094,6 +1186,21 @@ public machine resolve_entry(
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         // A standalone file may import itself without another source page.
         (count == 0 && import_count != 0 && !inputs.captured.product) || (count > 0 && import_count == 0) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || inputs.prepared.roots.demand_imported_bodies || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        declarations_only ->
+            |resolver|::resolve_imported_headers(
+                @inputs.pool[..length],
+                inputs.files[0],
+                roots,
+                @inputs.pool[..used],
+                @inputs.additional[..count],
+                inputs.prepared.roots,
+                @inputs.prepared.imports[..import_count],
+                @mutable inputs.entry_binding,
+                @mutable inputs.additional_bindings[..],
+                resolved
+            ),
         _ ->
             |resolver|::resolve_imported_with_entry(
                 @inputs.pool[..length],
@@ -1116,12 +1223,34 @@ public machine type_entry(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> |typing|::ModuleResult {
+    type_selected(roots, inputs, resolved, typed, false)
+}
+
+public machine type_selected(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    declarations_only: bool
+) -> |typing|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length ->
             |typing|::ModuleResult::Capacity,
+        declarations_only ->
+            |typing|::type_imported_headers(
+                @inputs.pool[..length],
+                roots,
+                @inputs.entry_binding,
+                @inputs.pool[..used],
+                @inputs.additional[..count],
+                @inputs.additional_bindings[..count],
+                resolved,
+                typed,
+                @mutable inputs.typed_pages[..]
+            ),
         _ ->
             |typing|::type_with_entry(
                 @inputs.pool[..length],
@@ -1139,17 +1268,46 @@ public machine type_entry(
 
 public machine select_entry(
     plan: @|planner|::SelectedStage,
-    inputs: @Workspace,
+    inputs: @mutable Workspace,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable
 ) -> |execution|::BuildMachineSelectResult {
     mutable candidates: [|execution|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
     let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates[..]);
-    |execution|::select_unique_build_machine(
+    let selected: |execution|::BuildMachineSelectResult = |execution|::select_unique_build_machine(
         @candidates[..],
         count,
         plan.authored_entry.source_id,
         plan.authored_entry.span_start,
         plan.authored_entry.span_end
-    )
+    );
+    inputs.selected = selected;
+    inputs.entered_machine = |execution|::TypedMachineCandidate { .. };
+    inputs.entered_kind = 0;
+    let id: u64 = selected.symbol_id;
+    transition inputs.child && selected.status == |execution|::ADMIT_OK && id > 0 && id <= resolved.symbol_kind.length && count <= candidates.length {
+        true -> {
+            inputs.entered_kind = resolved.symbol_kind[id - 1];
+            inputs.entered_machine = admitted_machine(@candidates[..count], id, 0);
+            selected
+        },
+        false -> selected
+    }
+}
+
+// Keep the typed row from this selection. The publication has its own
+// machine IDs and cannot identify the original source span by itself.
+machine admitted_machine(
+    rows: @[|execution|::TypedMachineCandidate],
+    id: u64,
+    index: u64
+) -> |execution|::TypedMachineCandidate
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index >= rows.length -> |execution|::TypedMachineCandidate { .. },
+        rows[index].symbol_id == id -> rows[index],
+        _ -> admitted_machine(rows, id, index + 1)
+    }
 }

@@ -82,6 +82,47 @@ machine site(
     }
 }
 
+// A Build that returns before its first host call can still contain
+// authored native requirements. Install those sites without issuing a
+// ticket. The normal completion check must still return this receiver.
+public machine dormant(
+    bindings: @mutable Bindings,
+    host: @mutable |tickets|::Activation,
+    companion: @|source|::Companions,
+    invocation: u64,
+    root: u64,
+    receiver: u64
+) -> bool {
+    let count: u64 = companion.count;
+    transition {
+        count > companion.calls.length || companion.refused || bindings.count != 0 || host.active || host.returned -> false,
+        !has_native(@companion.calls[..count], 0) -> true,
+        root == 0 || receiver == 0 || invocation == 0 -> false,
+        _ -> {
+            |tickets|::begin(
+                host,
+                |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
+                |tickets|::Receiver { root: root, record_type: receiver }
+            );
+            install(bindings, host, companion)
+        }
+    }
+
+    machine has_native(
+        calls: @[|source|::Call],
+        index: u64
+    ) -> bool
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition {
+            index == calls.length -> false,
+            calls[index].request in |source|::Request::PrepareNative || calls[index].request in |source|::Request::CommitNative -> true,
+            _ -> has_native(calls, index + 1)
+        }
+    }
+}
+
 public machine install(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,

@@ -1,0 +1,270 @@
+// Check one retained formation in the Product entry selected by the issuing
+// import. Only positions in that pinned member survive reuse of Stage 03.
+use project_build/bundled_query.omg as query;
+use {build_entry}/product/native_requirements.omg as contracts;
+use {build_entry}/host/native_sites.omg as sites;
+use {build_entry}/host/query_subject.omg as subject;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+// Both offsets are zero-based. The names are relative to the Product file.
+public data Anchor [copy] {
+    valid: bool;
+    owner: |syntax|::SyntaxSourceSpan;
+    member: |syntax|::SyntaxSourceSpan;
+    root: u64;
+    position: u64;
+    evidence: |contracts|::Evidence;
+}
+
+public machine resolve(
+    package: [u8; 32],
+    row: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    scratch: @mutable |query|::Workspace,
+    work: @mutable |contracts|::Storage
+) -> Anchor
+    crashes? Trap
+{
+    let missing: Anchor = Anchor { .. };
+    let file: |custody|::SourceFile = scratch.inputs.files[0];
+    let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
+    let page: @|typing|::TypedPage = @scratch.inputs.typed_pages[0];
+    let length: u64 = scratch.inputs.source_length;
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    let captured: u64 = scratch.captured.used;
+    let generation: u32 = binding.generation;
+    transition {
+        !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
+        !scratch.inputs.captured.product || scratch.inputs.prepared.file_count == 0 || scratch.inputs.prepared.file_count > scratch.inputs.files.length ->
+            missing,
+        length == 0 || length > captured || captured > used || used > scratch.inputs.pool.length -> missing,
+        file.source.start != 0 || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
+        // A Build may select its own private Product service. Verify
+        // package ownership independently of the trait visibility flag.
+        !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> missing,
+        binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, length) -> missing,
+        !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
+            missing,
+        page.source_id != binding.source_id || generation == 0 || page.generation != generation -> missing,
+        scratch.product.parsed.roots.tables.text.count != 1 || scratch.product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
+        (scratch.product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
+        !|symbols|::is_ok(@scratch.product.resolved) || !|types|::is_ok(@scratch.product.typed) -> missing,
+        !scratch.product.resolved.has_file_selection || scratch.product.resolved.module_in_build_scope[0] -> missing,
+        _ -> {
+            let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
+            let split: u64 = delimiter(local, 58, 0);
+            let second: u64 = split +| 1;
+            let suffix: u64 = split +| 2;
+            transition {
+                split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
+                _ -> {
+                    |typing|::load_binding(binding, @mutable scratch.product.resolved);
+                    |typing|::load_page(page, @mutable scratch.product.typed);
+                    locate(
+                        @local[..split],
+                        @local[suffix..],
+                        @file,
+                        @scratch.inputs.pool[..used],
+                        binding,
+                        @scratch.product.parsed.roots,
+                        @scratch.product.resolved,
+                        @scratch.product.typed,
+                        @mutable scratch.encoded[..],
+                        work
+                    )
+                }
+            }
+        }
+    }
+}
+
+// select_requirement has already matched the alias against the parsed
+// Build imports. Rejoin this occurrence to that issuer and target before
+// using its local path. Applied operands require a checked application.
+machine requirement<'pool>(
+    declaration: |sites|::Declaration,
+    names: @|symbols|::NamePool,
+    selected: @|authored|::EntryImports,
+    pool: @'pool[u8],
+    file: |custody|::SourceFile,
+    build: |custody|::SourceFile
+) -> @'pool[u8] {
+    let empty: @[u8] = @pool[..0];
+    let call: |syntax|::SyntaxSourceSpan = declaration.operand.source_span;
+    let author: |syntax|::SyntaxSourceSpan = declaration.selecting_machine;
+    let written: |syntax|::SyntaxSpan = declaration.operand.subject.written;
+    let start: u64 = build.source.start;
+    let size: u64 = build.source.len;
+    let edge: |authored|::Occurrence = selected.edges[0];
+    let importer: |authored|::Importer = edge.importer;
+    let destination: |authored|::Target = edge.target;
+    let issuer: bool = match importer {
+        |authored|::Importer::Authored { source_id } -> source_id == author.source_id,
+        _ -> false
+    };
+    let target: bool = match destination {
+        |authored|::Target::Local { slot } -> slot == 0,
+        _ -> false
+    };
+    transition {
+        selected.count != 1 || !issuer || !target || selected.local_count != 1 || selected.used > selected.paths.length -> empty,
+        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, pool) -> empty,
+        declaration.occurrence == 0 || declaration.operand.provider.name != 0 || declaration.operand.subject.applied -> empty,
+        author.source_id != call.source_id || author.span.start >= author.span.end || author.span.end > call.span.start -> empty,
+        call.span.start >= call.span.end || call.span.end >= written.start || written.start >= written.end || written.end > size -> empty,
+        start > pool.length || size != pool.length - start -> empty,
+        _ -> {
+            let path: @[u8] = @pool[start + written.start..start + written.end];
+            transition {
+                path.length <= 1 || !|symbols|::name_equals(names, declaration.operand.subject.name, path) -> empty,
+                _ -> {
+                    let end: u64 = delimiter(path, 124, 1);
+                    transition {
+                        end <= 1 || end >= path.length -> empty,
+                        _ -> |imports|::member(path, @path[1..end])
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine delimiter(
+    text: @[u8],
+    byte: u8,
+    at: u64
+) -> u64
+    requires at <= text.length
+    terminates by text.length - at
+{
+    transition {
+        at >= text.length || text[at] == byte -> at,
+        _ -> delimiter(text, byte, at + 1)
+    }
+}
+
+// Stage 02 inserts a unique trait in the module type namespace. It permits
+// overloaded states and marks every peer, including the first, with a group.
+machine locate(
+    service: @[u8],
+    name: @[u8],
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    output: @mutable [u8],
+    work: @mutable |contracts|::Storage
+) -> Anchor {
+    let missing: Anchor = Anchor { .. };
+    let trait_name: u32 = |symbols|::lookup_name_id(@resolved.names, service);
+    let owner: u32 = |symbols|::find_child_by_name_and_kind(resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
+    let outer: u64 = (owner as u64) -| 1;
+    transition {
+        owner <= |symbols|::ROOT_SYMBOL || owner > resolved.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> missing,
+        resolved.symbol_name[outer] != trait_name || !resolved.symbol_is_boundary_trait[outer] -> missing,
+        resolved.type_parameters[outer].count != 0 || resolved.generic_binders[outer].lifetimes != 0 -> missing,
+        _ -> {
+            let root: u64 = resolved.symbol_decl_index[outer] as u64;
+            let leaf: u32 = |symbols|::lookup_name_id(@resolved.names, name);
+            let state: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, leaf, |symbols|::KIND_STATE);
+            let slot: u64 = (state as u64) -| 1;
+            transition {
+                root >= roots.count || roots.count > roots.items.length || root >= |parser|::ROOT_ITEM_CAPACITY -> missing,
+                |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
+                state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.boundary_owner.length ->
+                    missing,
+                resolved.symbol_name[slot] != leaf || resolved.machine_overloads[slot].group != 0 || resolved.symbol_parent[slot] != owner || typed.boundary_owner[slot] != owner ->
+                    missing,
+                resolved.type_parameters[slot].count != 0 || resolved.generic_binders[slot].lifetimes != 0 -> missing,
+                |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE -> missing,
+                _ -> {
+                    let item: |parser|::Root = roots.items[root];
+                    match item {
+                        |parser|::Root::Trait { declaration } ->
+                            signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work),
+                        _ -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine signature(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    root: u64,
+    definition: |machines|::TraitDefinition,
+    owner: u32,
+    state: u32,
+    output: @mutable [u8],
+    work: @mutable |contracts|::Storage
+) -> Anchor {
+    let missing: Anchor = Anchor { .. };
+    let first: |syntax|::PageHandle = definition.machines.start;
+    let base: u64 = (first.arena_index as u64) -| 1;
+    let slot: u64 = (state as u64) -| 1;
+    let used: u64 = roots.used as u64;
+    transition {
+        slot >= |symbols|::MAX_SYMBOLS || used > roots.members.length -> missing,
+        _ -> {
+            let at: u64 = resolved.symbol_decl_index[slot] as u64;
+            transition {
+                at < base || at >= roots.signatures.items.length -> missing,
+                _ -> {
+                    let method: |machines|::Machine = roots.signatures.items[at];
+                    let index: u64 = (method.path.start.arena_index as u64) -| 1;
+                    transition {
+                        index >= used || index >= roots.members.length -> missing,
+                        resolved.machine_overloads[slot].parameters != method.parameters.start.arena_index || resolved.machine_overloads[slot].parameter_count != method.parameters.count ->
+                            missing,
+                        !|syntax|::same_source_span(resolved.machine_name_spans[slot], roots.members[index].source_span) -> missing,
+                        _ -> {
+                            let evidence: |contracts|::Evidence = |contracts|::capture(
+                                file,
+                                source,
+                                resolved,
+                                typed,
+                                @roots.tables,
+                                definition,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.members[..used],
+                                root,
+                                generation,
+                                owner,
+                                state,
+                                output,
+                                work
+                            );
+                            Anchor {
+                                valid: !(evidence in |contracts|::Evidence::Invalid),
+                                owner: definition.name.source_span,
+                                member: roots.members[index].source_span,
+                                root: root,
+                                position: at - base,
+                                evidence: evidence
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

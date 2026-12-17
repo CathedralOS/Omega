@@ -3,6 +3,7 @@
 // which dependency operation each source declaration selected.
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
@@ -19,6 +20,8 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
     last_activation: u64;
+    program: |loading|::TerminalPsiIdentity;
+    work_budget: u64;
     groups: |returned_groups|::Executed;
     providers: |returned_providers|::Executed;
     query_serial: u64;
@@ -56,6 +59,8 @@ public machine pending(
 public machine clear(
     session: @mutable Session
 ) {
+    session.program = |loading|::TerminalPsiIdentity { .. };
+    session.work_budget = 0;
     session.call_count = 0;
     |returned_groups|::clear(@mutable session.groups);
     |returned_providers|::clear(@mutable session.providers);

@@ -207,6 +207,99 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
 }
 
+// The field belongs to the entry page, but its type belongs to the page
+// reached through the Product's file alias. Neither uses the Build alias.
+public machine test_field_type_uses_the_imported_record_declaration(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryIdentityTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/packet.omguse types/header.omg as doc; public data Packet { header: |doc|::Header; }";
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 13, len: 74 };
+    file.path = |custody|::TextSpan { start: 0, len: 13 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 74);
+    let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(41, 47), members: first, .. };
+    tables.type_references.names[0] = name(65, 71);
+    tables.type_references.used = 1;
+    let reference: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named {
+            name: |types|::StaticName { qualifier: name(59, 62), path: first, .. }
+        }
+    );
+    tables.data_member_count = 1;
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField { name: name(50, 56), type_reference: reference, .. }
+    };
+
+    let owner: u32 = insert(product, "Packet", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 41);
+    let field: u32 = insert(product, "header", owner, |symbols|::KIND_FIELD, 0, 50);
+    let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
+    mutable typed: |typing|::TypedSyntaxSideTable;
+    |typing|::init_typed_side_table(@mutable typed);
+    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length && reference.arena_index == 1);
+    check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
+    check(record > scope && (record as u64) <= typed.sym_types.length);
+    let filename: u32 = |symbols|::intern_name(@mutable product.names, "types/header.omg");
+    let alias: u32 = |symbols|::intern_name(@mutable product.names, "doc");
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    product.has_file_selection = true;
+    product.file_alias_count = 1;
+    product.file_aliases[0] = |symbols|::FileAlias {
+        importer: 4,
+        name: alias,
+        scope: scope,
+        same_instance: true,
+        generation: 7,
+        ..
+    };
+    product.module_filename[(scope - 1) as u64] = filename;
+    product.type_syms[0] = record;
+    let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
+    typed.type_ref_types[0] = value;
+    typed.sym_types[(record - 1) as u64] = value;
+    typed.sym_types[(field - 1) as u64] = value;
+    typed.sym_types[(owner - 1) as u64] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
+
+    mutable rows: [|answers|::Declaration; 3];
+    mutable arena: [u8; 1024];
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 2);
+    check(rows[0].symbol == owner && rows[1].symbol == field && rows[1].position == 0);
+    check(equal(@arena[..], rows[1].identity, "package:0100000000000000000000000000000000000000000000000000000000000000::packet.omg::Packet::header"));
+    check(equal(
+        @arena[..],
+        rows[1].qualified_type,
+        "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))"
+    ));
+
+    product.file_aliases[0].same_instance = false;
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+    check(rows[0].symbol == 0 && rows[1].symbol == 0);
+    product.file_aliases[0].same_instance = true;
+    product.file_aliases[0].importer = 3;
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+    product.file_aliases[0].importer = 4;
+    product.type_syms[0] = owner;
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+}
+
 // Payload slot zero belongs to another declaration. The queried field
 // follows seed in Ok, which itself follows Empty in Result.
 public machine test_case_field_uses_its_own_payload_and_typed_identity(

@@ -1,7 +1,9 @@
 use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/query_answers_test.omg as query_answers;
+use product/local_product_test.omg as local;
 use product/product_imports_test.omg as deferred;
+use product/native_service_test.omg as contracts;
 use product/native_imports_test.omg as native_selection;
 use product/query_identities_test.omg as identities;
 use product/query_signatures_test.omg as signatures;
@@ -42,6 +44,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/staged-handoff-and-publication" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/manifest-planner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/product" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/settings" }));
@@ -77,6 +80,7 @@ machine build(
         })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/interfaces/service-surface" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs" }));
     _ = Build::dependency(
         builder,
@@ -130,7 +134,11 @@ machine build(
     );
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|local|::LocalPlanTests::run>();
+    _ = builder.tests.group::<|local|::LocalCaptureTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
+    _ = builder.tests.group::<|contracts|::NativeServiceTests::run>();
     _ = builder.tests.group::<|native_selection|::NativeImportSelectionTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|identities|::QueryIdentityTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|signatures|::QuerySignatureTests::run, |imported|::with_product>();

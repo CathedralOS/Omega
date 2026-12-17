@@ -1,0 +1,301 @@
+// Join the returned native sites to the checked Build while all name
+// pools and the publication are still live. This authenticates operands for
+// Product lookup. It does not select a Product declaration or a supplier.
+use activation/receiver_inputs.omg as receiver;
+use host/installed_requests.omg as installed;
+use host/native_sites.omg as sites;
+use host/query_sites.omg as roster;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_result}/executed_bindings.omg as paths;
+use {build_inputs}/package_construction.omg as bytes;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public machine validate(
+    companion: @|source|::Companions,
+    entry: u64,
+    session: @|installed|::Session,
+    result: |receiver|::Invocation,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool {
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: session.last_activation,
+        fingerprint: companion.fingerprint
+    };
+    let returned: bool = match result {
+        |receiver|::Invocation::Completed { receiver_type, root_id,.. } ->
+            root_id != 0 && root_id == session.host.roots.original.root && receiver_type != 0 && receiver_type == session.host.receiver_type && receiver_type == session.host.roots.original.record_type,
+        _ -> false
+    };
+    let count: u64 = session.native.formation_count;
+    let calls: u64 = companion.count;
+    let pairs: u64 = session.host.roots.count;
+    transition {
+        !returned || companion.refused || entry == 0 || entry != companion.entry_id || session.query_serial != 0 -> false,
+        owner.invocation == 0 || owner.invocation != session.host.registrations.owner.activation_id || !|tickets|::returned_to(@session.host.roots, owner) ->
+            false,
+        !same_owner(owner, session.native.owner) || !same_owner(owner, session.host.native_bindings.owner) -> false,
+        !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || typed.selection_count > typed.selections.length -> false,
+        count == 0 || count != session.host.roots.native_sites || count != session.host.native_bindings.count -> false,
+        count > session.native.formations.length || count > session.host.native_bindings.selections.length || pairs > session.host.roots.pairs.length -> false,
+        calls == 0 || calls > companion.calls.length || session.call_count > session.calls.length -> false,
+        session.native.count != session.host.roots.native_count || session.native.count > session.native.rows.length || session.native.count > session.host.roots.native_rows.length ->
+            false,
+        _ -> {
+            // ordinary checks the entire mixed roster, removing only the
+            // separately published root, provider and test pairs.
+            let first: |source|::Call = companion.calls[0];
+            let site: |requests|::Site = |requests|::Site {
+                machine_id: first.machine_id,
+                operation_id: first.operation_id,
+                boundary_id: first.boundary_id
+            };
+            mutable pending: [bool; |publish|::CANONICAL_MAX_OPS];
+            |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
+                @companion.calls[..calls],
+                @companion.native_names,
+                @session.host.roots.pairs[..pairs],
+                session,
+                resolved,
+                typed,
+                @mutable pending[..calls],
+                0,
+                0,
+                0,
+                0
+            ) && executions(session, 0)
+        }
+    }
+}
+
+machine same_owner(
+    expected: |tickets|::Owner,
+    actual: |tickets|::Owner
+) -> bool {
+    expected.invocation == actual.invocation && |closed|::digest32_eq(@expected.fingerprint, @actual.fingerprint)
+}
+
+machine same_site(
+    call: |source|::Call,
+    site: |tickets|::Site
+) -> bool {
+    call.machine_id == site.machine_id && call.operation_id == site.operation_id && call.boundary_id == site.boundary_id
+}
+
+machine same_locator(
+    left: |native|::Locator,
+    right: |native|::Locator
+) -> bool {
+    match left {
+        |native|::Locator::FunctionField -> right in |native|::Locator::FunctionField,
+        |native|::Locator::Import { object_length, symbol_length, version_length } ->
+            match right {
+                |native|::Locator::Import { object_length as object, symbol_length as symbol, version_length as version } ->
+                    object == object_length && symbol == symbol_length && version == version_length,
+                _ -> false
+            },
+        |native|::Locator::Export { symbol_length, version_length, section_length } ->
+            match right {
+                |native|::Locator::Export { symbol_length as symbol, version_length as version, section_length as section } ->
+                    symbol == symbol_length && version == version_length && section == section_length,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+// Applied arguments belong to the original written range. The interned
+// spelling alone cannot distinguish two applications of the same path.
+machine same_operand(
+    left: |types|::ProductOperands,
+    right: |types|::ProductOperands
+) -> bool {
+    |syntax|::same_source_span(left.source_span, right.source_span) && left.subject.written.start == right.subject.written.start && left.subject.written.end == right.subject.written.end
+        && left.subject.applied == right.subject.applied && left.provider.name == 0 && right.provider.name == 0 && !left.provider.applied && !right.provider.applied
+        && left.provider.written.start == 0 && left.provider.written.end == 0 && right.provider.written.start == 0 && right.provider.written.end == 0
+}
+
+machine same_declaration(
+    expected: |sites|::Declaration,
+    actual: |sites|::Declaration
+) -> bool {
+    expected.occurrence == actual.occurrence && |syntax|::same_source_span(expected.selecting_machine, actual.selecting_machine) && same_operand(
+        expected.operand,
+        actual.operand
+    )
+}
+
+machine selected(
+    expected: |sites|::Selection,
+    actual: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    name: @[u8]
+) -> bool {
+    expected.preparation == actual.preparation && expected.storage == actual.storage && same_locator(expected.locator, actual.locator) && expected.site.machine_id == actual.site.machine_id
+        && expected.site.operation_id == actual.site.operation_id && expected.site.boundary_id == actual.site.boundary_id && same_declaration(
+        expected.declaration,
+        actual.declaration
+    ) && |bytes|::bytes_equal(name, |paths|::path(names, actual.declaration.operand.subject.name))
+}
+
+machine checked(
+    expected: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    session: @|installed|::Session,
+    slot: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool {
+    let declaration: |sites|::Declaration = expected.declaration;
+    let occurrence: u32 = declaration.occurrence;
+    let id: u64 = occurrence as u64;
+    let name: @[u8] = |paths|::path(names, declaration.operand.subject.name);
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
+        slot >= session.native.formations.length || slot >= session.host.native_bindings.selections.length -> false,
+        !selected(expected, session.host.native_bindings.selections[slot], @session.host.native_bindings.names, name) -> false,
+        !selected(expected, session.native.formations[slot], @session.native.names, name) -> false,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            transition {
+                !same_operand(declaration.operand, row.operands) || !|bytes|::bytes_equal(name, |paths|::path(@typed.selection_names, row.operands.subject.name)) ->
+                    false,
+                !(|source|::native_action(resolved, typed, occurrence, row.prepare) in |native|::Action::Prepare) -> false,
+                _ ->
+                    match |source|::native_action(resolved, typed, occurrence, row.commit) {
+                        |native|::Action::Commit { locator,.. } -> same_locator(expected.locator, locator),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine next_native(
+    pairs: @[|tickets|::Pair],
+    index: u64
+) -> u64
+    requires index <= pairs.length
+    terminates by pairs.length - index
+{
+    transition {
+        index == pairs.length -> index,
+        pairs[index].selection in |tickets|::Selection::Native -> index,
+        _ -> next_native(pairs, index + 1)
+    }
+}
+
+// Commit order indexes formations. Preparation is a one-based index
+// into ordinary calls, not into the interpreter's interleaved site list.
+machine walk(
+    calls: @[|source|::Call],
+    names: @|symbols|::NamePool,
+    pairs: @[|tickets|::Pair],
+    session: @|installed|::Session,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    pending: @mutable [bool],
+    cursor: u64,
+    prepared: u64,
+    slot: u64,
+    pair: u64
+) -> bool
+    requires cursor <= calls.length && pair <= pairs.length
+    terminates by calls.length - cursor
+{
+    transition {
+        cursor == calls.length -> prepared == slot && slot == session.native.formation_count && next_native(pairs, pair) == pairs.length,
+        cursor >= pending.length || prepared > cursor || slot > prepared -> false,
+        _ -> {
+            let row: |source|::Call = calls[cursor];
+            transition row.request {
+                |source|::Request::Unsupported -> false,
+                |source|::Request::PrepareNative { .. } -> {
+                    pending[cursor] = true;
+                    walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared + 1, slot, pair)
+                },
+                |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
+                    let index: u64 = next_native(pairs, pair);
+                    transition {
+                        index >= pairs.length || slot >= session.native.formation_count || storage == 0 -> false,
+                        preparation == 0 || preparation > cursor || !pending[preparation - 1] -> false,
+                        _ -> {
+                            let start: |source|::Call = calls[preparation - 1];
+                            let installed_pair: |tickets|::Pair = pairs[index];
+                            let matched: bool = match installed_pair.selection {
+                                |tickets|::Selection::Native { index as ordinal,.. } -> ordinal == slot,
+                                _ -> false
+                            };
+                            transition {
+                                !matched || !same_site(start, installed_pair.prepare) || !same_site(row, installed_pair.commit) -> false,
+                                start.machine_id != row.machine_id || start.operation_id >= row.operation_id -> false,
+                                _ -> {
+                                    transition start.request {
+                                        |source|::Request::PrepareNative { occurrence as original, selecting_machine, operand } -> {
+                                            let expected: |sites|::Selection = |sites|::Selection {
+                                                preparation: preparation,
+                                                declaration: |sites|::Declaration {
+                                                    occurrence: occurrence,
+                                                    selecting_machine: selecting_machine,
+                                                    operand: operand
+                                                },
+                                                site: installed_pair.commit,
+                                                storage: storage,
+                                                locator: locator
+                                            };
+                                            pending[preparation - 1] = false;
+                                            transition original == occurrence && checked(expected, names, session, slot, resolved, typed) {
+                                                false -> false,
+                                                true -> walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared, slot + 1, index + 1)
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared, slot, pair)
+            }
+        }
+    }
+}
+
+// An installed site may execute any number of times, including zero.
+// Both copies of an executed declaration use the returned name pool.
+machine executions(
+    session: @|installed|::Session,
+    cursor: u64
+) -> bool
+    requires cursor <= session.native.count
+    terminates by session.native.count - cursor
+{
+    transition {
+        cursor == session.native.count -> true,
+        cursor >= session.native.rows.length || cursor >= session.host.roots.native_rows.length -> false,
+        _ -> {
+            let event: |tickets|::Native = session.host.roots.native_rows[cursor];
+            let slot: u64 = session.native.rows[cursor].formation;
+            transition {
+                slot != event.index || slot >= session.native.formation_count || slot >= session.native.formations.length -> false,
+                event.locator_id != cursor + 1 || event.target != session.native.rows[cursor].target -> false,
+                _ -> {
+                    let declaration: |sites|::Declaration = session.native.formations[slot].declaration;
+                    transition {
+                        !same_declaration(declaration, session.native.rows[cursor].declaration) -> false,
+                        declaration.operand.subject.name != session.native.rows[cursor].declaration.operand.subject.name -> false,
+                        _ -> executions(session, cursor + 1)
+                    }
+                }
+            }
+        }
+    }
+}

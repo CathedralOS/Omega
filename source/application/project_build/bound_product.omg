@@ -1,0 +1,502 @@
+// Resolve the alias while the Build page is live. The imported Product has
+// its own file table, syntax and checked workspace, including on a second
+// target in the same command.
+use arguments/build_inputs.omg as capture;
+use project_build/build_sources.omg as build;
+use project_build/local_build_imports.omg as local;
+use {build_entry}/product/local_product.omg as product;
+use {build_entry}/product/product_imports.omg as deferred;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {backend_target}/target_profile.omg as targets;
+use {omega_source}/source.omg as src;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/virtual_memory.omg as vm;
+
+public data Workspace {
+    selected: |product|::SelectedRoots;
+    planning: |product|::Planning;
+    mismatch: |product|::ArityMismatch;
+    unexpected_result: bool;
+    unknown: u64;
+    wrong_arguments: u64;
+    argument_type: u32;
+    wrong_mode: bool;
+    imports: |authored|::EntryImports;
+    files: |local|::Captured;
+    capture_failed: bool;
+    pool: [u8; 1048576];
+    checked: |frontend|::Stage06Workspace;
+    name: |custody|::TextSpan;
+    slot: |targets|::EntrySlotInfo;
+    machine_id: u64;
+}
+
+// A failed read is also a result for the rest of the target batch.
+// Reset the capture only when a new source command begins.
+public machine begin(
+    workspace: @mutable Workspace
+) {
+    workspace.files.used = 0;
+    workspace.capture_failed = false;
+    workspace.machine_id = 0;
+}
+
+public machine name(
+    workspace: @Workspace
+) -> @[u8] {
+    let offset: u64 = workspace.name.start;
+    let length: u64 = workspace.name.len;
+    transition {
+        workspace.machine_id == 0 || offset > workspace.pool.length || length > workspace.pool.length - offset -> "",
+        _ -> @workspace.pool[offset..offset + length]
+    }
+}
+
+// File zero belongs to the stage that returned the Application. A later
+// stage must still match a reserved entry in the original frozen package.
+// An ordinary imported file cannot stand in for a successor.
+public machine author<'source>(
+    inputs: @'source |build|::Workspace,
+    root: @[u8]
+) -> @'source[u8] {
+    let file: |custody|::SourceFile = inputs.files[0];
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let path: |custody|::TextSpan = file.path;
+    transition {
+        inputs.prepared.file_count == 0 || length == 0 || length > inputs.pool.length || length > used || used > inputs.pool.length -> "",
+        file.source.start != 0 || file.source.len != length || file.source_id.index != 0 -> "",
+        path.len == 0 || path.start < length || path.start > used || path.len > used - path.start -> "",
+        _ -> {
+            let name: @[u8] = @inputs.pool[path.start..path.start + path.len];
+            transition {
+                |targets|::bytes_eq(name, root) -> name,
+                reserved_author(@inputs.successors, name, @inputs.pool[..length]) -> name,
+                _ -> ""
+            }
+        }
+    }
+}
+
+machine reserved_author(
+    held: @|build|::Successors,
+    path: @[u8],
+    bytes: @[u8]
+) -> bool {
+    let slot: u64 = |authored|::local_slot(@held.reservations.requests, path);
+    let count: u64 = held.reservations.requests.local_count;
+    let used: u64 = held.captured.used;
+    transition {
+        slot >= count || count > held.captured.files.length || used > held.pool.length -> false,
+        slot >= held.reservations.entries.length || !held.reservations.entries[slot] -> false,
+        _ ->
+            match |successor|::captured(path, slot, @held.captured.files[..count], @held.pool[..used]) {
+                |successor|::Selection::Selected { source } ->
+                    source.start <= used && source.len <= used - source.start && |targets|::bytes_eq(@held.pool[source.start..source.start + source.len], bytes),
+                _ -> false
+            }
+    }
+}
+
+// Preparation owns its outcome. A diagnostic never borrows a path,
+// the mutable Product workspace or the syntax that selected it.
+public data Preparation [copy] {
+    case Ready;
+    case MissingBody;
+    case InvalidBinding;
+    case MissingContract;
+    case WrongArity;
+    case UnexpectedResult;
+    case UnknownMachine;
+    case WrongType;
+    case InvalidParameters;
+    case CheckFailed(outcome: |frontend|::ParseThroughCheckResult);
+    case NestedImports;
+    case ParseFailed;
+    case InvalidEncoding;
+    case InvalidSource;
+    case PathChanged;
+    case ReadFailed;
+    case InvalidAlias;
+    case InvalidImport;
+    case InvisibleBinding;
+    case InvalidImports;
+    case InvalidBuild;
+}
+
+public machine preparation_message(
+    result: Preparation
+) -> @[u8] {
+    match result {
+        Preparation::Ready -> "",
+        Preparation::MissingBody -> "selected Product machine has no checked entry body",
+        Preparation::InvalidBinding -> "invalid or ambiguous Product entry binding",
+        Preparation::MissingContract -> "no unique checked entry contract for the selected target",
+        Preparation::WrongArity -> "invalid number of entry parameters",
+        Preparation::UnexpectedResult -> "entry machine returns a value",
+        Preparation::UnknownMachine -> "unknown entry machine",
+        Preparation::WrongType -> "invalid entry parameter type",
+        Preparation::InvalidParameters -> "invalid Product parameters",
+        Preparation::CheckFailed { .. } -> "could not check Product source",
+        Preparation::NestedImports -> "nested Product imports require source selection",
+        Preparation::ParseFailed -> "could not parse Product source",
+        Preparation::InvalidEncoding -> "invalid UTF-8 in Product source",
+        Preparation::InvalidSource -> "invalid Product source",
+        Preparation::PathChanged -> "selected Product path changed between targets",
+        Preparation::ReadFailed -> "could not read the selected Product member",
+        Preparation::InvalidAlias -> "invalid Product alias",
+        Preparation::InvalidImport -> "invalid local Product import",
+        Preparation::InvisibleBinding -> "entry binding is not a product declaration visible from this Build",
+        Preparation::InvalidImports -> "invalid Build imports",
+        Preparation::InvalidBuild -> "invalid Build source"
+    }
+}
+
+public machine prepare(
+    inputs: @|build|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    workspace: @mutable Workspace
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    workspace.machine_id = 0;
+    workspace.mismatch = |product|::ArityMismatch { .. };
+    workspace.unexpected_result = false;
+    workspace.unknown = workspace.selected.count;
+    workspace.wrong_arguments = workspace.selected.count;
+    workspace.wrong_mode = false;
+    workspace.argument_type = |types|::TYPE_NONE;
+    workspace.checked.verdict.admitted = false;
+    let length: u64 = inputs.source_length;
+    let count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    transition {
+        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Preparation::InvalidBuild,
+        count > roots.imports.length || used > roots.members.length -> Preparation::InvalidImports,
+        _ -> {
+            let source: @[u8] = @inputs.pool[..length];
+            let selected: |deferred|::Selection = |deferred|::select_local(
+                source,
+                inputs.files[0].source_id.index,
+                1,
+                @roots.imports[..count],
+                @roots.members[..used],
+                @workspace.selected,
+                @mutable workspace.imports
+            );
+            transition selected {
+                |deferred|::Selection::Refused -> Preparation::InvisibleBinding,
+                |deferred|::Selection::Local { ordinal } -> {
+                    transition {
+                        ordinal >= count || workspace.imports.local_count != 1 -> Preparation::InvalidImport,
+                        _ -> {
+                            let first: u64 = roots.imports[ordinal].alias.source_span.span.start;
+                            let limit: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                            transition {
+                                first >= limit || limit > source.length -> Preparation::InvalidAlias,
+                                workspace.capture_failed -> Preparation::ReadFailed,
+                                workspace.files.used != 0 && !same_member(workspace) -> Preparation::PathChanged,
+                                workspace.files.used == 0 && !blocks? capture_member(inputs, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files) -> {
+                                    workspace.capture_failed = true;
+                                    Preparation::ReadFailed
+                                },
+                                _ -> check_member(@inputs.files[0], @source[first..limit], target, workspace)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The same local path may be a Build input, a reserved successor input
+// or just a Product operand. A captured path always wins over the live
+// filesystem, including a reservation that recorded an unavailable file.
+machine capture_member(
+    inputs: @|build|::Workspace,
+    imports: @|authored|::EntryImports,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    pool: @mutable [u8],
+    files: @mutable |local|::Captured
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let path: |custody|::TextSpan = imports.local_paths[0];
+    let first: u64 = path.start;
+    let end: u64 = first +| path.len;
+    let root: |custody|::TextSpan = inputs.files[0].path;
+    let limit: u64 = root.start +| root.len;
+    transition {
+        first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
+        root.start >= limit || limit > inputs.pool.length || limit - root.start != root.len -> false,
+        _ -> {
+            let name: @[u8] = @imports.paths[first..end];
+            let prior: u64 = |authored|::local_slot(@inputs.requests, name);
+            let reserved: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
+            transition {
+                |targets|::bytes_eq(name, @inputs.pool[root.start..limit]) -> false,
+                prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
+                prior < inputs.requests.local_count -> reuse_member(name, @inputs.captured, @inputs.pool[..], prior, pool, files),
+                reserved < inputs.successors.reservations.requests.local_count ->
+                    reuse_member(name, @inputs.successors.captured, @inputs.successors.pool[..], reserved, pool, files),
+                _ -> blocks? |local|::read(imports, inventory, prefix, pool, files, 0)
+            }
+        }
+    }
+}
+
+machine reuse_member(
+    name: @[u8],
+    captured: @|local|::Captured,
+    bytes: @[u8],
+    slot: u64,
+    pool: @mutable [u8],
+    files: @mutable |local|::Captured
+) -> bool {
+    transition {
+        slot >= captured.files.length || captured.used > bytes.length -> false,
+        _ -> {
+            let file: |custody|::SourceFile = captured.files[slot];
+            let first: u64 = file.path.start;
+            let body: u64 = file.source.start;
+            let end: u64 = body +| file.source.len;
+            transition {
+                file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+                first >= body || body > bytes.length || body >= end || end > bytes.length || end > captured.used -> false,
+                body - first != file.path.len || end - body != file.source.len -> false,
+                !|targets|::bytes_eq(name, @bytes[first..body]) -> false,
+                _ -> |local|::store(name, @bytes[body..end], pool, files, 0) in |local|::Stored::Present
+            }
+        }
+    }
+}
+
+// One command owns one Build and one local Product. Keep the bytes from
+// the first successful capture even if a second target selects another
+// entry in that file. Each target must still prove its own binding.
+machine same_member(
+    workspace: @Workspace
+) -> bool {
+    let path: |custody|::TextSpan = workspace.imports.local_paths[0];
+    let captured: |custody|::TextSpan = workspace.files.files[0].path;
+    let first: u64 = path.start;
+    let end: u64 = first +| path.len;
+    let count: u64 = captured.len;
+    transition {
+        first >= end || end > workspace.imports.used || end > workspace.imports.paths.length || end - first != path.len -> false,
+        captured.start != 0 || count != path.len || count > workspace.files.used || count > workspace.pool.length -> false,
+        _ -> |targets|::bytes_eq(@workspace.imports.paths[first..end], @workspace.pool[..count])
+    }
+}
+
+machine check_member(
+    build_file: @|custody|::SourceFile,
+    alias: @[u8],
+    target: u8,
+    workspace: @mutable Workspace
+) -> Preparation
+    crashes? Trap
+{
+    // read() captured the exact relative path and bytes authorized by the
+    // project inventory. Establish the Product's own source zero, never a
+    // Build-scope resolver row or a package chosen by the imported source.
+    let member: |custody|::SourceFile = |custody|::SourceFile {
+        path: workspace.files.files[0].path,
+        source: workspace.files.files[0].source,
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        has_package_identity: build_file.has_package_identity,
+        package_identity: build_file.package_identity,
+        ..
+    };
+    let start: u64 = member.source.start;
+    let length: u64 = member.source.len;
+    let used: u64 = workspace.files.used;
+    transition {
+        used > workspace.pool.length || start > used || length == 0 || length != used - start -> Preparation::InvalidSource,
+        _ -> {
+            let source: @[u8] = @workspace.pool[start..used];
+            transition {
+                !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> Preparation::InvalidEncoding,
+                !(|syntax|::parse_page(source, 0, 1, false, @mutable workspace.checked.parsed) in |syntax|::ParseResult::Complete) -> Preparation::ParseFailed,
+                workspace.checked.parsed.roots.import_count != 0 -> Preparation::NestedImports,
+                _ -> {
+                    let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable workspace.checked);
+                    transition {
+                        !(checked in |frontend|::ParseThroughCheckResult::Complete) -> Preparation::CheckFailed { outcome: checked },
+                        (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
+                            Preparation::InvalidParameters,
+                        _ -> {
+                            let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
+                                true -> workspace.planning.validated.binding_indices[0],
+                                false -> workspace.selected.count
+                            };
+                            let choice: |product|::Selection = |product|::select(
+                                @workspace.selected,
+                                build_file,
+                                alias,
+                                @member,
+                                @workspace.checked.resolved,
+                                @workspace.checked.parsed.roots.parameters.items[..workspace.checked.parsed.roots.parameters.used as u64],
+                                @workspace.checked.typed,
+                                target,
+                                planned_index
+                            );
+                            transition choice {
+                                |product|::Selection::WrongArguments { name, index, actual, mode } -> {
+                                    workspace.wrong_mode = mode;
+                                    workspace.argument_type = actual;
+                                    workspace.wrong_arguments = index;
+                                    workspace.mismatch.name = name;
+                                    Preparation::WrongType
+                                },
+                                |product|::Selection::Unknown { index } -> {
+                                    workspace.unknown = index;
+                                    Preparation::UnknownMachine
+                                },
+                                |product|::Selection::UnexpectedResult { name } -> {
+                                    workspace.mismatch.name = name;
+                                    workspace.unexpected_result = true;
+                                    Preparation::UnexpectedResult
+                                },
+                                |product|::Selection::WrongArity { problem } -> {
+                                    workspace.mismatch = problem;
+                                    Preparation::WrongArity
+                                },
+                                |product|::Selection::Missing -> Preparation::MissingContract,
+                                |product|::Selection::Refused -> Preparation::InvalidBinding,
+                                |product|::Selection::Selected { slot, symbol } -> {
+                                    let id: u64 = entry_id(@workspace.checked, symbol, slot, source, @mutable workspace.name);
+                                    transition {
+                                        workspace.planning.validated.binding_count != 1 -> Preparation::MissingContract,
+                                        id == 0 || workspace.name.start > length -> Preparation::MissingBody,
+                                        _ -> {
+                                            workspace.name.start = start + workspace.name.start;
+                                            workspace.slot = slot;
+                                            workspace.machine_id = id;
+                                            Preparation::Ready
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A process argument is the original shared list parameter of this
+// specialization. A parameter on a different helper cannot supply it.
+machine cli_parameter(
+    checked: @|frontend|::Stage06Workspace,
+    row: |ir|::LoweredMachine,
+    machine_index: u64,
+    pos: u64
+) -> bool {
+    let parameter: u64 = row.param_start as u64;
+    let symbol: u64 = row.sym_id as u64;
+    transition {
+        symbol == 0 || symbol > checked.typed.sym_types.length || symbol > |symbols|::MAX_SYMBOLS -> false,
+        machine_index >= checked.lowered.residual_requires.length || checked.lowered.residual_requires[machine_index] -> false,
+        row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
+        parameter >= checked.lowered.locals.length || parameter >= (checked.lowered.local_count as u64) -> false,
+        pos == 0 || pos >(checked.parsed.roots.parameters.used as u64) || pos > checked.parsed.roots.parameters.items.length -> false,
+        _ -> {
+            let local_row: |ir|::LoweredLocal = checked.lowered.locals[parameter];
+            let formal: u64 = local_row.sym_id as u64;
+            let argument: u32 = |product|::process_argument(@checked.typed.pool, checked.typed.sym_types[symbol - 1]);
+            transition {
+                argument == |types|::TYPE_NONE || !local_row.is_param || local_row.is_mutable || local_row.type_id != argument -> false,
+                !(local_row.entry_range in |ir|::EntryRange::Unrestricted) -> false,
+                formal == 0 || formal >(checked.resolved.symbol_count as u64) || formal > |symbols|::MAX_SYMBOLS || formal > checked.typed.sym_types.length ->
+                    false,
+                checked.resolved.symbol_kind[formal - 1] != |symbols|::KIND_PARAMETER || checked.resolved.symbol_parent[formal - 1] != row.sym_id || checked.typed.sym_types[formal - 1] != argument ->
+                    false,
+                _ ->
+                    !checked.parsed.roots.parameters.items[pos - 1].is_erased && !checked.parsed.roots.parameters.items[pos - 1].is_const && !checked.parsed.roots.parameters.items[pos - 1].is_mutable
+            }
+        }
+    }
+}
+
+// Rejoin the file-local symbol to its checked, monomorphic body. The name
+// passed to Stage 07 must come from this same source occurrence.
+machine entry_id(
+    checked: @|frontend|::Stage06Workspace,
+    symbol: u64,
+    slot: |targets|::EntrySlotInfo,
+    source: @[u8],
+    output: @mutable |custody|::TextSpan
+) -> u64 {
+    transition {
+        !|ir|::is_ok(@checked.lowered) || checked.verdict.checked_machine_count != checked.lowered.machine_count -> 0,
+        !checked.verdict.admitted || symbol == 0 || symbol >(checked.resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS -> 0,
+        _ -> {
+            let index: u64 = symbol - 1;
+            let root: u64 = checked.resolved.symbol_decl_index[index] as u64;
+            let first: u64 = checked.resolved.machine_name_spans[index].span.start;
+            let end: u64 = checked.resolved.machine_name_spans[index].span.end;
+            let spec: u32 = |prep|::find_monomorphic_spec(@checked.prepared.specs, symbol as u32);
+            let id: u32 = |ir|::find_machine_by_spec(@checked.lowered, spec);
+            transition {
+                root >= checked.parsed.roots.count || root >= checked.parsed.roots.items.length -> 0,
+                first >= end || end > source.length || !|symbols|::name_equals(@checked.resolved.names, checked.resolved.symbol_name[index], @source[first..end]) ->
+                    0,
+                spec == |prep|::SPEC_NONE || id == |ir|::MACHINE_NONE || id > checked.lowered.machine_count || (id as u64) > checked.lowered.machines.length ->
+                    0,
+                _ -> {
+                    let row: |ir|::LoweredMachine = checked.lowered.machines[(id - 1) as u64];
+                    let limit: u64 = (row.block_start as u64) + (row.block_count as u64);
+                    let item: |parser|::Root = checked.parsed.roots.items[root];
+                    let body: bool = match item {
+                        |parser|::Root::Machine { declaration } -> {
+                            match {
+                                declaration.bodyless || declaration.boundary || declaration.parameters.count != row.param_count -> false,
+                                slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
+                                    cli_parameter(checked, row, (id - 1) as u64, declaration.parameters.start.arena_index as u64),
+                                _ -> slot.schema == |targets|::ENTRY_SCHEMA_HOSTED_APP && row.param_count == 0
+                            }
+                        },
+                        _ -> false
+                    };
+                    transition {
+                        !body || row.spec_id != spec || (row.sym_id as u64) != symbol || row.param_count != (slot.visible_param_count as u32) || row.return_type != |types|::TYPE_UNIT ->
+                            0,
+                        row.entry_block <= row.block_start || (row.entry_block as u64) > limit || limit >(checked.lowered.block_count as u64) -> 0,
+                        slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP && !|frontend|::has_checked_application_entry(checked, @source[first..end]) -> 0,
+                        _ -> {
+                            $output = |custody|::TextSpan { start: first, len: end - first };
+                            id as u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -71,6 +71,17 @@ machine finalize_run(
     }
 }
 
+machine finish_arguments(
+    state: @mutable RunParseState,
+    inputs: @|capture|::Inventory,
+    first: u64,
+    end: u64
+) -> |request|::Invocation {
+    state.options.guest_first = first;
+    state.options.guest_end = end;
+    finalize_run(state, inputs)
+}
+
 machine parse_run_loop(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
@@ -125,18 +136,18 @@ machine parse_run_loop(
                                 _ ->
                                     match |cursor|::take_section(args, scratch, @mutable inputs.arguments, true) {
                                         |cursor|::SectionRead::Failed { command } -> command,
-                                        |cursor|::SectionRead::Complete ->
+                                        |cursor|::SectionRead::Complete { guest_first } ->
                                             match state.root_is_psi_ext && !state.help {
                                                 true -> |request|::Invocation::SectionUsage { issue: |section|::Issue::Saved, run: true },
-                                                false -> finalize_run(state, inputs)
+                                                false -> finish_arguments(state, inputs, guest_first, args.index)
                                             }
                                     }
                             }
                         },
                         |tokens|::bytes_equal(token, "--") ->
-                            match |cursor|::validate_guest_arguments_loop(args, scratch) {
-                                true -> finalize_run(state, inputs),
-                                false -> |request|::Invocation::ReadError
+                            match |cursor|::take_guest_arguments(args, scratch) {
+                                |cursor|::SectionRead::Complete { guest_first } -> finish_arguments(state, inputs, guest_first, args.index),
+                                |cursor|::SectionRead::Failed { command } -> command
                             },
                         |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
                             match state.help {

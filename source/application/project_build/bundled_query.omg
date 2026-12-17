@@ -2,6 +2,7 @@
 // The caller keeps the publication, interpreter and pinned snapshot
 // alive until the final return. A new pause requires a new selection.
 use project_build/activation.omg;
+use project_build/query_handoff.omg as tracked;
 use project_build/build_sources.omg as sources;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query_pages.omg as pages;
@@ -9,6 +10,7 @@ use project_build/local_build_imports.omg as local;
 use project_build/query_inputs.omg as lookup;
 use project_build/queried_product.omg as queried;
 use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bundled_consumption.omg as consumed;
 use {build_entry}/host/query_product.omg as named;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -29,6 +31,11 @@ use {omega_interpreter}/engine.omg;
 // Use page-backed command storage. The Build's own bindings and syntax
 // must remain live while the Product gets checked in its own scope.
 public data Workspace {
+    trace: |tracked|::Trace;
+    consumption: |consumed|::Workspace;
+    capture: |consumed|::Start;
+    resolution: |resolver|::ModuleResult;
+    typing_result: |typing|::ModuleResult;
     selected: |authored|::EntryImports;
     captured: |local|::Captured;
     inputs: |sources|::Workspace;
@@ -131,7 +138,11 @@ machine answer_one(
                                                     stop(execution, invalid),
                                                 !check_entry(library, index, member, used, @inputs.pool[owner_name.start..owner_name.start + owner_name.len], work) ->
                                                     stop(execution, invalid),
-                                                id == 0 -> reply(entry, artifact, publication, roots, build, member, used, execution, work),
+                                                id == 0 -> {
+                                                    |tracked|::observe(entry, publication, execution, @mutable work.trace);
+                                                    retain_pages(work);
+                                                    reply(entry, artifact, publication, roots, build, member, used, execution, work)
+                                                },
                                                 id > inputs.additional.length -> stop(execution, invalid),
                                                 _ ->
                                                     reply(
@@ -160,10 +171,36 @@ machine answer_one(
     }
 }
 
+// A subsequent answer can overwrite all the pages, even when its
+// import ordinal differs. Only the checked prefix belongs to this batch.
+machine retain_pages(
+    work: @mutable Workspace
+) {
+    let count: u64 = work.inputs.prepared.file_count;
+    let extent: u64 = work.inputs.prepared.byte_count;
+    transition {
+        work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
+        !|tracked|::checked_pages(@work.product.parsed.roots, @work.inputs) -> {
+            work.trace.invalid = true;
+        },
+        count == 0 || count > work.inputs.files.length || extent == 0 || extent > work.inputs.pool.length -> {
+            work.capture = |consumed|::Start::Invalid;
+        },
+        !|consumed|::absorb(@work.inputs.files[..count], @work.inputs.pool[..extent], @mutable work.consumption) -> {
+            work.capture = |consumed|::Start::Invalid;
+        },
+        work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
+            // The receiving library still requires exactly the base prelude.
+            work.capture = |consumed|::Start::Pending;
+        },
+        _ -> {}
+    }
+}
+
 // Reuse the selected issuer/member pair. Any further local import must
 // come from the same verified directory. The installed suffix is supplied
 // separately by the compiler's Product import selection.
-machine check_entry(
+public machine check_entry(
     library: @|bundle|::Workspace,
     index: u64,
     file: |custody|::SourceFile,
@@ -202,7 +239,25 @@ machine check_entry(
                 !|sources|::page_imports(@work.inputs.pool[start..start + size], @work.product.parsed.roots, 0, 1, true, @mutable work.inputs.requests, 0) ->
                     false,
                 !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, 0) -> false,
-                _ -> check_declarations(name, @mutable work.inputs, @mutable work.product)
+                // A Product query demands one owner. Native requirement
+                // selection needs the complete declaration set instead.
+                name.length != 0 -> check_declarations(name, @mutable work.inputs, @mutable work.product),
+                _ -> {
+                    work.resolution = |sources|::resolve_selected(@work.product.parsed.roots, @mutable work.inputs, @mutable work.product.resolved, true);
+                    transition work.resolution in |resolver|::ModuleResult::Complete {
+                        false -> false,
+                        true -> {
+                            work.typing_result = |sources|::type_selected(
+                                @work.product.parsed.roots,
+                                @mutable work.inputs,
+                                @mutable work.product.resolved,
+                                @mutable work.product.typed,
+                                true
+                            );
+                            work.typing_result in |typing|::ModuleResult::Complete
+                        }
+                    }
+                }
             }
         }
     }

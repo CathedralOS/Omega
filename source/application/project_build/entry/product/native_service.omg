@@ -1,0 +1,174 @@
+// ServiceSurface::declaration_commitment for one checked, non-generic
+// boundary requirement with scalar operands and result. The projection
+// supplies canonical identity text and excludes unsupported contracts.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {psi_service_surface}/commitment.omg;
+use {wire}/hashes/digest_encoder.omg as dde;
+
+public data Schema {
+    package: [u8; 32];
+    service_path: |commitment|::TextSpan;
+    application: |commitment|::TextSpan;
+    callable: |commitment|::TextSpan;
+    name: |commitment|::TextSpan;
+    result_type: |commitment|::TextSpan;
+    qualified_result: |commitment|::TextSpan;
+    parameters: [|commitment|::TextSpan; 64];
+    qualified_parameters: [|commitment|::TextSpan; 64];
+    reach_paths: [|commitment|::TextSpan; 64];
+    parameter_count: u64;
+    reach_count: u64;
+}
+
+// projection.rs::service_reach_names sorts and deduplicates the expanded
+// boundary paths by their text, independently of their offsets in the pool.
+machine precedes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        index >= right.length -> false,
+        index >= left.length -> true,
+        left[index] != right[index] -> left[index] < right[index],
+        _ -> precedes(left, right, index + 1)
+    }
+}
+
+machine identity_text(
+    pool: @[u8],
+    span: |commitment|::TextSpan
+) -> @[u8] {
+    transition {
+        span.start > pool.length || span.len > pool.length - span.start -> "",
+        _ -> @pool[span.start..(span.start + span.len)]
+    }
+}
+
+machine write_list(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    spans: @[|commitment|::TextSpan],
+    pool: @[u8],
+    sorted: bool,
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    transition {
+        index >= spans.length -> true,
+        _ -> {
+            let text: @[u8] = identity_text(pool, spans[index]);
+            transition {
+                text.length == 0 -> false,
+                sorted && index != 0 && !precedes(identity_text(pool, spans[index - 1]), text, 0) -> false,
+                _ -> {
+                    |dde|::dde_bytes(encoder, text);
+                    write_list(encoder, spans, pool, sorted, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine digest(
+    schema: @Schema,
+    pool: @[u8],
+    encoder: @mutable |dde|::DomainDigestEncoder
+) -> |commitment|::DeclaredTypeSignatureResult {
+    let invalid: |commitment|::DeclaredTypeSignatureResult = |commitment|::DeclaredTypeSignatureResult { .. };
+    let count: u64 = schema.parameter_count;
+    let reach_count: u64 = schema.reach_count;
+    transition {
+        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: schema.package }) -> invalid,
+        count > schema.parameters.length || count > schema.qualified_parameters.length || reach_count > schema.reach_paths.length -> invalid,
+        _ -> {
+            // The trailer binds qualified declaration types. Compute it
+            // first so both domains can share the caller's encoder.
+            let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+                encoder,
+                @schema.qualified_parameters[..count],
+                pool,
+                identity_text(pool, schema.qualified_result)
+            );
+            transition {
+                !signature.ok -> invalid,
+                !write_contract(schema, pool, @schema.parameters[..count], @schema.reach_paths[..reach_count], encoder) -> invalid,
+                _ -> {
+                    |dde|::dde_len(encoder, 0); // target-neutral calling applications
+                    |dde|::dde_raw(encoder, @signature.digest[..]);
+                    |commitment|::DeclaredTypeSignatureResult { ok: true, digest: |dde|::dde_finish(encoder) }
+                }
+            }
+        }
+    }
+}
+
+machine write_contract(
+    schema: @Schema,
+    pool: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    reach_paths: @[|commitment|::TextSpan],
+    encoder: @mutable |dde|::DomainDigestEncoder
+) -> bool {
+    let owner: @[u8] = identity_text(pool, schema.service_path);
+    let application: @[u8] = identity_text(pool, schema.application);
+    let requirement: @[u8] = identity_text(pool, schema.callable);
+    let name: @[u8] = identity_text(pool, schema.name);
+    let result: @[u8] = identity_text(pool, schema.result_type);
+    transition {
+        owner.length == 0 || application.length == 0 || requirement.length == 0 || name.length == 0 || result.length == 0 -> false,
+        _ -> {
+            |commitment|::service_schema_v9_init(encoder);
+            |dde|::dde_bytes(encoder, owner);
+            |commitment|::service_contract_write_package_identity(encoder, true, schema.package);
+
+            // One receiver application with no type or lifetime arguments.
+            |dde|::dde_len(encoder, 1);
+            |dde|::dde_bytes(encoder, application);
+            |dde|::dde_bytes(encoder, owner);
+            |commitment|::service_contract_write_package_identity(encoder, true, schema.package);
+            |dde|::dde_len(encoder, 0);
+            |dde|::dde_len(encoder, 0);
+            |dde|::dde_len(encoder, 1);
+            |dde|::dde_bytes(encoder, requirement);
+
+            // The method roster and the receiver's requirement set
+            // each contain this same callable.
+            |dde|::dde_len(encoder, 1);
+            |dde|::dde_bytes(encoder, name);
+            |dde|::dde_bytes(encoder, owner);
+            |commitment|::service_contract_write_package_identity(encoder, true, schema.package);
+            |dde|::dde_bytes(encoder, requirement);
+            |dde|::dde_len(encoder, parameters.length);
+            transition {
+                !write_list(encoder, parameters, pool, false, 0) -> false,
+                _ -> {
+                    |dde|::dde_len(encoder, 0); // entry claims
+                    |dde|::dde_byte(encoder, 0); // normal return
+                    |dde|::dde_bool(encoder, true); // has result
+                    |dde|::dde_bool(encoder, true); // result identity present
+                    |dde|::dde_bytes(encoder, result);
+                    |dde|::dde_len(encoder, 0); // result claims
+                    |dde|::dde_len(encoder, 0); // domain memberships
+                    |dde|::dde_len(encoder, reach_paths.length);
+                    transition {
+                        !write_list(encoder, reach_paths, pool, true, 0) -> false,
+                        _ -> {
+                            |dde|::dde_len(encoder, 0); // synchronous invocations
+                            |dde|::dde_bool(encoder, false); // may suspend
+                            |dde|::dde_bool(encoder, false); // may block
+                            |dde|::dde_u64(encoder, 0); // admitted same-stack bytes
+                            |dde|::dde_bool(encoder, true); // default termination guarantee
+                            |dde|::dde_len(encoder, 0); // termination premises
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -524,6 +524,89 @@ public trait SavedIdentityTests {
         crashes? Trap;
 }
 
+// The policy is appended to the source program. Its identifier must not
+// replace the executed root or redirect it to a free main in the same file.
+public machine test_direct_native_binding_keeps_the_selected_entry(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SavedIdentityTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_bound_application(
+        @buffers.frontend,
+        linux,
+        "chosen",
+        1,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::PublicationFailed);
+    require_ok(|application|::emit_bound_application(
+        @buffers.frontend,
+        linux,
+        "chosen",
+        2,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.application_workspace.publication.publication.input.service_count == 0);
+    require_ok(buffers.application_workspace.backend_workspace.input_program.entry_machine_id == 2);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
+}
+
+public machine test_saved_binding_retains_the_selected_machine(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SavedIdentityTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_bound_application(
+        @buffers.frontend,
+        linux,
+        "chosen",
+        1,
+        true,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..0]
+    ) in |application|::Outcome::PublicationFailed);
+    match |application|::emit_bound_application(
+            @buffers.frontend,
+            linux,
+            "chosen",
+            2,
+            true,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..0]
+        ) {
+        |application|::Outcome::Portable { length, manifest } -> {
+            let policy: u64 = buffers.application_workspace.publication.publication.input.interfaces.calling.instances[0].machine_id;
+            require_ok(policy > 3 && policy <= buffers.application_workspace.publication.publication.input.machine_count);
+            require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[0].machine_id == 2);
+            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.application_workspace.backend_workspace.input_program.entry_machine_id == 2);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
+}
+
 public machine test_saved_identity_workspace(
     buffers: @mutable SourceToNativeTestBuffers
 )

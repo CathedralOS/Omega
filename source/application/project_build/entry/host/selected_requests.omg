@@ -71,7 +71,11 @@ machine start(
         selections == 0 && host.site_count == count && companion.groups.count == 0 -> true,
         _ -> {
             transition step {
-                |engine|::RecordStart::Finished { .. } -> true,
+                |engine|::RecordStart::Finished { invocation as outcome } ->
+                    match outcome.event in |engine|::RunEvent::CompleteUnit {
+                        false -> true,
+                        true -> |native|::dormant(@mutable host.native_bindings, @mutable host.roots, companion, invocation, outcome.root_id, receiver)
+                    },
                 |engine|::RecordStart::Requested { call } -> {
                     match companion.roots.count == 0 {
                         true ->

@@ -1,0 +1,456 @@
+// The returned Build can contain many native sites for one imported
+// Product page. Keep all sites, but pin each issuing import only once.
+// These requests still need Product checking and an evaluation receipt.
+use project_build/activation.omg;
+use project_build/native_declarations.omg as declarations;
+use {build_entry}/host/bundled_consumption.omg as consumed;
+use commands/packages/toolchain.omg;
+use project_build/build_sources.omg as sources;
+use project_build/bundled_input.omg as bundle;
+use project_build/bundled_query.omg as query;
+use {build_entry}/product/native_requirements.omg as contracts;
+use project_build/bundled_query_pages.omg as pages;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/activation/returned_product.omg as returned;
+use {build_entry}/host/native_frontier.omg as frontier;
+use {build_entry}/host/native_sites.omg as sites;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as selected;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Page [copy] {
+    source_id: u64;
+    generation: u32;
+    ordinal: u64;
+    first: u64;
+    author: |member|::Entry;
+    target: |member|::Entry;
+}
+
+// Page offsets are valid only against this acquired member. Formation
+// indices address the same activation's owned native declarations.
+public data Queue {
+    owner: |tickets|::Owner;
+    slot: u64;
+    key: [u8; 32];
+    content: [u8; 32];
+    unsafe_atoms: |vocabulary|::UnsafeAtomSet;
+    count: u64;
+    pages: [Page; |tickets|::MAX_BINDING_PAIRS];
+    by_formation: [u64; |tickets|::MAX_BINDING_PAIRS];
+    formations: u64;
+    anchors: [|declarations|::Anchor; |tickets|::MAX_BINDING_PAIRS];
+    checked: u64;
+    contracts: |contracts|::Storage;
+    committed: u64;
+}
+
+public machine clear(
+    queue: @mutable Queue
+) {
+    queue.owner = |tickets|::Owner { .. };
+    queue.count = 0;
+    queue.formations = 0;
+    queue.checked = 0;
+    queue.contracts.used = 0;
+    queue.committed = 0;
+    queue.unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+}
+
+public machine capture(
+    slot: u64,
+    entry: u64,
+    library: @|bundle|::Workspace,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @|activation|::InterpreterWorkspace,
+    result: |receiver|::Invocation,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue
+) -> bool
+    crashes? Trap
+{
+    clear(queue);
+    let count: u64 = execution.dependencies.native.formation_count;
+    let first: |bundle|::Source = library.batch.sources[0];
+    transition {
+        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> false,
+        first.count != library.batch.used || first.count > library.batch.members.length -> false,
+        count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> false,
+        !|frontier|::validate(|frontend|::build_request_sites(publication), entry, @execution.dependencies, result, @build.resolved, @build.typed) -> false,
+        _ -> {
+            let owner: |tickets|::Owner = execution.dependencies.native.owner;
+            let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
+            let ready: bool = match result {
+                |receiver|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Named { variant, length } ->
+                            match {
+                                length == 0 || length > execution.product_text.length -> false,
+                                !visit(execution, build, inputs, scratch, queue, 0, count) -> false,
+                                _ -> {
+                                    let limit: u64 = queue.count;
+                                    check_pages(slot, variant, @execution.product_text[..length], library, execution, build, inputs, scratch, queue, 0, limit)
+                                }
+                            },
+                        _ -> false
+                    },
+                _ -> false
+            };
+            transition {
+                !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
+                    clear(queue);
+                    false
+                },
+                _ -> {
+                    queue.owner = owner;
+                    queue.slot = slot;
+                    queue.key = first.package_key;
+                    queue.content = first.content;
+                    queue.unsafe_atoms = atoms;
+                    queue.formations = count;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine visit(
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue,
+    cursor: u64,
+    count: u64
+) -> bool
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition {
+        cursor == count -> true,
+        cursor >= execution.dependencies.native.formations.length || cursor >= queue.by_formation.length -> false,
+        _ -> {
+            let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+            let id: u64 = row.declaration.selecting_machine.source_id;
+            let live: u64 = inputs.prepared.file_count;
+            transition {
+                id >= live || live > inputs.files.length || live > inputs.typed_pages.length || id >= inputs.selection.flags.length -> false,
+                inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
+                inputs.typed_pages[id].source_id != id || inputs.typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> false,
+                inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
+                _ -> {
+                    let generation: u32 = inputs.typed_pages[id].generation;
+                    let selected_page: |imports|::Selection = select_page(build, execution, inputs, row, id, generation, @mutable scratch.selected);
+                    transition selected_page {
+                        |imports|::Selection::Local { ordinal } -> {
+                            let page: u64 = lookup(queue, id, generation, ordinal, 0);
+                            transition {
+                                page >= queue.pages.length || page > queue.count -> false,
+                                _ -> {
+                                    match page == queue.count {
+                                        true -> {
+                                            queue.pages[page] = Page {
+                                                source_id: id,
+                                                generation: generation,
+                                                ordinal: ordinal,
+                                                first: cursor,
+                                                ..
+                                            };
+                                            queue.count = page + 1;
+                                        },
+                                        false -> {}
+                                    };
+                                    queue.by_formation[cursor] = page;
+                                    visit(execution, build, inputs, scratch, queue, cursor + 1, count)
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_page(
+    build: @|frontend|::Stage06Workspace,
+    execution: @|activation|::InterpreterWorkspace,
+    inputs: @|sources|::Workspace,
+    row: |sites|::Selection,
+    id: u64,
+    generation: u32,
+    output: @mutable |authored|::EntryImports
+) -> |imports|::Selection {
+    match {
+        id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
+        id - 1 >= inputs.additional.length -> |imports|::Selection::Refused,
+        _ -> from_page(@inputs.additional[id - 1].parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
+    }
+}
+
+machine author(
+    build: @|frontend|::Stage06Workspace,
+    row: |sites|::Selection
+) -> bool {
+    let id: u64 = row.site.machine_id;
+    transition {
+        id == 0 || id >(build.lowered.machine_count as u64) || id > build.lowered.machines.length -> false,
+        _ -> {
+            let symbol: u64 = build.lowered.machines[id - 1].sym_id as u64;
+            transition {
+                symbol == 0 || symbol > build.resolved.symbol_count as u64 || symbol > |symbols|::MAX_SYMBOLS -> false,
+                _ -> {
+                    let at: u64 = symbol - 1;
+                    transition {
+                        at >= build.resolved.symbol_kind.length || at >= build.resolved.machine_name_spans.length -> false,
+                        _ ->
+                            build.resolved.symbol_kind[at] == |symbols|::KIND_MACHINE && build.resolved.machine_name_spans[at].source_id == row.declaration.selecting_machine.source_id
+                                && build.resolved.machine_name_spans[at].span.start == row.declaration.selecting_machine.span.start && build.resolved.machine_name_spans[at].span.end == row.declaration.selecting_machine.span.end
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine from_page(
+    roots: @|parser|::ParsedRootItems,
+    row: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    inputs: @|sources|::Workspace,
+    id: u64,
+    generation: u32,
+    output: @mutable |authored|::EntryImports
+) -> |imports|::Selection {
+    let count: u64 = roots.import_count;
+    let members: u64 = roots.used as u64;
+    let used: u64 = inputs.prepared.byte_count;
+    transition {
+        id >= inputs.files.length || count > roots.imports.length || members > roots.members.length -> |imports|::Selection::Refused,
+        generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> |imports|::Selection::Refused,
+        _ -> {
+            let start: u64 = inputs.files[id].source.start;
+            let size: u64 = inputs.files[id].source.len;
+            transition {
+                used > inputs.pool.length || start > used || size > used - start || size != roots.tables.text.sources[0].text_len as u64 ->
+                    |imports|::Selection::Refused,
+                _ ->
+                    |imports|::select_requirement(
+                        @inputs.pool[start..start + size],
+                        id,
+                        generation,
+                        @roots.imports[..count],
+                        @roots.members[..members],
+                        row.declaration.operand,
+                        names,
+                        output
+                    )
+            }
+        }
+    }
+}
+
+machine lookup(
+    queue: @Queue,
+    id: u64,
+    generation: u32,
+    ordinal: u64,
+    index: u64
+) -> u64
+    requires index <= queue.count
+    terminates by queue.count - index
+{
+    transition {
+        index == queue.count || index >= queue.pages.length -> index,
+        queue.pages[index].source_id == id && queue.pages[index].generation == generation && queue.pages[index].ordinal == ordinal -> index,
+        _ -> lookup(queue, id, generation, ordinal, index + 1)
+    }
+}
+
+machine pin(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    file: |custody|::SourceFile,
+    pool: @[u8],
+    next: u64,
+    execution: @|activation|::InterpreterWorkspace,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue
+) -> bool
+    crashes? Trap
+{
+    let joined: |pages|::Pages = |pages|::join(
+        library,
+        0,
+        slot,
+        variant,
+        name,
+        @scratch.selected,
+        file,
+        pool,
+        @mutable scratch.inputs.pool[..],
+        @mutable scratch.captured
+    );
+    let first: u64 = file.path.start;
+    let length: u64 = file.path.len;
+    let start: u64 = scratch.selected.local_paths[0].start;
+    let size: u64 = scratch.selected.local_paths[0].len;
+    let count: u64 = library.batch.used;
+    let used: u64 = match library.library {
+        |toolchain|::Snapshot::Verified { used as extent,.. } -> extent,
+        _ -> 0
+    };
+    transition {
+        !(joined in |pages|::Pages::Joined) || next >= queue.pages.length || count > library.batch.members.length -> false,
+        used == 0 || used > library.bytes.length || first > pool.length || length > pool.length - first -> false,
+        start > scratch.selected.paths.length || size > scratch.selected.paths.length - start -> false,
+        _ -> {
+            let snapshot: @[u8] = @library.bytes[..used];
+            let members: @[|member|::Entry] = @library.batch.members[..count];
+            transition |member|::file(snapshot, members, @pool[first..first + length]) {
+                |member|::FileLookup::Found { file as issuer } -> {
+                    transition |member|::file(snapshot, members, @scratch.selected.paths[start..start + size]) {
+                        |member|::FileLookup::Found { file as target } -> {
+                            queue.pages[next].author = issuer;
+                            queue.pages[next].target = target;
+                            transition joined {
+                                |pages|::Pages::Joined { member as product, used as extent,.. } -> {
+                                    let total: u64 = execution.dependencies.native.formation_count;
+                                    transition {
+                                        !|query|::check_entry(library, 0, product, extent, "", scratch) -> false,
+                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, queue, 0, total) -> false,
+                                        _ -> absorb(scratch)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Bind the first selection for each import again against its checked
+// issuer. All of its occurrences are resolved before the next join
+// can recycle the declaration storage.
+machine check_pages(
+    slot: u64,
+    variant: u8,
+    name: @[u8],
+    library: @|bundle|::Workspace,
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue,
+    index: u64,
+    limit: u64
+) -> bool
+    requires index <= limit
+    terminates by limit - index
+    crashes? Trap
+{
+    transition {
+        index == limit -> queue.checked == execution.dependencies.native.formation_count,
+        index >= queue.pages.length -> false,
+        _ -> {
+            let page: Page = queue.pages[index];
+            let id: u64 = page.source_id;
+            let cursor: u64 = page.first;
+            let used: u64 = inputs.prepared.byte_count;
+            transition {
+                id >= inputs.files.length || used > inputs.pool.length || cursor >= execution.dependencies.native.formations.length -> false,
+                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
+                _ -> {
+                    let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+                    transition select_page(build, execution, inputs, row, id, page.generation, @mutable scratch.selected) {
+                        |imports|::Selection::Local { ordinal } -> {
+                            transition {
+                                ordinal != page.ordinal -> false,
+                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, queue) -> false,
+                                _ -> check_pages(slot, variant, name, library, execution, build, inputs, scratch, queue, index + 1, limit)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_group(
+    package: [u8; 32],
+    index: u64,
+    execution: @|activation|::InterpreterWorkspace,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue,
+    cursor: u64,
+    count: u64
+) -> bool
+    requires cursor <= count
+    terminates by count - cursor
+    crashes? Trap
+{
+    transition {
+        cursor == count -> true,
+        cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        queue.by_formation[cursor] != index -> verify_group(package, index, execution, scratch, queue, cursor + 1, count),
+        queue.checked >= count -> false,
+        _ -> {
+            let anchor: |declarations|::Anchor = |declarations|::resolve(
+                package,
+                execution.dependencies.native.formations[cursor],
+                @execution.dependencies.native.names,
+                scratch,
+                @mutable queue.contracts
+            );
+            transition {
+                !anchor.valid || queue.committed > queue.checked -> false,
+                _ -> {
+                    match anchor.evidence in |contracts|::Evidence::Committed {
+                        true -> {
+                            queue.committed = queue.committed + 1;
+                        },
+                        false -> {}
+                    };
+                    queue.anchors[cursor] = anchor;
+                    queue.checked = queue.checked + 1;
+                    verify_group(package, index, execution, scratch, queue, cursor + 1, count)
+                }
+            }
+        }
+    }
+}
+
+// Absorb the checked prefix before reusing any of its buffers.
+// An unsupported Build closure cannot supply a package commitment.
+machine absorb(
+    scratch: @mutable |query|::Workspace
+) -> bool {
+    let count: u64 = scratch.inputs.prepared.file_count;
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    transition {
+        scratch.capture in |consumed|::Start::Pending -> true,
+        !(scratch.capture in |consumed|::Start::Open) -> false,
+        count == 0 || count > scratch.inputs.files.length || used == 0 || used > scratch.inputs.pool.length -> false,
+        _ -> |consumed|::absorb(@scratch.inputs.files[..count], @scratch.inputs.pool[..used], @mutable scratch.consumption)
+    }
+}

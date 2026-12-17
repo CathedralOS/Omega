@@ -1,0 +1,98 @@
+// Frame a small service with two distinct reach paths. These opaque
+// strings test the encoder independently of the declaration parser.
+use product/native_service.omg as service;
+use {psi_service_surface}/commitment.omg;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/record_views.omg as views;
+
+public trait NativeServiceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_service_contract_tracks_both_declared_and_callable_types()
+    satisfies NativeServiceTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "io::Consoleconsole-appconsole-writewritenamed(name(3:i32))i32:qualifiedio::Logio::Trace";
+    mutable schema: |service|::Schema;
+    schema.package[0] = 11u8;
+    schema.service_path = |commitment|::TextSpan { start: 0, len: 11 };
+    schema.application = |commitment|::TextSpan { start: 11, len: 11 };
+    schema.callable = |commitment|::TextSpan { start: 22, len: 13 };
+    schema.name = |commitment|::TextSpan { start: 30, len: 5 };
+    schema.result_type = |commitment|::TextSpan { start: 40, len: 18 };
+    schema.qualified_result = |commitment|::TextSpan { start: 58, len: 13 };
+    schema.parameter_count = 1;
+    schema.parameters[0] = |commitment|::TextSpan { start: 40, len: 18 };
+    schema.qualified_parameters[0] = |commitment|::TextSpan { start: 58, len: 13 };
+    schema.reach_count = 2;
+    schema.reach_paths[0] = |commitment|::TextSpan { start: 71, len: 7 };
+    schema.reach_paths[1] = |commitment|::TextSpan { start: 78, len: 9 };
+    mutable encoder: |dde|::DomainDigestEncoder;
+    let expected: [u8; 32] = [
+        176u8,
+        79u8,
+        227u8,
+        27u8,
+        24u8,
+        138u8,
+        20u8,
+        45u8,
+        234u8,
+        67u8,
+        177u8,
+        35u8,
+        162u8,
+        145u8,
+        5u8,
+        1u8,
+        222u8,
+        202u8,
+        246u8,
+        212u8,
+        147u8,
+        142u8,
+        133u8,
+        51u8,
+        219u8,
+        233u8,
+        172u8,
+        49u8,
+        153u8,
+        173u8,
+        6u8,
+        159u8
+    ];
+    let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
+    let actual: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@schema, pool, @mutable encoder);
+    check(actual.ok && |views|::view_bytes_equal(@actual.digest[..], all, @expected[..]));
+
+    schema.qualified_parameters[0] = |commitment|::TextSpan { start: 40, len: 18 };
+    let changed: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@schema, pool, @mutable encoder);
+    check(changed.ok && !|views|::view_bytes_equal(@changed.digest[..], all, @expected[..]));
+    schema.qualified_parameters[0] = |commitment|::TextSpan { start: 58, len: 13 };
+    schema.reach_paths[0] = |commitment|::TextSpan { start: 78, len: 9 };
+    check(!|service|::digest(@schema, pool, @mutable encoder).ok);
+    schema.reach_paths[1] = |commitment|::TextSpan { start: 71, len: 7 };
+    check(!|service|::digest(@schema, pool, @mutable encoder).ok);
+    schema.reach_paths[0] = |commitment|::TextSpan { start: 71, len: 7 };
+    schema.reach_paths[1] = |commitment|::TextSpan { start: 78, len: 9 };
+    check(!|service|::digest(@schema, @pool[..pool.length -| 1], @mutable encoder).ok);
+    schema.parameter_count = 65;
+    check(!|service|::digest(@schema, pool, @mutable encoder).ok);
+}

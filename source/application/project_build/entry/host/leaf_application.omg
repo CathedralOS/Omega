@@ -3,6 +3,7 @@
 // The caller revalidates the original issuer, captured member and entry
 // before lending this library and the final Application declaration.
 use host/supplied_leaf.omg as supplied;
+use host/bundled_leaf.omg as leaf;
 use {backend_target}/target_profile.omg as profiles;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/source_join.omg as join;
@@ -87,7 +88,7 @@ machine sealed(
     let saved: |checked|::HandoffBuildResult = incoming.handoff;
     let expected: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(custody, true, profile as u64);
     marker != 0 && incoming.record.marker.status == |handles|::HANDLE_OK && incoming.record.marker.structural_type != 0 && incoming.record.profile == profile
-        && incoming.record.units == |prelude|::LOCAL_BASE + 1 && custody.build.source_file_count == incoming.record.units && custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT
+        && |leaf|::valid_counts(incoming.record) && custody.build.source_file_count == incoming.record.units && custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT
         && |checked|::custody_require_owner(custody, marker) == |checked|::CUSTODY_OK && expected.status == |checked|::CUSTODY_OK && saved.status == expected.status
         && expected.purpose == |graph|::PURPOSE_BUILD && saved.purpose == expected.purpose && expected.root_package == marker && saved.root_package == expected.root_package
         && expected.closure_digest == marker && saved.closure_digest == expected.closure_digest && expected.consumption_commitment_digest == marker

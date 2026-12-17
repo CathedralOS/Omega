@@ -144,7 +144,7 @@ public machine copy_bytes_loop(
     }
 }
 
-public machine validate_guest_arguments_loop(
+machine validate_guest_arguments_loop(
     args: @mutable Arguments,
     scratch: @mutable [u8]
 ) -> bool
@@ -168,8 +168,22 @@ public machine validate_guest_arguments_loop(
 }
 
 public data SectionRead [copy] {
-    case Complete;
+    case Complete(guest_first: u64);
     case Failed(command: |request|::Invocation);
+}
+
+public machine take_guest_arguments(
+    args: @mutable Arguments,
+    scratch: @mutable [u8]
+) -> SectionRead
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let first: u64 = args.index;
+    match validate_guest_arguments_loop(args, scratch) {
+        true -> SectionRead::Complete { guest_first: first },
+        false -> SectionRead::Failed { command: |request|::Invocation::ReadError }
+    }
 }
 
 public machine take_section(
@@ -182,7 +196,7 @@ public machine take_section(
     terminates?
 {
     transition next_value(args, scratch) {
-        |argv|::ArgumentRead::End -> SectionRead::Complete,
+        |argv|::ArgumentRead::End -> SectionRead::Complete { guest_first: args.index },
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= scratch.length {
                 false -> SectionRead::Failed { command: |request|::Invocation::ReadError },
@@ -196,11 +210,7 @@ public machine take_section(
                     );
                     transition step {
                         |section|::Step::Retained -> take_section(args, scratch, retained, run),
-                        |section|::Step::Guest ->
-                            match validate_guest_arguments_loop(args, scratch) {
-                                true -> SectionRead::Complete,
-                                false -> SectionRead::Failed { command: |request|::Invocation::ReadError }
-                            },
+                        |section|::Step::Guest -> take_guest_arguments(args, scratch),
                         |section|::Step::Refused { issue } -> SectionRead::Failed {
                                 command: |request|::Invocation::SectionUsage { issue: issue, run: run }
                             }

@@ -1,0 +1,382 @@
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_evaluation_activation}/project_and_providers.omg as role;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use product/local_product.omg as local;
+use product/imported_member_test.omg as fixture;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {backend_target}/target_profile.omg as targets;
+
+use activation/receiver_inputs_test.omg as buffers;
+use host/binding_requests_test.omg as binding;
+use host/dependency_requests.omg as adapter;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+
+public trait LocalCaptureTests {
+    machine run(
+        storage: @mutable |buffers|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+public machine test_executed_paths_survive_publication_reuse_only_for_the_returning_owner(
+    storage: @mutable |buffers|::Buffers
+)
+    satisfies LocalCaptureTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable selected: |local|::SelectedRoots;
+    |binding|::pair(@mutable storage.companion.roots);
+    |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
+    storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
+    |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
+    let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
+    |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
+    |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    storage.companion.roots.names.bytes[1] = 67;
+    let name: @[u8] = |local|::implementation(@selected, 0);
+    |fixture|::check(selected.count == 1 && name.length == 1 && name[0] == 66);
+    storage.companion.fingerprint[0] = 1;
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(selected.count == 0 && selected.names.byte_len == 0);
+    storage.companion.fingerprint[0] = 0;
+    storage.session.last_activation = 6;
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(selected.count == 0);
+}
+
+public trait LocalProductTests {
+    machine run(
+        product: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap;
+}
+
+public machine test_two_targets_select_different_local_machines(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies LocalProductTests::run
+    crashes? Trap
+{
+    let primary: u32 = |fixture|::declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
+    let other: u32 = |fixture|::declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
+    mutable parameters: [|machines|::StateParameterNode; 1];
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    |fixture|::check(primary > 0 && (primary as u64) <= typed.sym_types.length && (primary as u64) <= |symbols|::MAX_SYMBOLS);
+    |fixture|::check(other > 0 && (other as u64) <= typed.sym_types.length && (other as u64) <= |symbols|::MAX_SYMBOLS);
+    let main_row: u64 = (primary - 1) as u64;
+    let start_row: u64 = (other - 1) as u64;
+    product.machine_overloads[main_row].parameters = 1;
+    let unit: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
+    typed.sym_types[main_row] = unit;
+    typed.sym_types[start_row] = unit;
+    let build_file: |custody|::SourceFile = |fixture|::file(|provenance|::DEP_SCOPE_BUILD);
+    let member: |custody|::SourceFile = |fixture|::file(|provenance|::DEP_SCOPE_PRODUCT);
+    mutable roots: |executed|::Executed;
+    |fixture|::plan(@mutable roots, "|app|::start");
+    roots.rows[1] = roots.rows[0];
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.count = 2;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_LINUX_X64 && symbol == (other as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_MACOS_ARM64, 1) {
+        |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_MACOS_ARM64 && symbol == (primary as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_WINDOWS_X64, 2) in |local|::Selection::Missing);
+    |fixture|::check(|local|::select(@roots, @build_file, "other", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    // Target selection cannot hide a malformed binding for another profile.
+    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_U32);
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
+    typed.sym_types[main_row] = unit;
+    product.machine_overloads[main_row].parameter_count = 1;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::WrongArity { problem } ->
+            |fixture|::check(problem.expected == 0 && problem.actual == 1 && problem.name.start == 8 && problem.name.end == 12),
+        _ -> {
+            crash Trap;
+        }
+    };
+    product.machine_overloads[main_row].parameter_count = 0;
+    // An invalid binding for macOS must also invalidate the Linux request.
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::absent");
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::Unknown { index } -> |fixture|::check(index == 1 && |targets|::bytes_eq(|local|::implementation(@roots, index), "|app|::absent")),
+        _ -> {
+            crash Trap;
+        }
+    };
+    roots.rows[1].slot = roots.rows[0].slot;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Unknown);
+    |fixture|::check(|local|::implementation(@roots, roots.count).length == 0);
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 1 && problem.actual == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Both arities are wrong. Report the first executed request first.
+    product.machine_overloads[start_row].parameter_count = 1;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 0 && problem.actual == 1 && problem.name.end == 13),
+        _ -> {
+            crash Trap;
+        }
+    };
+    product.machine_overloads[start_row].parameter_count = 0;
+    let bytes: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let text: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, bytes, |types|::REF_ACCESS_SHARED, 0);
+    let texts: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, text, 0, 0);
+    let arguments: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, texts, |types|::REF_ACCESS_SHARED, 0);
+    product.machine_overloads[main_row].parameter_count = 1;
+    let wrong: u32 = typed.pool.args_count;
+    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, wrong, 1, |types|::TYPE_UNIT);
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::WrongArguments { name, index, actual, mode } ->
+            |fixture|::check(name.end == 12 && index == 1 && actual == |types|::TYPE_U64 && !mode && |targets|::bytes_eq(
+                |local|::slot_path(@roots, index),
+                "linux_x86_64::CliEntry"
+            )),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let start: u32 = typed.pool.args_count;
+    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, arguments));
+    typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
+    |fixture|::check(|local|::process_argument(@typed.pool, typed.sym_types[main_row]) == arguments);
+    |fixture|::check(|local|::process_argument(@typed.pool, unit) == |types|::TYPE_NONE);
+    let mutable_text: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, bytes, |types|::REF_ACCESS_MUTABLE, 0);
+    let mutable_texts: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, mutable_text, 0, 0);
+    let wrong_inner: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, mutable_texts, |types|::REF_ACCESS_SHARED, 0);
+    let wrong_outer: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, texts, |types|::REF_ACCESS_MUTABLE, 0);
+    mutable label: [u8; 32];
+    let written: u64 = |local|::argument_type(@typed.pool, wrong_inner, @mutable label[..]);
+    |fixture|::check(written == 16 && |targets|::bytes_eq(@label[..16], "@[@mutable [u8]]"));
+    |fixture|::check(|local|::argument_type(@typed.pool, wrong_inner, @mutable label[..15]) == 0);
+    |fixture|::check(|local|::argument_type(@typed.pool, |types|::TYPE_U64, @mutable label[..]) == 3 && |targets|::bytes_eq(@label[..3], "u64"));
+    let test_types: [u32; 3] = [wrong_inner, wrong_outer, text];
+    check_arguments(@mutable typed.pool, @test_types[..], 0);
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_arm64::CliEntry");
+    // The x64 target must reject an inadmissible ARM64 binding too.
+    parameters[0].is_const = true;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::WrongArguments { index, actual, mode,.. } -> |fixture|::check(mode && index == 1 && actual == arguments),
+        _ -> {
+            crash Trap;
+        }
+    };
+    parameters[0].is_const = false;
+    parameters[0].is_erased = true;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) in |local|::Selection::WrongArguments);
+    parameters[0].is_erased = false;
+    parameters[0].is_mutable = true;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::WrongArguments);
+    parameters[0].is_mutable = false;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..0], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) {
+        |local|::Selection::Selected { slot, symbol } ->
+            |fixture|::check(|targets|::entry_slot_eq(slot, |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_ARM64)) && symbol == (primary as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 0) in |local|::Selection::Refused);
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Selected);
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    roots.rows[0].slot = roots.rows[1].slot;
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
+    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
+    roots.count = 1;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+        |local|::Selection::Selected { slot, symbol } ->
+            |fixture|::check(|targets|::entry_slot_eq(slot, |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64)) && symbol == (primary as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    roots.count = 2;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    product.machine_overloads[main_row].parameter_count = 0;
+    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) {
+        |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 1 && problem.actual == 0 && problem.name.end == 12),
+        _ -> {
+            crash Trap;
+        }
+    };
+    product.machine_overloads[main_row].parameter_count = 1;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    roots.rows[0].slot = roots.rows[1].slot;
+    roots.rows[1].implementation = roots.rows[0].implementation;
+    roots.rows[1].slot = roots.rows[0].slot;
+    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+}
+
+machine check_arguments(
+    pool: @mutable |types|::TypePool,
+    invalid: @[u32],
+    index: u64
+)
+    requires index <= invalid.length
+    terminates by invalid.length - index
+    crashes? Trap
+{
+    transition index < invalid.length {
+        false -> {},
+        true -> {
+            let start: u32 = pool.args_count;
+            |fixture|::check(|types|::append_type_arg(pool, invalid[index]));
+            let signature: u32 = |types|::intern_type(pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
+            |fixture|::check(signature != |types|::TYPE_NONE && |local|::process_argument(pool, signature) == |types|::TYPE_NONE);
+            check_arguments(pool, invalid, index + 1)
+        }
+    }
+}
+
+public trait LocalPlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_plan_requires_the_executed_build_operand()
+    satisfies LocalPlanTests::run
+    crashes? Trap
+{
+    mutable expressions: |values|::ExpressionTable;
+    mutable planning: |local|::Planning;
+    mutable roots: |executed|::Executed;
+    |fixture|::plan(@mutable roots, "|app|::start");
+    let entry: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 3,
+        root_id: 1,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    mutable call: |values|::TableCallExpression = |values|::TableCallExpression { .. };
+    call.target.source_span.span.start = 8;
+    call.target.source_span.span.end = 12;
+    call.arguments.start.arena_index = 1;
+    call.arguments.start.generation = 1;
+    call.arguments.count = 3;
+    expressions.count = 4;
+    expressions.handle_count = 3;
+    expressions.nodes[0] = |values|::ExpressionNode::Call { value: call };
+    expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
+    expressions.nodes[2] = |values|::ExpressionNode::Name { .. };
+    expressions.nodes[3] = |values|::ExpressionNode::Name { .. };
+    expressions.expression_handles[0] = |rel|::PageHandle { arena_index: 2, generation: 1 };
+    expressions.expression_handles[1] = |rel|::PageHandle { arena_index: 3, generation: 1 };
+    expressions.expression_handles[2] = |rel|::PageHandle { arena_index: 4, generation: 1 };
+    let target: u8 = |targets|::PROFILE_LINUX_X64;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    |fixture|::check(planning.validated.evaluated_settings.tests_disabled);
+    |fixture|::check(planning.manifest.authored_bindings[0].implementation_index == 4 && planning.manifest.authored_bindings[0].implementation_generation == 1);
+    // A returned successor owns its Build declaration and operand table.
+    // It cannot fall back to main when its own declaration is absent.
+    mutable successor: |planner|::BuildPlanRequest = request;
+    successor.is_successor = true;
+    |fixture|::check(|local|::plan(entry, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    let absent: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_main_machine_count: 1, .. };
+    |fixture|::check(|local|::plan(absent, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    successor.run_tests = true;
+    |fixture|::check(|local|::plan(entry, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    |fixture|::check(|local|::plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    check_message(@planning, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
+    roots.rows[1] = roots.rows[0];
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].start = 24;
+    roots.rows[1].end = 28;
+    call.target.source_span.span.start = 24;
+    call.target.source_span.span.end = 28;
+    expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
+    expressions.count = 5;
+    roots.count = 2;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    check_message(@planning, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    check_message(
+        @planning,
+        @roots,
+        false,
+        "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::ProgramEntry`, `linux_x86_64::CliEntry`)"
+    );
+    let primary: u32 = roots.rows[0].slot;
+    roots.rows[0].slot = roots.rows[1].slot;
+    roots.rows[1].slot = primary;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    check_message(
+        @planning,
+        @roots,
+        false,
+        "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::CliEntry`, `linux_x86_64::ProgramEntry`)"
+    );
+    roots.count = 1;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    roots.rows[0].slot = primary;
+    roots.rows[0].end = 11;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    roots.rows[0].end = 12;
+    expressions.expression_handles[2].generation = 2;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    expressions.expression_handles[2].generation = 1;
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    expressions.nodes[1] = expressions.nodes[0];
+    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+}
+
+machine check_message(
+    planning: @|local|::Planning,
+    roots: @|executed|::Executed,
+    duplicate: bool,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable text: [u8; 256];
+    mutable repeated: |rel|::SyntaxSpan = |rel|::SyntaxSpan { start: 1, end: 2 };
+    |fixture|::check(|local|::slot_error(planning, roots, @mutable text[..8], @mutable repeated) == 0);
+    |fixture|::check(repeated.start == 0 && repeated.end == 0);
+    let size: u64 = |local|::slot_error(planning, roots, @mutable text[..], @mutable repeated);
+    match duplicate {
+        true -> |fixture|::check(repeated.start == 24 && repeated.end == 28),
+        false -> |fixture|::check(repeated.start == 0 && repeated.end == 0)
+    };
+    |fixture|::check(size <= text.length && |targets|::bytes_eq(@text[..size], expected));
+}
