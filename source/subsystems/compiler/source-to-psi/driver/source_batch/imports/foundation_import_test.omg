@@ -793,11 +793,29 @@ machine check_call(
     };
     mutable lowered: |lpir|::LoweredProgram;
     |lower_batch|::lower_prepared_file(entry, @pages[0].parsed, @symbols, @typed, @prepared, @mutable lowered);
-    check(|lpir|::is_ok(@lowered) && lowered.identity_count == identities && lowered.residual_requires[0] == residual);
+    check(|lpir|::is_ok(@lowered) && lowered.comparison_count == identities && lowered.residual_requires[0] == residual);
+    check(identities <= lowered.comparisons.length);
+    check_equalities(@lowered, identities);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);
     match accepted {
         true -> check(|stage06_check|::is_admitted(@verdict)),
         false -> check(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
     };
+
+    machine check_equalities(
+        program: @|lpir|::LoweredProgram,
+        count: u64
+    )
+        crashes? Trap
+        terminates by count
+    {
+        match count > 0 && count <= program.comparisons.length {
+            true -> {
+                check(program.comparisons[count - 1].relation in |lpir|::ParameterRelation::Equal);
+                check_equalities(program, count - 1)
+            },
+            false -> {}
+        }
+    }
 }
