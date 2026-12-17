@@ -4653,6 +4653,33 @@ fn stage05_publication_and_refusal_twins() {
 
 #[cfg(feature = "legacy-typed-trees")]
 #[test]
+fn indexed_mutable_loan_lasts_through_the_final_local_use() {
+    let source = r#"
+data Cell { count: u32; }
+machine clear(cell: @mutable Cell) { cell.count = 0; }
+machine exercise(index: u64) requires index < 2 {
+    mutable cells: [Cell; 2] = [Cell { count: 1 }, Cell { count: 2 }];
+    let selected: u64 = index;
+    let held: @mutable Cell = @mutable cells[selected];
+    clear(@mutable cells[selected]);
+    held.count = 3;
+}
+machine main() { exercise(1); }
+"#;
+    let errors = check_additive_pipeline(source)
+        .err()
+        .expect("overlapping loans");
+    assert!(errors.iter().any(|error| error.message.contains(
+        "state `clear` receives `@mutable cells[selected]` as mutable more than once while local borrow `held` is still active (conflicting loans)"
+    )), "{errors:?}");
+    let released = source.replace(
+        "clear(@mutable cells[selected]);\n    held.count = 3;",
+        "held.count = 3;\n    clear(@mutable cells[selected]);",
+    );
+    check_additive_pipeline(&released).expect("loan ends at the last use");
+}
+
+#[test]
 fn side_table_borrow_match_and_record_loan_soundness_twins() {
     let root = repo_root();
     let product_inputs = standalone_product_inputs();

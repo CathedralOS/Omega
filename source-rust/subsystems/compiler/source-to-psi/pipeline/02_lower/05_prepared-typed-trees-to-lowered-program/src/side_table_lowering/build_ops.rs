@@ -17,7 +17,16 @@ use super::bodies::{BodyLowerer, SideTableCallSite};
 use super::context::SideTableRootBinding;
 
 pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExpression) -> bool {
-    extract_build_operation_name(syntax, call).is_some()
+    designated_statement_operation(syntax, call).is_some()
+}
+
+fn designated_statement_operation<'a>(
+    syntax: &'a SyntaxTrees,
+    call: &'a TableCallExpression,
+) -> Option<&'a str> {
+    // Registration is executable even when its receipt is discarded. Keep
+    // every argument reachable and lower the same call as a bound receipt.
+    extract_build_operation_name(syntax, call).filter(|name| *name != "dependency")
 }
 
 fn extract_build_operation_name<'a>(
@@ -121,7 +130,7 @@ pub(super) fn try_lower_designated_build_statement(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
         return Ok(false);
     };
-    let Some(operation_name) = extract_build_operation_name(syntax, call) else {
+    let Some(operation_name) = designated_statement_operation(syntax, call) else {
         return Ok(false);
     };
     let operation_name = operation_name.to_owned();
@@ -174,7 +183,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        "dependency" | "service" => {
+        "service" => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -183,11 +192,6 @@ pub(super) fn try_lower_designated_build_statement(
                 ));
             };
             let _ = lowerer.lower_expression(builder_arg)?;
-            if operation_name == "dependency"
-                && let Some(&description_arg) = arguments.get(1)
-            {
-                let _ = lowerer.lower_expression(description_arg)?;
-            }
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
                 path: format!("Build::{operation_name}"),

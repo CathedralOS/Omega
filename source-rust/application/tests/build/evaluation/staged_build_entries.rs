@@ -26,6 +26,57 @@ fn build(body: &str) -> String {
 }
 
 #[test]
+fn successor_imports_use_the_incoming_alias_even_when_the_product_reuses_it() {
+    let prepare = r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "tools" });
+    |dependency|::with_alias(@mutable request, "kit");
+    _ = Build::dependency(plan, request);
+}"#;
+    let configure = r#"use {omega}/build/dependency.omg;
+use {kit}/value.omg as settings;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: |settings|::name() };
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "values" });
+    |dependency|::with_alias(@mutable request, "kit");
+    _ = Build::dependency(plan, request);
+}"#;
+    let tools = build(r#"builder.product = BuildProduct::Package { name: "toolbox" };"#);
+    let values = build(r#"builder.product = BuildProduct::Package { name: "numbers" };"#);
+    let scratch = project::stage(
+        "successor-import",
+        &[
+            ("build.omg", prepare),
+            ("configure.omg", configure),
+            ("tools/build.omg", &tools),
+            (
+                "tools/value.omg",
+                r#"public machine name() -> @[u8] { "example" }"#,
+            ),
+            ("values/build.omg", &values),
+            ("values/value.omg", "public machine value() -> u64 { 23 }"),
+            (
+                "main.omg",
+                "use {kit}/value.omg as data_source; public machine read() -> u64 { |data_source|::value() }",
+            ),
+        ],
+    );
+    let check = || project::status(&project::omega(scratch.path(), &["--check", "build.omg"]));
+    let (ok, report) = check();
+    assert!(ok, "{report}");
+    project::write(
+        scratch.path(),
+        &[("build.omg", &prepare.replace("\"kit\"", "\"other\""))],
+    );
+    let (ok, report) = check();
+    assert!(
+        !ok && report.contains("Build import `{kit}/value.omg as settings` has no supplied source"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_returned_build_requires_the_filename_even_when_the_namespace_exists() {
     let prepare = r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
