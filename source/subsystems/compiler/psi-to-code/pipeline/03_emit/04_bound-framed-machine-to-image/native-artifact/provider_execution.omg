@@ -1,0 +1,2118 @@
+// Canonical Stage 03 `native-artifact` provider execution replay and validation
+// mirroring `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/provider_execution.rs`.
+//
+// Replays provider executions against canonical Terminal boundary declarations,
+// foreign-call bindings, and selected provider plans (`replay_provider_executions`).
+// Reconstructs required execution report keys from boundary settlements and
+// foreign calls, verifies fixed activations, compiler imports, same-stack
+// contributions, system-call commitments, and native Build bindings against
+// selected plan commitments, and confirms that the artifact's reported
+// `NativeProviderExecution` roster matches the required set in canonical order.
+
+use publication_and_identities.omg as pi;
+
+// ---------------------------------------------------------------------------
+// Replay status codes (1:1 with `ProviderExecutionReplayError`)
+// ---------------------------------------------------------------------------
+
+public const REPLAY_OK: u64 = 0u64;
+public const REPLAY_ERR_ABSENT_SETTLEMENT_BOUNDARY: u64 = 1u64;
+public const REPLAY_ERR_MISSING_FOREIGN_OPERATION_OWNER: u64 = 2u64;
+public const REPLAY_ERR_NON_UNIQUE_FOREIGN_OPERATION: u64 = 3u64;
+public const REPLAY_ERR_FOREIGN_OPERATION_NOT_BOUNDARY_CALL: u64 = 4u64;
+public const REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY: u64 = 5u64;
+public const REPLAY_ERR_NATIVE_BINDING_SETTLEMENT_CUSTODY: u64 = 6u64;
+public const REPLAY_ERR_EXTERNAL_COMPLETION_RETURNING_CUSTODY: u64 = 7u64;
+public const REPLAY_ERR_EXTERNAL_COMPLETION_CONTRACT_CHANGED: u64 = 8u64;
+public const REPLAY_ERR_FIXED_CALL_NO_ACTIVATION_MECHANISM: u64 = 9u64;
+public const REPLAY_ERR_FIXED_CALL_CORE_DECLARATION: u64 = 10u64;
+public const REPLAY_ERR_FIXED_PREPARE_STORAGE: u64 = 11u64;
+public const REPLAY_ERR_FIXED_STEP_FIXED_STORAGE: u64 = 12u64;
+public const REPLAY_ERR_FIXED_STEP_SPLIT_STORAGE: u64 = 13u64;
+public const REPLAY_ERR_FIXED_PARK_REPLY: u64 = 14u64;
+public const REPLAY_ERR_FIXED_RESUME_REPLY: u64 = 15u64;
+public const REPLAY_ERR_FIXED_PARK_LEASE: u64 = 16u64;
+public const REPLAY_ERR_FIXED_OPEN_LEASE: u64 = 17u64;
+public const REPLAY_ERR_FIXED_LEASE_GET: u64 = 18u64;
+public const REPLAY_ERR_FIXED_RESUME_LEASE: u64 = 19u64;
+public const REPLAY_ERR_FIXED_WORKER_MISMATCH: u64 = 20u64;
+public const REPLAY_ERR_COMPILER_IMPORT_NO_UNIQUE_PLAN: u64 = 21u64;
+public const REPLAY_ERR_COMPILER_IMPORT_MISMATCH: u64 = 22u64;
+public const REPLAY_ERR_NATIVE_BINDING_PROVIDER_REPORTS: u64 = 23u64;
+public const REPLAY_ERR_PROVIDER_NATIVE_BINDING_BACKING: u64 = 24u64;
+public const REPLAY_ERR_UNSELECTED_PROVIDER_PLAN: u64 = 25u64;
+public const REPLAY_ERR_BINDING_DIFFERS_FROM_REQUIREMENT: u64 = 26u64;
+public const REPLAY_ERR_KERNEL_COMMITMENT_MISMATCH: u64 = 27u64;
+public const REPLAY_ERR_KERNEL_USERSPACE_CUSTODY: u64 = 28u64;
+public const REPLAY_ERR_NATIVE_HAS_PROVIDER_CUSTODY: u64 = 29u64;
+public const REPLAY_ERR_NATIVE_NO_UNIQUE_RETAINED_ROW: u64 = 30u64;
+public const REPLAY_ERR_NATIVE_NO_DECLARED_ABI: u64 = 31u64;
+public const REPLAY_ERR_NATIVE_NO_UNIQUE_CALLING_APP: u64 = 32u64;
+public const REPLAY_ERR_NATIVE_REALIZATION_INVALID: u64 = 33u64;
+public const REPLAY_ERR_NATIVE_EXECUTION_OR_PLAN_MISMATCH: u64 = 34u64;
+public const REPLAY_ERR_NATIVE_SYSCALL_CONTROL_CUSTODY: u64 = 35u64;
+public const REPLAY_ERR_NATIVE_CALLBACK_CUSTODY: u64 = 36u64;
+public const REPLAY_ERR_PLANS_NOT_CANONICAL: u64 = 37u64;
+public const REPLAY_ERR_PLAN_REQUIREMENTS_NOT_CANONICAL: u64 = 38u64;
+public const REPLAY_ERR_PLAN_EXTERNAL_APPLICATIONS: u64 = 39u64;
+public const REPLAY_ERR_EXECUTIONS_NOT_CANONICAL: u64 = 40u64;
+public const REPLAY_ERR_EXECUTIONS_DUPLICATE_REQUIREMENT: u64 = 41u64;
+public const REPLAY_ERR_EXECUTION_UNSELECTED_PLAN: u64 = 42u64;
+public const REPLAY_ERR_EXECUTION_ABSENT_FROM_PLAN: u64 = 43u64;
+public const REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE: u64 = 44u64;
+public const REPLAY_ERR_STACK_CONTRIB_PLAN_ID: u64 = 45u64;
+public const REPLAY_ERR_STACK_CONTRIB_UNSELECTED_PLAN: u64 = 46u64;
+public const REPLAY_ERR_STACK_CONTRIB_REQUIREMENT: u64 = 47u64;
+public const REPLAY_ERR_STACK_CONTRIB_COMMITMENT: u64 = 48u64;
+public const REPLAY_ERR_SCRATCH_CAPACITY: u64 = 49u64;
+public const REPLAY_ERR_FIXED_CHECKED_SHAPE_INVALID: u64 = 50u64;
+
+// ---------------------------------------------------------------------------
+// Tag constants mirroring Rust enums
+// ---------------------------------------------------------------------------
+
+// SelectedPlanRequirementMatch
+public const PLAN_MATCH_ABSENT: u8 = 0u8;
+public const PLAN_MATCH_UNIQUE: u8 = 1u8;
+public const PLAN_MATCH_AMBIGUOUS: u8 = 2u8;
+
+// Unique lookup match status
+public const ROW_MATCH_ABSENT: u8 = 0u8;
+public const ROW_MATCH_UNIQUE: u8 = 1u8;
+public const ROW_MATCH_AMBIGUOUS: u8 = 2u8;
+
+// BoundaryExecutionRecord
+public const SETTLEMENT_EXEC_BUILTIN: u8 = 0u8;
+public const SETTLEMENT_EXEC_ADMITTED_PROVIDER: u8 = 1u8;
+public const SETTLEMENT_EXEC_NATIVE_BINDING: u8 = 2u8;
+
+// CallSiteOwner
+public const CALL_SITE_OWNER_OPERATION: u8 = 0u8;
+public const CALL_SITE_OWNER_EXTERNAL_COMPLETION: u8 = 1u8;
+public const CALL_SITE_OWNER_INVOKE_NO_NORMAL: u8 = 2u8;
+public const CALL_SITE_OWNER_CLEANUP_ACTION: u8 = 3u8;
+public const CALL_SITE_OWNER_INSTALLATION: u8 = 4u8;
+
+// ExternalExecutionRecord
+public const FOREIGN_EXEC_FIXED_ACTIVATION: u8 = 0u8;
+public const FOREIGN_EXEC_COMPILER_IMPORT: u8 = 1u8;
+public const FOREIGN_EXEC_PROVIDER: u8 = 2u8;
+public const FOREIGN_EXEC_NATIVE_BINDING: u8 = 3u8;
+
+// BoundaryCompletion
+public const COMPLETION_NORMAL_RETURN: u8 = 0u8;
+public const COMPLETION_EXTERNAL: u8 = 1u8;
+
+// TerminalActivationStorage
+public const ACTIVATION_STORAGE_FIXED: u8 = 0u8;
+public const ACTIVATION_STORAGE_SPLIT: u8 = 1u8;
+
+// FixedActivationAction (all 9 variants)
+public const FIXED_ACTION_PREPARE: u8 = 0u8;
+public const FIXED_ACTION_STEP: u8 = 1u8;
+public const FIXED_ACTION_STEP_SPLIT: u8 = 2u8;
+public const FIXED_ACTION_PARK: u8 = 3u8;
+public const FIXED_ACTION_RESUME: u8 = 4u8;
+public const FIXED_ACTION_PARK_LEASE: u8 = 5u8;
+public const FIXED_ACTION_OPEN_LEASE: u8 = 6u8;
+public const FIXED_ACTION_LEASE_GET: u8 = 7u8;
+public const FIXED_ACTION_RESUME_LEASE: u8 = 8u8;
+
+// Comparison results
+const CMP_LT: u8 = 0u8;
+const CMP_EQ: u8 = 1u8;
+const CMP_GT: u8 = 2u8;
+
+// ---------------------------------------------------------------------------
+// Data records (flat, copyable, zero-allocation)
+// ---------------------------------------------------------------------------
+
+public data ReqSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data PlanLookupResult [copy] {
+    found: bool;
+    plan_index: u64;
+}
+
+public data RequirementMatchResult [copy] {
+    kind: u8;
+    plan_index: u64;
+}
+
+public data UniqueRowResult [copy] {
+    kind: u8;
+    row_index: u64;
+}
+
+public data PlanRequirementEntry [copy] {
+    requirement: ReqSpan;
+    selected_requirement: ReqSpan;
+}
+
+public data SelectedProviderPlanRecord [copy] {
+    report_identity: u64;
+    plan_digest: [u8; 32];
+    req_start: u64;
+    req_count: u64;
+    external_applications_valid: bool;
+}
+
+public data ProviderExecutionIds [copy] {
+    provider_plan_report_identity: u64;
+    provider_execution_report_identity: u64;
+    provider_execution_report_fingerprint: u64;
+    normalized_root_report_identity: u64;
+    boundary_contract_report_fingerprint: u64;
+}
+
+public data ProviderExecutionReportKey [copy] {
+    requirement: ReqSpan;
+    ids: ProviderExecutionIds;
+}
+
+public data BoundaryDeclRecord [copy] {
+    boundary_id: u64;
+    has_requirement_text: bool;
+    requirement: ReqSpan;
+    completion_kind: u8;
+    external_completion_subkind: u8;
+    has_owned_activation: bool;
+    owned_activation_operation: u64;
+    has_hosted_primitive_requirement: bool;
+    has_declared_abi: bool;
+    declared_abi_identity: u64;
+}
+
+public data TerminalOperationRecord [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    is_boundary_call: bool;
+    boundary_id: u64;
+}
+
+public data ExternalCompletionRecord [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    boundary_id: u64;
+    external_completion_subkind: u8;
+}
+
+public data BoundarySettlementRecord [copy] {
+    boundary_id: u64;
+    execution_kind: u8;
+    provider_exec: ProviderExecutionIds;
+}
+
+public data FixedActivationRejoinInput [copy] {
+    has_fixed_activation: bool;
+    call_binding_boundary: u64;
+    call_binding_operation: u64;
+    record_binding_boundary: u64;
+    record_binding_operation: u64;
+    matches_execution: bool;
+    action_kind: u8;
+    action_storage: u8;
+    action_worker: u64;
+    action_reply_type: u64;
+    action_lease_mode: u8;
+    action_payload_type: u64;
+    action_mutable_access: bool;
+    checked_shape_ok: bool;
+    checked_storage: u8;
+    checked_entry_machine: u64;
+    checked_reply_type: u64;
+    checked_lease_mode: u8;
+    checked_payload_type: u64;
+    checked_mutable_access: bool;
+}
+
+public data CompilerImportRejoinInput [copy] {
+    mechanism_is_compiler_import: bool;
+    mechanism_selected_plan: [u8; 32];
+    matches_execution: bool;
+    binding_requirement: ReqSpan;
+    has_binding_requirement: bool;
+}
+
+public data ForeignProviderBindingInput [copy] {
+    execution_kind: u8;
+    provider_exec: ProviderExecutionIds;
+    has_native_binding_receipt: bool;
+    has_binding_requirement: bool;
+    binding_requirement: ReqSpan;
+    has_valid_entry_mechanism: bool;
+    has_same_stack_contribution: bool;
+    contrib_requirement: ReqSpan;
+    contrib_plan_report_identity: u64;
+    contrib_plan_commitment: [u8; 32];
+    has_system_call: bool;
+    kernel_is_provider_plan: bool;
+    kernel_plan_report_identity: u64;
+    kernel_plan_commitment: [u8; 32];
+    has_x86_floating_control: bool;
+    has_aarch64_floating_control: bool;
+    callback_address_count: u64;
+}
+
+public data RetainedNativeBindingRecord [copy] {
+    boundary_id: u64;
+    native_target: u64;
+}
+
+public data CallingApplicationRecord [copy] {
+    abi_identity: u64;
+    plan_fingerprint: u64;
+}
+
+public data NativeForeignRejoinInput [copy] {
+    execution_kind: u8;
+    record_execution_id: u64;
+    realization_valid: bool;
+    checked_execution_id: u64;
+    boundary_entry_plan_fingerprint: u64;
+    has_binding_native_target: bool;
+    binding_native_target: u64;
+    has_valid_entry_mechanism: bool;
+    matches_execution: bool;
+    has_system_call: bool;
+    has_x86_floating_control: bool;
+    has_aarch64_floating_control: bool;
+    callback_address_count: u64;
+}
+
+public data ObjectForeignCallRecord [copy] {
+    machine_id: u64;
+    owner_kind: u8;
+    owner_id: u64;
+    has_scalar_result: bool;
+    has_boundary_entry_result: bool;
+    callback_address_count: u64;
+    has_x86_floating_control: bool;
+    has_aarch64_floating_control: bool;
+    execution_kind: u8;
+    provider_exec: ProviderExecutionIds;
+    fixed_input: FixedActivationRejoinInput;
+    compiler_import_input: CompilerImportRejoinInput;
+    provider_binding_input: ForeignProviderBindingInput;
+    native_input: NativeForeignRejoinInput;
+}
+
+public data ReplayResult [copy] {
+    status: u64;
+    required_count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Byte-span comparison helpers
+// ---------------------------------------------------------------------------
+
+machine cmp_spans_loop(
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    bytes: @[u8],
+    idx: u64,
+    min_len: u64
+) -> u8
+    requires a_start <= bytes.length && a_len <= bytes.length - a_start
+    requires b_start <= bytes.length && b_len <= bytes.length - b_start
+    requires min_len <= a_len && min_len <= b_len && idx <= min_len
+    terminates by min_len - idx
+{
+    transition idx < min_len {
+        false ->
+            match a_len < b_len {
+                true -> CMP_LT,
+                false ->
+                    match a_len > b_len {
+                        true -> CMP_GT,
+                        false -> CMP_EQ
+                    }
+            },
+        true -> {
+            let ab: u8 = bytes[a_start + idx];
+            let bb: u8 = bytes[b_start + idx];
+            match ab < bb {
+                true -> CMP_LT,
+                false ->
+                    match ab > bb {
+                        true -> CMP_GT,
+                        false -> cmp_spans_loop(a_start, a_len, b_start, b_len, bytes, idx + 1u64, min_len)
+                    }
+            }
+        }
+    }
+}
+
+public machine cmp_req_spans(
+    a: ReqSpan,
+    b: ReqSpan,
+    bytes: @[u8]
+) -> u8 {
+    match a.start <= bytes.length && a.len <= bytes.length - a.start && b.start <= bytes.length && b.len <= bytes.length - b.start {
+        false -> CMP_GT,
+        true -> {
+            let min_len: u64 = match a.len <= b.len {
+                true -> a.len,
+                false -> b.len
+            };
+            cmp_spans_loop(a.start, a.len, b.start, b.len, bytes, 0u64, min_len)
+        }
+    }
+}
+
+public machine req_spans_eq(
+    a: ReqSpan,
+    b: ReqSpan,
+    bytes: @[u8]
+) -> bool {
+    match a.len == b.len {
+        false -> false,
+        true -> cmp_req_spans(a, b, bytes) == CMP_EQ
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SelectedProviderPlanIndex (mirrors `SelectedProviderPlanIndex` in Rust)
+// ---------------------------------------------------------------------------
+
+machine plans_strictly_sorted_loop(
+    plans: @[SelectedProviderPlanRecord],
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < plans.length {
+                false -> true,
+                true ->
+                    match plans[idx].report_identity < plans[next_idx].report_identity {
+                        false -> false,
+                        true -> plans_strictly_sorted_loop(plans, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_plan_by_report_id(
+    plans: @[SelectedProviderPlanRecord],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> PlanLookupResult
+    requires lo <= hi && hi <= plans.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> PlanLookupResult { found: false, plan_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> PlanLookupResult { found: false, plan_index: 0u64 },
+                true -> {
+                    let mid_id: u64 = plans[mid].report_identity;
+                    match mid_id == target {
+                        true -> PlanLookupResult { found: true, plan_index: mid },
+                        false ->
+                            match mid_id < target {
+                                true -> bsearch_plan_by_report_id(plans, target, mid + 1u64, hi),
+                                false -> bsearch_plan_by_report_id(plans, target, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_first_plan_by_report_id(
+    plans: @[SelectedProviderPlanRecord],
+    target: u64,
+    idx: u64
+) -> PlanLookupResult
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        false -> PlanLookupResult { found: false, plan_index: 0u64 },
+        true ->
+            match plans[idx].report_identity == target {
+                true -> PlanLookupResult { found: true, plan_index: idx },
+                false -> linear_first_plan_by_report_id(plans, target, idx + 1u64)
+            }
+    }
+}
+
+public machine find_first_plan_by_report_identity(
+    plans: @[SelectedProviderPlanRecord],
+    report_identity: u64
+) -> PlanLookupResult {
+    match plans.length <= 4u64 {
+        true -> linear_first_plan_by_report_id(plans, report_identity, 0u64),
+        false ->
+            match plans_strictly_sorted_loop(plans, 0u64) {
+                true -> bsearch_plan_by_report_id(plans, report_identity, 0u64, plans.length),
+                false -> linear_first_plan_by_report_id(plans, report_identity, 0u64)
+            }
+    }
+}
+
+machine plan_contains_raw_req_loop(
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan,
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= plan_reqs.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> false,
+        true ->
+            match req_spans_eq(plan_reqs[idx].requirement, requirement, req_bytes) {
+                true -> true,
+                false -> plan_contains_raw_req_loop(plan_reqs, req_bytes, requirement, idx + 1u64, end)
+            }
+    }
+}
+
+public machine plan_contains_raw_requirement(
+    plan: @SelectedProviderPlanRecord,
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan
+) -> bool {
+    match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
+        false -> false,
+        true -> plan_contains_raw_req_loop(plan_reqs, req_bytes, requirement, plan.req_start, plan.req_start + plan.req_count)
+    }
+}
+
+machine resolve_selected_req_loop(
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan,
+    idx: u64,
+    end: u64
+) -> ReqSpan
+    requires idx <= end && end <= plan_reqs.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> requirement,
+        true ->
+            match req_spans_eq(plan_reqs[idx].requirement, requirement, req_bytes) {
+                true -> plan_reqs[idx].selected_requirement,
+                false -> resolve_selected_req_loop(plan_reqs, req_bytes, requirement, idx + 1u64, end)
+            }
+    }
+}
+
+public machine selected_requirement_identity(
+    plan: @SelectedProviderPlanRecord,
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan
+) -> ReqSpan {
+    match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
+        false -> requirement,
+        true -> resolve_selected_req_loop(plan_reqs, req_bytes, requirement, plan.req_start, plan.req_start + plan.req_count)
+    }
+}
+
+machine plan_contains_selected_req_loop(
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    selected_req: ReqSpan,
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= plan_reqs.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> false,
+        true ->
+            match req_spans_eq(plan_reqs[idx].selected_requirement, selected_req, req_bytes) {
+                true -> true,
+                false -> plan_contains_selected_req_loop(plan_reqs, req_bytes, selected_req, idx + 1u64, end)
+            }
+    }
+}
+
+machine find_unique_plan_by_req_loop(
+    plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan,
+    idx: u64,
+    has_match: bool,
+    matched_idx: u64
+) -> RequirementMatchResult
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        false ->
+            match has_match {
+                true -> RequirementMatchResult { kind: PLAN_MATCH_UNIQUE, plan_index: matched_idx },
+                false -> RequirementMatchResult { kind: PLAN_MATCH_ABSENT, plan_index: 0u64 }
+            },
+        true -> {
+            let matches_here: bool = plan_contains_raw_requirement(@plans[idx], plan_reqs, req_bytes, requirement);
+            match matches_here {
+                false -> find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, idx + 1u64, has_match, matched_idx),
+                true ->
+                    match has_match {
+                        true -> RequirementMatchResult { kind: PLAN_MATCH_AMBIGUOUS, plan_index: 0u64 },
+                        false -> find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, idx + 1u64, true, idx)
+                    }
+            }
+        }
+    }
+}
+
+public machine find_unique_plan_by_requirement(
+    plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    requirement: ReqSpan
+) -> RequirementMatchResult {
+    find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, 0u64, false, 0u64)
+}
+
+machine any_plan_matches_kernel_loop(
+    plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    report_identity: u64,
+    kernel_report_id: u64,
+    kernel_commitment: [u8; 32],
+    requirement: ReqSpan,
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        false -> false,
+        true -> {
+            let p: @SelectedProviderPlanRecord = @plans[idx];
+            let ok: bool = p.report_identity == report_identity && kernel_report_id == p.report_identity && |pi|::bytes32_eq(kernel_commitment, p.plan_digest)
+                && plan_contains_raw_requirement(p, plan_reqs, req_bytes, requirement);
+            match ok {
+                true -> true,
+                false ->
+                    any_plan_matches_kernel_loop(plans, plan_reqs, req_bytes, report_identity, kernel_report_id, kernel_commitment, requirement, idx + 1u64)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// NativeForeignLookupIndex (mirrors `NativeForeignLookupIndex` in Rust)
+// ---------------------------------------------------------------------------
+
+machine retained_rows_strictly_sorted_loop(
+    rows: @[RetainedNativeBindingRecord],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < rows.length {
+                false -> true,
+                true ->
+                    match rows[idx].boundary_id < rows[next_idx].boundary_id {
+                        false -> false,
+                        true -> retained_rows_strictly_sorted_loop(rows, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_retained_row(
+    rows: @[RetainedNativeBindingRecord],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> UniqueRowResult
+    requires lo <= hi && hi <= rows.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                true -> {
+                    let mid_id: u64 = rows[mid].boundary_id;
+                    match mid_id == target {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        false ->
+                            match mid_id < target {
+                                true -> bsearch_retained_row(rows, target, mid + 1u64, hi),
+                                false -> bsearch_retained_row(rows, target, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_unique_retained_row(
+    rows: @[RetainedNativeBindingRecord],
+    target: u64,
+    idx: u64,
+    has_match: bool,
+    matched_idx: u64
+) -> UniqueRowResult
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false ->
+            match has_match {
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
+            },
+        true ->
+            match rows[idx].boundary_id == target {
+                false -> linear_unique_retained_row(rows, target, idx + 1u64, has_match, matched_idx),
+                true ->
+                    match has_match {
+                        true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
+                        false -> linear_unique_retained_row(rows, target, idx + 1u64, true, idx)
+                    }
+            }
+    }
+}
+
+public machine find_unique_retained_binding(
+    rows: @[RetainedNativeBindingRecord],
+    boundary_id: u64
+) -> UniqueRowResult {
+    match rows.length <= 4u64 {
+        true -> linear_unique_retained_row(rows, boundary_id, 0u64, false, 0u64),
+        false ->
+            match retained_rows_strictly_sorted_loop(rows, 0u64) {
+                true -> bsearch_retained_row(rows, boundary_id, 0u64, rows.length),
+                false -> linear_unique_retained_row(rows, boundary_id, 0u64, false, 0u64)
+            }
+    }
+}
+
+machine calling_apps_strictly_sorted_loop(
+    apps: @[CallingApplicationRecord],
+    idx: u64
+) -> bool
+    requires idx <= apps.length
+    terminates by apps.length - idx
+{
+    transition idx < apps.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < apps.length {
+                false -> true,
+                true ->
+                    match apps[idx].abi_identity < apps[next_idx].abi_identity {
+                        false -> false,
+                        true -> calling_apps_strictly_sorted_loop(apps, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_calling_app(
+    apps: @[CallingApplicationRecord],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> UniqueRowResult
+    requires lo <= hi && hi <= apps.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                true -> {
+                    let mid_id: u64 = apps[mid].abi_identity;
+                    match mid_id == target {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        false ->
+                            match mid_id < target {
+                                true -> bsearch_calling_app(apps, target, mid + 1u64, hi),
+                                false -> bsearch_calling_app(apps, target, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_unique_calling_app(
+    apps: @[CallingApplicationRecord],
+    target: u64,
+    idx: u64,
+    has_match: bool,
+    matched_idx: u64
+) -> UniqueRowResult
+    requires idx <= apps.length
+    terminates by apps.length - idx
+{
+    transition idx < apps.length {
+        false ->
+            match has_match {
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
+            },
+        true ->
+            match apps[idx].abi_identity == target {
+                false -> linear_unique_calling_app(apps, target, idx + 1u64, has_match, matched_idx),
+                true ->
+                    match has_match {
+                        true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
+                        false -> linear_unique_calling_app(apps, target, idx + 1u64, true, idx)
+                    }
+            }
+    }
+}
+
+public machine find_unique_calling_application(
+    apps: @[CallingApplicationRecord],
+    abi_identity: u64
+) -> UniqueRowResult {
+    match apps.length <= 4u64 {
+        true -> linear_unique_calling_app(apps, abi_identity, 0u64, false, 0u64),
+        false ->
+            match calling_apps_strictly_sorted_loop(apps, 0u64) {
+                true -> bsearch_calling_app(apps, abi_identity, 0u64, apps.length),
+                false -> linear_unique_calling_app(apps, abi_identity, 0u64, false, 0u64)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fixed activation rejoin (1:1 with `rejoin_fixed_activation`)
+// ---------------------------------------------------------------------------
+
+public machine rejoin_fixed_activation(
+    decl: @BoundaryDeclRecord,
+    input: @FixedActivationRejoinInput
+) -> u64 {
+    match !input.has_fixed_activation {
+        true -> REPLAY_ERR_FIXED_CALL_NO_ACTIVATION_MECHANISM,
+        false -> {
+            let core_ok: bool = input.call_binding_boundary == input.record_binding_boundary && input.call_binding_operation == input.record_binding_operation
+                && input.record_binding_boundary == decl.boundary_id && input.matches_execution && decl.has_owned_activation && decl.owned_activation_operation == input.record_binding_operation;
+            match !core_ok {
+                true -> REPLAY_ERR_FIXED_CALL_CORE_DECLARATION,
+                false ->
+                    match !input.checked_shape_ok {
+                        true -> REPLAY_ERR_FIXED_CHECKED_SHAPE_INVALID,
+                        false ->
+                            match input.action_kind {
+                                0u8 ->
+                                    match input.checked_storage != input.action_storage {
+                                        true -> REPLAY_ERR_FIXED_PREPARE_STORAGE,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                1u8 ->
+                                    match input.checked_storage != ACTIVATION_STORAGE_FIXED {
+                                        true -> REPLAY_ERR_FIXED_STEP_FIXED_STORAGE,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                2u8 ->
+                                    match input.checked_storage != ACTIVATION_STORAGE_SPLIT {
+                                        true -> REPLAY_ERR_FIXED_STEP_SPLIT_STORAGE,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                3u8 ->
+                                    match input.action_reply_type != input.checked_reply_type {
+                                        true -> REPLAY_ERR_FIXED_PARK_REPLY,
+                                        false -> REPLAY_OK
+                                    },
+                                4u8 ->
+                                    match input.action_reply_type != input.checked_reply_type {
+                                        true -> REPLAY_ERR_FIXED_RESUME_REPLY,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                5u8 ->
+                                    match input.action_lease_mode != input.checked_lease_mode || input.action_payload_type != input.checked_payload_type
+                                            || input.action_reply_type != input.checked_reply_type {
+                                        true -> REPLAY_ERR_FIXED_PARK_LEASE,
+                                        false -> REPLAY_OK
+                                    },
+                                6u8 ->
+                                    match input.action_lease_mode != input.checked_lease_mode || input.action_payload_type != input.checked_payload_type
+                                            || input.action_reply_type != input.checked_reply_type {
+                                        true -> REPLAY_ERR_FIXED_OPEN_LEASE,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                7u8 ->
+                                    match input.action_mutable_access != input.checked_mutable_access {
+                                        true -> REPLAY_ERR_FIXED_LEASE_GET,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                8u8 ->
+                                    match input.action_lease_mode != input.checked_lease_mode || input.action_payload_type != input.checked_payload_type
+                                            || input.action_reply_type != input.checked_reply_type {
+                                        true -> REPLAY_ERR_FIXED_RESUME_LEASE,
+                                        false ->
+                                            match input.checked_entry_machine != input.action_worker {
+                                                true -> REPLAY_ERR_FIXED_WORKER_MISMATCH,
+                                                false -> REPLAY_OK
+                                            }
+                                    },
+                                _ -> REPLAY_ERR_FIXED_CALL_CORE_DECLARATION
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compiler import rejoin (1:1 with `rejoin_compiler_import`)
+// ---------------------------------------------------------------------------
+
+public machine rejoin_compiler_import(
+    decl: @BoundaryDeclRecord,
+    owner_kind: u8,
+    input: @CompilerImportRejoinInput,
+    selected_plan: @SelectedProviderPlanRecord,
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8]
+) -> u64 {
+    match !decl.has_requirement_text {
+        true -> REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
+        false -> {
+            let plan_digest_ok: bool = input.mechanism_is_compiler_import && |pi|::bytes32_eq(input.mechanism_selected_plan, selected_plan.plan_digest);
+            let req_in_plan: bool = plan_contains_raw_requirement(selected_plan, plan_reqs, req_bytes, decl.requirement);
+            let binding_req_ok: bool = input.has_binding_requirement && req_spans_eq(input.binding_requirement, decl.requirement, req_bytes);
+            let all_ok: bool = plan_digest_ok && req_in_plan && input.matches_execution && binding_req_ok && owner_kind == CALL_SITE_OWNER_EXTERNAL_COMPLETION
+                && decl.has_hosted_primitive_requirement;
+            match all_ok {
+                true -> REPLAY_OK,
+                false -> REPLAY_ERR_COMPILER_IMPORT_MISMATCH
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Foreign stack contribution & provider binding validation
+// ---------------------------------------------------------------------------
+
+public machine validate_foreign_stack_contribution(
+    requirement: ReqSpan,
+    exec_plan_report_identity: u64,
+    contrib_requirement: ReqSpan,
+    contrib_plan_report_identity: u64,
+    contrib_plan_commitment: [u8; 32],
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8]
+) -> u64 {
+    match contrib_plan_report_identity != exec_plan_report_identity {
+        true -> REPLAY_ERR_STACK_CONTRIB_PLAN_ID,
+        false -> {
+            let found: PlanLookupResult = find_first_plan_by_report_identity(selected_plans, contrib_plan_report_identity);
+            match found.found && found.plan_index < selected_plans.length {
+                false -> REPLAY_ERR_STACK_CONTRIB_UNSELECTED_PLAN,
+                true -> {
+                    let plan: @SelectedProviderPlanRecord = @selected_plans[found.plan_index];
+                    let expected_req: ReqSpan = selected_requirement_identity(plan, plan_reqs, req_bytes, requirement);
+                    match !req_spans_eq(contrib_requirement, expected_req, req_bytes) {
+                        true -> REPLAY_ERR_STACK_CONTRIB_REQUIREMENT,
+                        false ->
+                            match !|pi|::bytes32_eq(contrib_plan_commitment, plan.plan_digest) {
+                                true -> REPLAY_ERR_STACK_CONTRIB_COMMITMENT,
+                                false -> REPLAY_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_foreign_provider_binding(
+    requirement: ReqSpan,
+    input: @ForeignProviderBindingInput,
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8]
+) -> u64 {
+    match input.execution_kind != FOREIGN_EXEC_PROVIDER {
+        true -> REPLAY_ERR_NATIVE_BINDING_PROVIDER_REPORTS,
+        false ->
+            match input.has_native_binding_receipt {
+                true -> REPLAY_ERR_PROVIDER_NATIVE_BINDING_BACKING,
+                false -> {
+                    let found: PlanLookupResult = find_first_plan_by_report_identity(selected_plans, input.provider_exec.provider_plan_report_identity);
+                    match found.found && found.plan_index < selected_plans.length {
+                        false -> REPLAY_ERR_UNSELECTED_PROVIDER_PLAN,
+                        true -> {
+                            let plan: @SelectedProviderPlanRecord = @selected_plans[found.plan_index];
+                            let selected_req: ReqSpan = selected_requirement_identity(plan, plan_reqs, req_bytes, requirement);
+                            let req_matches: bool = input.has_binding_requirement && req_spans_eq(input.binding_requirement, selected_req, req_bytes)
+                                && input.has_valid_entry_mechanism;
+                            match !req_matches {
+                                true -> REPLAY_ERR_BINDING_DIFFERS_FROM_REQUIREMENT,
+                                false ->
+                                    match input.has_same_stack_contribution {
+                                        true ->
+                                            validate_foreign_stack_contribution(
+                                                requirement,
+                                                input.provider_exec.provider_plan_report_identity,
+                                                input.contrib_requirement,
+                                                input.contrib_plan_report_identity,
+                                                input.contrib_plan_commitment,
+                                                selected_plans,
+                                                plan_reqs,
+                                                req_bytes
+                                            ),
+                                        false ->
+                                            match input.has_system_call {
+                                                false -> REPLAY_OK,
+                                                true -> {
+                                                    let kernel_matches: bool = input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        req_bytes,
+                                                        input.provider_exec.provider_plan_report_identity,
+                                                        input.kernel_plan_report_identity,
+                                                        input.kernel_plan_commitment,
+                                                        requirement,
+                                                        0u64
+                                                    );
+                                                    match !kernel_matches {
+                                                        true -> REPLAY_ERR_KERNEL_COMMITMENT_MISMATCH,
+                                                        false ->
+                                                            match input.has_x86_floating_control || input.has_aarch64_floating_control || input.callback_address_count != 0u64 {
+                                                                true -> REPLAY_ERR_KERNEL_USERSPACE_CUSTODY,
+                                                                false -> REPLAY_OK
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native Build foreign execution rejoin (1:1 with `rejoin_native_foreign_execution_indexed`)
+// ---------------------------------------------------------------------------
+
+public machine rejoin_native_foreign_execution(
+    decl: @BoundaryDeclRecord,
+    input: @NativeForeignRejoinInput,
+    retained_bindings: @[RetainedNativeBindingRecord],
+    calling_apps: @[CallingApplicationRecord]
+) -> u64 {
+    match input.execution_kind != FOREIGN_EXEC_NATIVE_BINDING {
+        true -> REPLAY_ERR_NATIVE_HAS_PROVIDER_CUSTODY,
+        false -> {
+            let row_match: UniqueRowResult = find_unique_retained_binding(retained_bindings, decl.boundary_id);
+            match row_match.kind == ROW_MATCH_UNIQUE && row_match.row_index < retained_bindings.length {
+                false -> REPLAY_ERR_NATIVE_NO_UNIQUE_RETAINED_ROW,
+                true ->
+                    match !decl.has_declared_abi {
+                        true -> REPLAY_ERR_NATIVE_NO_DECLARED_ABI,
+                        false -> {
+                            let app_match: UniqueRowResult = find_unique_calling_application(calling_apps, decl.declared_abi_identity);
+                            match app_match.kind == ROW_MATCH_UNIQUE && app_match.row_index < calling_apps.length {
+                                false -> REPLAY_ERR_NATIVE_NO_UNIQUE_CALLING_APP,
+                                true ->
+                                    match !input.realization_valid {
+                                        true -> REPLAY_ERR_NATIVE_REALIZATION_INVALID,
+                                        false -> {
+                                            let row: @RetainedNativeBindingRecord = @retained_bindings[row_match.row_index];
+                                            let app: @CallingApplicationRecord = @calling_apps[app_match.row_index];
+                                            let plan_ok: bool = input.checked_execution_id == input.record_execution_id && app.plan_fingerprint == input.boundary_entry_plan_fingerprint
+                                                && input.has_binding_native_target && input.binding_native_target == row.native_target && input.has_valid_entry_mechanism
+                                                && input.matches_execution;
+                                            match !plan_ok {
+                                                true -> REPLAY_ERR_NATIVE_EXECUTION_OR_PLAN_MISMATCH,
+                                                false ->
+                                                    match input.has_system_call && (input.has_x86_floating_control || input.has_aarch64_floating_control) {
+                                                        true -> REPLAY_ERR_NATIVE_SYSCALL_CONTROL_CUSTODY,
+                                                        false ->
+                                                            match input.callback_address_count != 0u64 {
+                                                                true -> REPLAY_ERR_NATIVE_CALLBACK_CUSTODY,
+                                                                false -> REPLAY_OK
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Report key ordering, sorting, deduplication, and roster validation
+// ---------------------------------------------------------------------------
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u8 {
+    match a < b {
+        true -> CMP_LT,
+        false ->
+            match a > b {
+                true -> CMP_GT,
+                false -> CMP_EQ
+            }
+    }
+}
+
+public machine cmp_report_keys(
+    a: @ProviderExecutionReportKey,
+    b: @ProviderExecutionReportKey,
+    req_bytes: @[u8]
+) -> u8 {
+    let c0: u8 = cmp_req_spans(a.requirement, b.requirement, req_bytes);
+    match c0 != CMP_EQ {
+        true -> c0,
+        false -> {
+            let c1: u8 = cmp_u64(a.ids.provider_plan_report_identity, b.ids.provider_plan_report_identity);
+            match c1 != CMP_EQ {
+                true -> c1,
+                false -> {
+                    let c2: u8 = cmp_u64(a.ids.provider_execution_report_identity, b.ids.provider_execution_report_identity);
+                    match c2 != CMP_EQ {
+                        true -> c2,
+                        false -> {
+                            let c3: u8 = cmp_u64(a.ids.provider_execution_report_fingerprint, b.ids.provider_execution_report_fingerprint);
+                            match c3 != CMP_EQ {
+                                true -> c3,
+                                false -> {
+                                    let c4: u8 = cmp_u64(a.ids.normalized_root_report_identity, b.ids.normalized_root_report_identity);
+                                    match c4 != CMP_EQ {
+                                        true -> c4,
+                                        false -> cmp_u64(a.ids.boundary_contract_report_fingerprint, b.ids.boundary_contract_report_fingerprint)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_exec_roster_triple(
+    a: @ProviderExecutionReportKey,
+    b: @ProviderExecutionReportKey,
+    req_bytes: @[u8]
+) -> u8 {
+    let c0: u8 = cmp_req_spans(a.requirement, b.requirement, req_bytes);
+    match c0 != CMP_EQ {
+        true -> c0,
+        false -> {
+            let c1: u8 = cmp_u64(a.ids.provider_plan_report_identity, b.ids.provider_plan_report_identity);
+            match c1 != CMP_EQ {
+                true -> c1,
+                false -> cmp_u64(a.ids.provider_execution_report_identity, b.ids.provider_execution_report_identity)
+            }
+        }
+    }
+}
+
+machine validate_plan_reqs_strict_loop(
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= plan_reqs.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < end {
+                false -> true,
+                true ->
+                    match cmp_req_spans(plan_reqs[idx].requirement, plan_reqs[next_idx].requirement, req_bytes) == CMP_LT {
+                        false -> false,
+                        true -> validate_plan_reqs_strict_loop(plan_reqs, req_bytes, next_idx, end)
+                    }
+            }
+        }
+    }
+}
+
+machine plan_reqs_strict_and_nonempty(
+    plan: @SelectedProviderPlanRecord,
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8]
+) -> bool {
+    match plan.req_count == 0u64 {
+        true -> false,
+        false ->
+            match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
+                false -> false,
+                true -> validate_plan_reqs_strict_loop(plan_reqs, req_bytes, plan.req_start, plan.req_start + plan.req_count)
+            }
+    }
+}
+
+machine plan_contains_selected_requirement(
+    plan: @SelectedProviderPlanRecord,
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    selected_req: ReqSpan
+) -> bool {
+    match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
+        false -> false,
+        true -> plan_contains_selected_req_loop(plan_reqs, req_bytes, selected_req, plan.req_start, plan.req_start + plan.req_count)
+    }
+}
+
+machine validate_selected_plans_canonical_loop(
+    plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    idx: u64,
+    has_prior: bool,
+    prior_id: u64
+) -> u64
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    transition idx < plans.length {
+        false -> REPLAY_OK,
+        true -> {
+            let p: @SelectedProviderPlanRecord = @plans[idx];
+            match !p.external_applications_valid {
+                true -> REPLAY_ERR_PLAN_EXTERNAL_APPLICATIONS,
+                false ->
+                    match p.report_identity == 0u64 || (has_prior && prior_id >= p.report_identity) {
+                        true -> REPLAY_ERR_PLANS_NOT_CANONICAL,
+                        false ->
+                            match !plan_reqs_strict_and_nonempty(p, plan_reqs, req_bytes) {
+                                true -> REPLAY_ERR_PLAN_REQUIREMENTS_NOT_CANONICAL,
+                                false -> validate_selected_plans_canonical_loop(plans, plan_reqs, req_bytes, idx + 1u64, true, p.report_identity)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_reported_execs_loop(
+    plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    reported: @[ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= reported.length
+    terminates by reported.length - idx
+{
+    transition idx < reported.length {
+        false -> REPLAY_OK,
+        true -> {
+            let cur: @ProviderExecutionReportKey = @reported[idx];
+            let order_err: u64 = match idx > 0u64 {
+                false -> REPLAY_OK,
+                true -> {
+                    let prev: @ProviderExecutionReportKey = @reported[idx - 1u64];
+                    match cmp_exec_roster_triple(prev, cur, req_bytes) != CMP_LT {
+                        true -> REPLAY_ERR_EXECUTIONS_NOT_CANONICAL,
+                        false ->
+                            match req_spans_eq(prev.requirement, cur.requirement, req_bytes) {
+                                true -> REPLAY_ERR_EXECUTIONS_DUPLICATE_REQUIREMENT,
+                                false -> REPLAY_OK
+                            }
+                    }
+                }
+            };
+            match order_err != REPLAY_OK {
+                true -> order_err,
+                false -> {
+                    let found: PlanLookupResult = bsearch_plan_by_report_id(plans, cur.ids.provider_plan_report_identity, 0u64, plans.length);
+                    match found.found && found.plan_index < plans.length {
+                        false -> REPLAY_ERR_EXECUTION_UNSELECTED_PLAN,
+                        true -> {
+                            let p: @SelectedProviderPlanRecord = @plans[found.plan_index];
+                            match !plan_contains_selected_requirement(p, plan_reqs, req_bytes, cur.requirement) {
+                                true -> REPLAY_ERR_EXECUTION_ABSENT_FROM_PLAN,
+                                false -> validate_reported_execs_loop(plans, plan_reqs, reported, req_bytes, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_reported_to_required_loop(
+    reported: @[ProviderExecutionReportKey],
+    required: @[ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    idx: u64
+) -> bool
+    requires reported.length == required.length && idx <= reported.length
+    terminates by reported.length - idx
+{
+    transition idx < reported.length {
+        false -> true,
+        true ->
+            match cmp_report_keys(@reported[idx], @required[idx], req_bytes) != CMP_EQ {
+                true -> false,
+                false -> compare_reported_to_required_loop(reported, required, req_bytes, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_provider_execution_reports(
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    reported_executions: @[ProviderExecutionReportKey],
+    required_executions: @[ProviderExecutionReportKey],
+    req_bytes: @[u8]
+) -> u64 {
+    let plans_status: u64 = validate_selected_plans_canonical_loop(selected_plans, plan_reqs, req_bytes, 0u64, false, 0u64);
+    match plans_status != REPLAY_OK {
+        true -> plans_status,
+        false -> {
+            let execs_status: u64 = validate_reported_execs_loop(selected_plans, plan_reqs, reported_executions, req_bytes, 0u64);
+            match execs_status != REPLAY_OK {
+                true -> execs_status,
+                false ->
+                    match reported_executions.length != required_executions.length {
+                        true -> REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE,
+                        false ->
+                            match compare_reported_to_required_loop(reported_executions, required_executions, req_bytes, 0u64) {
+                                true -> REPLAY_OK,
+                                false -> REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sort & dedup helper for required_scratch
+// ---------------------------------------------------------------------------
+
+machine shift_insert_key_loop(
+    buf: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    key: ProviderExecutionReportKey,
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> {
+            buf[0u64] = key;
+        },
+        true -> {
+            let prev: ProviderExecutionReportKey = buf[pos - 1u64];
+            match cmp_report_keys(@prev, @key, req_bytes) == CMP_GT {
+                false -> {
+                    buf[pos] = key;
+                },
+                true -> {
+                    buf[pos] = prev;
+                    shift_insert_key_loop(buf, req_bytes, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_report_keys_loop(
+    buf: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let key: ProviderExecutionReportKey = buf[idx];
+            shift_insert_key_loop(buf, req_bytes, key, idx);
+            sort_report_keys_loop(buf, req_bytes, idx + 1u64, count)
+        }
+    }
+}
+
+machine dedup_report_keys_loop(
+    buf: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires write_idx <= read_idx && read_idx <= count && count <= buf.length
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: ProviderExecutionReportKey = buf[read_idx];
+            let is_dup: bool = match write_idx > 0u64 {
+                false -> false,
+                true -> {
+                    let prev: ProviderExecutionReportKey = buf[write_idx - 1u64];
+                    cmp_report_keys(@prev, @cur, req_bytes) == CMP_EQ
+                }
+            };
+            match is_dup {
+                true -> dedup_report_keys_loop(buf, req_bytes, read_idx + 1u64, write_idx, count),
+                false -> {
+                    buf[write_idx] = cur;
+                    dedup_report_keys_loop(buf, req_bytes, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Boundary / operation / external-completion lookup helpers
+// ---------------------------------------------------------------------------
+
+machine find_boundary_decl_loop(
+    boundaries: @[BoundaryDeclRecord],
+    boundary_id: u64,
+    idx: u64
+) -> UniqueRowResult
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx < boundaries.length {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true ->
+            match boundaries[idx].boundary_id == boundary_id {
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: idx },
+                false -> find_boundary_decl_loop(boundaries, boundary_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_sole_operation_loop(
+    operations: @[TerminalOperationRecord],
+    machine_id: u64,
+    operation_id: u64,
+    idx: u64,
+    has_match: bool,
+    matched_idx: u64
+) -> UniqueRowResult
+    requires idx <= operations.length
+    terminates by operations.length - idx
+{
+    transition idx < operations.length {
+        false ->
+            match has_match {
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
+            },
+        true ->
+            match operations[idx].machine_id == machine_id && operations[idx].operation_id == operation_id {
+                false -> find_sole_operation_loop(operations, machine_id, operation_id, idx + 1u64, has_match, matched_idx),
+                true ->
+                    match has_match {
+                        true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
+                        false -> find_sole_operation_loop(operations, machine_id, operation_id, idx + 1u64, true, idx)
+                    }
+            }
+    }
+}
+
+machine find_sole_external_completion_loop(
+    completions: @[ExternalCompletionRecord],
+    machine_id: u64,
+    edge_id: u64,
+    idx: u64,
+    has_match: bool,
+    matched_idx: u64
+) -> UniqueRowResult
+    requires idx <= completions.length
+    terminates by completions.length - idx
+{
+    transition idx < completions.length {
+        false ->
+            match has_match {
+                true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: matched_idx },
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 }
+            },
+        true ->
+            match completions[idx].machine_id == machine_id && completions[idx].edge_id == edge_id {
+                false -> find_sole_external_completion_loop(completions, machine_id, edge_id, idx + 1u64, has_match, matched_idx),
+                true ->
+                    match has_match {
+                        true -> UniqueRowResult { kind: ROW_MATCH_AMBIGUOUS, row_index: 0u64 },
+                        false -> find_sole_external_completion_loop(completions, machine_id, edge_id, idx + 1u64, true, idx)
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Top-level replay_provider_executions orchestrator
+// ---------------------------------------------------------------------------
+
+data PushKeyState [copy] {
+    status: u64;
+    count: u64;
+    strictly_increasing: bool;
+}
+
+machine push_unique_sorted_key(
+    scratch: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    count: u64,
+    strictly_increasing: bool,
+    key: ProviderExecutionReportKey
+) -> PushKeyState
+    requires count <= scratch.length
+{
+    match count > 0u64 {
+        true -> {
+            let last: ProviderExecutionReportKey = scratch[count - 1u64];
+            let cmp: u8 = cmp_report_keys(@last, @key, req_bytes);
+            match cmp == CMP_EQ {
+                true -> PushKeyState {
+                        status: REPLAY_OK,
+                        count: count,
+                        strictly_increasing: strictly_increasing
+                    },
+                false -> {
+                    let next_strict: bool = match cmp == CMP_GT {
+                        true -> false,
+                        false -> strictly_increasing
+                    };
+                    match count < scratch.length {
+                        false -> PushKeyState {
+                                status: REPLAY_ERR_SCRATCH_CAPACITY,
+                                count: count,
+                                strictly_increasing: next_strict
+                            },
+                        true -> {
+                            scratch[count] = key;
+                            PushKeyState {
+                                status: REPLAY_OK,
+                                count: count + 1u64,
+                                strictly_increasing: next_strict
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false ->
+            match count < scratch.length {
+                false -> PushKeyState {
+                        status: REPLAY_ERR_SCRATCH_CAPACITY,
+                        count: count,
+                        strictly_increasing: strictly_increasing
+                    },
+                true -> {
+                    scratch[count] = key;
+                    PushKeyState {
+                        status: REPLAY_OK,
+                        count: count + 1u64,
+                        strictly_increasing: strictly_increasing
+                    }
+                }
+            }
+    }
+}
+
+machine build_required_report_key(
+    requirement: ReqSpan,
+    exec_ids: ProviderExecutionIds,
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    out_key: @mutable ProviderExecutionReportKey
+) -> u64 {
+    let found: PlanLookupResult = find_first_plan_by_report_identity(selected_plans, exec_ids.provider_plan_report_identity);
+    match found.found && found.plan_index < selected_plans.length {
+        false -> REPLAY_ERR_UNSELECTED_PROVIDER_PLAN,
+        true -> {
+            let plan: @SelectedProviderPlanRecord = @selected_plans[found.plan_index];
+            let selected_req: ReqSpan = selected_requirement_identity(plan, plan_reqs, req_bytes, requirement);
+            out_key.requirement = selected_req;
+            out_key.ids = exec_ids;
+            REPLAY_OK
+        }
+    }
+}
+
+machine replay_settlements_loop(
+    boundaries: @[BoundaryDeclRecord],
+    settlements: @[BoundarySettlementRecord],
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8],
+    scratch: @mutable [ProviderExecutionReportKey],
+    idx: u64,
+    count: u64,
+    strictly_increasing: bool
+) -> PushKeyState
+    requires idx <= settlements.length && count <= scratch.length
+    terminates by settlements.length - idx
+{
+    transition idx < settlements.length {
+        false -> PushKeyState {
+                status: REPLAY_OK,
+                count: count,
+                strictly_increasing: strictly_increasing
+            },
+        true -> {
+            let s: @BoundarySettlementRecord = @settlements[idx];
+            match s.execution_kind == SETTLEMENT_EXEC_NATIVE_BINDING {
+                true -> PushKeyState {
+                        status: REPLAY_ERR_NATIVE_BINDING_SETTLEMENT_CUSTODY,
+                        count: count,
+                        strictly_increasing: strictly_increasing
+                    },
+                false -> {
+                    let bmatch: UniqueRowResult = find_boundary_decl_loop(boundaries, s.boundary_id, 0u64);
+                    match bmatch.kind == ROW_MATCH_UNIQUE && bmatch.row_index < boundaries.length {
+                        false -> PushKeyState {
+                                status: REPLAY_ERR_ABSENT_SETTLEMENT_BOUNDARY,
+                                count: count,
+                                strictly_increasing: strictly_increasing
+                            },
+                        true ->
+                            match s.execution_kind != SETTLEMENT_EXEC_ADMITTED_PROVIDER {
+                                true ->
+                                    replay_settlements_loop(
+                                        boundaries,
+                                        settlements,
+                                        selected_plans,
+                                        plan_reqs,
+                                        req_bytes,
+                                        scratch,
+                                        idx + 1u64,
+                                        count,
+                                        strictly_increasing
+                                    ),
+                                false -> {
+                                    let bdecl: @BoundaryDeclRecord = @boundaries[bmatch.row_index];
+                                    let req: ReqSpan = match bdecl.has_requirement_text {
+                                        true -> bdecl.requirement,
+                                        false -> ReqSpan { start: 0u64, len: 0u64 }
+                                    };
+                                    mutable key: ProviderExecutionReportKey;
+                                    let kst: u64 = build_required_report_key(req, s.provider_exec, selected_plans, plan_reqs, req_bytes, @mutable key);
+                                    match kst != REPLAY_OK {
+                                        true -> PushKeyState {
+                                                status: kst,
+                                                count: count,
+                                                strictly_increasing: strictly_increasing
+                                            },
+                                        false -> {
+                                            let pushed: PushKeyState = push_unique_sorted_key(scratch, req_bytes, count, strictly_increasing, key);
+                                            match pushed.status != REPLAY_OK || pushed.count > scratch.length {
+                                                true -> pushed,
+                                                false ->
+                                                    replay_settlements_loop(
+                                                        boundaries,
+                                                        settlements,
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        req_bytes,
+                                                        scratch,
+                                                        idx + 1u64,
+                                                        pushed.count,
+                                                        pushed.strictly_increasing
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ResolvedForeignOwner [copy] {
+    status: u64;
+    boundary_id: u64;
+    completion_kind: u8;
+    external_completion_subkind: u8;
+}
+
+machine resolve_foreign_call_owner(
+    operations: @[TerminalOperationRecord],
+    completions: @[ExternalCompletionRecord],
+    foreign: @ObjectForeignCallRecord
+) -> ResolvedForeignOwner {
+    match foreign.owner_kind {
+        0u8 -> {
+            let op_match: UniqueRowResult = find_sole_operation_loop(operations, foreign.machine_id, foreign.owner_id, 0u64, false, 0u64);
+            match op_match.kind == ROW_MATCH_UNIQUE && op_match.row_index < operations.length {
+                false ->
+                    ResolvedForeignOwner {
+                        status: REPLAY_ERR_NON_UNIQUE_FOREIGN_OPERATION,
+                        boundary_id: 0u64,
+                        completion_kind: 0u8,
+                        external_completion_subkind: 0u8
+                    },
+                true -> {
+                    let op: @TerminalOperationRecord = @operations[op_match.row_index];
+                    match !op.is_boundary_call {
+                        true ->
+                            ResolvedForeignOwner {
+                                status: REPLAY_ERR_FOREIGN_OPERATION_NOT_BOUNDARY_CALL,
+                                boundary_id: 0u64,
+                                completion_kind: 0u8,
+                                external_completion_subkind: 0u8
+                            },
+                        false ->
+                            ResolvedForeignOwner {
+                                status: REPLAY_OK,
+                                boundary_id: op.boundary_id,
+                                completion_kind: COMPLETION_NORMAL_RETURN,
+                                external_completion_subkind: 0u8
+                            }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let comp_match: UniqueRowResult = find_sole_external_completion_loop(completions, foreign.machine_id, foreign.owner_id, 0u64, false, 0u64);
+            match comp_match.kind == ROW_MATCH_UNIQUE && comp_match.row_index < completions.length {
+                false ->
+                    ResolvedForeignOwner {
+                        status: REPLAY_ERR_NON_UNIQUE_FOREIGN_OPERATION,
+                        boundary_id: 0u64,
+                        completion_kind: 0u8,
+                        external_completion_subkind: 0u8
+                    },
+                true ->
+                    match foreign.has_scalar_result || foreign.callback_address_count != 0u64 || foreign.has_x86_floating_control || foreign.has_aarch64_floating_control
+                            || foreign.has_boundary_entry_result {
+                        true ->
+                            ResolvedForeignOwner {
+                                status: REPLAY_ERR_EXTERNAL_COMPLETION_RETURNING_CUSTODY,
+                                boundary_id: 0u64,
+                                completion_kind: 0u8,
+                                external_completion_subkind: 0u8
+                            },
+                        false -> {
+                            let c: @ExternalCompletionRecord = @completions[comp_match.row_index];
+                            ResolvedForeignOwner {
+                                status: REPLAY_OK,
+                                boundary_id: c.boundary_id,
+                                completion_kind: COMPLETION_EXTERNAL,
+                                external_completion_subkind: c.external_completion_subkind
+                            }
+                        }
+                    }
+            }
+        },
+        _ ->
+            ResolvedForeignOwner {
+                status: REPLAY_ERR_MISSING_FOREIGN_OPERATION_OWNER,
+                boundary_id: 0u64,
+                completion_kind: 0u8,
+                external_completion_subkind: 0u8
+            }
+    }
+}
+
+machine replay_foreign_calls_loop(
+    boundaries: @[BoundaryDeclRecord],
+    operations: @[TerminalOperationRecord],
+    completions: @[ExternalCompletionRecord],
+    foreign_calls: @[ObjectForeignCallRecord],
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    retained_bindings: @[RetainedNativeBindingRecord],
+    calling_apps: @[CallingApplicationRecord],
+    req_bytes: @[u8],
+    scratch: @mutable [ProviderExecutionReportKey],
+    idx: u64,
+    count: u64,
+    strictly_increasing: bool
+) -> PushKeyState
+    requires idx <= foreign_calls.length && count <= scratch.length
+    terminates by foreign_calls.length - idx
+{
+    transition idx < foreign_calls.length {
+        false -> PushKeyState {
+                status: REPLAY_OK,
+                count: count,
+                strictly_increasing: strictly_increasing
+            },
+        true -> {
+            let f: @ObjectForeignCallRecord = @foreign_calls[idx];
+            let owner: ResolvedForeignOwner = resolve_foreign_call_owner(operations, completions, f);
+            match owner.status != REPLAY_OK {
+                true -> PushKeyState {
+                        status: owner.status,
+                        count: count,
+                        strictly_increasing: strictly_increasing
+                    },
+                false -> {
+                    let bmatch: UniqueRowResult = find_boundary_decl_loop(boundaries, owner.boundary_id, 0u64);
+                    match bmatch.kind == ROW_MATCH_UNIQUE && bmatch.row_index < boundaries.length {
+                        false -> PushKeyState {
+                                status: REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
+                                count: count,
+                                strictly_increasing: strictly_increasing
+                            },
+                        true -> {
+                            let decl: @BoundaryDeclRecord = @boundaries[bmatch.row_index];
+                            let contract_matches: bool = decl.completion_kind == owner.completion_kind && (owner.completion_kind == COMPLETION_NORMAL_RETURN
+                                || decl.external_completion_subkind == owner.external_completion_subkind);
+                            match !contract_matches {
+                                true ->
+                                    PushKeyState {
+                                        status: REPLAY_ERR_EXTERNAL_COMPLETION_CONTRACT_CHANGED,
+                                        count: count,
+                                        strictly_increasing: strictly_increasing
+                                    },
+                                false ->
+                                    match f.execution_kind {
+                                        0u8 -> {
+                                            let st: u64 = rejoin_fixed_activation(decl, @f.fixed_input);
+                                            match st != REPLAY_OK {
+                                                true -> PushKeyState {
+                                                        status: st,
+                                                        count: count,
+                                                        strictly_increasing: strictly_increasing
+                                                    },
+                                                false ->
+                                                    replay_foreign_calls_loop(
+                                                        boundaries,
+                                                        operations,
+                                                        completions,
+                                                        foreign_calls,
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        retained_bindings,
+                                                        calling_apps,
+                                                        req_bytes,
+                                                        scratch,
+                                                        idx + 1u64,
+                                                        count,
+                                                        strictly_increasing
+                                                    )
+                                            }
+                                        },
+                                        1u8 ->
+                                            match !decl.has_requirement_text {
+                                                true ->
+                                                    PushKeyState {
+                                                        status: REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
+                                                        count: count,
+                                                        strictly_increasing: strictly_increasing
+                                                    },
+                                                false -> {
+                                                    let pmatch: RequirementMatchResult = find_unique_plan_by_requirement(
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        req_bytes,
+                                                        decl.requirement
+                                                    );
+                                                    match pmatch.kind == PLAN_MATCH_UNIQUE && pmatch.plan_index < selected_plans.length {
+                                                        false ->
+                                                            PushKeyState {
+                                                                status: REPLAY_ERR_COMPILER_IMPORT_NO_UNIQUE_PLAN,
+                                                                count: count,
+                                                                strictly_increasing: strictly_increasing
+                                                            },
+                                                        true -> {
+                                                            let st: u64 = rejoin_compiler_import(
+                                                                decl,
+                                                                f.owner_kind,
+                                                                @f.compiler_import_input,
+                                                                @selected_plans[pmatch.plan_index],
+                                                                plan_reqs,
+                                                                req_bytes
+                                                            );
+                                                            match st != REPLAY_OK {
+                                                                true -> PushKeyState {
+                                                                        status: st,
+                                                                        count: count,
+                                                                        strictly_increasing: strictly_increasing
+                                                                    },
+                                                                false ->
+                                                                    replay_foreign_calls_loop(
+                                                                        boundaries,
+                                                                        operations,
+                                                                        completions,
+                                                                        foreign_calls,
+                                                                        selected_plans,
+                                                                        plan_reqs,
+                                                                        retained_bindings,
+                                                                        calling_apps,
+                                                                        req_bytes,
+                                                                        scratch,
+                                                                        idx + 1u64,
+                                                                        count,
+                                                                        strictly_increasing
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        3u8 -> {
+                                            let st: u64 = rejoin_native_foreign_execution(decl, @f.native_input, retained_bindings, calling_apps);
+                                            match st != REPLAY_OK {
+                                                true -> PushKeyState {
+                                                        status: st,
+                                                        count: count,
+                                                        strictly_increasing: strictly_increasing
+                                                    },
+                                                false ->
+                                                    replay_foreign_calls_loop(
+                                                        boundaries,
+                                                        operations,
+                                                        completions,
+                                                        foreign_calls,
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        retained_bindings,
+                                                        calling_apps,
+                                                        req_bytes,
+                                                        scratch,
+                                                        idx + 1u64,
+                                                        count,
+                                                        strictly_increasing
+                                                    )
+                                            }
+                                        },
+                                        2u8 -> {
+                                            let req: ReqSpan = match decl.has_requirement_text {
+                                                true -> decl.requirement,
+                                                false -> ReqSpan { start: 0u64, len: 0u64 }
+                                            };
+                                            let bst: u64 = validate_foreign_provider_binding(
+                                                req,
+                                                @f.provider_binding_input,
+                                                selected_plans,
+                                                plan_reqs,
+                                                req_bytes
+                                            );
+                                            match bst != REPLAY_OK {
+                                                true -> PushKeyState {
+                                                        status: bst,
+                                                        count: count,
+                                                        strictly_increasing: strictly_increasing
+                                                    },
+                                                false -> {
+                                                    mutable key: ProviderExecutionReportKey;
+                                                    let kst: u64 = build_required_report_key(
+                                                        req,
+                                                        f.provider_exec,
+                                                        selected_plans,
+                                                        plan_reqs,
+                                                        req_bytes,
+                                                        @mutable key
+                                                    );
+                                                    match kst != REPLAY_OK {
+                                                        true -> PushKeyState {
+                                                                status: kst,
+                                                                count: count,
+                                                                strictly_increasing: strictly_increasing
+                                                            },
+                                                        false -> {
+                                                            let pushed: PushKeyState = push_unique_sorted_key(
+                                                                scratch,
+                                                                req_bytes,
+                                                                count,
+                                                                strictly_increasing,
+                                                                key
+                                                            );
+                                                            match pushed.status != REPLAY_OK || pushed.count > scratch.length {
+                                                                true -> pushed,
+                                                                false ->
+                                                                    replay_foreign_calls_loop(
+                                                                        boundaries,
+                                                                        operations,
+                                                                        completions,
+                                                                        foreign_calls,
+                                                                        selected_plans,
+                                                                        plan_reqs,
+                                                                        retained_bindings,
+                                                                        calling_apps,
+                                                                        req_bytes,
+                                                                        scratch,
+                                                                        idx + 1u64,
+                                                                        pushed.count,
+                                                                        pushed.strictly_increasing
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ ->
+                                            PushKeyState {
+                                                status: REPLAY_ERR_NATIVE_BINDING_PROVIDER_REPORTS,
+                                                count: count,
+                                                strictly_increasing: strictly_increasing
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine replay_provider_executions(
+    boundaries: @[BoundaryDeclRecord],
+    operations: @[TerminalOperationRecord],
+    completions: @[ExternalCompletionRecord],
+    settlements: @[BoundarySettlementRecord],
+    foreign_calls: @[ObjectForeignCallRecord],
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    reported_executions: @[ProviderExecutionReportKey],
+    retained_bindings: @[RetainedNativeBindingRecord],
+    calling_apps: @[CallingApplicationRecord],
+    req_bytes: @[u8],
+    required_scratch: @mutable [ProviderExecutionReportKey]
+) -> ReplayResult {
+    let after_settlements: PushKeyState = replay_settlements_loop(
+        boundaries,
+        settlements,
+        selected_plans,
+        plan_reqs,
+        req_bytes,
+        required_scratch,
+        0u64,
+        0u64,
+        true
+    );
+    match after_settlements.status != REPLAY_OK || after_settlements.count > required_scratch.length {
+        true -> ReplayResult {
+                status: after_settlements.status,
+                required_count: after_settlements.count
+            },
+        false -> {
+            let after_foreign: PushKeyState = replay_foreign_calls_loop(
+                boundaries,
+                operations,
+                completions,
+                foreign_calls,
+                selected_plans,
+                plan_reqs,
+                retained_bindings,
+                calling_apps,
+                req_bytes,
+                required_scratch,
+                0u64,
+                after_settlements.count,
+                after_settlements.strictly_increasing
+            );
+            match after_foreign.status != REPLAY_OK || after_foreign.count > required_scratch.length {
+                true -> ReplayResult {
+                        status: after_foreign.status,
+                        required_count: after_foreign.count
+                    },
+                false -> {
+                    let final_count: u64 = match after_foreign.strictly_increasing || after_foreign.count <= 1u64 {
+                        true -> after_foreign.count,
+                        false -> {
+                            sort_report_keys_loop(required_scratch, req_bytes, 1u64, after_foreign.count);
+                            dedup_report_keys_loop(required_scratch, req_bytes, 0u64, 0u64, after_foreign.count)
+                        }
+                    };
+                    match final_count <= required_scratch.length {
+                        false -> ReplayResult { status: REPLAY_ERR_SCRATCH_CAPACITY, required_count: 0u64 },
+                        true -> {
+                            let report_status: u64 = validate_provider_execution_reports(
+                                selected_plans,
+                                plan_reqs,
+                                reported_executions,
+                                @required_scratch[0u64..final_count],
+                                req_bytes
+                            );
+                            ReplayResult { status: report_status, required_count: final_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

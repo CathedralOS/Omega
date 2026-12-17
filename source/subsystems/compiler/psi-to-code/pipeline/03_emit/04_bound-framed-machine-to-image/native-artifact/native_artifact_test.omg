@@ -4,6 +4,7 @@ use alpha.omg as alpha_art;
 use artifact_identity_v20.omg as aid;
 use evidence.omg as ev;
 use hosted_builtins_and_settlement_identity.omg as hbsi;
+use provider_execution.omg as pe;
 use provider_settlements.omg as ps;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
@@ -1463,4 +1464,719 @@ public machine test_derive_native_artifact_identity_v20(
     require_ok(|pi|::bytes32_eq(id_1, id_2));
     require_ok(!|pi|::bytes32_eq(id_1, id_entry));
     require_ok(!|pi|::bytes32_eq(id_1, id_unopt));
+}
+
+machine pe_digest(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+machine pe_empty_fixed(
+) -> |pe|::FixedActivationRejoinInput {
+    |pe|::FixedActivationRejoinInput {
+        has_fixed_activation: false,
+        call_binding_boundary: 0u64,
+        call_binding_operation: 0u64,
+        record_binding_boundary: 0u64,
+        record_binding_operation: 0u64,
+        matches_execution: false,
+        action_kind: 0u8,
+        action_storage: 0u8,
+        action_worker: 0u64,
+        action_reply_type: 0u64,
+        action_lease_mode: 0u8,
+        action_payload_type: 0u64,
+        action_mutable_access: false,
+        checked_shape_ok: false,
+        checked_storage: 0u8,
+        checked_entry_machine: 0u64,
+        checked_reply_type: 0u64,
+        checked_lease_mode: 0u8,
+        checked_payload_type: 0u64,
+        checked_mutable_access: false
+    }
+}
+
+machine pe_empty_ci(
+) -> |pe|::CompilerImportRejoinInput {
+    |pe|::CompilerImportRejoinInput {
+        mechanism_is_compiler_import: false,
+        mechanism_selected_plan: pe_digest(0u8),
+        matches_execution: false,
+        binding_requirement: |pe|::ReqSpan { start: 0u64, len: 0u64 },
+        has_binding_requirement: false
+    }
+}
+
+machine pe_empty_fpb(
+) -> |pe|::ForeignProviderBindingInput {
+    |pe|::ForeignProviderBindingInput {
+        execution_kind: 0u8,
+        provider_exec: |pe|::ProviderExecutionIds {
+            provider_plan_report_identity: 0u64,
+            provider_execution_report_identity: 0u64,
+            provider_execution_report_fingerprint: 0u64,
+            normalized_root_report_identity: 0u64,
+            boundary_contract_report_fingerprint: 0u64
+        },
+        has_native_binding_receipt: false,
+        has_binding_requirement: false,
+        binding_requirement: |pe|::ReqSpan { start: 0u64, len: 0u64 },
+        has_valid_entry_mechanism: false,
+        has_same_stack_contribution: false,
+        contrib_requirement: |pe|::ReqSpan { start: 0u64, len: 0u64 },
+        contrib_plan_report_identity: 0u64,
+        contrib_plan_commitment: pe_digest(0u8),
+        has_system_call: false,
+        kernel_is_provider_plan: false,
+        kernel_plan_report_identity: 0u64,
+        kernel_plan_commitment: pe_digest(0u8),
+        has_x86_floating_control: false,
+        has_aarch64_floating_control: false,
+        callback_address_count: 0u64
+    }
+}
+
+machine pe_empty_native(
+) -> |pe|::NativeForeignRejoinInput {
+    |pe|::NativeForeignRejoinInput {
+        execution_kind: 0u8,
+        record_execution_id: 0u64,
+        realization_valid: false,
+        checked_execution_id: 0u64,
+        boundary_entry_plan_fingerprint: 0u64,
+        has_binding_native_target: false,
+        binding_native_target: 0u64,
+        has_valid_entry_mechanism: false,
+        matches_execution: false,
+        has_system_call: false,
+        has_x86_floating_control: false,
+        has_aarch64_floating_control: false,
+        callback_address_count: 0u64
+    }
+}
+
+public machine test_selected_provider_plan_and_native_foreign_indices(
+    _bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // Pool: "req.a"(0..5) "req.b"(5..10) "req.c"(10..15) "req.d"(15..20)
+    //       "req.e"(20..25) "req.shared"(25..35) "req.missing"(35..46)
+    let pool: [u8; 46] = "req.areq.breq.creq.dreq.ereq.sharedreq.missing";
+    let sp_a: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 5u64 };
+    let sp_b: |pe|::ReqSpan = |pe|::ReqSpan { start: 5u64, len: 5u64 };
+    let sp_c: |pe|::ReqSpan = |pe|::ReqSpan { start: 10u64, len: 5u64 };
+    let sp_d: |pe|::ReqSpan = |pe|::ReqSpan { start: 15u64, len: 5u64 };
+    let sp_e: |pe|::ReqSpan = |pe|::ReqSpan { start: 20u64, len: 5u64 };
+    let sp_shared: |pe|::ReqSpan = |pe|::ReqSpan { start: 25u64, len: 10u64 };
+    let sp_missing: |pe|::ReqSpan = |pe|::ReqSpan { start: 35u64, len: 11u64 };
+
+    let plan_reqs: [|pe|::PlanRequirementEntry; 8] = [
+        |pe|::PlanRequirementEntry { requirement: sp_a, selected_requirement: sp_a },
+        |pe|::PlanRequirementEntry { requirement: sp_shared, selected_requirement: sp_shared },
+        |pe|::PlanRequirementEntry { requirement: sp_b, selected_requirement: sp_b },
+        |pe|::PlanRequirementEntry { requirement: sp_c, selected_requirement: sp_c },
+        |pe|::PlanRequirementEntry { requirement: sp_c, selected_requirement: sp_c },
+        |pe|::PlanRequirementEntry { requirement: sp_d, selected_requirement: sp_d },
+        |pe|::PlanRequirementEntry { requirement: sp_shared, selected_requirement: sp_shared },
+        |pe|::PlanRequirementEntry { requirement: sp_e, selected_requirement: sp_e }
+    ];
+
+    // Strictly sorted fast path (> 4 plans).
+    let sorted_plans: [|pe|::SelectedProviderPlanRecord; 5] = [
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 10u64,
+            plan_digest: pe_digest(1u8),
+            req_start: 0u64,
+            req_count: 2u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 20u64,
+            plan_digest: pe_digest(2u8),
+            req_start: 2u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 30u64,
+            plan_digest: pe_digest(3u8),
+            req_start: 3u64,
+            req_count: 2u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 40u64,
+            plan_digest: pe_digest(4u8),
+            req_start: 5u64,
+            req_count: 2u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 50u64,
+            plan_digest: pe_digest(5u8),
+            req_start: 7u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        }
+    ];
+
+    let hit30: |pe|::PlanLookupResult = |pe|::find_first_plan_by_report_identity(@sorted_plans[..], 30u64);
+    require_ok(hit30.found && hit30.plan_index == 2u64);
+    let miss25: |pe|::PlanLookupResult = |pe|::find_first_plan_by_report_identity(@sorted_plans[..], 25u64);
+    require_ok(!miss25.found);
+
+    // Duplicate requirement within the same plan stays Unique; shared across two plans is Ambiguous.
+    let match_c: |pe|::RequirementMatchResult = |pe|::find_unique_plan_by_requirement(@sorted_plans[..], @plan_reqs[..], @pool[..], sp_c);
+    require_ok(match_c.kind == |pe|::PLAN_MATCH_UNIQUE && match_c.plan_index == 2u64);
+    let match_shared: |pe|::RequirementMatchResult = |pe|::find_unique_plan_by_requirement(@sorted_plans[..], @plan_reqs[..], @pool[..], sp_shared);
+    require_ok(match_shared.kind == |pe|::PLAN_MATCH_AMBIGUOUS);
+    let match_missing: |pe|::RequirementMatchResult = |pe|::find_unique_plan_by_requirement(@sorted_plans[..], @plan_reqs[..], @pool[..], sp_missing);
+    require_ok(match_missing.kind == |pe|::PLAN_MATCH_ABSENT);
+
+    // Unsorted fallback with duplicate report_identity preserves first-match order.
+    let unsorted_plans: [|pe|::SelectedProviderPlanRecord; 5] = [
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 50u64,
+            plan_digest: pe_digest(5u8),
+            req_start: 7u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 20u64,
+            plan_digest: pe_digest(2u8),
+            req_start: 2u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 40u64,
+            plan_digest: pe_digest(4u8),
+            req_start: 5u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 20u64,
+            plan_digest: pe_digest(9u8),
+            req_start: 2u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 10u64,
+            plan_digest: pe_digest(1u8),
+            req_start: 0u64,
+            req_count: 1u64,
+            external_applications_valid: true
+        }
+    ];
+    let hit20: |pe|::PlanLookupResult = |pe|::find_first_plan_by_report_identity(@unsorted_plans[..], 20u64);
+    require_ok(hit20.found && hit20.plan_index == 1u64);
+
+    // NativeForeignLookupIndex: sorted binary search (> 4) and unsorted duplicate rejection.
+    let sorted_rows: [|pe|::RetainedNativeBindingRecord; 5] = [
+        |pe|::RetainedNativeBindingRecord { boundary_id: 10u64, native_target: 1u64 },
+        |pe|::RetainedNativeBindingRecord { boundary_id: 20u64, native_target: 2u64 },
+        |pe|::RetainedNativeBindingRecord { boundary_id: 30u64, native_target: 3u64 },
+        |pe|::RetainedNativeBindingRecord { boundary_id: 40u64, native_target: 4u64 },
+        |pe|::RetainedNativeBindingRecord { boundary_id: 50u64, native_target: 5u64 }
+    ];
+    let r_hit: |pe|::UniqueRowResult = |pe|::find_unique_retained_binding(@sorted_rows[..], 40u64);
+    require_ok(r_hit.kind == |pe|::ROW_MATCH_UNIQUE && r_hit.row_index == 3u64);
+    let r_miss: |pe|::UniqueRowResult = |pe|::find_unique_retained_binding(@sorted_rows[..], 35u64);
+    require_ok(r_miss.kind == |pe|::ROW_MATCH_ABSENT);
+
+    let dup_apps: [|pe|::CallingApplicationRecord; 5] = [
+        |pe|::CallingApplicationRecord { abi_identity: 500u64, plan_fingerprint: 1u64 },
+        |pe|::CallingApplicationRecord { abi_identity: 200u64, plan_fingerprint: 2u64 },
+        |pe|::CallingApplicationRecord { abi_identity: 300u64, plan_fingerprint: 3u64 },
+        |pe|::CallingApplicationRecord { abi_identity: 200u64, plan_fingerprint: 4u64 },
+        |pe|::CallingApplicationRecord { abi_identity: 100u64, plan_fingerprint: 5u64 }
+    ];
+    let app_dup: |pe|::UniqueRowResult = |pe|::find_unique_calling_application(@dup_apps[..], 200u64);
+    require_ok(app_dup.kind == |pe|::ROW_MATCH_AMBIGUOUS);
+    let app_ok: |pe|::UniqueRowResult = |pe|::find_unique_calling_application(@dup_apps[..], 300u64);
+    require_ok(app_ok.kind == |pe|::ROW_MATCH_UNIQUE && app_ok.row_index == 2u64);
+}
+
+public machine test_provider_execution_rejoin_fixed_compiler_and_native(
+    _bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let pool: [u8; 10] = "prim.exit!";
+    let sp_prim: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 9u64 };
+
+    let fixed_decl: |pe|::BoundaryDeclRecord = |pe|::BoundaryDeclRecord {
+        boundary_id: 77u64,
+        has_requirement_text: true,
+        requirement: sp_prim,
+        completion_kind: |pe|::COMPLETION_NORMAL_RETURN,
+        external_completion_subkind: 0u8,
+        has_owned_activation: true,
+        owned_activation_operation: 9u64,
+        has_hosted_primitive_requirement: true,
+        has_declared_abi: true,
+        declared_abi_identity: 700u64
+    };
+
+    mutable fi: |pe|::FixedActivationRejoinInput = pe_empty_fixed();
+    fi.has_fixed_activation = true;
+    fi.call_binding_boundary = 77u64;
+    fi.call_binding_operation = 9u64;
+    fi.record_binding_boundary = 77u64;
+    fi.record_binding_operation = 9u64;
+    fi.matches_execution = true;
+    fi.checked_shape_ok = true;
+    fi.action_kind = |pe|::FIXED_ACTION_PREPARE;
+    fi.action_storage = |pe|::ACTIVATION_STORAGE_FIXED;
+    fi.checked_storage = |pe|::ACTIVATION_STORAGE_FIXED;
+    fi.action_worker = 101u64;
+    fi.checked_entry_machine = 101u64;
+    fi.action_reply_type = 42u64;
+    fi.checked_reply_type = 42u64;
+    fi.action_lease_mode = 2u8;
+    fi.checked_lease_mode = 2u8;
+    fi.action_payload_type = 55u64;
+    fi.checked_payload_type = 55u64;
+    fi.action_mutable_access = true;
+    fi.checked_mutable_access = true;
+
+    // Positive twins across all 9 FixedActivationAction variants.
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_STEP;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_STEP_SPLIT;
+    fi.checked_storage = |pe|::ACTIVATION_STORAGE_SPLIT;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_PARK;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_RESUME;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_PARK_LEASE;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_OPEN_LEASE;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_LEASE_GET;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+    fi.action_kind = |pe|::FIXED_ACTION_RESUME_LEASE;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_OK);
+
+    // Negative twins for fixed activation.
+    fi.action_worker = 999u64;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_ERR_FIXED_WORKER_MISMATCH);
+    fi.action_worker = 101u64;
+    fi.action_lease_mode = 7u8;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_ERR_FIXED_RESUME_LEASE);
+    fi.action_kind = |pe|::FIXED_ACTION_STEP;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_ERR_FIXED_STEP_FIXED_STORAGE);
+    fi.has_fixed_activation = false;
+    require_ok(|pe|::rejoin_fixed_activation(@fixed_decl, @fi) == |pe|::REPLAY_ERR_FIXED_CALL_NO_ACTIVATION_MECHANISM);
+
+    // Compiler import rejoin positive + negative twins.
+    let plan_reqs: [|pe|::PlanRequirementEntry; 1] = [|pe|::PlanRequirementEntry { requirement: sp_prim, selected_requirement: sp_prim }];
+    let plan: |pe|::SelectedProviderPlanRecord = |pe|::SelectedProviderPlanRecord {
+        report_identity: 10u64,
+        plan_digest: pe_digest(0xA5u8),
+        req_start: 0u64,
+        req_count: 1u64,
+        external_applications_valid: true
+    };
+    mutable ci: |pe|::CompilerImportRejoinInput = |pe|::CompilerImportRejoinInput {
+        mechanism_is_compiler_import: true,
+        mechanism_selected_plan: pe_digest(0xA5u8),
+        matches_execution: true,
+        binding_requirement: sp_prim,
+        has_binding_requirement: true
+    };
+    require_ok(|pe|::rejoin_compiler_import(@fixed_decl, |pe|::CALL_SITE_OWNER_EXTERNAL_COMPLETION, @ci, @plan, @plan_reqs[..], @pool[..]) == |pe|::REPLAY_OK);
+    require_ok(|pe|::rejoin_compiler_import(@fixed_decl, |pe|::CALL_SITE_OWNER_OPERATION, @ci, @plan, @plan_reqs[..], @pool[..]) == |pe|::REPLAY_ERR_COMPILER_IMPORT_MISMATCH);
+    ci.mechanism_selected_plan = pe_digest(0x5Au8);
+    require_ok(|pe|::rejoin_compiler_import(@fixed_decl, |pe|::CALL_SITE_OWNER_EXTERNAL_COMPLETION, @ci, @plan, @plan_reqs[..], @pool[..]) == |pe|::REPLAY_ERR_COMPILER_IMPORT_MISMATCH);
+
+    // Native Build foreign execution rejoin positive + negative twins.
+    let retained_rows: [|pe|::RetainedNativeBindingRecord; 1] = [|pe|::RetainedNativeBindingRecord { boundary_id: 77u64, native_target: 3u64 }];
+    let calling_apps: [|pe|::CallingApplicationRecord; 1] = [|pe|::CallingApplicationRecord { abi_identity: 700u64, plan_fingerprint: 888u64 }];
+    mutable ni: |pe|::NativeForeignRejoinInput = |pe|::NativeForeignRejoinInput {
+        execution_kind: |pe|::FOREIGN_EXEC_NATIVE_BINDING,
+        record_execution_id: 500u64,
+        realization_valid: true,
+        checked_execution_id: 500u64,
+        boundary_entry_plan_fingerprint: 888u64,
+        has_binding_native_target: true,
+        binding_native_target: 3u64,
+        has_valid_entry_mechanism: true,
+        matches_execution: true,
+        has_system_call: true,
+        has_x86_floating_control: false,
+        has_aarch64_floating_control: false,
+        callback_address_count: 0u64
+    };
+    require_ok(|pe|::rejoin_native_foreign_execution(@fixed_decl, @ni, @retained_rows[..], @calling_apps[..]) == |pe|::REPLAY_OK);
+    ni.has_x86_floating_control = true;
+    require_ok(|pe|::rejoin_native_foreign_execution(@fixed_decl, @ni, @retained_rows[..], @calling_apps[..]) == |pe|::REPLAY_ERR_NATIVE_SYSCALL_CONTROL_CUSTODY);
+    ni.has_x86_floating_control = false;
+    ni.callback_address_count = 1u64;
+    require_ok(|pe|::rejoin_native_foreign_execution(@fixed_decl, @ni, @retained_rows[..], @calling_apps[..]) == |pe|::REPLAY_ERR_NATIVE_CALLBACK_CUSTODY);
+}
+
+public machine test_replay_provider_executions_end_to_end(
+    _bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // Pool: "req.a"(0..5) "req.b"(5..10) "req.b.sel"(10..19) "req.c"(19..24) "req.exit"(24..32)
+    let pool: [u8; 32] = "req.areq.breq.b.selreq.creq.exit";
+    let sp_a: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 5u64 };
+    let sp_b: |pe|::ReqSpan = |pe|::ReqSpan { start: 5u64, len: 5u64 };
+    let sp_b_sel: |pe|::ReqSpan = |pe|::ReqSpan { start: 10u64, len: 9u64 };
+    let sp_c: |pe|::ReqSpan = |pe|::ReqSpan { start: 19u64, len: 5u64 };
+    let sp_exit: |pe|::ReqSpan = |pe|::ReqSpan { start: 24u64, len: 8u64 };
+
+    let plan_reqs: [|pe|::PlanRequirementEntry; 4] = [
+        |pe|::PlanRequirementEntry { requirement: sp_a, selected_requirement: sp_a },
+        |pe|::PlanRequirementEntry { requirement: sp_b, selected_requirement: sp_b_sel },
+        |pe|::PlanRequirementEntry { requirement: sp_c, selected_requirement: sp_c },
+        |pe|::PlanRequirementEntry { requirement: sp_exit, selected_requirement: sp_exit }
+    ];
+    let plans: [|pe|::SelectedProviderPlanRecord; 2] = [
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 100u64,
+            plan_digest: pe_digest(0x11u8),
+            req_start: 0u64,
+            req_count: 2u64,
+            external_applications_valid: true
+        },
+        |pe|::SelectedProviderPlanRecord {
+            report_identity: 200u64,
+            plan_digest: pe_digest(0x22u8),
+            req_start: 2u64,
+            req_count: 2u64,
+            external_applications_valid: true
+        }
+    ];
+
+    let boundaries: [|pe|::BoundaryDeclRecord; 4] = [
+        |pe|::BoundaryDeclRecord {
+            boundary_id: 1u64,
+            has_requirement_text: true,
+            requirement: sp_a,
+            completion_kind: |pe|::COMPLETION_NORMAL_RETURN,
+            external_completion_subkind: 0u8,
+            has_owned_activation: false,
+            owned_activation_operation: 0u64,
+            has_hosted_primitive_requirement: false,
+            has_declared_abi: false,
+            declared_abi_identity: 0u64
+        },
+        |pe|::BoundaryDeclRecord {
+            boundary_id: 2u64,
+            has_requirement_text: true,
+            requirement: sp_b,
+            completion_kind: |pe|::COMPLETION_NORMAL_RETURN,
+            external_completion_subkind: 0u8,
+            has_owned_activation: false,
+            owned_activation_operation: 0u64,
+            has_hosted_primitive_requirement: false,
+            has_declared_abi: false,
+            declared_abi_identity: 0u64
+        },
+        |pe|::BoundaryDeclRecord {
+            boundary_id: 3u64,
+            has_requirement_text: true,
+            requirement: sp_c,
+            completion_kind: |pe|::COMPLETION_NORMAL_RETURN,
+            external_completion_subkind: 0u8,
+            has_owned_activation: false,
+            owned_activation_operation: 0u64,
+            has_hosted_primitive_requirement: false,
+            has_declared_abi: false,
+            declared_abi_identity: 0u64
+        },
+        |pe|::BoundaryDeclRecord {
+            boundary_id: 4u64,
+            has_requirement_text: true,
+            requirement: sp_exit,
+            completion_kind: |pe|::COMPLETION_EXTERNAL,
+            external_completion_subkind: 1u8,
+            has_owned_activation: false,
+            owned_activation_operation: 0u64,
+            has_hosted_primitive_requirement: true,
+            has_declared_abi: false,
+            declared_abi_identity: 0u64
+        }
+    ];
+
+    let operations: [|pe|::TerminalOperationRecord; 2] = [
+        |pe|::TerminalOperationRecord {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            is_boundary_call: true,
+            boundary_id: 2u64
+        },
+        |pe|::TerminalOperationRecord {
+            machine_id: 10u64,
+            operation_id: 2u64,
+            is_boundary_call: true,
+            boundary_id: 3u64
+        }
+    ];
+    let completions: [|pe|::ExternalCompletionRecord; 1] = [|pe|::ExternalCompletionRecord { machine_id: 10u64, edge_id: 5u64, boundary_id: 4u64, external_completion_subkind: 1u8 }];
+
+    let exec_a: |pe|::ProviderExecutionIds = |pe|::ProviderExecutionIds {
+        provider_plan_report_identity: 100u64,
+        provider_execution_report_identity: 1001u64,
+        provider_execution_report_fingerprint: 11u64,
+        normalized_root_report_identity: 1u64,
+        boundary_contract_report_fingerprint: 101u64
+    };
+    let exec_b: |pe|::ProviderExecutionIds = |pe|::ProviderExecutionIds {
+        provider_plan_report_identity: 100u64,
+        provider_execution_report_identity: 1002u64,
+        provider_execution_report_fingerprint: 22u64,
+        normalized_root_report_identity: 2u64,
+        boundary_contract_report_fingerprint: 202u64
+    };
+    let exec_c: |pe|::ProviderExecutionIds = |pe|::ProviderExecutionIds {
+        provider_plan_report_identity: 200u64,
+        provider_execution_report_identity: 2001u64,
+        provider_execution_report_fingerprint: 33u64,
+        normalized_root_report_identity: 3u64,
+        boundary_contract_report_fingerprint: 303u64
+    };
+
+    // Out-of-order settlements (req.c then req.a + builtin) to exercise sort + dedup.
+    let settlements: [|pe|::BoundarySettlementRecord; 3] = [
+        |pe|::BoundarySettlementRecord {
+            boundary_id: 3u64,
+            execution_kind: |pe|::SETTLEMENT_EXEC_ADMITTED_PROVIDER,
+            provider_exec: exec_c
+        },
+        |pe|::BoundarySettlementRecord {
+            boundary_id: 1u64,
+            execution_kind: |pe|::SETTLEMENT_EXEC_BUILTIN,
+            provider_exec: exec_a
+        },
+        |pe|::BoundarySettlementRecord {
+            boundary_id: 1u64,
+            execution_kind: |pe|::SETTLEMENT_EXEC_ADMITTED_PROVIDER,
+            provider_exec: exec_a
+        }
+    ];
+
+    // Foreign calls:
+    // 0: req.b via same_stack_contribution (selected_requirement rewritten to req.b.sel)
+    // 1: req.c via system_call ProviderPlan commitment (dedups with settlement req.c!)
+    // 2: req.exit via CompilerImport on ExternalCompletion
+    let fcalls: [|pe|::ObjectForeignCallRecord; 3] = [
+        |pe|::ObjectForeignCallRecord {
+            machine_id: 10u64,
+            owner_kind: |pe|::CALL_SITE_OWNER_OPERATION,
+            owner_id: 1u64,
+            has_scalar_result: false,
+            has_boundary_entry_result: false,
+            callback_address_count: 0u64,
+            has_x86_floating_control: false,
+            has_aarch64_floating_control: false,
+            execution_kind: |pe|::FOREIGN_EXEC_PROVIDER,
+            provider_exec: exec_b,
+            fixed_input: pe_empty_fixed(),
+            compiler_import_input: pe_empty_ci(),
+            provider_binding_input: |pe|::ForeignProviderBindingInput {
+                execution_kind: |pe|::FOREIGN_EXEC_PROVIDER,
+                provider_exec: exec_b,
+                has_native_binding_receipt: false,
+                has_binding_requirement: true,
+                binding_requirement: sp_b_sel,
+                has_valid_entry_mechanism: true,
+                has_same_stack_contribution: true,
+                contrib_requirement: sp_b_sel,
+                contrib_plan_report_identity: 100u64,
+                contrib_plan_commitment: pe_digest(0x11u8),
+                has_system_call: false,
+                kernel_is_provider_plan: false,
+                kernel_plan_report_identity: 0u64,
+                kernel_plan_commitment: pe_digest(0u8),
+                has_x86_floating_control: false,
+                has_aarch64_floating_control: false,
+                callback_address_count: 0u64
+            },
+            native_input: pe_empty_native()
+        },
+        |pe|::ObjectForeignCallRecord {
+            machine_id: 10u64,
+            owner_kind: |pe|::CALL_SITE_OWNER_OPERATION,
+            owner_id: 2u64,
+            has_scalar_result: false,
+            has_boundary_entry_result: false,
+            callback_address_count: 0u64,
+            has_x86_floating_control: false,
+            has_aarch64_floating_control: false,
+            execution_kind: |pe|::FOREIGN_EXEC_PROVIDER,
+            provider_exec: exec_c,
+            fixed_input: pe_empty_fixed(),
+            compiler_import_input: pe_empty_ci(),
+            provider_binding_input: |pe|::ForeignProviderBindingInput {
+                execution_kind: |pe|::FOREIGN_EXEC_PROVIDER,
+                provider_exec: exec_c,
+                has_native_binding_receipt: false,
+                has_binding_requirement: true,
+                binding_requirement: sp_c,
+                has_valid_entry_mechanism: true,
+                has_same_stack_contribution: false,
+                contrib_requirement: |pe|::ReqSpan { start: 0u64, len: 0u64 },
+                contrib_plan_report_identity: 0u64,
+                contrib_plan_commitment: pe_digest(0u8),
+                has_system_call: true,
+                kernel_is_provider_plan: true,
+                kernel_plan_report_identity: 200u64,
+                kernel_plan_commitment: pe_digest(0x22u8),
+                has_x86_floating_control: false,
+                has_aarch64_floating_control: false,
+                callback_address_count: 0u64
+            },
+            native_input: pe_empty_native()
+        },
+        |pe|::ObjectForeignCallRecord {
+            machine_id: 10u64,
+            owner_kind: |pe|::CALL_SITE_OWNER_EXTERNAL_COMPLETION,
+            owner_id: 5u64,
+            has_scalar_result: false,
+            has_boundary_entry_result: false,
+            callback_address_count: 0u64,
+            has_x86_floating_control: false,
+            has_aarch64_floating_control: false,
+            execution_kind: |pe|::FOREIGN_EXEC_COMPILER_IMPORT,
+            provider_exec: exec_c,
+            fixed_input: pe_empty_fixed(),
+            compiler_import_input: |pe|::CompilerImportRejoinInput {
+                mechanism_is_compiler_import: true,
+                mechanism_selected_plan: pe_digest(0x22u8),
+                matches_execution: true,
+                binding_requirement: sp_exit,
+                has_binding_requirement: true
+            },
+            provider_binding_input: pe_empty_fpb(),
+            native_input: pe_empty_native()
+        }
+    ];
+
+    let reported: [|pe|::ProviderExecutionReportKey; 3] = [
+        |pe|::ProviderExecutionReportKey { requirement: sp_a, ids: exec_a },
+        |pe|::ProviderExecutionReportKey { requirement: sp_b_sel, ids: exec_b },
+        |pe|::ProviderExecutionReportKey { requirement: sp_c, ids: exec_c }
+    ];
+    let empty_retained: [|pe|::RetainedNativeBindingRecord; 0] = [];
+    let empty_apps: [|pe|::CallingApplicationRecord; 0] = [];
+    mutable scratch: [|pe|::ProviderExecutionReportKey; 8];
+
+    let ok_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @boundaries[..],
+        @operations[..],
+        @completions[..],
+        @settlements[..],
+        @fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[..],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(ok_res.status == |pe|::REPLAY_OK && ok_res.required_count == 3u64);
+
+    // Negative twin 1: NativeBinding in settlement custody is refused.
+    let bad_settlements: [|pe|::BoundarySettlementRecord; 1] = [|pe|::BoundarySettlementRecord { boundary_id: 1u64, execution_kind: |pe|::SETTLEMENT_EXEC_NATIVE_BINDING, provider_exec: exec_a }];
+    let bad_s_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @boundaries[..],
+        @operations[..],
+        @completions[..],
+        @bad_settlements[..],
+        @fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[..],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(bad_s_res.status == |pe|::REPLAY_ERR_NATIVE_BINDING_SETTLEMENT_CUSTODY);
+
+    // Negative twin 2: ExternalCompletion retaining returning-call custody is refused.
+    mutable bad_fcalls: [|pe|::ObjectForeignCallRecord; 3] = fcalls;
+    bad_fcalls[2u64].has_scalar_result = true;
+    let bad_ec_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @boundaries[..],
+        @operations[..],
+        @completions[..],
+        @settlements[..],
+        @bad_fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[..],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(bad_ec_res.status == |pe|::REPLAY_ERR_EXTERNAL_COMPLETION_RETURNING_CUSTODY);
+
+    // Negative twin 3: Reported roster missing an entry disagrees with image.
+    let short_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @boundaries[..],
+        @operations[..],
+        @completions[..],
+        @settlements[..],
+        @fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[0u64..2u64],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(short_res.status == |pe|::REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE);
 }
