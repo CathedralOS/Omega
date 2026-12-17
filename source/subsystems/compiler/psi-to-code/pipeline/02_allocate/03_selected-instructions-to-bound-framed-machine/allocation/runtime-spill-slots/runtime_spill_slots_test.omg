@@ -1,3 +1,4 @@
+use runtime_spill_admission.omg as rsa;
 use runtime_spill_core.omg as rsc;
 use runtime_spill_slots.omg as sl;
 
@@ -678,4 +679,144 @@ public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fa
         @empty_u[..],
         @block_u0_u200[..]
     ));
+}
+
+public machine test_runtime_spill_admission_reload_synthesis_and_streams()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let pair1: |rsa|::OperandPair = |rsa|::operand_pair(3u32, false, 0u32);
+    let pair2: |rsa|::OperandPair = |rsa|::operand_pair(3u32, true, 9u32);
+    require_ok(pair1.len == 1u8 && pair1.op0 == 3u32 && pair2.len == 2u8 && pair2.op0 == 3u32 && pair2.op1 == 9u32);
+
+    // 1. Indirect word reload with bits conversion (allocates addr_inst=10, load_inst=11, conv_inst=12; addr_reg=1, carrier_reg=2, reload_reg=3).
+    let spec_ind_conv: |rsa|::SpillAdmissionSpec = |rsa|::SpillAdmissionSpec {
+        width: |rsc|::SPILL_WIDTH_WORD,
+        transfer_kind: |rsa|::TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD,
+        direct_frame_load: false,
+        direct_frame_store: false,
+        direct_float_frame: false,
+        has_bits_conversion: true,
+        lineage: |rsa|::VictimLineageSpec {
+            kind: |rsa|::LINEAGE_SCALAR,
+            source_value: 77u64,
+            slot_id: 0u64,
+            byte_offset: 0u32
+        },
+        victim_id: 5u32,
+        victim_scalar_type: 2u64,
+        victim_class: 1u32,
+        victim_has_def_site: true,
+        victim_def_site: 4u32,
+        address_scalar_type: 1u64,
+        carrier_class: 0u32,
+        load_op0_ordinal: 0u16,
+        load_has_op1: true,
+        load_op1_ordinal: 1u16,
+        load_op1_class: 0u32,
+        store_has_op1: false,
+        store_op1_ordinal: 1u16,
+        store_op1_class: 0u32,
+        from_bits_op1_ordinal: 1u16,
+        to_bits_op1_ordinal: 1u16
+    };
+    let r1: |rsa|::ReloadSynthesis = |rsa|::synthesize_reload(spec_ind_conv, 8u32, 5u32, 10u32, 1u32);
+    require_ok(r1.status == |rsa|::ADM_OK && r1.next_instruction == 13u32 && r1.next_register == 4u32);
+    require_ok(r1.stream_reg_count == 3u8 && r1.stream_reg_ids[0u64] == 1u32 && r1.stream_reg_ids[1u64] == 2u32 && r1.stream_reg_ids[2u64] == 3u32);
+    require_ok(r1.stream_inst_count == 3u8 && r1.stream_inst_ids[0u64] == 10u32 && r1.stream_inst_ids[1u64] == 11u32 && r1.stream_inst_ids[2u64] == 12u32);
+    require_ok(r1.load_inst.kind == |rsa|::SYNTH_INST_LOAD64 && r1.load_inst.operand_len == 2u8 && r1.load_inst.op0 == 1u32 && r1.load_inst.op1 == 2u32);
+    require_ok(r1.convert_inst.present && r1.convert_inst.op0 == 2u32 && r1.convert_inst.op1 == 3u32);
+    require_ok(r1.reload_register.origin.kind == |rsa|::ORIGIN_INST_RESULT && r1.reload_register.origin.instruction_id == 12u32 && r1.reload_register.origin.source_value == 77u64);
+
+    // 2. Direct Packed128 reload with address scratch (load_inst=20; reload_reg=5, scratch_reg=6).
+    mutable spec_p128: |rsa|::SpillAdmissionSpec = spec_ind_conv;
+    spec_p128.width = |rsc|::SPILL_WIDTH_PACKED128;
+    spec_p128.direct_frame_load = true;
+    spec_p128.has_bits_conversion = false;
+    spec_p128.lineage = |rsa|::VictimLineageSpec {
+        kind: |rsa|::LINEAGE_SCRATCH,
+        source_value: 0u64,
+        slot_id: 0u64,
+        byte_offset: 0u32
+    };
+    let r2: |rsa|::ReloadSynthesis = |rsa|::synthesize_reload(spec_p128, 9u32, 5u32, 20u32, 5u32);
+    require_ok(r2.status == |rsa|::ADM_OK && r2.load_inst.kind == |rsa|::SYNTH_INST_PACKED_LOAD128_FRAME && r2.load_inst.slot_id == 9u32);
+    require_ok(r2.stream_reg_count == 2u8 && r2.stream_reg_ids[0u64] == 5u32 && r2.stream_reg_ids[1u64] == 6u32);
+    require_ok(r2.load_inst.operand_len == 2u8 && r2.load_inst.op0 == 5u32 && r2.load_inst.op1 == 6u32);
+
+    // 3. Direct wide vector (Packed256) reload refused; u32::MAX overflows cleanly.
+    mutable spec_bad_wide: |rsa|::SpillAdmissionSpec = spec_p128;
+    spec_bad_wide.width = |rsc|::SPILL_WIDTH_PACKED256;
+    require_ok(|rsa|::synthesize_reload(spec_bad_wide, 9u32, 5u32, 20u32, 5u32).status == |rsa|::ADM_ERR_UNSUPPORTED_DIRECT_WIDE);
+    require_ok(|rsa|::synthesize_reload(spec_p128, 9u32, 5u32, |rsc|::U32_MAX_VAL, 5u32).status == |rsa|::ADM_ERR_IDENTITY_OVERFLOW);
+}
+
+public machine test_runtime_spill_admission_store_synthesis_and_streams()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    let base: |rsa|::SpillAdmissionSpec = |rsa|::SpillAdmissionSpec {
+        width: |rsc|::SPILL_WIDTH_WORD,
+        transfer_kind: |rsa|::TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME,
+        direct_frame_load: true,
+        direct_frame_store: true,
+        direct_float_frame: false,
+        has_bits_conversion: true,
+        lineage: |rsa|::VictimLineageSpec {
+            kind: |rsa|::LINEAGE_STRUCTURAL,
+            source_value: 0u64,
+            slot_id: 3u64,
+            byte_offset: 16u32
+        },
+        victim_id: 5u32,
+        victim_scalar_type: 2u64,
+        victim_class: 1u32,
+        victim_has_def_site: false,
+        victim_def_site: 0u32,
+        address_scalar_type: 1u64,
+        carrier_class: 0u32,
+        load_op0_ordinal: 0u16,
+        load_has_op1: false,
+        load_op1_ordinal: 1u16,
+        load_op1_class: 0u32,
+        store_has_op1: true,
+        store_op1_ordinal: 1u16,
+        store_op1_class: 0u32,
+        from_bits_op1_ordinal: 1u16,
+        to_bits_op1_ordinal: 1u16
+    };
+
+    // 1. Word store with bits conversion + address scratch: conv=20, store=21; carrier=5, scratch=6.
+    let s1: |rsa|::StoreSynthesis = |rsa|::synthesize_store(base, 12u32, 4u32, 20u32, 5u32);
+    require_ok(s1.status == |rsa|::ADM_OK && s1.next_instruction == 22u32 && s1.next_register == 7u32);
+    require_ok(s1.stream_reg_count == 2u8 && s1.stream_reg_ids[0u64] == 5u32 && s1.stream_reg_ids[1u64] == 6u32);
+    require_ok(s1.stream_inst_count == 2u8 && s1.stream_inst_ids[0u64] == 20u32 && s1.stream_inst_ids[1u64] == 21u32);
+    require_ok(s1.convert_inst.present && s1.convert_inst.op0 == 4u32 && s1.convert_inst.op1 == 5u32);
+    require_ok(s1.store_inst.kind == |rsa|::SYNTH_INST_STORE64 && s1.store_inst.operand_len == 2u8 && s1.store_inst.op0 == 5u32 && s1.store_inst.op1 == 6u32);
+    require_ok(s1.carrier_register.origin.kind == |rsa|::ORIGIN_STRUCTURAL_OBS && s1.carrier_register.origin.slot_id == 3u64 && s1.carrier_register.origin.byte_offset == 16u32);
+
+    // 2. Indirect Packed256 store: FrameAddress=30, PackedStore256=31; addr_reg=10.
+    mutable p256: |rsa|::SpillAdmissionSpec = base;
+    p256.width = |rsc|::SPILL_WIDTH_PACKED256;
+    p256.transfer_kind = |rsa|::TRANSFER_PACKED256_INDIRECT;
+    p256.direct_frame_store = false;
+    p256.has_bits_conversion = false;
+    let s2: |rsa|::StoreSynthesis = |rsa|::synthesize_store(p256, 15u32, 4u32, 30u32, 10u32);
+    require_ok(s2.status == |rsa|::ADM_OK && s2.stream_reg_count == 1u8 && s2.stream_reg_ids[0u64] == 10u32);
+    require_ok(s2.stream_inst_count == 2u8 && s2.stream_inst_ids[0u64] == 30u32 && s2.stream_inst_ids[1u64] == 31u32);
+    require_ok(s2.address_inst.kind == |rsa|::SYNTH_INST_FRAME_ADDRESS && s2.store_inst.kind == |rsa|::SYNTH_INST_PACKED_STORE256);
+    require_ok(s2.store_inst.op0 == 10u32 && s2.store_inst.op1 == 4u32);
+
+    // 3. Direct float frame store without scratch.
+    mutable flt: |rsa|::SpillAdmissionSpec = base;
+    flt.direct_float_frame = true;
+    flt.store_has_op1 = false;
+    let s3: |rsa|::StoreSynthesis = |rsa|::synthesize_store(flt, 16u32, 4u32, 40u32, 10u32);
+    require_ok(s3.status == |rsa|::ADM_OK && s3.stream_reg_count == 0u8 && s3.stream_inst_count == 1u8);
+    require_ok(s3.store_inst.kind == |rsa|::SYNTH_INST_STORE_FLOAT64_FRAME && s3.store_inst.operand_len == 1u8 && s3.store_inst.op0 == 4u32);
+
+    // 4. Invalid transfer kind on indirect packed store fails closed.
+    mutable bad_p: |rsa|::SpillAdmissionSpec = p256;
+    bad_p.transfer_kind = |rsa|::TRANSFER_GPR_WORD_DIRECT_FRAME;
+    require_ok(|rsa|::synthesize_store(bad_p, 15u32, 4u32, 30u32, 10u32).status == |rsa|::ADM_ERR_INVALID_TRANSFER_KIND);
 }
