@@ -1830,10 +1830,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
         if caller_plan.state_index != 0 {
             continue;
         }
-        let Some(spec_id) = caller_plan.spec_id else {
-            continue;
-        };
-        let spec_type_args = context.prepared.specialization_type_args(spec_id);
+        let spec_type_args = context.plan_type_args(caller_plan);
         if spec_type_args.is_empty() {
             continue;
         }
@@ -1939,8 +1936,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                         .find(|plan| plan.machine_id == target_machine_id)
                         .copied();
                     let plan_spec_args: Vec<u32> = plan_info
-                        .and_then(|plan| plan.spec_id)
-                        .map(|sid| context.prepared.specialization_type_args(sid).to_vec())
+                        .map(|plan| context.plan_type_args(&plan).to_vec())
                         .unwrap_or_default();
                     let Some(signature) = signatures.get_mut(target_machine_id) else {
                         continue;

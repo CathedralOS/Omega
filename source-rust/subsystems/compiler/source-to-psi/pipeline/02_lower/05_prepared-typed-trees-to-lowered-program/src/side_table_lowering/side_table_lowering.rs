@@ -659,6 +659,7 @@ pub struct SideTableLoweredConformanceMember {
     pub conformance_symbol_id: u32,
     pub method_name: String,
     pub machine_id: MachineId,
+    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
 }
 
 /// One boundary trait method realized by a side-table provider conformance.
@@ -666,6 +667,7 @@ pub struct SideTableProviderMethodInput<'a> {
     pub method_name: &'a str,
     pub requirement_name: &'a str,
     pub candidate_machine: MachineId,
+    pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
     pub parameter_types: &'a [&'a str],
     pub result_type: Option<&'a str>,
 }
@@ -805,13 +807,20 @@ pub fn attach_side_table_provider_selections(
         }
 
         for method in selection.methods {
-            let Some(boundary) = elaboration
-                .module
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|row| identities.text(row.identity) == Some(method.requirement_name))
-            else {
+            let Some(boundary) = (match method.boundary_id {
+                Some(target_boundary_id) => elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .find(|row| row.id == target_boundary_id),
+                None => elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
+            }) else {
                 continue;
             };
             let boundary_id = boundary.id;
@@ -1148,6 +1157,158 @@ pub fn lower_with_mathematics(
         true,
     )?;
     Ok((elaboration, mathematics))
+}
+
+fn resolve_side_table_numeric_intrinsic(
+    module: &terminal_psi::TerminalModule,
+    name: &str,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Option<numerics::intrinsics::NumericIntrinsic> {
+    use numerics::arithmetic::ArithmeticDomain;
+    use numerics::integer_carrier::{FixedInteger, IntegerSign};
+    use numerics::intrinsics::{
+        FloatBuiltin, NumericIntrinsic, NumericResult, NumericType, PrimitiveFloatBinaryOperation,
+    };
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+
+    let scalar_to_numeric = |scalar: ScalarType| -> Option<NumericType> {
+        match scalar {
+            ScalarType::Integer(carrier) => semantic_vocabulary::fixed_integer_type(carrier)
+                .ok()
+                .map(NumericType::Integer),
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(NumericType::F32),
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(NumericType::F64),
+            ScalarType::Boolean | ScalarType::Callable(_) => None,
+        }
+    };
+
+    if let Some(operation) = match name {
+        "Float::add" => Some(PrimitiveFloatBinaryOperation::Add),
+        "Float::subtract" => Some(PrimitiveFloatBinaryOperation::Subtract),
+        "Float::multiply" => Some(PrimitiveFloatBinaryOperation::Multiply),
+        "Float::divide" => Some(PrimitiveFloatBinaryOperation::Divide),
+        "Float::equal" => Some(PrimitiveFloatBinaryOperation::Equal),
+        "Float::not_equal" => Some(PrimitiveFloatBinaryOperation::NotEqual),
+        "Float::less" => Some(PrimitiveFloatBinaryOperation::Less),
+        "Float::less_or_equal" => Some(PrimitiveFloatBinaryOperation::LessOrEqual),
+        "Float::greater" => Some(PrimitiveFloatBinaryOperation::Greater),
+        "Float::greater_or_equal" => Some(PrimitiveFloatBinaryOperation::GreaterOrEqual),
+        _ => None,
+    } {
+        let format = match boundary.scalar_parameters.first() {
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)) => {
+                numeric_literals::FloatFormat::F32
+            }
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)) => {
+                numeric_literals::FloatFormat::F64
+            }
+            _ => return None,
+        };
+        return Some(NumericIntrinsic::FloatBinary { operation, format });
+    }
+
+    let (namespace, method_name) = name.rsplit_once("::")?;
+    let target = match namespace {
+        "F32" => NumericType::F32,
+        "F64" => NumericType::F64,
+        _ => {
+            let (sign, digits) = if let Some(digits) = namespace.strip_prefix('I') {
+                (IntegerSign::Signed, digits)
+            } else {
+                (IntegerSign::Unsigned, namespace.strip_prefix('U')?)
+            };
+            NumericType::Integer(FixedInteger::from_decimal_digits(sign, digits)?)
+        }
+    };
+    let meaning = if let Some(source_name) = method_name.strip_prefix("from_") {
+        let source = match source_name {
+            "f32" => NumericType::F32,
+            "f64" => NumericType::F64,
+            _ => NumericType::Integer(FixedInteger::from_decimal_spelling(source_name)?),
+        };
+        let domain = if target.is_float() {
+            ArithmeticDomain::Exact
+        } else if let terminal_psi::BoundaryMachineResult::Scalar(qualified) = &boundary.result {
+            if qualified.qualifications == semantic_vocabulary::ScalarQualificationSetId::ZERO {
+                if !boundary.crash_routes.is_empty() {
+                    ArithmeticDomain::Trapping
+                } else {
+                    ArithmeticDomain::Exact
+                }
+            } else if let Some([domain_id]) =
+                terminal_semantics::scalar_qualifications::qualification_domains(
+                    module,
+                    qualified.qualifications,
+                )
+                && let Some(scalar_domain) =
+                    terminal_semantics::scalar_qualifications::scalar_domain(module, *domain_id)
+            {
+                if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
+                    module,
+                    scalar_domain,
+                    qualified.scalar_type,
+                    ArithmeticDomain::Saturating,
+                ) {
+                    ArithmeticDomain::Saturating
+                } else if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
+                    module,
+                    scalar_domain,
+                    qualified.scalar_type,
+                    ArithmeticDomain::Trapping,
+                ) {
+                    ArithmeticDomain::Trapping
+                } else if terminal_semantics::scalar_qualifications::matches_arithmetic_policy(
+                    module,
+                    scalar_domain,
+                    qualified.scalar_type,
+                    ArithmeticDomain::Wrapping,
+                ) {
+                    ArithmeticDomain::Wrapping
+                } else {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        };
+        NumericIntrinsic::Conversion {
+            source,
+            target,
+            domain,
+        }
+    } else {
+        let format = match target {
+            NumericType::F32 => numeric_literals::FloatFormat::F32,
+            NumericType::F64 => numeric_literals::FloatFormat::F64,
+            _ => return None,
+        };
+        if method_name == "negate" {
+            NumericIntrinsic::Negation(format)
+        } else {
+            FloatBuiltin::from_name(method_name)?.intrinsic(format)
+        }
+    };
+    let signature = meaning.signature()?;
+    let result = match &boundary.result {
+        terminal_psi::BoundaryMachineResult::Scalar(qualified) => match qualified.scalar_type {
+            ScalarType::Boolean => Some(NumericResult::Boolean),
+            other => scalar_to_numeric(other).map(NumericResult::Primitive),
+        },
+        terminal_psi::BoundaryMachineResult::Structural(_) => Some(NumericResult::FloatClass),
+        terminal_psi::BoundaryMachineResult::Unit => None,
+    };
+    signature
+        .accepts(
+            boundary
+                .scalar_parameters
+                .iter()
+                .copied()
+                .map(scalar_to_numeric),
+            result,
+        )
+        .then_some(meaning)
 }
 
 fn lower_from_side_tables_internal(
@@ -2096,17 +2257,33 @@ fn lower_from_side_tables_internal(
         else {
             continue;
         };
-        if let Some(meaning) = resolve_canonical_float_boundary_intrinsic(name, boundary) {
+        if let Some(meaning) =
+            resolve_side_table_numeric_intrinsic(&elaboration.module, name, boundary)
+                .or_else(|| resolve_canonical_float_boundary_intrinsic(name, boundary))
+        {
             float_boundaries.push((index, meaning));
         }
     }
     for (index, meaning) in float_boundaries {
         let boundary = &mut elaboration.module.interfaces.boundary_machines[index];
-        let _ = terminal_semantics::numeric_primitives::populate_canonical_boundary(
+        let saved_result_qualifications = match &boundary.result {
+            terminal_psi::BoundaryMachineResult::Scalar(qualified) => {
+                Some(qualified.qualifications)
+            }
+            _ => None,
+        };
+        if terminal_semantics::numeric_primitives::populate_canonical_boundary(
             meaning,
             boundary,
             &mut identities,
-        );
+        )
+        .is_ok()
+            && let Some(qual) = saved_result_qualifications
+            && qual != semantic_vocabulary::ScalarQualificationSetId::ZERO
+            && let terminal_psi::BoundaryMachineResult::Scalar(ref mut qualified) = boundary.result
+        {
+            qualified.qualifications = qual;
+        }
     }
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
@@ -2163,10 +2340,17 @@ fn lower_from_side_tables_internal(
                 .name
                 .as_str(context.syntax)
                 .to_owned();
+            let boundary_id = plan.synthetic_spec.and_then(|idx| {
+                context
+                    .synthetic_conformance_specs
+                    .get(idx)
+                    .map(|spec| spec.boundary_id)
+            });
             Some(SideTableLoweredConformanceMember {
                 conformance_symbol_id: conformance_symbol.raw(),
                 method_name,
                 machine_id: plan.machine_id,
+                boundary_id,
             })
         })
         .collect();

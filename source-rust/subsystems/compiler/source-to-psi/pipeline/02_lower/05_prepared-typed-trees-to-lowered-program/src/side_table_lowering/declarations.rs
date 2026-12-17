@@ -265,6 +265,7 @@ pub(crate) fn lower_declarations_and_signatures(
             context,
             bootstrap_machine,
             None,
+            None,
             symbol_id,
             machine_decl,
             first_state,
@@ -418,6 +419,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 &mut signatures,
                 source,
                 Some(spec_id),
+                None,
                 entry.declaration_symbol_id,
                 entry.type_args.is_empty(),
             )?;
@@ -460,7 +462,15 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+            plan_machine_states(
+                context,
+                &mut signatures,
+                source,
+                None,
+                None,
+                symbol_id,
+                true,
+            )?;
         }
         // Also plan any reachable monomorphic operator machines or data cleanup machines
         // not directly registered in `prepared.specs`.
@@ -503,7 +513,15 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+            plan_machine_states(
+                context,
+                &mut signatures,
+                source,
+                None,
+                None,
+                symbol_id,
+                true,
+            )?;
         }
     } else {
         for &(symbol_id, source) in &machine_sources {
@@ -525,9 +543,24 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+            plan_machine_states(
+                context,
+                &mut signatures,
+                source,
+                None,
+                None,
+                symbol_id,
+                true,
+            )?;
         }
     }
+
+    plan_specialized_provider_conformance_members(
+        context,
+        &mut signatures,
+        &machine_sources,
+        provider_conformance_symbols,
+    )?;
 
     // Pass 5: Wire `dropped by <cleanup>` selections onto their lowered `RecordType`s
     // after all machine signatures have been lowered, enforcing the spec cleanup signature
@@ -582,6 +615,86 @@ pub(crate) fn lower_declarations_and_signatures(
     }
 
     Ok(signatures)
+}
+
+fn plan_specialized_provider_conformance_members(
+    context: &mut SideTableContext<'_>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    machine_sources: &[(u32, MachineSource)],
+    provider_conformance_symbols: &[u32],
+) -> Checked<()> {
+    if provider_conformance_symbols.is_empty() || context.specialized_boundary_methods.is_empty() {
+        return Ok(());
+    }
+    let specialized_boundaries = context.specialized_boundary_methods.clone();
+    for &conformance_symbol in provider_conformance_symbols {
+        let Some(conformance_item) = context.item_for_symbol(conformance_symbol) else {
+            continue;
+        };
+        let Item::Conformance(conformance) = context.syntax.items.item(conformance_item) else {
+            continue;
+        };
+        let conf_trait_name = conformance.trait_name.as_str(context.syntax);
+        let conf_trait_leaf = conf_trait_name
+            .rsplit("::")
+            .next()
+            .unwrap_or(conf_trait_name)
+            .to_owned();
+        for boundary_spec in &specialized_boundaries {
+            if boundary_spec.trait_name != conf_trait_leaf {
+                continue;
+            }
+            let matching_member = machine_sources.iter().copied().find(|&(_, candidate)| {
+                matches!(
+                    candidate,
+                    MachineSource::ConformanceMember {
+                        conformance_item: item,
+                        ..
+                    } if item == conformance_item
+                ) && context.machine_decl(candidate).is_some_and(|decl| {
+                    decl.name.as_str(context.syntax) == boundary_spec.method_name
+                        && !decl.type_parameters.is_empty()
+                })
+            });
+            let Some((member_symbol, member_source)) = matching_member else {
+                continue;
+            };
+            let already_planned = context.machine_plans.iter().any(|plan| {
+                plan.source == member_source
+                    && plan.synthetic_spec.is_some_and(|idx| {
+                        context.synthetic_conformance_specs[idx].boundary_id
+                            == boundary_spec.boundary_id
+                    })
+            });
+            if already_planned {
+                continue;
+            }
+            let synth_idx = context.synthetic_conformance_specs.len();
+            context
+                .synthetic_conformance_specs
+                .push(super::context::SyntheticConformanceSpec {
+                    type_args: boundary_spec.type_args.clone(),
+                    const_overrides: boundary_spec.const_overrides.clone(),
+                    boundary_id: boundary_spec.boundary_id,
+                });
+            let prev_overrides = std::mem::replace(
+                &mut context.active_const_overrides,
+                boundary_spec.const_overrides.clone(),
+            );
+            let plan_result = plan_machine_states(
+                context,
+                signatures,
+                member_source,
+                None,
+                Some(synth_idx),
+                member_symbol,
+                false,
+            );
+            context.active_const_overrides = prev_overrides;
+            plan_result?;
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -835,11 +948,13 @@ fn index_item_tree(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
     source: MachineSource,
     spec_id: Option<SpecId>,
+    synthetic_spec: Option<usize>,
     declaration_symbol_id: u32,
     is_monomorphic: bool,
 ) -> Checked<()> {
@@ -862,6 +977,7 @@ fn plan_machine_states(
             context,
             machine_id,
             spec_id,
+            synthetic_spec,
             declaration_symbol_id,
             machine_decl,
             state,
@@ -939,6 +1055,7 @@ fn plan_machine_states(
         context.machine_plans.push(LoweredMachinePlan {
             machine_id,
             spec_id,
+            synthetic_spec,
             source,
             state_index,
         });
@@ -946,10 +1063,12 @@ fn plan_machine_states(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     spec_id: Option<SpecId>,
+    synthetic_spec: Option<usize>,
     declaration_symbol_id: u32,
     machine_decl: &Machine,
     state: Option<&State>,
@@ -963,11 +1082,13 @@ fn lower_machine_signature(
         declaration_symbol_id,
         state,
         spec_id,
+        synthetic_spec,
     );
     context.active_type_parameters = prev_active_tparams;
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_machine_signature_inner(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -975,10 +1096,19 @@ fn lower_machine_signature_inner(
     declaration_symbol_id: u32,
     state: Option<&State>,
     spec_id: Option<SpecId>,
+    synthetic_spec: Option<usize>,
 ) -> Checked<Signature> {
-    let spec_type_args: Vec<u32> = spec_id
-        .map(|id| context.prepared.specialization_type_args(id).to_vec())
-        .unwrap_or_default();
+    let spec_type_args: Vec<u32> = if let Some(id) = spec_id {
+        context.prepared.specialization_type_args(id).to_vec()
+    } else if let Some(synth_idx) = synthetic_spec {
+        context
+            .synthetic_conformance_specs
+            .get(synth_idx)
+            .map(|spec| spec.type_args.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     let mut parameters = Vec::new();
     let mut erased = Vec::new();
@@ -2837,7 +2967,14 @@ fn register_boundary_trait_method(
     {
         return None;
     }
-    let qualified = format!("{trait_name}::{method_name}");
+    let qualified = if type_args.is_empty() {
+        format!("{trait_name}::{method_name}")
+    } else {
+        format!(
+            "{trait_name}::{method_name}#{}",
+            context.specialized_boundary_methods.len() + 1
+        )
+    };
     let boundary_id = context.register_boundary(0, None, qualified, signature);
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
@@ -3194,6 +3331,13 @@ fn register_specialized_generic_boundary_methods(
                             const_overrides.push((idx, val));
                             continue;
                         }
+                        if prepared_source::side_table::decode_spec_callable(caller_raw).is_some()
+                            || (caller_raw & 0x4000_0000) != 0
+                        {
+                            type_args[idx] = caller_raw;
+                            satisfied_erased_const[idx] = true;
+                            continue;
+                        }
                     } else if let Some(cid) = TypeId::new(caller_raw)
                         && !matches!(
                             context.typed.type_pool.kind(cid),
@@ -3205,12 +3349,24 @@ fn register_specialized_generic_boundary_methods(
                     }
                 }
                 // Non-integer `const` static argument (e.g. callable machine `::<identity>` or
-                // forwarded callable parameter `::<Callback>`): does not enter the boundary's
-                // runtime ABI signature, and contract lowering will still fail closed if it is
-                // referenced as an integer constant.
+                // forwarded callable parameter `::<Callback>`): encode its FNV-1a callable tag
+                // so specialized provider conformance members resolve the concrete callback target.
                 if is_const_param
                     && (!static_arg.path.is_empty() || static_arg.type_reference.is_valid())
                 {
+                    if let Some(leaf_name) = static_arg
+                        .path
+                        .last()
+                        .map(|ident| ident.as_str(context.syntax))
+                        .or(arg_ident_name)
+                    {
+                        let mut hash: u32 = 2_166_136_261;
+                        for byte in leaf_name.as_bytes() {
+                            hash ^= u32::from(*byte);
+                            hash = hash.wrapping_mul(16_777_619);
+                        }
+                        type_args[idx] = (hash & 0x3fff_ffff) | 0x4000_0000;
+                    }
                     satisfied_erased_const[idx] = true;
                 }
             }
@@ -3318,6 +3474,15 @@ fn register_specialized_generic_boundary_methods(
                 let Some(id) = lowered else {
                     continue;
                 };
+                context.specialized_boundary_methods.push(
+                    super::context::SpecializedBoundaryMethod {
+                        trait_name: trait_name.clone(),
+                        method_name: method_name.clone(),
+                        boundary_id: id,
+                        type_args: type_args.clone(),
+                        const_overrides: const_overrides.clone(),
+                    },
+                );
                 registered_specializations.push((sig_handle, type_args, const_overrides, id));
                 id
             };
