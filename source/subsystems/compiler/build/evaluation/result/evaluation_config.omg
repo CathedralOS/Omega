@@ -5,6 +5,64 @@ public const SUBJECT_ENTRY_ONLY: u8 = 0u8;
 public const SUBJECT_NEEDS_OWNER_CHECK: u8 = 1u8;
 public const SUBJECT_CHECKED: u8 = 2u8;
 
+// Source origins and dependency scopes for source-free executed-entry rejoin (`#19982`).
+public const SOURCE_ORIGIN_USER: u8 = 0u8;
+public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const SOURCE_ORIGIN_GENERATED: u8 = 2u8;
+
+public const DEP_SCOPE_BUILD: u8 = 0u8;
+public const DEP_SCOPE_PRODUCT: u8 = 1u8;
+
+// Outcomes of `rejoin_executed_build_entry` and `selected_machine_identity_from_entries` (`#19982`).
+public const REJOIN_OK: u8 = 0u8;
+public const REJOIN_NONE: u8 = 1u8;
+public const REJOIN_ERR_ABSENT_OR_CHANGED: u8 = 2u8;
+public const REJOIN_ERR_AMBIGUOUS: u8 = 3u8;
+public const REJOIN_ERR_OUTSIDE_ADMITTED_BUILD_SOURCES: u8 = 4u8;
+public const REJOIN_ERR_MISSING_CALLABLE_ID: u8 = 5u8;
+
+public data SourceCaptureDescriptor [copy] {
+    source_id: u64;
+    path_hash: u64;
+    package_root_hash: u64;
+    origin: u8;
+    resolution_stratum: u8;
+    dependency_scope: u8;
+    has_package_identity: bool;
+    package_identity_hash: u64;
+    source_text_hash: u64;
+    is_default_build_path: bool;
+}
+
+public data ExecutedEntryDescriptor [copy] {
+    is_machine_symbol: bool;
+    span_start: u64;
+    span_end: u64;
+    source: SourceCaptureDescriptor;
+}
+
+public data ExecutedEntryCandidate [copy] {
+    candidate_id: u64;
+    span_start: u64;
+    span_end: u64;
+    source: SourceCaptureDescriptor;
+    source_is_selected: bool;
+    has_callable_identity: bool;
+    callable_identity_hash: u64;
+}
+
+public data EntryRejoinResult [copy] {
+    status: u8;
+    matched_id: u64;
+    matched_index: u64;
+}
+
+public data SelectedMachineIdentityResult [copy] {
+    status: u8;
+    matched_id: u64;
+    callable_identity_hash: u64;
+}
+
 public data ComputedBuildConfigSummary [copy] {
     config_identity: u64;
     enabled_unsafe_mask: u64;
@@ -211,5 +269,161 @@ public machine same_evaluated_build_observations(
                 false -> false
             },
         false -> false
+    }
+}
+
+// Mirrors `source_admission::SourceFile::continues_capture_of`:
+// an anonymous earlier capture may be continued by an owned capture of the same
+// file, whereas an already-owned capture cannot change package owner.
+public machine source_continues_capture_of(
+    candidate: SourceCaptureDescriptor,
+    earlier: SourceCaptureDescriptor
+) -> bool {
+    let owner_continues: bool = match earlier.has_package_identity {
+        false -> true,
+        true -> candidate.has_package_identity && candidate.package_identity_hash == earlier.package_identity_hash
+    };
+    candidate.path_hash == earlier.path_hash && candidate.package_root_hash == earlier.package_root_hash && candidate.origin == earlier.origin
+        && candidate.resolution_stratum == earlier.resolution_stratum && candidate.dependency_scope == earlier.dependency_scope && candidate.source_text_hash == earlier.source_text_hash
+        && owner_continues
+}
+
+// Mirrors `configuration.rs::ExecutedBuildEntry::rejoin_from_entries` (`#19982`):
+// rejoins a retained executed Build entry against source-free candidate
+// coordinates without touching legacy `TypedTrees`, enforcing unique selection,
+// capture continuation, and admitted Build source custody.
+public machine rejoin_executed_build_entry(
+    entry: ExecutedEntryDescriptor,
+    candidates: @[ExecutedEntryCandidate]
+) -> EntryRejoinResult
+    ensures result.status != REJOIN_OK || result.matched_index < candidates.length
+{
+    match !entry.is_machine_symbol {
+        true -> EntryRejoinResult {
+                status: REJOIN_ERR_ABSENT_OR_CHANGED,
+                matched_id: 0u64,
+                matched_index: 0u64
+            },
+        false -> {
+            let scan_res: EntryRejoinResult = scan_candidates(entry, candidates, 0u64, false, 0u64, 0u64);
+            match scan_res.status != REJOIN_OK {
+                true -> scan_res,
+                false -> {
+                    let matched: ExecutedEntryCandidate = candidates[scan_res.matched_index];
+                    let toolchain_default: bool = entry.source.origin == SOURCE_ORIGIN_TOOLCHAIN && entry.source.is_default_build_path && !entry.source.has_package_identity
+                        && entry.source.dependency_scope == DEP_SCOPE_BUILD;
+                    match toolchain_default {
+                        true -> scan_res,
+                        false -> {
+                            let same_owner: bool = matched.source.has_package_identity == entry.source.has_package_identity && (!entry.source.has_package_identity
+                                || matched.source.package_identity_hash == entry.source.package_identity_hash);
+                            let requested: bool = same_owner || (!entry.source.has_package_identity && matched.source.origin == SOURCE_ORIGIN_USER);
+                            let admitted: bool = matched.source_is_selected && matched.source.origin != SOURCE_ORIGIN_TOOLCHAIN && matched.source.dependency_scope == DEP_SCOPE_BUILD
+                                && requested;
+                            match admitted {
+                                true -> scan_res,
+                                false -> EntryRejoinResult {
+                                        status: REJOIN_ERR_OUTSIDE_ADMITTED_BUILD_SOURCES,
+                                        matched_id: 0u64,
+                                        matched_index: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_candidates(
+        entry: ExecutedEntryDescriptor,
+        rows: @[ExecutedEntryCandidate],
+        index: u64,
+        has_selected: bool,
+        selected_id: u64,
+        selected_index: u64
+    ) -> EntryRejoinResult
+        requires index <= rows.length
+        requires !has_selected || selected_index < rows.length
+        ensures result.status != REJOIN_OK || result.matched_index < rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false ->
+                match has_selected {
+                    true -> EntryRejoinResult {
+                            status: REJOIN_OK,
+                            matched_id: selected_id,
+                            matched_index: selected_index
+                        },
+                    false -> EntryRejoinResult {
+                            status: REJOIN_ERR_ABSENT_OR_CHANGED,
+                            matched_id: 0u64,
+                            matched_index: 0u64
+                        }
+                },
+            true -> {
+                let row: ExecutedEntryCandidate = rows[index];
+                let matches_row: bool = row.span_start == entry.span_start && row.span_end == entry.span_end && row.source_is_selected && source_continues_capture_of(
+                    row.source,
+                    entry.source
+                );
+                match !matches_row {
+                    true -> scan_candidates(entry, rows, index + 1u64, has_selected, selected_id, selected_index),
+                    false ->
+                        match has_selected && selected_id != row.candidate_id {
+                            true -> EntryRejoinResult {
+                                    status: REJOIN_ERR_AMBIGUOUS,
+                                    matched_id: 0u64,
+                                    matched_index: 0u64
+                                },
+                            false -> scan_candidates(entry, rows, index + 1u64, true, row.candidate_id, index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `configuration.rs::ComputedBuildConfig::selected_machine_identity_from_entries` (`#19982`):
+// returns `REJOIN_NONE` when no executed entry is recorded, otherwise rejoins the
+// entry and verifies a resolved callable identity is present.
+public machine selected_machine_identity_from_entries(
+    has_executed_entry: bool,
+    entry: ExecutedEntryDescriptor,
+    candidates: @[ExecutedEntryCandidate]
+) -> SelectedMachineIdentityResult {
+    match !has_executed_entry {
+        true -> SelectedMachineIdentityResult {
+                status: REJOIN_NONE,
+                matched_id: 0u64,
+                callable_identity_hash: 0u64
+            },
+        false -> {
+            let rejoined: EntryRejoinResult = rejoin_executed_build_entry(entry, candidates);
+            match rejoined.status != REJOIN_OK {
+                true -> SelectedMachineIdentityResult {
+                        status: rejoined.status,
+                        matched_id: 0u64,
+                        callable_identity_hash: 0u64
+                    },
+                false -> {
+                    let row: ExecutedEntryCandidate = candidates[rejoined.matched_index];
+                    match !row.has_callable_identity {
+                        true -> SelectedMachineIdentityResult {
+                                status: REJOIN_ERR_MISSING_CALLABLE_ID,
+                                matched_id: 0u64,
+                                callable_identity_hash: 0u64
+                            },
+                        false ->
+                            SelectedMachineIdentityResult {
+                                status: REJOIN_OK,
+                                matched_id: rejoined.matched_id,
+                                callable_identity_hash: row.callable_identity_hash
+                            }
+                    }
+                }
+            }
+        }
     }
 }
