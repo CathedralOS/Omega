@@ -5888,6 +5888,147 @@ machine parameter_coordinates(
     }
 }
 
+machine storage_parameter_coordinate(
+    input: @CanonicalPublishInput,
+    storage: u64,
+    access: u8,
+    is_mutable: bool,
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer
+)
+    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
+{
+    let tslot: u64 = find_structural_type_slot_top(input, storage, 0u64);
+    transition tslot < input.structural_type_count {
+        false -> {
+            writer.ok = false;
+        },
+        true -> {
+            let ts: PublishedStructuralTypeSpec = input.structural_types[tslot];
+            let ns: u64 = ts.name_start;
+            let nl: u64 = ts.name_len;
+            transition nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
+                false -> {
+                    writer.ok = false;
+                },
+                true -> {
+                    |identity|::append(output, writer, "parameter(mutable(");
+                    match is_mutable {
+                        true -> |identity|::append(output, writer, "yes"),
+                        _ -> |identity|::append(output, writer, "no")
+                    };
+                    |identity|::append(output, writer, "),const(no),");
+                    match {
+                        access == |decl_tags|::ACCESS_SHARED_BORROW -> |identity|::append(output, writer, "ref("),
+                        access == |decl_tags|::ACCESS_MUTABLE_BORROW -> |identity|::append(output, writer, "ref-mut("),
+                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> |identity|::append(output, writer, "ref-write("),
+                        _ -> {}
+                    };
+                    // Primitive and array storage already carry a type coordinate.
+                    let named: bool = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    match named {
+                        true -> |identity|::append(output, writer, "named(name("),
+                        false -> {}
+                    };
+                    |identity|::append(output, writer, @input.name_pool[ns..ns + nl]);
+                    match named {
+                        true -> |identity|::append(output, writer, "))"),
+                        false -> {}
+                    };
+                    match access == |decl_tags|::ACCESS_OWNED {
+                        true -> |identity|::append(output, writer, ")"),
+                        false -> |identity|::append(output, writer, "))")
+                    };
+                }
+            }
+        }
+    }
+}
+
+// The two parameter lanes are in wire order. Consume the just-declared
+// suffix of both, using the formal access even for a reborrowed argument.
+public machine boundary_parameter_coordinates(
+    input: @CanonicalPublishInput,
+    order: u64,
+    scalar: u64,
+    structural: u64,
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer
+) {
+    transition order <= input.boundary_param_order_count && input.boundary_param_order_count <= input.boundary_param_order.length && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+            && input.name_len <= CANONICAL_MAX_NAMES {
+        false -> {
+            writer.ok = false;
+        },
+        true -> walk(input, order, scalar, structural, output, writer)
+    }
+
+    machine walk(
+        input: @CanonicalPublishInput,
+        order: u64,
+        scalar: u64,
+        structural: u64,
+        output: @mutable [u8],
+        writer: @mutable |identity|::Writer
+    )
+        requires order <= input.boundary_param_order_count, input.boundary_param_order_count <= input.boundary_param_order.length
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
+        terminates by input.boundary_param_order_count - order
+    {
+        transition {
+            !writer.ok -> {},
+            order == input.boundary_param_order_count -> {
+                writer.ok = scalar == input.boundary_scalar_param_count && structural == input.boundary_struct_param_count;
+            },
+            _ -> {
+                let kind: u8 = input.boundary_param_order[order];
+                match writer.length != 0 {
+                    true -> |identity|::append(output, writer, ","),
+                    false -> {}
+                };
+                transition {
+                    kind == |acall|::PARAMETER_KIND_SCALAR && scalar < input.boundary_scalar_param_count && scalar < input.boundary_scalar_params.length -> {
+                        let storage: u64 = primitive(input, input.boundary_scalar_params[scalar], 0);
+                        storage_parameter_coordinate(input, storage, |decl_tags|::ACCESS_OWNED, false, output, writer);
+                        walk(input, order + 1, scalar + 1, structural, output, writer)
+                    },
+                    kind == |acall|::PARAMETER_KIND_STRUCTURAL && structural < input.boundary_struct_param_count && structural < input.boundary_struct_params.length -> {
+                        let param: PublishedBoundaryStructuralParam = input.boundary_struct_params[structural];
+                        storage_parameter_coordinate(input, param.structural_type, param.access, false, output, writer);
+                        walk(input, order + 1, scalar, structural + 1, output, writer)
+                    },
+                    _ -> {
+                        writer.ok = false;
+                    }
+                }
+            }
+        }
+    }
+
+    machine primitive(
+        input: @CanonicalPublishInput,
+        carrier: |places|::ScalarTypeWire,
+        index: u64
+    ) -> u64
+        requires index <= input.structural_type_count, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by input.structural_type_count - index
+    {
+        transition index == input.structural_type_count {
+            true -> 0,
+            false -> {
+                let row: PublishedStructuralTypeSpec = input.structural_types[index];
+                match row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && same_scalar_wire(
+                        row.primitive_scalar,
+                        carrier
+                    ) {
+                    true -> row.id,
+                    false -> primitive(input, carrier, index + 1)
+                }
+            }
+        }
+    }
+}
+
 machine mixed_parameter_coordinates(
     input: @CanonicalPublishInput,
     spec: PublishedMachineSpec,
@@ -5944,62 +6085,8 @@ machine mixed_parameter_coordinates(
                         },
                         true -> {
                             let sp: PublishedStructuralParam = input.structural_params[sp_first + struct_off];
-                            let tslot: u64 = find_structural_type_slot_top(input, sp.structural_type, 0u64);
-                            transition tslot < input.structural_type_count {
-                                false -> {
-                                    writer.ok = false;
-                                },
-                                true -> {
-                                    let ts: PublishedStructuralTypeSpec = input.structural_types[tslot];
-                                    let ns: u64 = ts.name_start;
-                                    let nl: u64 = ts.name_len;
-                                    transition nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
-                                        false -> {
-                                            writer.ok = false;
-                                        },
-                                        true -> {
-                                            |identity|::append(output, writer, "parameter(mutable(");
-                                            match sp.is_mutable {
-                                                true -> |identity|::append(output, writer, "yes"),
-                                                _ -> |identity|::append(output, writer, "no")
-                                            };
-                                            |identity|::append(output, writer, "),const(no),");
-                                            match {
-                                                sp.access == |decl_tags|::ACCESS_SHARED_BORROW -> |identity|::append(output, writer, "ref("),
-                                                sp.access == |decl_tags|::ACCESS_MUTABLE_BORROW -> |identity|::append(output, writer, "ref-mut("),
-                                                sp.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> |identity|::append(output, writer, "ref-write("),
-                                                _ -> {}
-                                            };
-                                            // Primitive and array storage already carry a type coordinate.
-                                            let named: bool = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
-                                            match named {
-                                                true -> |identity|::append(output, writer, "named(name("),
-                                                false -> {}
-                                            };
-                                            |identity|::append(output, writer, @input.name_pool[ns..ns + nl]);
-                                            match named {
-                                                true -> |identity|::append(output, writer, "))"),
-                                                false -> {}
-                                            };
-                                            match sp.access == |decl_tags|::ACCESS_OWNED {
-                                                true -> |identity|::append(output, writer, ")"),
-                                                false -> |identity|::append(output, writer, "))")
-                                            };
-                                            mixed_parameter_coordinates(
-                                                input,
-                                                spec,
-                                                order_first,
-                                                order_count,
-                                                order_off + 1u64,
-                                                scalar_off,
-                                                struct_off + 1u64,
-                                                output,
-                                                writer
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            storage_parameter_coordinate(input, sp.structural_type, sp.access, sp.is_mutable, output, writer);
+                            mixed_parameter_coordinates(input, spec, order_first, order_count, order_off + 1u64, scalar_off, struct_off + 1u64, output, writer)
                         }
                     }
                 },
