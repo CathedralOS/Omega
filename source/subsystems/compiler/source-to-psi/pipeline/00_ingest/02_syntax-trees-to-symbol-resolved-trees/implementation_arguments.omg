@@ -179,13 +179,32 @@ public machine trait_symbol(
 }
 
 // The binder slot is file-local. Match it under its exact owner symbol.
+public machine formal_binder(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: u32,
+    offset: u32
+) -> u32 {
+    let owner: u64 = target as u64;
+    transition owner > 0 && owner <= |symbols|::MAX_SYMBOLS {
+        false -> 0,
+        true -> {
+            let formals: |spans|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let first: u32 = formals.start.arena_index;
+            transition {
+                first == 0 || offset >= formals.count || offset > 4294967295 - first -> 0,
+                _ -> |symbols|::find_child_by_decl_and_kind(resolved, target, first - 1 + offset, |symbols|::KIND_GENERIC_PARAM)
+            }
+        }
+    }
+}
+
 // An ordinary type parameter, including a same-spelled type, never opens
 // the conformance namespace. Stage 03 still owns application checking.
 public machine argument(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     target: u32,
-    offset: u32,
+    binder: u32,
     reference: |spans|::PageHandle,
     scope: u32,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
@@ -198,39 +217,31 @@ public machine argument(
         reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
             false,
         _ -> {
-            let formals: |spans|::PageHandleSpan = resolved.type_parameters[owner - 1];
-            let first: u32 = formals.start.arena_index;
-            transition {
-                first == 0 || offset >= formals.count || offset > 4294967295 - first -> false,
-                _ -> {
-                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, target, first - 1 + offset, |symbols|::KIND_GENERIC_PARAM);
-                    let required: u32 = trait_symbol(resolved, binder);
-                    transition required == 0 {
-                        true -> false,
-                        false ->
-                            match tables.type_references.nodes[index - 1] {
-                                |types|::TypeReferenceNode::Named { name } -> {
-                                    let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
-                                    let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
-                                    transition {
-                                        selected == 0 && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
-                                        selected != 0 && trait_symbol(resolved, selected) == required -> {
-                                            retain_trait(resolved, binder, required);
-                                            retain_trait(resolved, selected, required);
-                                            resolved.type_syms[index - 1] = selected;
-                                            true
-                                        },
-                                        _ -> {
-                                            let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
-                                            |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
-                                            true
-                                        }
-                                    }
+            let required: u32 = trait_symbol(resolved, binder);
+            transition required == 0 {
+                true -> false,
+                false ->
+                    match tables.type_references.nodes[index - 1] {
+                        |types|::TypeReferenceNode::Named { name } -> {
+                            let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
+                            let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
+                            transition {
+                                selected == 0 && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
+                                selected != 0 && trait_symbol(resolved, selected) == required -> {
+                                    retain_trait(resolved, binder, required);
+                                    retain_trait(resolved, selected, required);
+                                    resolved.type_syms[index - 1] = selected;
+                                    true
                                 },
-                                _ -> false
+                                _ -> {
+                                    let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
+                                    |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
+                                    true
+                                }
                             }
+                        },
+                        _ -> false
                     }
-                }
             }
         }
     }

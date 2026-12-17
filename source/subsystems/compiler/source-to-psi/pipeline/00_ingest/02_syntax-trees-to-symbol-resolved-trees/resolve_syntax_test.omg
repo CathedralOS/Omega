@@ -1841,7 +1841,7 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
 {
-    let source: @[u8] = "u8 Visible";
+    let source: @[u8] = "u8 Visible Ready";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -1873,4 +1873,39 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
     require_ok(|rside|::find_direct_child_in_namespace(@resolved, |rside|::ROOT_SYMBOL, name, |rside|::NS_DOMAIN) == long);
     _ = |resolver|::index_domain_declaration(source, @tables, domain, 2, @mutable resolved);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_DUPLICATE_DECLARATION);
+
+    |resolver|::init_side_table(@mutable resolved);
+    let visible: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 1, @mutable resolved);
+    domain.target_type = make_handle(1);
+    _ = |resolver|::index_domain_declaration(source, @tables, domain, 0, @mutable resolved);
+    domain.target_type = make_handle(2);
+    // Only the shorter array has both domains. A conjunction must check
+    // the second constraint without binding the first to the whole type.
+    let ready: |ids|::Identifier = make_ident(11, 16);
+    domain.name = |ids|::ident_new_owned(@mutable tables.type_references.generated_names, "[u8; N]::Ready", ready.source_span);
+    let other: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 2, @mutable resolved);
+    require_ok(visible != 0 && other != 0 && other != visible);
+    tables.type_references.names[1] = member;
+    tables.type_references.names[2] = ready;
+    tables.type_references.used = 3;
+    tables.type_references.constraints[0] = |types|::DomainConstraint { name: |types|::StaticName { path: make_span(1, 1),.. }, .. };
+    tables.type_references.constraints[1] = |types|::DomainConstraint { name: |types|::StaticName { path: make_span(2, 1),.. }, .. };
+    tables.type_references.constraint_count = 2;
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(2), constraints: make_span(0, 2) };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(1), constraints: make_span(0, 2) };
+    tables.type_references.count = 5;
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    let combined: u32 = |resolver|::resolve_type_reference(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(3),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && combined == |rside|::SYMBOL_NONE);
+    _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(4), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNDECLARED_TYPE && resolved.refusal.span_start == 11);
 }
