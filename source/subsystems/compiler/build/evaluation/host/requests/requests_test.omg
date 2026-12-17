@@ -2,6 +2,7 @@ use activation_handles.omg as ah;
 use registrations.omg;
 use workspace_catalogs.omg as wc;
 use dependency_options.omg as opts;
+use host_requests_entrypoints.omg as hre;
 
 public trait BuildHostRequestsTests {
     machine run()
@@ -817,4 +818,29 @@ public machine test_workspace_catalogs_and_dependency_options()
         true -> {},
         false -> fail()
     };
+}
+
+public machine test_wired_all_host_requests_entrypoints()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap
+{
+    // 1. activation_handles.omg
+    mutable handles: |ah|::ActivationHandles;
+    let p0: u64 = |hre|::host_req_activation_prefix(handles, 0u8);
+    let p1: u64 = |hre|::host_req_activation_prefix(handles, 1u8);
+    require_true(p0 != p1);
+
+    // 2. dependency_options.omg (fail-closed empty services)
+    let empty_svcs: [|opts|::ServiceNode; 0] = [];
+    require_true(|hre|::host_req_lookup_service_slot(@empty_svcs[..], 0u64, 1u32) == |opts|::NO_PRIOR_SET);
+
+    // 3. registrations.omg (fail-closed empty registrations)
+    mutable reg_state: |registrations|::Registrations;
+    let empty_issued: [|registrations|::Registration; 0] = [];
+    let lk: |registrations|::Lookup = |hre|::host_req_lookup_registration(@reg_state, @empty_issued[..], 1u64, 2u64);
+    require_true(lk in |registrations|::Lookup::Unknown);
+
+    // 4. workspace_catalogs.omg (fail-closed empty members)
+    let empty_members: [|wc|::WorkspaceMemberEntry; 0] = [];
+    require_true(|hre|::host_req_lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |wc|::NO_PRIOR_MEMBER);
 }

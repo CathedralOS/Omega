@@ -1,0 +1,41 @@
+// Unified entrypoints for all 4 `build_inputs_package_selection_and_generated`
+// modules: `entry_contract_seed`, `generated_files_mount`,
+// `installed_contracts`, and `package_selection_and_contracts`.
+
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use entry_contract_seed.omg as ecs;
+use generated_files_mount.omg as gen;
+use installed_contracts.omg as ic;
+use package_selection_and_contracts.omg as sel;
+
+// 1. entry_contract_seed.omg
+public machine pkg_sel_project_installed_contract(
+    seeds: @|ecs|::EntryContractSeeds,
+    profile: u8,
+    target: @mutable |driver|::SourceTargetProfile
+) -> bool {
+    |ecs|::project_installed_contract(seeds, profile, target)
+}
+
+// 2. generated_files_mount.omg
+public machine pkg_sel_compare_spans(
+    pool: @[u8],
+    a: |gen|::TextSpan,
+    b: |gen|::TextSpan
+) -> u8 {
+    |gen|::compare_spans(pool, a, b)
+}
+
+// 3. installed_contracts.omg
+public machine pkg_sel_installed_source(
+    index: u64
+) -> @[u8] {
+    |ic|::installed_source(index)
+}
+
+// 4. package_selection_and_contracts.omg
+public machine pkg_sel_contract_bit(
+    contract: u8
+) -> u16 {
+    |sel|::contract_bit(contract)
+}

@@ -1,0 +1,44 @@
+// Unified entrypoints for all 4 `build_evaluation_result` modules:
+// `bundled_record_codec`, `compile_failure`, `evaluation_config`, and
+// `executed_bindings`.
+
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/writer.omg as rw;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use bundled_record_codec.omg as br;
+use compile_failure.omg as cf;
+use evaluation_config.omg as cfg;
+use executed_bindings.omg as eb;
+
+// 1. bundled_record_codec.omg
+public machine eval_result_write_bounded_tag(
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8],
+    tag: u8,
+    max_tag: u8
+) -> |lim|::RecordStatus {
+    |br|::write_bounded_tag(w, out, tag, max_tag)
+}
+
+// 2. compile_failure.omg
+public machine eval_result_failure_from_diagnostics(
+    diagnostic_count: u64
+) -> |cf|::CompileFailureSummary {
+    |cf|::failure_from_diagnostics(diagnostic_count)
+}
+
+// 3. evaluation_config.omg
+public machine eval_result_computed_config_eq(
+    a: |cfg|::ComputedBuildConfigSummary,
+    b: |cfg|::ComputedBuildConfigSummary
+) -> bool {
+    |cfg|::computed_config_eq(a, b)
+}
+
+// 4. executed_bindings.omg
+public machine eval_result_executed_binding_path(
+    names: @|symbols|::NamePool,
+    id: u32
+) -> @[u8] {
+    |eb|::path(names, id)
+}

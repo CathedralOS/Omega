@@ -7,6 +7,7 @@ use filesystem_authority.omg as fa;
 use grants.omg as gr;
 use metadata.omg as md;
 use staging.omg as st;
+use filesystem_authority_entrypoints.omg as fae;
 
 public trait FilesystemAuthorityTests {
     machine run()
@@ -377,4 +378,27 @@ public machine test_filesystem_authority_fail_closed_guards()
     let key_a: [u8; 1] = "a";
     require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_b[..]).found);
     require_true(!|md|::lookup_metadata_row(@unsorted_rows[..], @paths[..], @key_a[..]).found);
+}
+
+public machine test_wired_all_filesystem_authority_entrypoints()
+    satisfies FilesystemAuthorityTests::run
+    crashes? Trap
+{
+    // 1. filesystem_authority.omg (positive canonical name vs fail-closed unknown)
+    let op_ok: u16 = |fae|::fs_auth_operation_from_canonical_name("open");
+    let op_bad: u16 = |fae|::fs_auth_operation_from_canonical_name("no_such_op");
+    require_true(op_ok == |fa|::OP_OPEN && op_bad != |fa|::OP_OPEN);
+
+    // 2. grants.omg (positive non-zero root identity vs fail-closed zero)
+    require_true(|fae|::fs_auth_grant_root_identity_is_valid(1u32));
+    require_true(!|fae|::fs_auth_grant_root_identity_is_valid(0u32));
+
+    // 3. metadata.omg (positive canonical path vs fail-closed empty when disallowed)
+    require_true(|fae|::fs_auth_metadata_path_is_canonical("dir/file.omg", false));
+    require_true(!|fae|::fs_auth_metadata_path_is_canonical("", false));
+    require_true(|fae|::fs_auth_metadata_path_is_canonical("", true));
+
+    // 4. staging.omg
+    let lims: |st|::FilesystemSponsorLimits = |fae|::fs_auth_default_sponsor_limits();
+    require_true(lims.maximum_entries > 0u64 && lims.maximum_total_logical_bytes > 0u64);
 }
