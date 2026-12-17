@@ -33,3 +33,42 @@ public machine test_stage04_preparation_envelope()
     require_ok(refused.status == |stage|::STAGE_ERR_GATE);
     require_ok(!refused.gate_active);
 }
+
+public machine test_stage04_preparation_closure_phases()
+    satisfies TypedTreesToPreparedTypedTreesTests::run
+    crashes? Trap
+{
+    let base: |stage|::Stage04PreparationSpec = |stage|::default_stage04_preparation_spec(1u64, 0u64);
+    let ok: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(base);
+    require_ok(ok.status == |stage|::STAGE_OK);
+    require_ok(ok.gate_active);
+    require_ok(ok.checked_subpackages == 18u64);
+
+    // Phase 1 negative twin: missing callback entry refuses application admission.
+    mutable p1_spec: |stage|::Stage04PreparationSpec = base;
+    p1_spec.callback_has_entry = false;
+    let p1: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(p1_spec);
+    require_ok(p1.status == |stage|::STAGE_ERR_APPLICATIONS);
+    require_ok(p1.checked_subpackages == 0u64);
+
+    // Phase 2 negative twin: invalid family carrier index refuses const/family admission.
+    mutable p2_spec: |stage|::Stage04PreparationSpec = base;
+    p2_spec.family_carrier_index = 0u32;
+    let p2: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(p2_spec);
+    require_ok(p2.status == |stage|::STAGE_ERR_CONST_AND_FAMILIES);
+    require_ok(p2.checked_subpackages == 5u64);
+
+    // Phase 3 negative twin: mismatched math symbol key refuses provider/math admission.
+    mutable p3_spec: |stage|::Stage04PreparationSpec = base;
+    p3_spec.math_symbol_index = 99u64;
+    let p3: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(p3_spec);
+    require_ok(p3.status == |stage|::STAGE_ERR_PROVIDERS_AND_REFLECTION);
+    require_ok(p3.checked_subpackages == 10u64);
+
+    // Phase 4 negative twin: zero hash seed refuses index/type-site admission.
+    mutable p4_spec: |stage|::Stage04PreparationSpec = base;
+    p4_spec.mix_seed = 0u64;
+    let p4: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(p4_spec);
+    require_ok(p4.status == |stage|::STAGE_ERR_INDEX_AND_TYPE_SITES);
+    require_ok(p4.checked_subpackages == 14u64);
+}
