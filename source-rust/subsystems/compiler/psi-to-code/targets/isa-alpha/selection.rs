@@ -2099,7 +2099,6 @@ impl<'a> Selector<'a> {
             }
             Operation::StructuralCaseMembership {
                 source,
-                path,
                 case_tag,
                 tag_byte_offset,
                 tag_byte_size,
@@ -2107,9 +2106,11 @@ impl<'a> Selector<'a> {
                 indices,
                 pointer_slots,
                 ..
-            } if path.is_empty() && indices.is_empty() && pointer_slots.is_empty() => {
-                self.case_membership(
+            } => {
+                self.case_membership_projected(
                     *source,
+                    pointer_slots,
+                    indices,
                     *case_tag,
                     *tag_byte_offset,
                     *tag_byte_size,
@@ -3220,15 +3221,21 @@ impl<'a> Selector<'a> {
             }
             Terminator::StructuralCase {
                 source,
-                path,
                 indices,
                 byte_offset,
                 layout,
                 pointer_slots,
                 cases,
                 ..
-            } if path.is_empty() && indices.is_empty() && pointer_slots.is_empty() => {
-                self.structural_case_terminator(source.place(), *byte_offset, layout, cases)?;
+            } => {
+                self.structural_case_terminator(
+                    source.place(),
+                    pointer_slots,
+                    indices,
+                    *byte_offset,
+                    layout,
+                    cases,
+                )?;
             }
             Terminator::Return(returned) => {
                 self.emit_return(&returned.value)?;
@@ -3970,16 +3977,47 @@ impl<'a> Selector<'a> {
                     self.store_le_bytes(Value(*value), width)?;
                 }
                 RecordFieldValue::Structural(arg) => {
-                    if !arg.path.is_empty() {
-                        return Err(format!(
-                            "unsupported Alpha projected structural field initializer {:?}",
-                            init.field
-                        ));
-                    }
-                    self.copy_local_bytes(place, layout.offset, arg.place, 0, layout.byte_size)?;
+                    self.copy_projected_into_local(
+                        place,
+                        layout.offset,
+                        arg.place,
+                        &arg.path,
+                        layout.byte_size,
+                    )?;
                 }
             }
         }
+        Ok(())
+    }
+
+    fn copy_projected_into_local(
+        &mut self,
+        dst_place: PlaceId,
+        dst_offset: u32,
+        src_place: PlaceId,
+        src_path: &[StructuralPathSegment],
+        byte_size: u32,
+    ) -> Result<(), String> {
+        if src_path.is_empty() {
+            return self.copy_local_bytes(dst_place, dst_offset, src_place, 0, byte_size);
+        }
+        let projected = self.resolve_local_path(src_place, src_path, &[])?;
+        if projected.leaf_byte_size != byte_size {
+            return Err(format!(
+                "Alpha projected structural initializer width mismatch: expected {byte_size}, got {}",
+                projected.leaf_byte_size
+            ));
+        }
+        self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+        self.local_address(dst_place)?;
+        if dst_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(dst_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        self.emit_copy_ptr_bytes(byte_size);
         Ok(())
     }
 
@@ -4021,6 +4059,56 @@ impl<'a> Selector<'a> {
         self.establish_fields(place, Some(result_case), fields)
     }
 
+    fn emit_scale_runtime_index_into_scratch(&mut self, index: &LegalizedRuntimeIndexOperand) {
+        self.code
+            .push(Instruction::Mov(RIGHT_SCRATCH, Value(index.operand.value)));
+        if index.stride != 1 {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, u64::from(index.stride)),
+                Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
+    }
+
+    fn emit_case_base_address(
+        &mut self,
+        place: PlaceId,
+        pointer_slots: &[target_vocabulary::TargetCasePointerSlot],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        self.local_address(place)?;
+        let mut leaf_index = 0usize;
+        for slot in pointer_slots {
+            if slot.scalar_descriptor {
+                return Err("Alpha case projection cannot dereference scalar descriptor".into());
+            }
+            let start = usize::try_from(slot.index_start)
+                .map_err(|_| "Alpha case pointer slot start overflows usize")?;
+            let end = usize::try_from(slot.index_end)
+                .map_err(|_| "Alpha case pointer slot end overflows usize")?;
+            if start != leaf_index || start > end || end > indices.len() {
+                return Err("Alpha case pointer slot index range is invalid".into());
+            }
+            for index in &indices[start..end] {
+                self.emit_scale_runtime_index_into_scratch(index);
+            }
+            if slot.byte_offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(slot.byte_offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            leaf_index = end;
+        }
+        for index in &indices[leaf_index..] {
+            self.emit_scale_runtime_index_into_scratch(index);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn case_membership(
         &mut self,
         place: PlaceId,
@@ -4030,10 +4118,34 @@ impl<'a> Selector<'a> {
         discriminant: SumDiscriminantEncoding,
         destination: ValueId,
     ) -> Result<(), String> {
+        self.case_membership_projected(
+            place,
+            &[],
+            &[],
+            case_tag,
+            tag_byte_offset,
+            tag_byte_size,
+            discriminant,
+            destination,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn case_membership_projected(
+        &mut self,
+        place: PlaceId,
+        pointer_slots: &[target_vocabulary::TargetCasePointerSlot],
+        indices: &[LegalizedRuntimeIndexOperand],
+        case_tag: u64,
+        tag_byte_offset: u32,
+        tag_byte_size: u8,
+        discriminant: SumDiscriminantEncoding,
+        destination: ValueId,
+    ) -> Result<(), String> {
         if !matches!(tag_byte_size, 1 | 2 | 4 | 8) {
             return Err(format!("unsupported Alpha sum tag width {tag_byte_size}"));
         }
-        self.local_address(place)?;
+        self.emit_case_base_address(place, pointer_slots, indices)?;
         if tag_byte_offset != 0 {
             self.code.extend([
                 Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_byte_offset)),
@@ -4094,6 +4206,8 @@ impl<'a> Selector<'a> {
     fn structural_case_terminator(
         &mut self,
         place: PlaceId,
+        pointer_slots: &[target_vocabulary::TargetCasePointerSlot],
+        indices: &[LegalizedRuntimeIndexOperand],
         byte_offset: u32,
         layout: &ConventionalSumLayout,
         cases: &[LegalizedStructuralCaseSuccessor],
@@ -4117,12 +4231,32 @@ impl<'a> Selector<'a> {
                 cleanup_calls: &case.cleanup_calls,
             });
         }
-        self.emit_case_dispatch(place, byte_offset, layout, &branches)
+        self.emit_case_dispatch_projected(
+            place,
+            pointer_slots,
+            indices,
+            byte_offset,
+            layout,
+            &branches,
+        )
     }
 
+    #[cfg(test)]
     fn emit_case_dispatch(
         &mut self,
         place: PlaceId,
+        byte_offset: u32,
+        layout: &ConventionalSumLayout,
+        branches: &[CaseBranch<'_>],
+    ) -> Result<(), String> {
+        self.emit_case_dispatch_projected(place, &[], &[], byte_offset, layout, branches)
+    }
+
+    fn emit_case_dispatch_projected(
+        &mut self,
+        place: PlaceId,
+        pointer_slots: &[target_vocabulary::TargetCasePointerSlot],
+        indices: &[LegalizedRuntimeIndexOperand],
         byte_offset: u32,
         layout: &ConventionalSumLayout,
         branches: &[CaseBranch<'_>],
@@ -4135,7 +4269,7 @@ impl<'a> Selector<'a> {
         let tag_offset = byte_offset
             .checked_add(layout.tag_byte_offset)
             .ok_or("Alpha sum tag offset overflow")?;
-        self.local_address(place)?;
+        self.emit_case_base_address(place, pointer_slots, indices)?;
         if tag_offset != 0 {
             self.code.extend([
                 Instruction::Imm(RIGHT_SCRATCH, u64::from(tag_offset)),
@@ -4190,7 +4324,7 @@ impl<'a> Selector<'a> {
                     ClosedScalarType::Integer(integer)
                         if integer.as_checking().sign() == IntegerSign::Signed
                 );
-                self.local_address(place)?;
+                self.emit_case_base_address(place, pointer_slots, indices)?;
                 if payload.field_byte_offset != 0 {
                     self.code.extend([
                         Instruction::Imm(RIGHT_SCRATCH, u64::from(payload.field_byte_offset)),
@@ -4618,15 +4752,35 @@ impl<'a> Selector<'a> {
         Ok(kind)
     }
 
-    fn whole_byte_operand(operand: &ByteSequenceOperand) -> Result<(PlaceId, ValueId), String> {
-        match operand {
-            ByteSequenceOperand::Whole { source, length } if source.path.is_empty() => {
-                Ok((source.place, *length))
-            }
-            _ => Err(format!(
-                "unsupported Alpha projected byte sequence operand {operand:?}"
-            )),
+    fn emit_byte_sequence_operand_backing_ptr(
+        &mut self,
+        operand: &ByteSequenceOperand,
+        target: Register,
+    ) -> Result<ValueId, String> {
+        let (source, field, length) = match operand {
+            ByteSequenceOperand::Whole { source, length } => (source, None, *length),
+            ByteSequenceOperand::Field {
+                source,
+                field,
+                length,
+            } => (source, Some(*field), *length),
+        };
+        if source.path.is_empty() && field.is_none() {
+            self.byte_sequence_backing_ptr(source.place, target)?;
+            return Ok(length);
         }
+        match self.resolve_byte_field(source, field, &[])? {
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code.push(Instruction::Add(SCRATCH, STRIDE));
+                if target != SCRATCH {
+                    self.code.push(Instruction::Mov(target, SCRATCH));
+                }
+            }
+            LocalByteSequence::ViewSlot { .. } => {
+                self.code.push(Instruction::Load(target, SCRATCH));
+            }
+        }
+        Ok(length)
     }
 
     fn hosted_write_byte_i32(&mut self, has_result: bool, source: ValueId) -> Result<(), String> {
@@ -5098,8 +5252,8 @@ impl<'a> Selector<'a> {
                     .into(),
             );
         };
-        let (left_place, left_len) = Self::whole_byte_operand(left)?;
-        let (right_place, right_len) = Self::whole_byte_operand(right)?;
+        let left_len = left.length();
+        let right_len = right.length();
         self.local_address(destination)?;
         self.code.extend([
             Instruction::Mov(RIGHT_SCRATCH, Value(left_len)),
@@ -5108,9 +5262,9 @@ impl<'a> Selector<'a> {
             Instruction::Mov(TEMP1, SCRATCH),
             Instruction::Add(TEMP1, STRIDE),
         ]);
-        self.byte_sequence_backing_ptr(left_place, TEMP2)?;
+        self.emit_byte_sequence_operand_backing_ptr(left, TEMP2)?;
         self.emit_runtime_byte_copy_loop(left_len);
-        self.byte_sequence_backing_ptr(right_place, TEMP2)?;
+        self.emit_byte_sequence_operand_backing_ptr(right, TEMP2)?;
         self.emit_runtime_byte_copy_loop(right_len);
         Ok(())
     }
@@ -5121,8 +5275,8 @@ impl<'a> Selector<'a> {
         right: &ByteSequenceOperand,
         destination: ValueId,
     ) -> Result<(), String> {
-        let (left_place, left_len) = Self::whole_byte_operand(left)?;
-        let (right_place, right_len) = Self::whole_byte_operand(right)?;
+        let left_len = left.length();
+        let right_len = right.length();
         let same_len = self.label();
         let loop_label = self.label();
         let next_byte = self.label();
@@ -5134,8 +5288,8 @@ impl<'a> Selector<'a> {
             Instruction::Jump(not_equal),
             Instruction::Label(same_len),
         ]);
-        self.byte_sequence_backing_ptr(left_place, TEMP1)?;
-        self.byte_sequence_backing_ptr(right_place, TEMP2)?;
+        self.emit_byte_sequence_operand_backing_ptr(left, TEMP1)?;
+        self.emit_byte_sequence_operand_backing_ptr(right, TEMP2)?;
         self.code.extend([
             Instruction::Mov(TEMP3, Value(left_len)),
             Instruction::Imm(TEMP4, 1),
@@ -5179,7 +5333,7 @@ impl<'a> Selector<'a> {
         predicate: ByteSequencePredicate,
         destination: ValueId,
     ) -> Result<(), String> {
-        let (place, length) = Self::whole_byte_operand(operand)?;
+        let length = operand.length();
         match predicate {
             ByteSequencePredicate::NonEmpty => {
                 let done = self.label();
@@ -5193,7 +5347,7 @@ impl<'a> Selector<'a> {
                 Ok(())
             }
             ByteSequencePredicate::NoNul => {
-                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                self.emit_byte_sequence_operand_backing_ptr(operand, TEMP1)?;
                 let loop_label = self.label();
                 let fail = self.label();
                 let ok = self.label();
@@ -5219,7 +5373,7 @@ impl<'a> Selector<'a> {
                 Ok(())
             }
             ByteSequencePredicate::AsciiOnly => {
-                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                self.emit_byte_sequence_operand_backing_ptr(operand, TEMP1)?;
                 let loop_label = self.label();
                 let next_byte = self.label();
                 let fail = self.label();
@@ -5249,7 +5403,7 @@ impl<'a> Selector<'a> {
                 Ok(())
             }
             ByteSequencePredicate::ValidUtf8 => {
-                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                self.emit_byte_sequence_operand_backing_ptr(operand, TEMP1)?;
                 let loop_label = self.label();
                 let step1 = self.label();
                 let two_byte = self.label();
@@ -5394,14 +5548,17 @@ impl<'a> Selector<'a> {
         }
         self.zero_local_words(place, byte_size)?;
         for (ordinal, element) in elements.iter().enumerate() {
-            if !element.path.is_empty() {
-                return Err("unsupported Alpha projected structural array element".into());
-            }
             let offset = u32::try_from(ordinal)
                 .ok()
                 .and_then(|idx| idx.checked_mul(layout.stride))
                 .ok_or("Alpha structural array element offset overflow")?;
-            self.copy_local_bytes(place, offset, element.place, 0, layout.element_byte_size)?;
+            self.copy_projected_into_local(
+                place,
+                offset,
+                element.place,
+                &element.path,
+                layout.element_byte_size,
+            )?;
         }
         Ok(())
     }

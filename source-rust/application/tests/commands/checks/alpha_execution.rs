@@ -202,6 +202,37 @@ fn alpha_matches_psi_and_native_for_ieee_float() {
 }
 
 #[test]
+fn alpha_matches_psi_and_native_for_projected_cases_and_initializers() {
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let case = "alpha-projected-cases-inits";
+    let directory = project::stage(case, &[("main.omg", PROJECTED_CASES_AND_INITS)]);
+    let root = directory.path();
+    let psi = project::omega(
+        root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "{case}: {psi:?}"
+    );
+
+    let build = build_pair(root, host);
+    assert!(build.status.success(), "{case}: {build:?}");
+    check_native(case, root, host, false);
+    check_tape(case, root, false);
+}
+
+#[test]
 fn alpha_matches_psi_for_ieee_float_fma() {
     let case = "alpha-ieee-float-fma";
     let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_FMA)]);
@@ -508,6 +539,95 @@ machine main() crashes? Trap {
         true -> {},
         false -> { crash Trap; }
     }
+}
+"#;
+
+const PROJECTED_CASES_AND_INITS: &str = r#"
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+data Status [copy] {
+    case Empty;
+    case Value(amount: u64);
+}
+
+data Entry [copy] {
+    id: u64;
+    status: Status;
+    pair: Pair;
+}
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine eval_entry(entry: @Entry) -> u64 {
+    match entry.status {
+        Status::Empty -> entry.id,
+        Status::Value { amount } -> entry.id +% amount
+    }
+}
+
+machine eval_entry_has_value(entry: @Entry) -> bool {
+    entry.status in Status::Value
+}
+
+machine eval_slice(items: @[Status], idx: u64) -> u64
+    requires idx < items.length
+{
+    match items[idx] {
+        Status::Empty -> 0u64,
+        Status::Value { amount } -> amount
+    }
+}
+
+machine eval_slice_has_value(items: @[Status], idx: u64) -> bool
+    requires idx < items.length
+{
+    items[idx] in Status::Value
+}
+
+machine main() crashes? Trap {
+    let e0: Entry = Entry {
+        id: 10u64,
+        status: Status::Empty,
+        pair: Pair { left: 1u64, right: 2u64 }
+    };
+    let e1: Entry = Entry {
+        id: 20u64,
+        status: Status::Value { amount: 55u64 },
+        pair: e0.pair
+    };
+    expect(eval_entry(@e0) == 10u64);
+    expect(eval_entry(@e1) == 75u64);
+    expect(!eval_entry_has_value(@e0));
+    expect(eval_entry_has_value(@e1));
+    expect(e1.pair.left == 1u64 && e1.pair.right == 2u64);
+
+    // Projected match and membership directly on record field and array element + slice view.
+    let direct: u64 = match e1.status {
+        Status::Empty -> 0u64,
+        Status::Value { amount } -> amount
+    };
+    expect(direct == 55u64);
+    expect(!(e0.status in Status::Value));
+    expect(e1.status in Status::Value);
+
+    let arr: [Status; 3] = [e0.status, e1.status, Status::Value { amount: 99u64 }];
+    expect(eval_slice(@arr[..], 0u64) == 0u64);
+    expect(eval_slice(@arr[..], 1u64) == 55u64);
+    expect(eval_slice(@arr[..], 2u64) == 99u64);
+    expect(!eval_slice_has_value(@arr[..], 0u64));
+    expect(eval_slice_has_value(@arr[..], 1u64));
+    expect(eval_slice_has_value(@arr[..], 2u64));
+
+    let pairs: [Pair; 2] = [e0.pair, e1.pair];
+    expect(pairs[0].left +% pairs[1].right == 3u64);
 }
 "#;
 
