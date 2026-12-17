@@ -1483,3 +1483,133 @@ public machine test_darwin_mapped_fs_descriptors_paths_and_syscalls()
     require_true(|hfs|::validate_darwin_realpath_leaf(|hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
     require_true(|hfs|::validate_darwin_symlink_request() == |hfs|::DARWIN_EOPNOTSUPP);
 }
+
+public machine test_private_fs_guests_openat_transfers_and_mutations()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Owner permissions, umask/chmod masking, chown, creatable, node release.
+    require_true(|pfo|::owner_permits_bit(493u32, 4u32) && |pfo|::owner_permits_bit(493u32, 2u32) && |pfo|::owner_permits_bit(493u32, 1u32));
+    require_true(!|pfo|::owner_permits_bit(320u32, 2u32)); // 0o500 has R+X, no W
+    require_true(|pfo|::apply_umask_permissions(511i64) == 493u32); // 0o777 & !0o022 == 0o755
+    require_true(|pfo|::mask_chmod_permissions(4095i64) == 4095u32);
+    require_true(|pfo|::validate_private_chown_ids(-1i64, 0i64) == |pfo|::FS_OK);
+    require_true(|pfo|::validate_private_chown_ids(4294967295i64, 0i64) == |pfo|::FS_OK);
+    require_true(|pfo|::validate_private_chown_ids(1000i64, 0i64) == |pfo|::FS_EPERM);
+    require_true(|pfo|::validate_private_creatable_lookup(true, true, 493u32) == |pfo|::FS_EEXIST);
+    require_true(|pfo|::validate_private_creatable_lookup(true, false, 493u32) == |pfo|::FS_ENOENT);
+    require_true(|pfo|::validate_private_creatable_lookup(false, false, 320u32) == |pfo|::FS_EACCES);
+    require_true(|pfo|::should_release_private_node(0u64, 0u64, 5u64));
+    require_true(!|pfo|::should_release_private_node(0u64, 0u64, 0u64));
+    require_true(!|pfo|::should_release_private_node(0u64, 1u64, 5u64));
+
+    // 2. Guest descriptor table (modeled standard 0..=2, allocate, lookup, close & reuse).
+    mutable guests: [|pfo|::PrivateGuestSlot; 5] = [
+        |pfo|::PrivateGuestSlot {
+            state: |pfo|::GUEST_STATE_MODELED_STANDARD,
+            description_index: 0u64
+        },
+        |pfo|::PrivateGuestSlot {
+            state: |pfo|::GUEST_STATE_MODELED_STANDARD,
+            description_index: 0u64
+        },
+        |pfo|::PrivateGuestSlot {
+            state: |pfo|::GUEST_STATE_MODELED_STANDARD,
+            description_index: 0u64
+        },
+        |pfo|::PrivateGuestSlot { state: |pfo|::GUEST_STATE_FREE, description_index: 0u64 },
+        |pfo|::PrivateGuestSlot { state: |pfo|::GUEST_STATE_FREE, description_index: 0u64 }
+    ];
+    require_true(|pfo|::private_models_standard(@guests[..], 3u64, 1i32));
+    let a0: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], 3u64, 7u64);
+    require_true(a0.errno == |pfo|::FS_OK && a0.guest_fd == 3i64 && a0.next_active_length == 4u64);
+    let lk3: |pfo|::PrivateGuestLookupResult = |pfo|::lookup_private_guest_description(@guests[..], a0.next_active_length, 3i32);
+    require_true(lk3.errno == |pfo|::FS_OK && lk3.description_index == 7u64);
+
+    // Close modeled stdout (1) -> frees slot 1 for next allocation.
+    let cl1: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], a0.next_active_length, 1i32);
+    require_true(cl1.errno == |pfo|::FS_OK && !cl1.was_open_description && !|pfo|::private_models_standard(@guests[..], a0.next_active_length, 1i32));
+    let a1: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], a0.next_active_length, 9u64);
+    require_true(a1.errno == |pfo|::FS_OK && a1.guest_fd == 1i64);
+    let cl3: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], a1.next_active_length, 3i32);
+    require_true(cl3.errno == |pfo|::FS_OK && cl3.was_open_description && cl3.description_index == 7u64);
+
+    // 3. openat ABI flag decoding (arm64 vs x64) and existing/create validation.
+    require_true(|pfo|::decode_private_openat_flags(|pfo|::PRIVATE_ABI_LINUX_X64, 3i64, 0i64).errno == |pfo|::FS_EINVAL);
+    let arm_dir: |pfo|::PrivateOpenatFlagsResult = |pfo|::decode_private_openat_flags(|pfo|::PRIVATE_ABI_LINUX_ARM64, 16384i64, 438i64);
+    require_true(arm_dir.errno == |pfo|::FS_OK && arm_dir.require_directory && arm_dir.readable && !arm_dir.writable && arm_dir.created_permissions == 420u32);
+    require_true(|pfo|::validate_private_openat_existing_node(|pfo|::NODE_KIND_FILE, 420u32, arm_dir) == |pfo|::FS_ENOTDIR);
+    require_true(|pfo|::validate_private_openat_existing_node(|pfo|::NODE_KIND_SYMLINK, 511u32, arm_dir) == |pfo|::FS_ELOOP);
+    require_true(|pfo|::validate_private_openat_create(true, false, 493u32) == |pfo|::FS_EISDIR);
+
+    // 4. transfer_in, transfer_out (append & resize), ftruncate.
+    let tin: |pfo|::TransferInPlan = |pfo|::plan_private_transfer_in(true, true, 10u64, 7u64, 8u64, false);
+    require_true(tin.errno == |pfo|::FS_OK && tin.start_offset == 7u64 && tin.byte_count == 3u64 && tin.next_offset == 10u64);
+    require_true(|pfo|::plan_private_transfer_in(false, true, 10u64, 0u64, 4u64, false).errno == |pfo|::FS_EBADF);
+
+    let tout_append: |pfo|::TransferOutPlan = |pfo|::plan_private_transfer_out(true, true, true, 100u64, 10u64, 2u64, 5u64, true);
+    require_true(tout_append.errno == |pfo|::FS_OK && tout_append.start_offset == 10u64 && tout_append.end_offset == 15u64 && tout_append.needs_resize
+        && tout_append.next_stored_bytes == 105u64 && tout_append.next_offset == 2u64);
+    require_true(|pfo|::validate_private_ftruncate_request(false, true, 100u64, 10u64, 5i64).errno == |pfo|::FS_EINVAL);
+    require_true(|pfo|::validate_private_ftruncate_request(true, true, 100u64, 10u64, 4i64).next_stored_bytes == 94u64);
+
+    // 5. unlinkat, renameat, linkat, symlinkat, readlink, newfstatat, stat metrics, name compare.
+    require_true(|pfo|::validate_private_unlinkat_request(true, true, true, |pfo|::NODE_KIND_DIRECTORY, 0u64, false, |pfo|::PRIVATE_AT_REMOVEDIR, 493u32) == |pfo|::FS_EBUSY);
+    require_true(|pfo|::validate_private_unlinkat_request(true, false, false, |pfo|::NODE_KIND_DIRECTORY, 2u64, false, |pfo|::PRIVATE_AT_REMOVEDIR, 493u32) == |pfo|::FS_ENOTEMPTY);
+    require_true(|pfo|::validate_private_unlinkat_request(true, false, false, |pfo|::NODE_KIND_FILE, 0u64, true, 0i64, 493u32) == |pfo|::FS_ENOTDIR);
+
+    let rn_cycle: |pfo|::RenameDecision = |pfo|::validate_private_renameat_request(
+        true,
+        false,
+        false,
+        493u32,
+        493u32,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        0u64
+    );
+    require_true(rn_cycle.errno == |pfo|::FS_EINVAL);
+    let rn_rep: |pfo|::RenameDecision = |pfo|::validate_private_renameat_request(
+        true,
+        false,
+        false,
+        493u32,
+        493u32,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        0u64
+    );
+    require_true(rn_rep.errno == |pfo|::FS_OK && rn_rep.replace_destination && !rn_rep.noop);
+
+    require_true(|pfo|::validate_private_linkat_request(true, false, false, 493u32) == |pfo|::FS_EPERM);
+    require_true(|pfo|::validate_private_symlinkat_request(0u64, false, false, 493u32) == |pfo|::FS_ENOENT);
+    require_true(|pfo|::plan_private_readlink(true, 10u64, 4u64).copy_count == 4u64);
+    require_true(|pfo|::plan_private_readlink(false, 10u64, 4u64).errno == |pfo|::FS_EINVAL);
+    require_true(
+        match |pfo|::classify_private_newfstatat_lookup(true, |pfo|::PRIVATE_AT_EMPTY_PATH) {
+            |pfo|::NewfstatatLookupMode::EmptyPathOnDirFd -> true,
+            _ -> false
+        }
+    );
+
+    let dir_m: |pfo|::PrivateStatMetrics = |pfo|::compute_private_node_stat_metrics(|pfo|::NODE_KIND_DIRECTORY, 0u64, 1u64, 3u64, 2u64);
+    require_true(dir_m.size == 100i64 && dir_m.links == 4u64 && dir_m.blocks == 0i64);
+    let file_m: |pfo|::PrivateStatMetrics = |pfo|::compute_private_node_stat_metrics(|pfo|::NODE_KIND_FILE, 4097u64, 2u64, 0u64, 0u64);
+    require_true(file_m.size == 4097i64 && file_m.links == 2u64 && file_m.blocks == 16i64);
+
+    let na: [u8; 5] = "alpha";
+    let nb: [u8; 4] = "beta";
+    require_true(|pfo|::compare_directory_entry_names(@na[..], @nb[..]) == -1i32);
+    require_true(|pfo|::compare_directory_entry_names(@nb[..], @na[..]) == 1i32);
+    require_true(|pfo|::compare_directory_entry_names(@na[..], @na[..]) == 0i32);
+}
