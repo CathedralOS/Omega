@@ -1,0 +1,38 @@
+// Unified package entrypoints for stage05 inhabitation, places, and byte observations.
+use byte_observations.omg;
+use calls.omg;
+use inhabitation.omg;
+use places.omg;
+
+public machine byte_observation(
+    call: |byte_observations|::ByteObservationCall
+) -> |byte_observations|::ByteObsOutcome {
+    |byte_observations|::byte_observation(call)
+}
+
+public machine argument_source(
+    arg_is_borrow: bool,
+    arg_span: u64,
+    place_span: u64
+) -> u64 {
+    |calls|::argument_source(arg_is_borrow, arg_span, place_span)
+}
+
+public machine empty_contract_type(
+) -> |inhabitation|::ContractType {
+    |inhabitation|::empty_contract_type()
+}
+
+public machine excludes_result(
+    res: @|inhabitation|::InhabitationResult,
+    has_record_result: bool,
+    record_id: u64
+) -> bool {
+    |inhabitation|::excludes_result(res, has_record_result, record_id)
+}
+
+public machine observed_root(
+    obs: |places|::ObservedLocation
+) -> u64 {
+    |places|::observed_root(obs)
+}

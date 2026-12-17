@@ -1,4 +1,5 @@
 use canonical.omg as can;
+use canonical_packages_and_views_entrypoints.omg as entrypoints;
 use packages.omg as pkg;
 use source_views.omg as sv;
 
@@ -571,4 +572,60 @@ public machine test_field_openings_inline_and_open_spill()
     assert_true(hit_member.found && hit_member.opening_handle_id == 205u64 && hit_member.witness_hash == 225u64);
     assert_true(hit_gen.found && hit_gen.opening_handle_id == 305u64 && hit_gen.witness_hash == 325u64);
     assert_true(!hit_miss.found);
+}
+
+public machine test_wired_canonical_packages_and_views_entrypoints()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+{
+    let idx_ok: |can|::ScalarTermVal = |entrypoints|::index_literal(|can|::DecodedConst {
+        kind: 1u64,
+        bool_val: false,
+        carrier_bits: 64u64,
+        int_val: 7u64,
+        compact_ok: true
+    });
+    let idx_bad: |can|::ScalarTermVal = |entrypoints|::index_literal(|can|::DecodedConst {
+        kind: 0u64,
+        bool_val: false,
+        carrier_bits: 64u64,
+        int_val: 7u64,
+        compact_ok: false
+    });
+    assert_true(idx_ok.kind != idx_bad.kind);
+
+    mutable state: |pkg|::PackageState = |entrypoints|::empty_package_state(1u64, 4u64);
+    let site_status: u64 = |entrypoints|::package_store_site(
+        @mutable state,
+        |pkg|::FieldOpening { slot: 1u64, handle_id: 2u64, witness_hash: 3u64 },
+        10u64,
+        20u64,
+        30u64,
+        40u64
+    );
+    assert_true(site_status == 0u64);
+
+    let view_ok: |sv|::SourceViewOutcome = |entrypoints|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice: true,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: true,
+        byte_view_id: 55u64,
+        elem_view_error: false,
+        is_elem_view: false,
+        elem_view_id: 0u64
+    });
+    let view_bad: |sv|::SourceViewOutcome = |entrypoints|::resolve_source_view(|sv|::SourceViewInput {
+        reference_valid: false,
+        is_slice: false,
+        slice_error: false,
+        byte_view_error: false,
+        is_byte_view: false,
+        byte_view_id: 0u64,
+        elem_view_error: false,
+        is_elem_view: false,
+        elem_view_id: 0u64
+    });
+    assert_true(view_ok.view_id == 55u64 && view_ok.status != view_bad.status);
 }

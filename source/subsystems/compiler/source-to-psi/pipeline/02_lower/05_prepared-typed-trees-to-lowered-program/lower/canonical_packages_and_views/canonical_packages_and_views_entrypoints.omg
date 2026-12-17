@@ -1,0 +1,34 @@
+// Unified package entrypoints for stage05 canonical packages and source views.
+use canonical.omg;
+use packages.omg;
+use source_views.omg;
+
+public machine index_literal(
+    decoded: |canonical|::DecodedConst
+) -> |canonical|::ScalarTermVal {
+    |canonical|::index_literal(decoded)
+}
+
+public machine empty_package_state(
+    machine_id: u64,
+    value_count: u64
+) -> |packages|::PackageState {
+    |packages|::empty_package_state(machine_id, value_count)
+}
+
+public machine package_store_site(
+    state: @mutable |packages|::PackageState,
+    source: |packages|::FieldOpening,
+    subject_id: u64,
+    record_id: u64,
+    field_id: u64,
+    operation_id: u64
+) -> u64 {
+    |packages|::package_store_site(state, source, subject_id, record_id, field_id, operation_id)
+}
+
+public machine resolve_source_view(
+    input: |source_views|::SourceViewInput
+) -> |source_views|::SourceViewOutcome {
+    |source_views|::resolve_source_view(input)
+}

@@ -1,0 +1,36 @@
+// Unified package entrypoints for stage02 call selection and inference.
+use call_identity_and_retarget.omg;
+use callable_inference_fast_paths.omg;
+use static_arguments_and_inference.omg;
+use structural_signature_combine.omg;
+
+public machine call_declaration_source(
+    symbols: @[|call_identity_and_retarget|::CallIdentitySymbolRow],
+    target_symbol: u32
+) -> |call_identity_and_retarget|::DeclarationSourceResult {
+    |call_identity_and_retarget|::call_declaration_source(symbols, target_symbol)
+}
+
+public machine classify_static_selection_operand(
+    symbol_valid: bool,
+    has_application: bool,
+    has_evidence_projection: bool,
+    has_type_ref: bool
+) -> u8 {
+    |callable_inference_fast_paths|::classify_static_selection_operand(symbol_valid, has_application, has_evidence_projection, has_type_ref)
+}
+
+public machine lookup_conformance_member(
+    catalog: @[|static_arguments_and_inference|::ConformanceMemberCatalogRow],
+    owner_symbol: u32,
+    member_name_hash: u64
+) -> |static_arguments_and_inference|::ConformanceMemberLookupResult {
+    |static_arguments_and_inference|::lookup_conformance_member(catalog, owner_symbol, member_name_hash)
+}
+
+public machine meet_operational_modality(
+    left: |structural_signature_combine|::OperationalModality,
+    right: |structural_signature_combine|::OperationalModality
+) -> |structural_signature_combine|::ModalityMeetResult {
+    |structural_signature_combine|::meet_operational_modality(left, right)
+}

@@ -1,3 +1,4 @@
+use conformance_blocks_entrypoints.omg as entrypoints;
 use flat_symbol_map.omg as symbol_map;
 use conformance_routing.omg as routing;
 use conformance_normalization.omg as norm;
@@ -518,5 +519,25 @@ public machine test_retarget_gate_and_overload_signature_precheck(
     require_true(!|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_const_ok[..], @sup_rel_bad[..]));
     require_true(!|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_short_const[..], @sup_short_rel[..]));
 
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
+
+public machine test_wired_conformance_blocks_entrypoints(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::realizations_are_complete_for_shape_filter(false, true, true, 2u64));
+    require_true(!|entrypoints|::realizations_are_complete_for_shape_filter(false, false, true, 2u64));
+
+    let invalid: |symbol_map|::SymbolHandle = |entrypoints|::invalid_symbol_handle();
+    require_true(!|entrypoints|::symbol_handle_is_valid(invalid));
+
+    let valid: |symbol_map|::SymbolHandle = |symbol_map|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    require_true(|entrypoints|::symbol_handle_is_valid(valid));
+
+    let count_miss: u64 = |entrypoints|::lookup_requirement_parameter_count(@workspace.parameter_entries[..], 0u64, @workspace.parameter_buckets[..], valid);
+    require_true(count_miss == 0u64);
     workspace.hidden_name_ids[0u64] = 0u32;
 }

@@ -1,0 +1,25 @@
+// Unified package entrypoints for stage05 lowering core.
+use canonical_forms.omg;
+use policy.omg;
+use unserved.omg;
+
+public machine canonicalize_equality_pair(
+    left: u64,
+    right: u64
+) -> |canonical_forms|::OrderedPair {
+    |canonical_forms|::canonicalize_equality_pair(left, right)
+}
+
+public machine bitwise_not_admitted(
+    is_integer_scalar: bool,
+    is_address: bool,
+    domain_count: u32
+) -> bool {
+    |policy|::bitwise_not_admitted(is_integer_scalar, is_address, domain_count)
+}
+
+public machine is_valid_family(
+    family: u8
+) -> bool {
+    |unserved|::is_valid_family(family)
+}

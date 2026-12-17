@@ -1,0 +1,34 @@
+// Unified package entrypoints for stage02 body expression symbol resolution.
+use body_expression_symbols.omg;
+use expression_path_receivers.omg;
+use expression_predicates_and_groups.omg;
+use statement_scope_routing.omg;
+
+public machine should_try_nested_receiver_call_fallback(
+    normalized_found: bool,
+    target_valid: bool,
+    needs_declared_projection: bool,
+    chain_len: u64
+) -> bool {
+    |body_expression_symbols|::should_try_nested_receiver_call_fallback(normalized_found, target_valid, needs_declared_projection, chain_len)
+}
+
+public machine classify_receiver_dispatch_single_pass(
+    nodes: @[|expression_path_receivers|::ReceiverPathNode],
+    root: u32
+) -> u8 {
+    |expression_path_receivers|::classify_receiver_dispatch_single_pass(nodes, root)
+}
+
+public machine classify_equality_operand_roles(
+    left_is_type: bool,
+    right_is_type: bool
+) -> u8 {
+    |expression_predicates_and_groups|::classify_equality_operand_roles(left_is_type, right_is_type)
+}
+
+public machine should_run_call_machine_argument_resolution(
+    machine_arg_count: u64
+) -> bool {
+    |statement_scope_routing|::should_run_call_machine_argument_resolution(machine_arg_count)
+}
