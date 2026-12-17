@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use forwarding_index.omg as fi;
 use dead_compare_admission.omg as dc;
+use load_forwarding_admission.omg as lfa;
 
 public trait LoadForwardingAndDeadCompareTests {
     machine run()
@@ -423,4 +424,692 @@ public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
             _ -> {}
         }
     }
+}
+
+public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    // Shared target constraint rows:
+    //   key 1 = Load64: [Use(0), Def(1, cls 0)]
+    //   key 2 = Store:  [Use(0), Use(1)]
+    //   key 3 = Copy:   [Use(0, cls 0), Def(1, cls 0)]
+    mutable cops: [|lfa|::LfConstraintOp; 6];
+    cops[0u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[1u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 0u16 };
+    cops[2u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[3u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[4u64] = |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 0u16 };
+    cops[5u64] = |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 0u16 };
+
+    mutable crows: [|lfa|::LfConstraintRow; 3];
+    crows[0u64] = |lfa|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 };
+    crows[1u64] = |lfa|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 };
+    crows[2u64] = |lfa|::LfConstraintRow { key: 3u32, ops_start: 4u32, ops_len: 2u32 };
+
+    // 1. Same-block store -> load64 -> load64 reuse + barrier/aliasing negative twins.
+    //    v0 = ptr, v1 = stored_val, v2 = load1_out (inst 2), v3 = load2_out (inst 3)
+    mutable vregs: [|lfa|::LfVreg; 5];
+    vregs[0u64] = |lfa|::LfVreg {
+        id: 0u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_OTHER,
+        origin_id: 0u32
+    };
+    vregs[1u64] = |lfa|::LfVreg {
+        id: 1u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_OTHER,
+        origin_id: 0u32
+    };
+    vregs[2u64] = |lfa|::LfVreg {
+        id: 2u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_INST_RESULT,
+        origin_id: 2u32
+    };
+    vregs[3u64] = |lfa|::LfVreg {
+        id: 3u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_INST_RESULT,
+        origin_id: 3u32
+    };
+    vregs[4u64] = |lfa|::LfVreg {
+        id: 4u32,
+        reg_class: 0u16,
+        origin_kind: |lfa|::ORIGIN_BLOCK_PARAM,
+        origin_id: 12u32
+    };
+
+    mutable ops: [|lfa|::LfOperand; 6];
+    // inst 0 (Store): Use(0, v0), Use(1, v1)
+    ops[0u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[1u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 1u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // inst 2 (Load64 #1): Use(0, v0), Def(1, v2)
+    ops[2u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[3u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 2u32,
+        access: |lfa|::ACCESS_DEF,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // inst 3 (Load64 #2): Use(0, v0), Def(1, v3)
+    ops[4u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    ops[5u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 3u32,
+        access: |lfa|::ACCESS_DEF,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    mutable insts: [|lfa|::LfInstruction; 5];
+    insts[0u64] = |lfa|::LfInstruction {
+        id: 0u32,
+        kind: |lfa|::IK_STORE,
+        byte_offset: 8u32,
+        byte_size: 8u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 2u32,
+        ops_start: 0u32,
+        ops_len: 2u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    // inst 1: intervening private instruction (can be toggled to barrier / unaccounted store)
+    insts[1u64] = |lfa|::LfInstruction {
+        id: 1u32,
+        kind: |lfa|::IK_OTHER,
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 3u32,
+        ops_start: 0u32,
+        ops_len: 0u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    insts[2u64] = |lfa|::LfInstruction {
+        id: 2u32,
+        kind: |lfa|::IK_LOAD64,
+        byte_offset: 8u32,
+        byte_size: 8u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 1u32,
+        ops_start: 2u32,
+        ops_len: 2u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    insts[3u64] = |lfa|::LfInstruction {
+        id: 3u32,
+        kind: |lfa|::IK_LOAD64,
+        byte_offset: 8u32,
+        byte_size: 8u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 1u32,
+        ops_start: 4u32,
+        ops_len: 2u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+    // inst 4: terminator
+    insts[4u64] = |lfa|::LfInstruction {
+        id: 4u32,
+        kind: |lfa|::IK_CONTROL_FLOW_TERM,
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64,
+        constraint_key: 3u32,
+        ops_start: 0u32,
+        ops_len: 0u32,
+        unrostered_reach: |lfa|::REACH_PRIVATE,
+        in_normalized_foreign_call: false
+    };
+
+    mutable accesses: [|lfa|::LfMemoryAccess; 3];
+    accesses[0u64] = |lfa|::LfMemoryAccess {
+        origin: 1u64,
+        place: 1u64,
+        role: |lfa|::ROLE_WRITE_PLACE,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    accesses[1u64] = |lfa|::LfMemoryAccess {
+        origin: 2u64,
+        place: 1u64,
+        role: |lfa|::ROLE_READ_PLACE,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    accesses[2u64] = |lfa|::LfMemoryAccess {
+        origin: 3u64,
+        place: 1u64,
+        role: |lfa|::ROLE_READ_PLACE,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+
+    mutable srows: [|fi|::InstAccessEntry; 3];
+    srows[0u64] = |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
+    srows[1u64] = |fi|::InstAccessEntry { instruction_id: 2u32, row_position: 1u64 };
+    srows[2u64] = |fi|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
+    |fi|::sort_instruction_rows(@mutable srows[..], 3u64);
+
+    mutable blocks1: [|lfa|::LfBlock; 1];
+    blocks1[0u64] = |lfa|::LfBlock {
+        id: 10u32,
+        insts_start: 0u32,
+        insts_len: 4u32,
+        terminator_inst_idx: 4u32,
+        edges_start: 0u32,
+        edges_len: 0u32
+    };
+    let no_edges: [|lfa|::LfSuccessorEdge; 0] = [];
+    let no_eb: [|lfa|::LfEdgeBinding; 0] = [];
+    let no_pp: [u32; 0] = [];
+    let no_sp: [|lfa|::StructuralPlaceDecl; 0] = [];
+    let no_cc: [|fi|::ConstantCarrier; 0] = [];
+    let po1: [u64; 2] = [0u64, 0u64];
+    let cp1: [u64; 0] = [];
+
+    // Positive: Store -> Load64 (index 2) forwards v1 -> v2 as CopyI64!
+    let adm_store: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @blocks1[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @po1[..],
+        @cp1[..]
+    );
+    require_true(adm_store.status == |lfa|::LF_OK && adm_store.value_vreg == 1u32 && adm_store.output_vreg == 2u32 && adm_store.rewritten_kind == |lfa|::IK_COPY_I64
+        && !adm_store.head_looped);
+    let fwd_inst: |lfa|::ForwardedInstruction = |lfa|::forwarded_instruction(adm_store);
+    require_true(fwd_inst.id == 2u32 && fwd_inst.kind == |lfa|::IK_COPY_I64 && fwd_inst.src_vreg == 1u32 && fwd_inst.dst_vreg == 2u32);
+
+    // Positive: Load64 #2 (index 3) reuses Load64 #1's result v2!
+    let adm_reuse: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @blocks1[..],
+        10u32,
+        0u64,
+        3u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @po1[..],
+        @cp1[..]
+    );
+    require_true(adm_reuse.status == |lfa|::LF_OK && adm_reuse.value_vreg == 2u32 && adm_reuse.output_vreg == 3u32 && adm_reuse.rewritten_kind == |lfa|::IK_COPY_I64);
+
+    // Negative twin: intervening barrier (IK_CALL_OR_BARRIER) blocks forwarding -> LF_ERR_UNSUPPORTED_INSTRUCTION.
+    insts[1u64].kind = |lfa|::IK_CALL_OR_BARRIER;
+    let adm_bar: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @blocks1[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @po1[..],
+        @cp1[..]
+    );
+    require_true(adm_bar.status == |lfa|::LF_ERR_UNSUPPORTED_INSTRUCTION);
+    insts[1u64].kind = |lfa|::IK_OTHER;
+
+    // Negative twin: intervening unaccounted store (REACH_STORE) -> LF_ERR_ALIASING_WRITE.
+    insts[1u64].unrostered_reach = |lfa|::REACH_STORE;
+    let adm_unacc: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @blocks1[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @po1[..],
+        @cp1[..]
+    );
+    require_true(adm_unacc.status == |lfa|::LF_ERR_ALIASING_WRITE);
+    insts[1u64].unrostered_reach = |lfa|::REACH_PRIVATE;
+
+    // 2. Diamond CFG with merged block parameter:
+    //    block 0 (entry, id 10) stores v1 -> jumps to block 2 (id 12) binding v1 -> v4
+    //    block 1 (id 11)        stores v0 -> jumps to block 2 (id 12) binding v0 -> v4
+    //    block 2 (id 12)        loads Load64 -> v3; forwards merged block param v4!
+    mutable d_ops: [|lfa|::LfOperand; 6];
+    d_ops[0u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    d_ops[1u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 1u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    d_ops[2u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    d_ops[3u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    d_ops[4u64] = |lfa|::LfOperand {
+        operand: 0u16,
+        vreg: 0u32,
+        access: |lfa|::ACCESS_USE,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    d_ops[5u64] = |lfa|::LfOperand {
+        operand: 1u16,
+        vreg: 3u32,
+        access: |lfa|::ACCESS_DEF,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    mutable d_insts: [|lfa|::LfInstruction; 4];
+    d_insts[0u64] = insts[0u64];
+    d_insts[0u64].id = 0u32;
+    d_insts[0u64].ops_start = 0u32;
+    d_insts[1u64] = insts[0u64];
+    d_insts[1u64].id = 1u32;
+    d_insts[1u64].ops_start = 2u32;
+    d_insts[2u64] = insts[3u64];
+    d_insts[2u64].id = 3u32;
+    d_insts[2u64].ops_start = 4u32;
+    d_insts[3u64] = insts[4u64];
+    d_insts[3u64].id = 4u32;
+
+    mutable d_accs: [|lfa|::LfMemoryAccess; 3];
+    d_accs[0u64] = accesses[0u64];
+    d_accs[1u64] = accesses[0u64];
+    d_accs[2u64] = accesses[2u64];
+    mutable d_srows: [|fi|::InstAccessEntry; 3];
+    d_srows[0u64] = |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
+    d_srows[1u64] = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 };
+    d_srows[2u64] = |fi|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
+    |fi|::sort_instruction_rows(@mutable d_srows[..], 3u64);
+
+    mutable d_eb: [|lfa|::LfEdgeBinding; 2];
+    d_eb[0u64] = |lfa|::LfEdgeBinding { argument: 1u32, parameter: 4u32 };
+    d_eb[1u64] = |lfa|::LfEdgeBinding { argument: 0u32, parameter: 4u32 };
+    mutable d_edges: [|lfa|::LfSuccessorEdge; 2];
+    d_edges[0u64] = |lfa|::LfSuccessorEdge {
+        from_block: 0u32,
+        to_block: 2u32,
+        to_block_id: 12u32,
+        bindings_start: 0u32,
+        bindings_len: 1u32,
+        has_structural_dest_place: false,
+        has_case_source_place_or_cleanup: false,
+        payload_params_start: 0u32,
+        payload_params_len: 0u32
+    };
+    d_edges[1u64] = |lfa|::LfSuccessorEdge {
+        from_block: 1u32,
+        to_block: 2u32,
+        to_block_id: 12u32,
+        bindings_start: 1u32,
+        bindings_len: 1u32,
+        has_structural_dest_place: false,
+        has_case_source_place_or_cleanup: false,
+        payload_params_start: 0u32,
+        payload_params_len: 0u32
+    };
+    mutable d_blocks: [|lfa|::LfBlock; 3];
+    d_blocks[0u64] = |lfa|::LfBlock {
+        id: 10u32,
+        insts_start: 0u32,
+        insts_len: 1u32,
+        terminator_inst_idx: 3u32,
+        edges_start: 0u32,
+        edges_len: 1u32
+    };
+    d_blocks[1u64] = |lfa|::LfBlock {
+        id: 11u32,
+        insts_start: 1u32,
+        insts_len: 1u32,
+        terminator_inst_idx: 3u32,
+        edges_start: 1u32,
+        edges_len: 1u32
+    };
+    d_blocks[2u64] = |lfa|::LfBlock {
+        id: 12u32,
+        insts_start: 2u32,
+        insts_len: 1u32,
+        terminator_inst_idx: 3u32,
+        edges_start: 0u32,
+        edges_len: 0u32
+    };
+    // Predecessors CSR for blocks 0, 1, 2: block 2 has preds [0, 1].
+    let d_po: [u64; 4] = [0u64, 0u64, 0u64, 2u64];
+    let d_cp: [u64; 2] = [0u64, 1u64];
+
+    let adm_diamond: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @d_blocks[..],
+        10u32,
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @vregs[..],
+        @d_edges[..],
+        @d_eb[..],
+        @no_pp[..],
+        @d_accs[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @d_srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..]
+    );
+    require_true(adm_diamond.status == |lfa|::LF_OK && adm_diamond.value_vreg == 4u32 && adm_diamond.output_vreg == 3u32 && !adm_diamond.head_looped);
+
+    // Negative twin: structural destination place on crossed edge -> LF_ERR_ALIASING_WRITE.
+    d_edges[0u64].has_structural_dest_place = true;
+    let adm_edge_bad: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @d_blocks[..],
+        10u32,
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @vregs[..],
+        @d_edges[..],
+        @d_eb[..],
+        @no_pp[..],
+        @d_accs[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @d_srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..]
+    );
+    require_true(adm_edge_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
+
+    // 3. Direct helper twins: WriteBacking interference & single_def early_clobber refusal.
+    let fwd_t: |lfa|::ForwardedTarget = |lfa|::ForwardedTarget {
+        place: 1u64,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        has_sequence_index: false,
+        sequence_index: 0u32
+    };
+    let wb_acc: |lfa|::LfMemoryAccess = |lfa|::LfMemoryAccess {
+        origin: 9u64,
+        place: 99u64,
+        role: |lfa|::ROLE_WRITE_BACKING,
+        byte_offset: 0u32,
+        byte_count: 1u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    let empty_span: |fi|::RowSpan = |fi|::RowSpan { start: 0u64, len: 0u64 };
+    require_true(|lfa|::interferes(fwd_t, wb_acc, @no_sp[..], @srows[..], empty_span, @accesses[..], @no_cc[..], 0u64));
+    ops[3u64].early_clobber = true;
+    require_true(|lfa|::single_def(insts[2u64], @ops[..]).status == |lfa|::LF_ERR_UNSUPPORTED_USE);
+
+    // 4. Loop-head deferred cycle (`head_looped == true`) + post-load tail audit:
+    //    block 0 (entry, id 10): Store v1 -> jumps to block 1 (id 11)
+    //    block 1 (loop head, id 11): Load64 -> v3; trailing inst (clean or aliasing store); back-edge to block 1!
+    mutable l_insts: [|lfa|::LfInstruction; 4];
+    l_insts[0u64] = d_insts[0u64]; // id 0: Store v1
+    l_insts[1u64] = d_insts[2u64]; // id 3: Load64 -> v3
+    l_insts[2u64] = insts[1u64]; // id 1: clean private tail inst (later toggled to REACH_STORE)
+    l_insts[3u64] = d_insts[3u64]; // id 4: terminator
+    mutable l_edges: [|lfa|::LfSuccessorEdge; 2];
+    l_edges[0u64] = |lfa|::LfSuccessorEdge {
+        from_block: 0u32,
+        to_block: 1u32,
+        to_block_id: 11u32,
+        bindings_start: 0u32,
+        bindings_len: 0u32,
+        has_structural_dest_place: false,
+        has_case_source_place_or_cleanup: false,
+        payload_params_start: 0u32,
+        payload_params_len: 0u32
+    };
+    l_edges[1u64] = |lfa|::LfSuccessorEdge {
+        from_block: 1u32,
+        to_block: 1u32,
+        to_block_id: 11u32,
+        bindings_start: 0u32,
+        bindings_len: 0u32,
+        has_structural_dest_place: false,
+        has_case_source_place_or_cleanup: false,
+        payload_params_start: 0u32,
+        payload_params_len: 0u32
+    };
+    mutable l_blocks: [|lfa|::LfBlock; 2];
+    l_blocks[0u64] = |lfa|::LfBlock {
+        id: 10u32,
+        insts_start: 0u32,
+        insts_len: 1u32,
+        terminator_inst_idx: 3u32,
+        edges_start: 0u32,
+        edges_len: 1u32
+    };
+    l_blocks[1u64] = |lfa|::LfBlock {
+        id: 11u32,
+        insts_start: 1u32,
+        insts_len: 2u32,
+        terminator_inst_idx: 3u32,
+        edges_start: 1u32,
+        edges_len: 1u32
+    };
+    // Predecessors CSR for blocks 0, 1: block 1 has preds [0, 1] (self-loop).
+    let l_po: [u64; 3] = [0u64, 0u64, 2u64];
+    let l_cp: [u64; 2] = [0u64, 1u64];
+    mutable l_srows: [|fi|::InstAccessEntry; 2];
+    l_srows[0u64] = |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
+    l_srows[1u64] = |fi|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
+    |fi|::sort_instruction_rows(@mutable l_srows[..], 2u64);
+
+    let adm_loop_ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @l_blocks[..],
+        10u32,
+        1u64,
+        0u64,
+        @l_insts[..],
+        @d_ops[..],
+        @vregs[..],
+        @l_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @d_accs[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @l_srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @l_po[..],
+        @l_cp[..]
+    );
+    require_true(adm_loop_ok.status == |lfa|::LF_OK && adm_loop_ok.value_vreg == 1u32 && adm_loop_ok.head_looped);
+
+    // Negative twin: post-load tail has an unaccounted store -> audit_head_tail_loop refuses with LF_ERR_ALIASING_WRITE!
+    l_insts[2u64].unrostered_reach = |lfa|::REACH_STORE;
+    let adm_loop_bad: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
+        @l_blocks[..],
+        10u32,
+        1u64,
+        0u64,
+        @l_insts[..],
+        @d_ops[..],
+        @vregs[..],
+        @l_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @d_accs[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        false,
+        0u32,
+        @l_srows[..],
+        2u64,
+        @no_cc[..],
+        0u64,
+        @l_po[..],
+        @l_cp[..]
+    );
+    require_true(adm_loop_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
 }
