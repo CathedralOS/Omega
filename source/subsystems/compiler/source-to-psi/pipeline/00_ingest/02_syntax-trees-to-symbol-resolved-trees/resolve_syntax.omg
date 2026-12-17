@@ -1050,8 +1050,8 @@ public machine index_type_alias(
                     index_generic_parameters(source, tables, definition.generics, alias_sym, resolved);
                     match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS {
                         true -> {
-                            let target: u32 = |declarations|::simple_type_name(source, tables, definition.expansion, resolved);
-                            resolved.alias_target_name[(alias_sym - 1) as u64] = target;
+                            let target: |rside|::AliasTarget = |declarations|::alias_target(source, tables, definition.expansion, resolved);
+                            resolved.alias_targets[(alias_sym - 1) as u64] = target;
                             let expansion: u64 = definition.expansion.arena_index as u64;
                             resolved.callable_alias[(alias_sym - 1) as u64] = expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
                                 && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Callable;
@@ -2524,8 +2524,7 @@ machine resolve_callback_relation(
             resolved.symbol_kind[(symbol - 1) as u64] != KIND_TYPE_ALIAS -> false,
             resolved.callable_alias[(symbol - 1) as u64] -> true,
             _ -> {
-                let target: u32 = resolved.alias_target_name[(symbol - 1) as u64];
-                callable(resolved, lookup_lexical(resolved, symbol, target, NS_TYPE), fuel - 1)
+                callable(resolved, |declarations|::alias_declaration(resolved, symbol), fuel - 1)
             }
         }
     }
@@ -4371,8 +4370,7 @@ machine build_record_owner(
         transition {
             symbol == 0 || (symbol as u64) > MAX_SYMBOLS || fuel == 0 -> false,
             resolved.symbol_kind[(symbol - 1) as u64] == KIND_TYPE_ALIAS -> {
-                let target: u32 = resolved.alias_target_name[(symbol - 1) as u64];
-                is_trait(resolved, lookup_lexical(resolved, symbol, target, NS_TYPE), fuel - 1)
+                is_trait(resolved, |declarations|::alias_declaration(resolved, symbol), fuel - 1)
             },
             _ -> resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_TRAIT
         }

@@ -192,6 +192,16 @@ public data ProviderAlias [copy] {
     requirement: u32;
 }
 
+// Indexed before any use is resolved. A zero module means lexical lookup
+// from the alias. A qualified expansion retains its own import visibility.
+public data AliasTarget [copy] {
+    name: u32;
+    module_scope: u32;
+    same_instance: bool;
+    argument_name: u32;
+    arity: u32;
+}
+
 public data MachineBody [copy] {
     case Complete;
     case Deferred;
@@ -334,7 +344,8 @@ public data ResolvedSyntaxSideTable {
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
-    alias_target_name: [u32; MAX_SYMBOLS];
+    alias_targets: [AliasTarget; MAX_SYMBOLS];
+    is_layout_storage: [bool; MAX_SYMBOLS];
     callable_alias: [bool; MAX_SYMBOLS];
     // Parameter declaration spans give each application its arity and each
     // parameter its argument position, independent of symbol insertion order.
@@ -1790,7 +1801,8 @@ public machine insert_symbol_raw(
             resolved.natural_ranking_view[slot] = 0;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
-            resolved.alias_target_name[slot] = 0u32;
+            resolved.alias_targets[slot] = AliasTarget { .. };
+            resolved.is_layout_storage[slot] = false;
             resolved.callable_alias[slot] = false;
             let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_count = new_id;

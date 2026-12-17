@@ -5,6 +5,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -827,6 +828,13 @@ machine index_vocabulary(
             match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
                 true -> {
                     resolved.core_vocabulary[id - 1] = |vocabulary|::core_vocabulary_classify_bundled(file, @source[start..end]);
+                    match file == |core_files|::BF_CORE_LAYOUT && id <= resolved.is_layout_storage.length {
+                        true -> {
+                            let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, @source[start..end]);
+                            resolved.is_layout_storage[id - 1] = intrinsic.found && intrinsic.intrinsic.tag == |sealed|::SI_LAYOUT_STORAGE_DATA;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -847,6 +855,11 @@ machine page_origin(
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_LAYOUT) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_LAYOUT
+            },
         indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_REFLECT) ->
             PageOrigin::Bundled {
                 source_id: file.source_id.index,

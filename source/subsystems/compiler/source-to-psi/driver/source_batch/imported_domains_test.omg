@@ -159,6 +159,13 @@ public machine test_imported_alias_keeps_its_domain_carrier()
         146,
         1
     );
+    // A user-defined wrapper with the installed spelling has its own identity.
+    check_domain(
+        "use left.omg as left; use also.omg as also; public domain |also|::Device::Live; public boundary trait Ops { machine read(device: @|also|::View in Live) reaches none; }public data Device {}public data Device {} public data LayoutStorage<T, P> { value: T; } public data View = LayoutStorage<Device, u64>;",
+        167,
+        146,
+        2
+    );
 }
 
 public machine test_qualified_attachment_checks_the_carrier_file()

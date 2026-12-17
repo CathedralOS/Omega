@@ -91,6 +91,44 @@ public machine is_core(
     ) -> bool {
         mutable enc: |dde|::DomainDigestEncoder;
         let file: |core_files|::BundledFileResult = match expected {
+            |core_files|::BF_CORE_LAYOUT -> {
+                // source_content_digest of source/library/core/memory/layout.omg.
+                let digest: [u8; 32] = [
+                    85u8,
+                    165u8,
+                    23u8,
+                    178u8,
+                    204u8,
+                    35u8,
+                    164u8,
+                    178u8,
+                    247u8,
+                    48u8,
+                    232u8,
+                    46u8,
+                    219u8,
+                    229u8,
+                    147u8,
+                    109u8,
+                    32u8,
+                    223u8,
+                    198u8,
+                    101u8,
+                    101u8,
+                    71u8,
+                    21u8,
+                    79u8,
+                    194u8,
+                    128u8,
+                    238u8,
+                    187u8,
+                    96u8,
+                    59u8,
+                    0u8,
+                    68u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 21231, digest)
+            },
             |core_files|::BF_CORE_UNSAFE -> {
                 // source_content_digest of source/library/core/memory/unsafe.omg.
                 let digest: [u8; 32] = [
