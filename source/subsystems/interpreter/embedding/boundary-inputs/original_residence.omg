@@ -625,3 +625,279 @@ public machine validate_capture_graph_node(
         _ -> RESIDENCE_OK
     }
 }
+
+public data PrepareOriginalResponseEntry [copy] {
+    is_raw_byte_view: bool;
+    values_count: u64;
+    backings_count: u64;
+    endpoints_count: u64;
+    access: u32;
+    owner_found: bool;
+}
+
+public data RawByteCellKeyEntry [copy] {
+    namespace_id: u64;
+    byte_index: u64;
+    owner_backing_group_id: u64;
+    backing_id: u64;
+}
+
+public data StagedOriginalRootEntry [copy] {
+    has_owner: bool;
+    owner_identity: u64;
+    owner_path_hash: u64;
+    namespace_id: u64;
+    allocation_id: u64;
+    structural_type_id: u64;
+}
+
+public data LoanAttachmentRequest [copy] {
+    argument_path_is_empty: bool;
+    argument_index: u64;
+}
+
+public data LoanAttachmentResult [copy] {
+    status: u32;
+    attached_count: u64;
+}
+
+// Mirrors `original_residence.rs:274-348`: validates the batch of resident
+// storage responses returned by the host effect handler plus raw byte-cell
+// backing consistency across existing and newly staged cells.
+public machine validate_prepare_original_storage_responses(
+    requests: @[PrepareOriginalResponseEntry],
+    returned_count: u64,
+    existing_raw_cells: @[RawByteCellKeyEntry],
+    staged_raw_cells: @[RawByteCellKeyEntry]
+) -> u32 {
+    match returned_count != requests.length {
+        true -> RESIDENCE_ERR_MALFORMED,
+        false -> {
+            let req_status: u32 = scan_responses(requests, 0u64);
+            match req_status != RESIDENCE_OK {
+                true -> req_status,
+                false -> scan_staged_raw_cells(existing_raw_cells, staged_raw_cells, 0u64)
+            }
+        }
+    }
+
+    machine scan_responses(
+        requests: @[PrepareOriginalResponseEntry],
+        index: u64
+    ) -> u32
+        requires index <= requests.length
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            false -> RESIDENCE_OK,
+            true -> {
+                let entry: PrepareOriginalResponseEntry = requests[index];
+                match entry.backings_count != entry.values_count {
+                    true -> RESIDENCE_ERR_MALFORMED,
+                    false ->
+                        match entry.is_raw_byte_view {
+                            true ->
+                                match entry.endpoints_count != 0u64 || entry.access != RESIDENCE_ACCESS_SHARED_BORROW || (entry.values_count > 0u64
+                                        && !entry.owner_found) {
+                                    true -> RESIDENCE_ERR_MALFORMED,
+                                    false -> scan_responses(requests, index + 1u64)
+                                },
+                            false ->
+                                match entry.endpoints_count != entry.backings_count {
+                                    true -> RESIDENCE_ERR_MALFORMED,
+                                    false -> scan_responses(requests, index + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_cell_against_table(
+        table: @[RawByteCellKeyEntry],
+        limit: u64,
+        candidate: RawByteCellKeyEntry,
+        index: u64
+    ) -> u32
+        requires limit <= table.length && index <= limit
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> RESIDENCE_OK,
+            true -> {
+                let existing: RawByteCellKeyEntry = table[index];
+                match existing.namespace_id == candidate.namespace_id && existing.byte_index == candidate.byte_index {
+                    false -> check_cell_against_table(table, limit, candidate, index + 1u64),
+                    true ->
+                        match existing.owner_backing_group_id != candidate.owner_backing_group_id || existing.backing_id != candidate.backing_id {
+                            true -> RESIDENCE_ERR_MALFORMED,
+                            false -> check_cell_against_table(table, limit, candidate, index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_staged_raw_cells(
+        existing_raw_cells: @[RawByteCellKeyEntry],
+        staged_raw_cells: @[RawByteCellKeyEntry],
+        index: u64
+    ) -> u32
+        requires index <= staged_raw_cells.length
+        terminates by staged_raw_cells.length - index
+    {
+        transition index < staged_raw_cells.length {
+            false -> RESIDENCE_OK,
+            true -> {
+                let candidate: RawByteCellKeyEntry = staged_raw_cells[index];
+                let existing_status: u32 = check_cell_against_table(existing_raw_cells, existing_raw_cells.length, candidate, 0u64);
+                match existing_status != RESIDENCE_OK {
+                    true -> existing_status,
+                    false -> {
+                        let batch_status: u32 = check_cell_against_table(staged_raw_cells, index, candidate, 0u64);
+                        match batch_status != RESIDENCE_OK {
+                            true -> batch_status,
+                            false -> scan_staged_raw_cells(existing_raw_cells, staged_raw_cells, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `original_residence.rs:400-418`: validates every staged owner->root
+// mapping against both previously recorded roots and earlier staged rows.
+public machine validate_original_storage_roots_batch(
+    existing_roots: @[StagedOriginalRootEntry],
+    staged_roots: @[StagedOriginalRootEntry]
+) -> u32 {
+    scan_staged(existing_roots, staged_roots, 0u64)
+
+    machine check_against_table(
+        table: @[StagedOriginalRootEntry],
+        limit: u64,
+        candidate: StagedOriginalRootEntry,
+        index: u64
+    ) -> u32
+        requires limit <= table.length && index <= limit
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> RESIDENCE_OK,
+            true -> {
+                let prev: StagedOriginalRootEntry = table[index];
+                match prev.has_owner && prev.owner_identity == candidate.owner_identity && prev.owner_path_hash == candidate.owner_path_hash {
+                    false -> check_against_table(table, limit, candidate, index + 1u64),
+                    true -> {
+                        let status: u32 = validate_original_root_consistency(
+                            true,
+                            prev.namespace_id,
+                            prev.allocation_id,
+                            prev.structural_type_id,
+                            candidate.namespace_id,
+                            candidate.allocation_id,
+                            candidate.structural_type_id,
+                            false
+                        );
+                        match status != RESIDENCE_OK {
+                            true -> status,
+                            false -> check_against_table(table, limit, candidate, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_staged(
+        existing_roots: @[StagedOriginalRootEntry],
+        staged_roots: @[StagedOriginalRootEntry],
+        index: u64
+    ) -> u32
+        requires index <= staged_roots.length
+        terminates by staged_roots.length - index
+    {
+        transition index < staged_roots.length {
+            false -> RESIDENCE_OK,
+            true -> {
+                let candidate: StagedOriginalRootEntry = staged_roots[index];
+                match !candidate.has_owner {
+                    true -> scan_staged(existing_roots, staged_roots, index + 1u64),
+                    false -> {
+                        let prev_status: u32 = check_against_table(existing_roots, existing_roots.length, candidate, 0u64);
+                        match prev_status != RESIDENCE_OK {
+                            true -> prev_status,
+                            false -> {
+                                let batch_status: u32 = check_against_table(staged_roots, index, candidate, 0u64);
+                                match batch_status != RESIDENCE_OK {
+                                    true -> batch_status,
+                                    false -> scan_staged(existing_roots, staged_roots, index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `original_residence.rs:479-510`: attaches top-level (empty
+// `argument_path`) original-storage loans to their matching boundary buffer.
+public machine validate_original_loan_buffer_attachments(
+    requests: @[LoanAttachmentRequest],
+    buffer_argument_indices: @[u64],
+    out_attached_buffers: @mutable [u64]
+) -> LoanAttachmentResult {
+    scan_requests(requests, buffer_argument_indices, 0u64, out_attached_buffers, 0u64)
+
+    machine find_buffer(
+        buffer_argument_indices: @[u64],
+        argument_index: u64,
+        index: u64
+    ) -> u64
+        requires index <= buffer_argument_indices.length
+        terminates by buffer_argument_indices.length - index
+    {
+        transition index < buffer_argument_indices.length {
+            false -> buffer_argument_indices.length,
+            true ->
+                match buffer_argument_indices[index] == argument_index {
+                    true -> index,
+                    false -> find_buffer(buffer_argument_indices, argument_index, index + 1u64)
+                }
+        }
+    }
+
+    machine scan_requests(
+        requests: @[LoanAttachmentRequest],
+        buffer_argument_indices: @[u64],
+        index: u64,
+        out_attached_buffers: @mutable [u64],
+        attached_count: u64
+    ) -> LoanAttachmentResult
+        requires index <= requests.length && attached_count <= out_attached_buffers.length
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            false -> LoanAttachmentResult { status: RESIDENCE_OK, attached_count: attached_count },
+            true -> {
+                let req: LoanAttachmentRequest = requests[index];
+                match !req.argument_path_is_empty {
+                    true -> scan_requests(requests, buffer_argument_indices, index + 1u64, out_attached_buffers, attached_count),
+                    false -> {
+                        let buffer_idx: u64 = find_buffer(buffer_argument_indices, req.argument_index, 0u64);
+                        match buffer_idx == buffer_argument_indices.length || attached_count == out_attached_buffers.length {
+                            true -> LoanAttachmentResult { status: RESIDENCE_ERR_MALFORMED, attached_count: 0u64 },
+                            false -> {
+                                out_attached_buffers[attached_count] = buffer_idx;
+                                scan_requests(requests, buffer_argument_indices, index + 1u64, out_attached_buffers, attached_count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
