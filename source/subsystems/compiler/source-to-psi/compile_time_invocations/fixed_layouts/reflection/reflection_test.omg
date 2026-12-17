@@ -79,7 +79,7 @@ public machine test_integer_field_size_alignment_and_array_stride()
     crashes? Trap
 {
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
-    let types: [|rf|::ReflectedTypeRow; 5] = [
+    let types: [|rf|::ReflectedTypeRow; 8] = [
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 24, .. },
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_FIXED_ARRAY,
@@ -90,7 +90,22 @@ public machine test_integer_field_size_alignment_and_array_stride()
         },
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 65, .. },
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. },
-        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, .. }
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 192, .. },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            array_elem_type: 5,
+            array_len: 2,
+            has_array_len: true,
+            ..
+        },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            array_elem_type: 6,
+            array_len: 3,
+            has_array_len: true,
+            ..
+        }
     ];
     let fields: [|rf|::NestedFieldRef; 0] = [];
     let cases: [|rf|::NestedCaseRef; 0] = [];
@@ -100,6 +115,12 @@ public machine test_integer_field_size_alignment_and_array_stride()
     require_true(repeated.error == |rf|::REFL_OK && repeated.geometry.byte_size == 12 && repeated.geometry.byte_alignment == 4);
     let wide: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 2, target);
     require_true(wide.error == |rf|::REFL_OK && wide.geometry.byte_size == 9 && wide.geometry.byte_alignment == 16);
+    let triple: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 5, target);
+    require_true(triple.error == |rf|::REFL_OK && triple.geometry.byte_size == 24 && triple.geometry.byte_alignment == 16);
+    let array: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 6, target);
+    require_true(array.error == |rf|::REFL_OK && array.geometry.byte_size == 48 && array.geometry.byte_alignment == 8);
+    let nested: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 7, target);
+    require_true(nested.error == |rf|::REFL_OK && nested.geometry.byte_size == 144 && nested.geometry.byte_alignment == 8);
     let pointer: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 3, target);
     require_true(pointer.error == |rf|::REFL_OK && pointer.geometry.byte_size == 4 && pointer.geometry.byte_alignment == 4);
     require_true(|rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 4, target).error == |rf|::REFL_ERR_UNBOUNDED_INT);

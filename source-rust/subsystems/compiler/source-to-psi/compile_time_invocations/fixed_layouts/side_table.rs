@@ -8,7 +8,7 @@
 //! without duplicating geometry logic or touching `TypedTrees`.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use layout_plans::{LayoutPlacementReport, LayoutTargetFacts, StorageGeometry};
+use layout_plans::{LayoutPlacementReport, LayoutSummary, LayoutTargetFacts, StorageGeometry};
 use symbols::SymbolHandle;
 use syntax_trees::item::{DataMember, Item, ItemHandle};
 use typed_trees::side_table::{
@@ -390,7 +390,13 @@ fn side_table_type_geometry(
     target: &LayoutTargetFacts,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
     let mut visiting = Vec::new();
-    side_table_type_geometry_inner(context, type_id, target, &mut visiting)
+    side_table_type_geometry_inner(
+        context,
+        type_id,
+        target,
+        &mut visiting,
+        layout_planning::field_integer_geometry,
+    )
 }
 
 fn side_table_type_geometry_inner(
@@ -398,6 +404,7 @@ fn side_table_type_geometry_inner(
     type_id: TypeId,
     target: &LayoutTargetFacts,
     visiting: &mut Vec<u32>,
+    integer_geometry: fn(u16) -> Option<StorageGeometry>,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
     let row = context
         .typed
@@ -428,7 +435,7 @@ fn side_table_type_geometry_inner(
                 },
                 width => u16::try_from(width)
                     .ok()
-                    .and_then(layout_planning::field_integer_geometry)
+                    .and_then(integer_geometry)
                     .ok_or_else(|| format!("unsupported layout field integer width {width}"))?,
             };
             Ok((geometry, PlanLaidSchemaFieldKind::Scalar))
@@ -460,26 +467,26 @@ fn side_table_type_geometry_inner(
         TypeKind::PolicyInteger | TypeKind::ConstInteger => {
             let carrier = TypeId::new(row.data_first)
                 .ok_or("policy/const integer type has no carrier type")?;
-            side_table_type_geometry_inner(context, carrier, target, visiting)
+            side_table_type_geometry_inner(context, carrier, target, visiting, integer_geometry)
         }
         TypeKind::Array => {
             let element_type =
                 TypeId::new(row.data_first).ok_or("array type has no element type")?;
             let length = resolve_array_extent_from_side_tables(context, type_id)
                 .ok_or("array layout field has no evaluated constant extent")?;
-            let (element_geom, _) =
-                side_table_type_geometry_inner(context, element_type, target, visiting)?;
-            let stride = align_up(element_geom.byte_size, element_geom.byte_alignment)?;
-            let total_size = stride
-                .checked_mul(length)
-                .ok_or("array layout byte size overflows u64")?;
-            Ok((
-                StorageGeometry {
-                    byte_size: total_size,
-                    byte_alignment: element_geom.byte_alignment,
-                },
-                PlanLaidSchemaFieldKind::Repeated,
-            ))
+            // An array repeats standalone elements, including when the
+            // array itself is a record field. Keep direct fields distinct.
+            let (element, _) = side_table_type_geometry_inner(
+                context,
+                element_type,
+                target,
+                visiting,
+                layout_planning::standalone_integer_geometry,
+            )?;
+            let array =
+                LayoutSummary::fixed_array(LayoutSummary::primitive(element, false), length)
+                    .map_err(|_| "array layout byte size overflows u64")?;
+            Ok((array.geometry, PlanLaidSchemaFieldKind::Repeated))
         }
         TypeKind::Tuple => {
             let element_ids = context
@@ -491,8 +498,13 @@ fn side_table_type_geometry_inner(
             for &element_raw in element_ids {
                 let element_type =
                     TypeId::new(element_raw).ok_or("tuple element has invalid type id")?;
-                let (geom, _) =
-                    side_table_type_geometry_inner(context, element_type, target, visiting)?;
+                let (geom, _) = side_table_type_geometry_inner(
+                    context,
+                    element_type,
+                    target,
+                    visiting,
+                    layout_planning::field_integer_geometry,
+                )?;
                 offset = align_up(offset, geom.byte_alignment)?;
                 offset = offset
                     .checked_add(geom.byte_size)
@@ -555,8 +567,13 @@ fn side_table_type_geometry_inner(
                             .typed
                             .type_reference_type(type_slot)
                             .ok_or("nested data field has no resolved side-table type")?;
-                        let (geom, _) =
-                            side_table_type_geometry_inner(context, field_type, target, visiting)?;
+                        let (geom, _) = side_table_type_geometry_inner(
+                            context,
+                            field_type,
+                            target,
+                            visiting,
+                            layout_planning::field_integer_geometry,
+                        )?;
                         record_offset = align_up(record_offset, geom.byte_alignment)?;
                         record_offset = record_offset
                             .checked_add(geom.byte_size)
@@ -583,7 +600,11 @@ fn side_table_type_geometry_inner(
                                 .type_reference_type(type_slot)
                                 .ok_or("nested variant payload has no resolved side-table type")?;
                             let (geom, _) = side_table_type_geometry_inner(
-                                context, field_type, target, visiting,
+                                context,
+                                field_type,
+                                target,
+                                visiting,
+                                layout_planning::field_integer_geometry,
                             )?;
                             variant_offset = align_up(variant_offset, geom.byte_alignment)?;
                             variant_offset = variant_offset
@@ -646,7 +667,7 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, String> {
 
 #[test]
 fn reflects_integer_fields_independently_of_pointer_size() {
-    use typed_trees::side_table::TypedSideTableCounts;
+    use typed_trees::side_table::{FixedArrayExtent, TypedSideTableCounts};
     use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
 
     let syntax = SyntaxTrees::new(source_text::SourceId(1));
@@ -655,6 +676,15 @@ fn reflects_integer_fields_independently_of_pointer_size() {
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
     let packed = typed.type_pool.intern(TypeKind::Int, 0, 24, TypeId::NONE);
     let wide = typed.type_pool.intern(TypeKind::Int, 1, 65, TypeId::NONE);
+    let triple = typed.type_pool.intern(TypeKind::Int, 0, 192, TypeId::NONE);
+    let array = typed
+        .type_pool
+        .intern_array(triple, FixedArrayExtent::Literal(2))
+        .unwrap();
+    let nested = typed
+        .type_pool
+        .intern_array(array, FixedArrayExtent::Literal(3))
+        .unwrap();
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
     let context = SideTableContext {
         syntax: &syntax,
@@ -674,6 +704,9 @@ fn reflects_integer_fields_independently_of_pointer_size() {
         (packed, 3, 4),
         (TypeId::U64, 8, 8),
         (wide, 9, 16),
+        (triple, 24, 16),
+        (array, 48, 8),
+        (nested, 144, 8),
     ] {
         let (geometry, _) = side_table_type_geometry(&context, id, &target).unwrap();
         assert_eq!(

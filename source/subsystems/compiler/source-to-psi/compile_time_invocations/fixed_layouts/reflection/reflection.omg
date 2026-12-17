@@ -897,6 +897,24 @@ machine finish_data_def_geometry(
     }
 }
 
+// A cached scalar describes a direct field. Array elements use the
+// standalone layout. Keep the cache valid for both uses of the same row.
+machine array_layout(
+    element: ReflectedTypeRow,
+    cached: |geom|::StorageGeometry,
+    count: u64
+) -> |geom|::LayoutPropertyResult {
+    let storage: |geom|::StorageGeometry = match element.kind == TYPE_KIND_PRIMITIVE_INT {
+        true -> {
+            let scalar: |integers|::OptionalGeometry = |integers|::standalone_integer_geometry(element.int_bits);
+            |geom|::storage_geometry(scalar.geometry.byte_size, scalar.geometry.byte_alignment)
+        },
+        false -> cached
+    };
+    let summary: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(storage.byte_size, storage.byte_alignment, |geom|::TYF_NONE);
+    |geom|::derive_array_layout_properties(summary, count)
+}
+
 machine leaf_type_geometry(
     row: ReflectedTypeRow,
     target: LayoutTargetFacts
@@ -989,16 +1007,18 @@ machine resolve_geom_dfs_loop(
                         true ->
                             match row.kind == TYPE_KIND_FIXED_ARRAY {
                                 true ->
-                                    match row.array_elem_type < 128u64 && state [row.array_elem_type] == 2u8 {
+                                    match row.array_elem_type < types.length && row.array_elem_type < 128u64 && state [row.array_elem_type] == 2u8 {
                                         false -> REFL_ERR_MISSING_DEF,
                                         true -> {
-                                            let elem_g: |geom|::StorageGeometry = geoms[row.array_elem_type];
-                                            let stride: |pack|::AlignResult = |pack|::align_up(elem_g.byte_size, elem_g.byte_alignment);
-                                            let extent: |geom|::CheckedU64 = |geom|::checked_mul_u64(stride.value, row.array_len);
-                                            match stride.error == |geom|::AGG_ERR_NONE && extent.ok {
+                                            let layout: |geom|::LayoutPropertyResult = array_layout(
+                                                types[row.array_elem_type],
+                                                geoms[row.array_elem_type],
+                                                row.array_len
+                                            );
+                                            match layout.error == |geom|::AGG_ERR_NONE {
                                                 false -> REFL_ERR_ARRAY_OVERFLOW,
                                                 true -> {
-                                                    geoms[frame.type_index] = |geom|::storage_geometry(extent.value, elem_g.byte_alignment);
+                                                    geoms[frame.type_index] = layout.summary.geometry;
                                                     state [frame.type_index] = 2u8;
                                                     resolve_geom_dfs_loop(
                                                         types,
