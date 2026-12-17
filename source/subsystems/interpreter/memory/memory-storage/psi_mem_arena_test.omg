@@ -181,3 +181,79 @@ public machine test_extent_root_split_attenuate_and_merge()
     assert_true(merged.extent.base == 0u64 && merged.extent.len == 64u64);
     assert_true(merged.extent.perms == |mem|::EXTENT_PERM_READ && merged.extent.lineage_depth == 0u8);
 }
+
+public machine test_init_bitset_cross_frame_refs_scalar_loans_and_free()
+    satisfies PsiMemArenaTests::run
+    crashes? Trap
+{
+    // 1. Per-byte init bitset across word boundaries (byte 62..67).
+    mutable init_bits: [u64; 2] = [0u64, 0u64];
+    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 5u64));
+    assert_true(|mem|::psi_mem_mark_initialized(@mutable init_bits[..], 62u64, 5u64) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 5u64));
+    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 61u64, 6u64));
+    assert_true(!|mem|::psi_mem_is_range_initialized(@init_bits[..], 62u64, 6u64));
+
+    // 2. Cross-frame borrows: shared+shared allowed, mutable overlap rejected, frame-escape refused.
+    mutable extents: [|mem|::ArenaExtentSlot; 2] = [
+        |mem|::ArenaExtentSlot {
+            base: 16u64,
+            len: 64u64,
+            perms: |mem|::EXTENT_PERM_RWF,
+            state: |mem|::EXTENT_STATE_LIVE
+        },
+        |mem|::ArenaExtentSlot {
+            base: 80u64,
+            len: 32u64,
+            perms: |mem|::EXTENT_PERM_RW,
+            state: |mem|::EXTENT_STATE_LIVE
+        }
+    ];
+    mutable refs: [|mem|::ArenaRefSlot; 4];
+    mutable loans: [|mem|::ArenaLoanScope; 4];
+
+    let r1: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], 0u64, 1u32, 0u64, 16u64, 1u64, false);
+    assert_true(r1.status == |mem|::MEM_OK && r1.handle == 1u32 && r1.next_count == 1u64);
+    let r2: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r1.next_count, 1u32, 8u64, 16u64, 2u64, false);
+    assert_true(r2.status == |mem|::MEM_OK && r2.handle == 2u32);
+    // Negative twin: mutable borrow overlapping active shared borrow is rejected.
+    let r_conflict: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r2.next_count, 1u32, 12u64, 8u64, 2u64, true);
+    assert_true(r_conflict.status == |mem|::MEM_ERR_ALIASING_CONFLICT);
+    // Positive twin: disjoint mutable borrow on same extent succeeds.
+    let r3: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r2.next_count, 1u32, 32u64, 8u64, 2u64, true);
+    assert_true(r3.status == |mem|::MEM_OK && r3.handle == 3u32);
+
+    // Return-ref escape check: r1 (frame 1) may return from frame 2; r2 (frame 2) cannot.
+    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r1.handle, 2u64) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 2u64) == |mem|::MEM_ERR_DANGLING_REF);
+
+    // Freeing extent 1 while refs are active fails with ALIASING_CONFLICT.
+    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], 0u64, 1u32) == |mem|::MEM_ERR_ALIASING_CONFLICT);
+
+    // Release frame 2 and frame 1 refs -> freeing extent 1 succeeds, double-free fails.
+    |mem|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 2u64);
+    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 3u64) == |mem|::MEM_ERR_DANGLING_REF);
+    |mem|::psi_mem_release_frame_refs(@mutable refs[..], r3.next_count, 1u64);
+
+    // 3. Bounded scalar loan write validation + end_loan.
+    let bad_loan: |mem|::ArenaHandleResult = |mem|::psi_mem_begin_loan(@extents[..], 2u64, @mutable loans[..], 0u64, 1u32, 4u64, 4u64, true, 100u64, 50u64);
+    assert_true(bad_loan.status == |mem|::MEM_ERR_LOAN_RANGE_VIOLATION);
+    let loan1: |mem|::ArenaHandleResult = |mem|::psi_mem_begin_loan(@extents[..], 2u64, @mutable loans[..], 0u64, 1u32, 4u64, 4u64, true, 10u64, 500u64);
+    assert_true(loan1.status == |mem|::MEM_OK && loan1.handle == 1u32);
+
+    let w_ok: |mem|::LoanWritePlan = |mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 250u64);
+    assert_true(w_ok.status == |mem|::MEM_OK && w_ok.abs_address == 20u64 && w_ok.byte_width == 4u64);
+    let w_oob: |mem|::LoanWritePlan = |mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 501u64);
+    assert_true(w_oob.status == |mem|::MEM_ERR_LOAN_RANGE_VIOLATION);
+
+    // Active loan blocks free; ending loan unblocks free; second end_loan returns LOAN_ENDED.
+    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_ERR_ALIASING_CONFLICT);
+    assert_true(|mem|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_end_loan(@mutable loans[..], loan1.next_count, loan1.handle) == |mem|::MEM_ERR_LOAN_ENDED);
+    assert_true(|mem|::psi_mem_validate_scalar_loan_write(@extents[..], 2u64, @loans[..], loan1.next_count, loan1.handle, 250u64).status == |mem|::MEM_ERR_LOAN_ENDED);
+
+    // Extent 2 lacks EXTENT_PERM_FREE -> PERMISSION_DENIED; Extent 1 frees cleanly, then DOUBLE_FREE.
+    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 2u32) == |mem|::MEM_ERR_PERMISSION_DENIED);
+    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_free_extent(@mutable extents[..], 2u64, @refs[..], r3.next_count, @loans[..], loan1.next_count, 1u32) == |mem|::MEM_ERR_DOUBLE_FREE);
+}
