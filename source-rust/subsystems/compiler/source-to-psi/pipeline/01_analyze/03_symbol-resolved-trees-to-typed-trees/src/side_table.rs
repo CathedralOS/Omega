@@ -42,6 +42,7 @@ use typed_trees::side_table::{
 mod generics;
 #[cfg(test)]
 mod tests;
+mod visitors;
 
 /// Zero-copy typed syntax program pairing a frozen [`SyntaxTrees`], its [`DenseSyntaxIndex`],
 /// Stage 02's [`ResolvedSideTable`], and Stage 03's additive [`TypedSideTable`].
@@ -8309,6 +8310,9 @@ impl<'input> SideTableTyper<'input> {
         } else {
             ""
         };
+        if call.callee.is_valid() {
+            self.check_visitor_binders(handle, call);
+        }
         let (qualified_owner_hint, qualified_file_alias, receiver_type_args): (
             Option<String>,
             Option<String>,

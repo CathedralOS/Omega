@@ -320,6 +320,20 @@ impl TypePool {
         pool
     }
 
+    /// Source spelling for closed scalar type arguments in visitor diagnostics.
+    pub fn scalar_name(&self, carrier: TypeId) -> Option<String> {
+        let row = self.row(carrier)?;
+        match row.kind {
+            TypeKind::Bool => Some("bool".into()),
+            TypeKind::Int if row.data_second > 0 && row.data_third == 0 => {
+                let sign = if row.data_first == 0 { 'u' } else { 'i' };
+                Some(format!("{sign}{}", row.data_second))
+            }
+            TypeKind::Float => Some(format!("f{}", row.data_first)),
+            _ => None,
+        }
+    }
+
     fn seed_builtins(&mut self) {
         let builtins = [
             (TypeKind::Unit, 0, 0, 0),
@@ -852,6 +866,14 @@ pub struct CallTargetEntry {
     pub target_symbol: u32,
 }
 
+/// The callback declarations selected at a reflection primitive call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct VisitorBinding {
+    pub expression_slot: u32,
+    pub case_symbol: Option<u32>,
+    pub field_symbol: u32,
+}
+
 /// An applied static type written as a path without a type-reference handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 struct AppliedCallArgument {
@@ -916,6 +938,9 @@ pub enum TypeRefusalKind {
     UnsupportedMathematics = 27,
     InvalidArrayExtent = 28,
     InvalidLifetimeArgument = 29,
+    VisitorPrecondition = 30,
+    VisitorTypeRequirement = 31,
+    InspectorPrecondition = 32,
 }
 
 /// Structured Stage 03 typing refusal anchored to an authored source span.
@@ -1089,6 +1114,7 @@ pub struct TypedSideTable {
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
+    visitor_bindings: Vec<VisitorBinding>,
     applied_call_arguments: Vec<AppliedCallArgument>,
     pub trait_default_calls: Vec<TraitDefaultCall>,
     pub field_applications: Vec<FieldApplicationEntry>,
@@ -1122,6 +1148,7 @@ impl PartialEq for TypedSideTable {
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
+            && self.visitor_bindings == other.visitor_bindings
             && self.applied_call_arguments == other.applied_call_arguments
             && self.trait_default_calls == other.trait_default_calls
             && self.field_applications == other.field_applications
@@ -1149,6 +1176,7 @@ impl TypedSideTable {
             coercions: Vec::new(),
             member_fields: Vec::new(),
             call_targets: Vec::new(),
+            visitor_bindings: Vec::new(),
             applied_call_arguments: Vec::new(),
             trait_default_calls: Vec::new(),
             field_applications: Vec::new(),
@@ -1346,6 +1374,24 @@ impl TypedSideTable {
             hash_call_argument,
         )?;
         Some(self.applied_call_arguments[position].argument_type)
+    }
+
+    pub fn record_visitors(&mut self, binding: VisitorBinding) {
+        match self
+            .visitor_bindings
+            .binary_search_by_key(&binding.expression_slot, |entry| entry.expression_slot)
+        {
+            Ok(position) => self.visitor_bindings[position] = binding,
+            Err(position) => self.visitor_bindings.insert(position, binding),
+        }
+    }
+
+    pub fn visitors(&self, expression_slot: u32) -> Option<VisitorBinding> {
+        let position = self
+            .visitor_bindings
+            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
+            .ok()?;
+        Some(self.visitor_bindings[position])
     }
 
     /// Records or updates an instantiated field type keyed by `(receiver_type, field_symbol)` in O(1) amortized time.

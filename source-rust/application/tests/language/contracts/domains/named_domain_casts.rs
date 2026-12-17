@@ -907,3 +907,22 @@ fn an_unused_carrier_generic_domain_still_checks_its_predicate() {
         "{report}"
     );
 }
+
+#[test]
+fn nested_membership_checks_every_predicate_in_expressions_and_patterns() {
+    assert_source_silent_return(include_str!(
+        "../../../fixtures/domains/run/nested_membership/main.omg"
+    ));
+}
+
+#[test]
+fn nested_membership_refuses_an_uncheckable_parent() {
+    let source = include_str!("../../../fixtures/domains/run/nested_membership/main.omg")
+        .replace(" requires self > 0", "");
+    let (output, report) = check_source(&source);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("nominal domain membership without lowered carrier facts"),
+        "{report}"
+    );
+}

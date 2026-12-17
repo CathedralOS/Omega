@@ -816,14 +816,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         stage_stats.record_typed_side_table(&typed_program.typed);
     }
     if !typed_program.is_ok() {
-        return Err(typed_program
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
-                    .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(typed_program.typing_diagnostics());
     }
 
     // Stage 04: (&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable) -> PreparedSideTable.

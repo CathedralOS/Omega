@@ -832,14 +832,7 @@ fn require_typed(
     typed_program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
 ) -> Result<(), Vec<Diagnostic>> {
     if !typed_program.is_ok() {
-        return Err(typed_program
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
-                    .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(typed_program.typing_diagnostics());
     }
     Ok(())
 }
