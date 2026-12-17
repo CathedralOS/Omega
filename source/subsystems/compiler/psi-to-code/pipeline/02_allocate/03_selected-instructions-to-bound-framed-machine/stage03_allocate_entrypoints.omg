@@ -1,0 +1,65 @@
+// Unified entrypoints for all 6 direct `03_selected-instructions-to-bound-framed-machine` modules:
+// `allocate_bound_frame`, `allocate_registers`, `instruction_roster`, `invariants`,
+// `physical_facts`, and `physical_stack_demand`.
+
+use allocate_bound_frame.omg as abf;
+use allocate_registers.omg as ar;
+use instruction_roster.omg as ir;
+use invariants.omg as inv;
+use physical_facts.omg as pf;
+use physical_stack_demand.omg as psd;
+
+// 1. allocate_bound_frame.omg
+public machine s03_canonical_target_frame_contract(
+    target_architecture: u8,
+    frame_abi: u8
+) -> |abf|::TargetContractOutcome {
+    |abf|::canonical_target_frame_contract(target_architecture, frame_abi)
+}
+
+// 2. allocate_registers.omg
+public machine s03_frame_protocol_admitted(
+    abi: u8
+) -> bool {
+    |ar|::stage03_frame_protocol_admitted(abi)
+}
+
+// 3. instruction_roster.omg
+public machine s03_build_instruction_roster(
+    rows: @mutable [|ir|::RosterRow],
+    len: u64
+) -> |ir|::RosterMeta
+    requires len <= rows.length
+{
+    |ir|::build_instruction_roster(rows, len)
+}
+
+// 4. invariants.omg
+public machine s03_verify_frame_layout_disjointness(
+    frame_size: u64,
+    slots: @[|inv|::FrameSlotInterval],
+    sort_buf: @mutable [|inv|::FrameSlotInterval]
+) -> |inv|::InvariantResult {
+    |inv|::verify_frame_layout_disjointness(frame_size, slots, sort_buf)
+}
+
+// 5. physical_facts.omg
+public machine s03_is_zero_extended_u32_literal(
+    is_signed: bool,
+    raw_u64: u64
+) -> bool {
+    |pf|::is_zero_extended_u32_literal(is_signed, raw_u64)
+}
+
+// 6. physical_stack_demand.omg
+public machine s03_architecture_linkage_bytes(
+    is_x86_64: bool
+) -> u32 {
+    |psd|::architecture_linkage_bytes(is_x86_64)
+}
+
+public machine s03_is_valid_architecture(
+    arch: u8
+) -> bool {
+    |psd|::is_valid_architecture(arch)
+}

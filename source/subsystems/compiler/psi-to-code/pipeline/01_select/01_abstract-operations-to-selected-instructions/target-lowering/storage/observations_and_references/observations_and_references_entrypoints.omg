@@ -1,0 +1,41 @@
+// Unified entrypoints for all 4 `observations_and_references` modules:
+// `observations_and_references`, `reference_establishment_and_transfers`,
+// `stored_calls`, and `views_and_backings`.
+
+use observations_and_references.omg as oar;
+use reference_establishment_and_transfers.omg as ret;
+use stored_calls.omg as sc;
+use views_and_backings.omg as vb;
+
+// 1. observations_and_references.omg
+public machine oar_opened_reference_field_new(
+    types: @[|oar|::TypeDescriptor],
+    storage_type: u64,
+    opened_type: u64
+) -> |oar|::OpenedReferenceField {
+    |oar|::opened_reference_field_new(types, storage_type, opened_type)
+}
+
+// 2. reference_establishment_and_transfers.omg
+public machine oar_rpath_eq(
+    a: @|ret|::RefPath,
+    b: @|ret|::RefPath
+) -> bool {
+    |ret|::rpath_eq(a, b)
+}
+
+// 3. stored_calls.omg
+public machine oar_structural_access_covers(
+    available_access: u8,
+    requested_access: u8
+) -> bool {
+    |sc|::structural_access_covers(available_access, requested_access)
+}
+
+// 4. views_and_backings.omg
+public machine oar_resolve_byte_view_referent_size(
+    carrier_kind: |vb|::ByteSequenceCarrierKind,
+    capacity: u64
+) -> |vb|::OptionalU64Value {
+    |vb|::resolve_byte_view_referent_size(carrier_kind, capacity)
+}

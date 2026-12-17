@@ -1,6 +1,7 @@
 use address_fold.omg as af;
 use condition_state.omg as cs;
 use place_and_hazards.omg as ph;
+use address_fold_and_state_entrypoints.omg as afse;
 
 public data TestBufs {
     af_insts: [|af|::AfInstruction; 4];
@@ -500,4 +501,23 @@ public machine test_packed256_address_fold_rewrite_and_measured_steps(
     require_true(ms_ok.ok && ms_ok.steps == 20u64);
     let ms_ovf: |af|::MeasuredStepsResult = |af|::measured_address_fold_steps(18446744073709551610u64, 5u64);
     require_true(!ms_ovf.ok);
+}
+
+public machine test_wired_all_address_fold_and_state_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressFoldAndStateTests::run
+    crashes? Trap
+{
+    // 1. address_fold.omg (positive x86_64 offset vs fail-closed unknown arch)
+    require_true(|afse|::afs_admitted_offset(16u32, 8u32, |af|::ARCH_X86_64));
+    require_true(!|afse|::afs_admitted_offset(16u32, 8u32, 255u8));
+
+    // 2. condition_state.omg (fail-closed absent vreg on empty slice)
+    let miss: |cs|::MaterializedResult = |afse|::afs_materialized_bits(@bufs.cs_insts[0u64..0u64], @bufs.operands[0u64..0u64], 42u32);
+    require_true(miss.status != |cs|::CS_OK);
+
+    // 3. place_and_hazards.omg (positive overlap vs disjoint non-overlap)
+    require_true(|afse|::afs_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
+    require_true(!|afse|::afs_extent_intersects(0u32, 8u32, false, 8u32, 4u32));
 }

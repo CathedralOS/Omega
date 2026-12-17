@@ -2,6 +2,7 @@ use observations_and_references.omg as oar;
 use reference_establishment_and_transfers.omg as ret;
 use stored_calls.omg as sc;
 use views_and_backings.omg as vb;
+use observations_and_references_entrypoints.omg as oare;
 
 public trait ObservationsAndReferencesTests {
     machine run()
@@ -1142,4 +1143,35 @@ public machine test_block_transfers_rehoming_and_successor_validation()
     edge1.structural_bindings[2u64].arg_path.len = 2u64;
     edge1.structural_bindings[2u64].is_static_projection = true;
     require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_CONDITIONAL, @edge1, @edge1) == |ret|::RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH);
+}
+
+public machine test_wired_all_observations_and_references_entrypoints()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. observations_and_references.omg (fail-closed on empty type table)
+    let empty_types: [|oar|::TypeDescriptor; 0] = [];
+    let field: |oar|::OpenedReferenceField = |oare|::oar_opened_reference_field_new(@empty_types[..], 1u64, 2u64);
+    require_true(!field.valid);
+
+    // 2. reference_establishment_and_transfers.omg
+    mutable p1: |ret|::RefPath;
+    p1.len = 1u64;
+    p1.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 };
+    mutable p2: |ret|::RefPath;
+    p2.len = 1u64;
+    p2.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 8u64 };
+    require_true(|oare|::oar_rpath_eq(@p1, @p1));
+    require_true(!|oare|::oar_rpath_eq(@p1, @p2));
+
+    // 3. stored_calls.omg (positive Owned covers SharedBorrow vs fail-closed unknown requested access)
+    require_true(|oare|::oar_structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_SHARED_BORROW));
+    require_true(!|oare|::oar_structural_access_covers(|oar|::ACCESS_SHARED_BORROW, 255u8));
+
+    // 4. views_and_backings.omg (positive BorrowedView vs fail-closed Other carrier)
+    let ok_sz: |vb|::OptionalU64Value = |oare|::oar_resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
+    let bad_sz: |vb|::OptionalU64Value = |oare|::oar_resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::Other, 16u64);
+    require_true(ok_sz.valid && ok_sz.value == 16u64);
+    require_true(!bad_sz.valid);
 }

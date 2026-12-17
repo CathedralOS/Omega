@@ -4,6 +4,7 @@ use {backend_target_providers}/composition.omg as fc;
 use {backend_target_providers}/synchronous_invocations.omg as si;
 use {backend_target_providers}/selections.omg as sel;
 use folded_entry_and_settlements.omg;
+use folded_entry_and_settlements_entrypoints.omg as fese;
 
 public trait AdmitFoldedEntryAndSettlementsTests {
     machine run()
@@ -379,4 +380,31 @@ public machine test_prepared_provider_settlement_and_callback_scoping()
     // Callback (1, 5) hits plan_sites fast path; callback (2, 9) misses plan_sites and is excluded via module_sites fallback.
     assert_true(scoped.retained_callback_count == 1u64);
     assert_true(scoped.module_fallback_lookup_count == 1u64);
+}
+
+public machine test_wired_all_folded_entry_and_settlements_entrypoints()
+    satisfies AdmitFoldedEntryAndSettlementsTests::run
+    crashes? Trap
+{
+    // 1. folded_entry.omg
+    let empty_bind: |fe|::BodyBindingPair = |fese|::fes_empty_body_binding();
+    assert_true(|fese|::fes_body_binding_eq(empty_bind, empty_bind));
+
+    // 2. execution_planning.omg (positive matching hashes vs fail-closed mismatch)
+    assert_true(|fese|::fes_validate_selected_execution_realization(true, 100u64, true, 100u64) == |fe|::FOLD_OK);
+    assert_true(|fese|::fes_validate_selected_execution_realization(true, 100u64, true, 200u64) != |fe|::FOLD_OK);
+
+    // 3. folded_entry_and_settlements.omg (empty scope produces zero counts)
+    let empty_s: [|folded_entry_and_settlements|::SettlementRecord; 0] = [];
+    let empty_u: [u64; 0] = [];
+    let empty_c: [|folded_entry_and_settlements|::CallSiteRecord; 0] = [];
+    let scoped: |folded_entry_and_settlements|::ScopedAdmissionSummary = |fese|::fes_scope_prepared_provider_admission(
+        @empty_s[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_c[..],
+        @empty_c[..],
+        @empty_c[..]
+    );
+    assert_true(scoped.retained_settlement_count == 0u64 && scoped.retained_callback_count == 0u64);
 }

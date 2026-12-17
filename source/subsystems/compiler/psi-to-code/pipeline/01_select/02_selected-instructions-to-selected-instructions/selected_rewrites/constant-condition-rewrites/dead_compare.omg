@@ -1700,105 +1700,100 @@ machine check_shadow_unit_sites_loop(
                     let blk: CfgBlockInfo = blocks[b];
                     let pos: u64 = site.position as u64;
                     let base: u64 = blk.inst_start as u64;
-                    transition pos >(blk.inst_len as u64) || base > insts.length || pos >= insts.length - base {
-                        true -> fail,
-                        false -> {
-                            let flat_idx: u64 = base + pos;
-                            transition flat_idx >= insts.length {
-                                true -> fail,
-                                false -> {
-                                    let ev: CfgInstSummary = insts[flat_idx];
-                                    let ev_def: bool = unit_range_contains(units, ev.defs_start, ev.defs_len, unit);
-                                    let ev_clob: bool = unit_range_contains(units, ev.clobbers_start, ev.clobbers_len, unit);
-                                    transition defined {
-                                        true -> {
-                                            transition !ev_def || ev_clob {
+                    let flat_idx: u64 = base + pos;
+                    transition pos <= (blk.inst_len as u64) && flat_idx < insts.length {
+                        false -> fail,
+                        true -> {
+                            let ev: CfgInstSummary = insts[flat_idx];
+                            let ev_def: bool = unit_range_contains(units, ev.defs_start, ev.defs_len, unit);
+                            let ev_clob: bool = unit_range_contains(units, ev.clobbers_start, ev.clobbers_len, unit);
+                            transition defined {
+                                true -> {
+                                    transition !ev_def || ev_clob {
+                                        true -> fail,
+                                        false -> {
+                                            let agr: AgreementResult = compare_site_agrees(
+                                                mode,
+                                                victim,
+                                                ev,
+                                                vreg_has_lit,
+                                                vreg_lit_bits,
+                                                audited_out,
+                                                audited_len
+                                            );
+                                            transition !agr.agrees || agr.audited_len > audited_out.length {
                                                 true -> fail,
                                                 false -> {
-                                                    let agr: AgreementResult = compare_site_agrees(
-                                                        mode,
-                                                        victim,
-                                                        ev,
-                                                        vreg_has_lit,
-                                                        vreg_lit_bits,
-                                                        audited_out,
-                                                        audited_len
-                                                    );
-                                                    transition !agr.agrees || agr.audited_len > audited_out.length {
+                                                    let ins_pos: u64 = insert_sorted_unique_site_find(unit_sites_out, unit_sites_len, site, 0u64);
+                                                    transition ins_pos > unit_sites_len {
                                                         true -> fail,
                                                         false -> {
-                                                            let ins_pos: u64 = insert_sorted_unique_site_find(unit_sites_out, unit_sites_len, site, 0u64);
-                                                            transition ins_pos > unit_sites_len {
-                                                                true -> fail,
-                                                                false -> {
-                                                                    let ins_res: CollectUnitsResult = match ins_pos < unit_sites_len && site_eq(
-                                                                            unit_sites_out[ins_pos],
-                                                                            site
-                                                                        ) {
-                                                                        true -> CollectUnitsResult { ok: true, len: unit_sites_len },
-                                                                        false ->
-                                                                            match unit_sites_len >= unit_sites_out.length {
-                                                                                true -> CollectUnitsResult { ok: false, len: unit_sites_len },
-                                                                                false -> {
-                                                                                    insert_sorted_unique_site_shift(unit_sites_out, ins_pos, unit_sites_len);
-                                                                                    unit_sites_out[ins_pos] = site;
-                                                                                    CollectUnitsResult { ok: true, len: unit_sites_len + 1u64 }
-                                                                                }
-                                                                            }
-                                                                    };
-                                                                    transition !ins_res.ok || ins_res.len > unit_sites_out.length {
-                                                                        true -> fail,
-                                                                        false ->
-                                                                            check_shadow_unit_sites_loop(
-                                                                                mode,
-                                                                                victim,
-                                                                                blocks,
-                                                                                insts,
-                                                                                units,
-                                                                                vreg_has_lit,
-                                                                                vreg_lit_bits,
-                                                                                unit,
-                                                                                defined,
-                                                                                all_sites,
-                                                                                site_end,
-                                                                                idx + 1u64,
-                                                                                unit_sites_out,
-                                                                                ins_res.len,
-                                                                                audited_out,
-                                                                                agr.audited_len
-                                                                            )
+                                                            let ins_res: CollectUnitsResult = match ins_pos < unit_sites_len && site_eq(
+                                                                    unit_sites_out[ins_pos],
+                                                                    site
+                                                                ) {
+                                                                true -> CollectUnitsResult { ok: true, len: unit_sites_len },
+                                                                false ->
+                                                                    match unit_sites_len >= unit_sites_out.length {
+                                                                        true -> CollectUnitsResult { ok: false, len: unit_sites_len },
+                                                                        false -> {
+                                                                            insert_sorted_unique_site_shift(unit_sites_out, ins_pos, unit_sites_len);
+                                                                            unit_sites_out[ins_pos] = site;
+                                                                            CollectUnitsResult { ok: true, len: unit_sites_len + 1u64 }
+                                                                        }
                                                                     }
-                                                                }
+                                                            };
+                                                            transition !ins_res.ok || ins_res.len > unit_sites_out.length {
+                                                                true -> fail,
+                                                                false ->
+                                                                    check_shadow_unit_sites_loop(
+                                                                        mode,
+                                                                        victim,
+                                                                        blocks,
+                                                                        insts,
+                                                                        units,
+                                                                        vreg_has_lit,
+                                                                        vreg_lit_bits,
+                                                                        unit,
+                                                                        defined,
+                                                                        all_sites,
+                                                                        site_end,
+                                                                        idx + 1u64,
+                                                                        unit_sites_out,
+                                                                        ins_res.len,
+                                                                        audited_out,
+                                                                        agr.audited_len
+                                                                    )
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        },
-                                        false -> {
-                                            transition !ev_clob || ev_def {
-                                                true -> fail,
-                                                false ->
-                                                    check_shadow_unit_sites_loop(
-                                                        mode,
-                                                        victim,
-                                                        blocks,
-                                                        insts,
-                                                        units,
-                                                        vreg_has_lit,
-                                                        vreg_lit_bits,
-                                                        unit,
-                                                        defined,
-                                                        all_sites,
-                                                        site_end,
-                                                        idx + 1u64,
-                                                        unit_sites_out,
-                                                        unit_sites_len,
-                                                        audited_out,
-                                                        audited_len
-                                                    )
-                                            }
                                         }
+                                    }
+                                },
+                                false -> {
+                                    transition !ev_clob || ev_def {
+                                        true -> fail,
+                                        false ->
+                                            check_shadow_unit_sites_loop(
+                                                mode,
+                                                victim,
+                                                blocks,
+                                                insts,
+                                                units,
+                                                vreg_has_lit,
+                                                vreg_lit_bits,
+                                                unit,
+                                                defined,
+                                                all_sites,
+                                                site_end,
+                                                idx + 1u64,
+                                                unit_sites_out,
+                                                unit_sites_len,
+                                                audited_out,
+                                                audited_len
+                                            )
                                     }
                                 }
                             }

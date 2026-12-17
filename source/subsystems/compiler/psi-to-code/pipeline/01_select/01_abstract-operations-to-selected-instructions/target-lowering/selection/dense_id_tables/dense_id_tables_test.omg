@@ -6,6 +6,7 @@
 use dense_id_map.omg as map_table;
 use dense_id_set.omg as set_table;
 use sorted_composite_map.omg as composite_table;
+use dense_id_tables_entrypoints.omg as dite;
 
 public data DenseIdTableTestBuffers {
     primary_slots: [|map_table|::DenseIdSlot; 16];
@@ -627,4 +628,30 @@ public machine test_dense_id_tables_fail_closed_unsorted_stray_bit0_and_no_parti
     );
     require_true(set_exp_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED && set_exp_fail.exported_count == 0u64);
     require_true(test_buffers.tiny_exported_identities[0u64] == 888u64);
+}
+
+public machine test_wired_all_dense_id_tables_entrypoints(
+    test_buffers: @mutable DenseIdTableTestBuffers
+)
+    satisfies DenseIdTablesTests::run
+    crashes? Trap
+{
+    // 1. dense_id_map.omg (valid empty header vs fail-closed oversized header)
+    let map_h: |map_table|::DenseIdMapHeader = |dite|::dit_map_empty();
+    require_true(|dite|::dit_map_header_valid(map_h, 16u64));
+    let bad_map_h: |map_table|::DenseIdMapHeader = |map_table|::DenseIdMapHeader { first_identity: 0u64, slot_count: 32u64, entry_count: 1u64 };
+    require_true(!|dite|::dit_map_header_valid(bad_map_h, 16u64));
+
+    // 2. dense_id_set.omg (empty set contains nothing)
+    let set_h: |set_table|::DenseIdSetHeader = |dite|::dit_set_empty();
+    test_buffers.left_words[0u64] = 0u64;
+    require_true(!|dite|::dit_set_contains(set_h, @test_buffers.left_words[..], 0u64));
+
+    // 3. sorted_composite_map.omg
+    let k1: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 1u64, secondary: 2u64 };
+    let k2: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 1u64, secondary: 3u64 };
+    require_true(|dite|::dit_composite_key_equal(k1, k1));
+    require_true(!|dite|::dit_composite_key_equal(k1, k2));
+    let cm_h: |composite_table|::SortedCompositeMapHeader = |dite|::dit_sorted_composite_map_empty();
+    require_true(cm_h.entry_count == 0u64);
 }
