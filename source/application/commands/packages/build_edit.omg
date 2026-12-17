@@ -1,0 +1,1829 @@
+// Source-syntax bridge for conservative `build.omg` dependency editing.
+//
+// Parses `build.omg` with `{compiler_source_to_psi}/source-syntax/source_syntax.omg`,
+// translates `ParsedText` (`ParsedRootItems` + `CompactTokenStream`) into
+// `{pm_dependency_declarations_projection}`, discovers the unconditional Build
+// entry layout (`layout.rs`), and executes round-trip verified dependency
+// additions (`install`) and lockstep Git revision rewrites (`update --to`).
+//
+// All large parser and edit workspaces live off-stack in `VirtualMemoryHost`
+// pages so hosted commands run safely under default OS thread stacks.
+
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as data_items;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega_package_manager}/driver/accepted_graph.omg;
+use {omega_package_manager}/driver/build_edit.omg as edit;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
+use {pm_dependency_declarations_projection}/projection_and_policy.omg as projection;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/token_stream.omg as stream;
+use {source_acquisition_selection}/selection.omg as utf8;
+use {stage01_data_and_domain_declarations}/imports.omg as use_items;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg;
+use {system}/virtual_memory.omg as vm;
+use {wire}/record_views.omg as views;
+
+const MAX_EDIT_SOURCE_BYTES: u64 = 65536u64;
+const MAX_POOL_BYTES: u64 = 65536u64;
+const MAX_IMPORT_ALIASES: u64 = 64u64;
+const MAX_ROOT_GIT_EDGES: u64 = 16u64;
+
+public data BuildEditResult [copy] {
+    case Ready(changed: bool, expected_sha256: [u8; 32], replacement_length: u64);
+    case Manual(reason: |edit|::ManualReason, proposal_length: u64);
+    case InvalidBuildSyntax;
+    case InvalidBuild(error_code: u8);
+    case ExpectedGitDependency;
+    case InvalidAcceptedGraph;
+    case RevisionNeedsOneSelection;
+    case RevisionNeedsRootGitDependency;
+    case Unavailable;
+}
+
+domain EditWorkspace::Pages;
+
+data TranslatedBuild {
+    pool: [u8; MAX_POOL_BYTES];
+    pool_used: u64;
+    items: [|projection|::RootItem; 64];
+    item_count: u64;
+    exprs: [|projection|::ExprNode; 256];
+    expr_count: u64;
+    expr_source_spans: [|views|::FieldSpan; 256];
+    fields: [|projection|::StructFieldNode; 128];
+    field_count: u64;
+    args: [u64; 256];
+    arg_count: u64;
+    stmts: [|projection|::StmtNode; 64];
+    stmt_count: u64;
+    aliases: [|rendering|::AliasSpan; MAX_IMPORT_ALIASES];
+    alias_count: u64;
+    raw_rows: [|projection|::DependencyRow; 16];
+    accepted_sources: [u64; 16];
+    accepted_sels: [u64; 16];
+    accepted_calls: [u64; 48];
+    projected_rows: [|projection|::ProjectedRow; 16];
+    projected_count: u64;
+    receiver_span: |projection|::TextSpan;
+    overflowed: bool;
+}
+
+data EditWorkspace {
+    parsed: |syntax|::ParsedText;
+    before: TranslatedBuild;
+    after: TranslatedBuild;
+    statement_scratch: [u8; 8192];
+    inserted_scratch: [u8; MAX_EDIT_SOURCE_BYTES];
+    replacement_buf: [u8; MAX_EDIT_SOURCE_BYTES];
+    working_source: [u8; MAX_EDIT_SOURCE_BYTES];
+    manual_current_buf: [u8; 2048];
+    edges: [|accepted_graph|::RootGitEdge; MAX_ROOT_GIT_EDGES];
+    edges_pool: [u8; 8192];
+}
+
+data SpanLookup [copy] {
+    found: bool;
+    span: |views|::FieldSpan;
+}
+
+data BoundaryLookup [copy] {
+    found: bool;
+    offset: u64;
+}
+
+data TokenIndexLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine bytes_equal_loop(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires left_bytes.length == right_bytes.length
+    requires byte_index <= left_bytes.length
+    terminates by left_bytes.length - byte_index
+{
+    transition byte_index < left_bytes.length {
+        false -> true,
+        true ->
+            match left_bytes[byte_index] == right_bytes[byte_index] {
+                true -> bytes_equal_loop(left_bytes, right_bytes, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    transition left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> bytes_equal_loop(left_bytes, right_bytes, 0u64)
+    }
+}
+
+machine copy_bytes_loop(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    source_index: u64
+)
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
+    requires source_index <= source.length
+    terminates by source.length - source_index
+{
+    transition source_index < source.length {
+        false -> {},
+        true -> {
+            destination[destination_offset + source_index] = source[source_index];
+            copy_bytes_loop(destination, destination_offset, source, source_index + 1u64)
+        }
+    }
+}
+
+machine reset_translated(
+    target: @mutable TranslatedBuild
+) {
+    target.pool_used = 0u64;
+    target.item_count = 0u64;
+    target.expr_count = 0u64;
+    target.field_count = 0u64;
+    target.arg_count = 0u64;
+    target.stmt_count = 0u64;
+    target.alias_count = 0u64;
+    target.projected_count = 0u64;
+    target.receiver_span = |projection|::empty_span();
+    target.overflowed = false;
+}
+
+machine pool_append(
+    target: @mutable TranslatedBuild,
+    bytes: @[u8]
+) -> |projection|::TextSpan {
+    let start: u64 = target.pool_used;
+    transition start <= target.pool.length && bytes.length <= target.pool.length - start {
+        false -> {
+            target.overflowed = true;
+            |projection|::empty_span()
+        },
+        true -> {
+            copy_bytes_loop(@mutable target.pool[..], start, bytes, 0u64);
+            target.pool_used = start + bytes.length;
+            |projection|::TextSpan { start: start, len: bytes.length }
+        }
+    }
+}
+
+machine identifier_equals(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    ident: |ids|::Identifier,
+    expected: @[u8]
+) -> bool {
+    let start: u64 = ident.source_span.span.start;
+    let end: u64 = ident.source_span.span.end;
+    transition {
+        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> bytes_equal(@source[start..end], expected),
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
+            bytes_equal(@arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len], expected),
+        _ -> false
+    }
+}
+
+machine append_identifier(
+    target: @mutable TranslatedBuild,
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    ident: |ids|::Identifier
+) -> |projection|::TextSpan {
+    let start: u64 = ident.source_span.span.start;
+    let end: u64 = ident.source_span.span.end;
+    transition {
+        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, @source[start..end]),
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
+            pool_append(target, @arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len]),
+        _ -> pool_append(target, @"" [..])
+    }
+}
+
+machine append_path_joined_loop(
+    target: @mutable TranslatedBuild,
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    members: @[|ids|::Identifier],
+    start_slot: u64,
+    count: u64,
+    offset: u64
+)
+    requires start_slot <= members.length
+    requires count <= members.length - start_slot
+    requires offset <= count
+    terminates by count - offset
+{
+    transition offset < count {
+        false -> {},
+        true -> {
+            match offset > 0u64 {
+                true -> {
+                    _ = pool_append(target, "::");
+                },
+                false -> {}
+            };
+            _ = append_identifier(target, source, arena, members[start_slot + offset]);
+            append_path_joined_loop(target, source, arena, members, start_slot, count, offset + 1u64)
+        }
+    }
+}
+
+machine append_static_name(
+    target: @mutable TranslatedBuild,
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    members: @[|ids|::Identifier],
+    name: |types|::StaticName
+) -> |projection|::TextSpan {
+    let base: u64 = target.pool_used;
+    match name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
+        true -> {
+            _ = pool_append(target, "|");
+            _ = append_identifier(target, source, arena, name.qualifier);
+            _ = pool_append(target, "|::");
+        },
+        false -> {}
+    };
+    let first: u64 = name.path.start.arena_index as u64;
+    let count: u64 = name.path.count as u64;
+    match first > 0u64 && count > 0u64 && first - 1u64 <= members.length && count <= members.length - (first - 1u64) {
+        true -> append_path_joined_loop(target, source, arena, members, first - 1u64, count, 0u64),
+        false -> {}
+    };
+    let end: u64 = target.pool_used;
+    transition base <= end && end <= target.pool.length {
+        true -> |projection|::TextSpan { start: base, len: end - base },
+        false -> |projection|::empty_span()
+    }
+}
+
+// =========================================================================
+// Flat linear expression, statement, and root-item translation
+// =========================================================================
+
+machine handle_to_expr_index(
+    handle: |rel|::PageHandle,
+    expr_count: u64
+) -> u64 {
+    let slot_one: u64 = handle.arena_index as u64;
+    match slot_one > 0u64 && slot_one <= expr_count {
+        true -> slot_one - 1u64,
+        false -> expr_count
+    }
+}
+
+machine copy_struct_fields_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    field_base: u64,
+    field_count: u64,
+    field_offset: u64,
+    expr_count: u64,
+    out_start: u64
+) -> bool
+    requires field_base <= parsed.roots.tables.expressions.fields.length
+    requires field_count <= parsed.roots.tables.expressions.fields.length - field_base
+    requires field_offset <= field_count
+    requires out_start <= target.fields.length
+    requires field_count <= target.fields.length - out_start
+    terminates by field_count - field_offset
+{
+    transition field_offset < field_count {
+        false -> !target.overflowed,
+        true -> {
+            let src_field: |values|::TableStructLiteralField = parsed.roots.tables.expressions.fields[field_base + field_offset];
+            let field_name: |projection|::TextSpan = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, src_field.name);
+            target.fields[out_start + field_offset] = |projection|::StructFieldNode {
+                name: field_name,
+                value_expr: handle_to_expr_index(src_field.value, expr_count)
+            };
+            copy_struct_fields_loop(source, parsed, target, field_base, field_count, field_offset + 1u64, expr_count, out_start)
+        }
+    }
+}
+
+machine copy_call_args_loop(
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    handle_base: u64,
+    arg_count: u64,
+    arg_offset: u64,
+    expr_count: u64,
+    out_start: u64
+)
+    requires handle_base <= parsed.roots.tables.expressions.expression_handles.length
+    requires arg_count <= parsed.roots.tables.expressions.expression_handles.length - handle_base
+    requires arg_offset <= arg_count
+    requires out_start <= target.args.length
+    requires arg_count <= target.args.length - out_start
+    terminates by arg_count - arg_offset
+{
+    transition arg_offset < arg_count {
+        false -> {},
+        true -> {
+            let arg_handle: |rel|::PageHandle = parsed.roots.tables.expressions.expression_handles[handle_base + arg_offset];
+            target.args[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
+            copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
+        }
+    }
+}
+
+machine translate_all_exprs_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    expr_count: u64,
+    expr_index: u64
+) -> bool
+    requires expr_count <= parsed.roots.tables.expressions.nodes.length
+    requires expr_count <= parsed.roots.tables.expressions.spans.length
+    requires expr_count <= target.exprs.length
+    requires expr_count <= target.expr_source_spans.length
+    requires expr_index <= expr_count
+    terminates by expr_count - expr_index
+{
+    transition expr_index < expr_count {
+        false -> !target.overflowed,
+        true -> {
+            let expr: |values|::ExpressionNode = parsed.roots.tables.expressions.nodes[expr_index];
+            let expr_span: |rel|::SyntaxSpan = parsed.roots.tables.expressions.spans[expr_index].span;
+            let span_length: u64 = match expr_span.end >= expr_span.start {
+                true -> expr_span.end - expr_span.start,
+                false -> 0u64
+            };
+            target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start, length: span_length };
+            mutable node: |projection|::ExprNode = |projection|::empty_expr();
+            match expr {
+                |values|::ExpressionNode::Name { name, members, application } -> {
+                    let seg_count: u64 = match members.count > 0u32 {
+                        true -> members.count as u64,
+                        false -> 1u64
+                    };
+                    let first_slot: u64 = members.start.arena_index as u64;
+                    let first_ident: |ids|::Identifier = match first_slot > 0u64 && first_slot <= parsed.roots.tables.expressions.path_members.length {
+                        true -> parsed.roots.tables.expressions.path_members[first_slot - 1u64],
+                        false -> name
+                    };
+                    node.kind = |projection|::EXPR_NAME;
+                    node.name_seg_count = seg_count;
+                    node.name_first = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, first_ident);
+                    node.has_application = |values|::has_application(application);
+                },
+                |values|::ExpressionNode::String { byte_start, byte_end } -> {
+                    let s_start: u64 = byte_start as u64;
+                    let s_end: u64 = byte_end as u64;
+                    let valid_range: bool = s_start <= s_end && s_end <= parsed.tokens.decoded_byte_len && s_end <= parsed.tokens.decoded_bytes.length;
+                    let raw_slice: @[u8] = match valid_range {
+                        true -> @parsed.tokens.decoded_bytes[s_start..s_end],
+                        false -> @"" [..]
+                    };
+                    node.kind = |projection|::EXPR_STRING;
+                    node.str_val = pool_append(target, raw_slice);
+                    node.str_valid_utf8 = valid_range && |utf8|::is_valid_utf8(raw_slice);
+                },
+                |values|::ExpressionNode::StructLiteral { value } -> {
+                    node.kind = |projection|::EXPR_STRUCT;
+                    node.ctor_name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, value.constructor_name);
+                    let src_first: u64 = value.fields.start.arena_index as u64;
+                    let fcount: u64 = value.fields.count as u64;
+                    let out_start: u64 = target.field_count;
+                    match fcount == 0u64 {
+                        true -> {
+                            node.field_start = out_start;
+                            node.field_len = 0u64;
+                        },
+                        false ->
+                            match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.fields.length && fcount <= parsed.roots.tables.expressions.fields.length - (src_first - 1u64)
+                                    && out_start <= target.fields.length && fcount <= target.fields.length - out_start {
+                                false -> {
+                                    target.overflowed = true;
+                                },
+                                true -> {
+                                    target.field_count = out_start + fcount;
+                                    _ = copy_struct_fields_loop(source, parsed, target, src_first - 1u64, fcount, 0u64, expr_count, out_start);
+                                    node.field_start = out_start;
+                                    node.field_len = fcount;
+                                }
+                            }
+                    };
+                },
+                |values|::ExpressionNode::Call { value } -> {
+                    node.kind = |projection|::EXPR_CALL;
+                    let has_recv: bool = value.receiver.arena_index != 0u32;
+                    node.receiver_valid = has_recv;
+                    node.receiver_expr = match has_recv {
+                        true -> handle_to_expr_index(value.receiver, expr_count),
+                        false -> 0u64
+                    };
+                    node.target = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, value.target);
+                    node.target_is_static = value.target_is_static;
+                    node.has_machine_args = value.machine_arguments.count > 0u32 || value.lifetime_arguments.count > 0u32;
+                    node.has_evidence_args = value.evidence_arguments.count > 0u32;
+                    let ack: |semantics|::CallOperationalAcknowledgement = value.operational_acknowledgement;
+                    node.has_op_ack = ack.suspend_modality != |semantics|::MODALITY_NEVER || ack.block_modality != |semantics|::MODALITY_NEVER;
+                    let src_first: u64 = value.arguments.start.arena_index as u64;
+                    let acount: u64 = value.arguments.count as u64;
+                    let out_start: u64 = target.arg_count;
+                    match acount == 0u64 {
+                        true -> {
+                            node.arg_start = out_start;
+                            node.arg_len = 0u64;
+                        },
+                        false ->
+                            match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.expression_handles.length && acount <= parsed.roots.tables.expressions.expression_handles.length - (src_first - 1u64)
+                                    && out_start <= target.args.length && acount <= target.args.length - out_start {
+                                false -> {
+                                    target.overflowed = true;
+                                },
+                                true -> {
+                                    target.arg_count = out_start + acount;
+                                    copy_call_args_loop(parsed, target, src_first - 1u64, acount, 0u64, expr_count, out_start);
+                                    node.arg_start = out_start;
+                                    node.arg_len = acount;
+                                }
+                            }
+                    };
+                },
+                |values|::ExpressionNode::Borrow { expression } -> {
+                    node.kind = |projection|::EXPR_BORROW;
+                    node.borrow_is_exclusive = |semantics|::ref_access_is_exclusive(expression.access);
+                    node.borrow_target = handle_to_expr_index(expression.target, expr_count);
+                },
+                _ -> {}
+            };
+            target.exprs[expr_index] = node;
+            transition target.overflowed {
+                true -> false,
+                false -> translate_all_exprs_loop(source, parsed, target, expr_count, expr_index + 1u64)
+            }
+        }
+    }
+}
+
+machine translate_statements_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    handle_base: u64,
+    stmt_count: u64,
+    stmt_offset: u64,
+    out_start: u64
+) -> bool
+    requires handle_base <= parsed.roots.tables.statements.handles.length
+    requires stmt_count <= parsed.roots.tables.statements.handles.length - handle_base
+    requires stmt_offset <= stmt_count
+    requires out_start <= target.stmts.length
+    requires stmt_count <= target.stmts.length - out_start
+    terminates by stmt_count - stmt_offset
+{
+    transition stmt_offset < stmt_count {
+        false -> !target.overflowed,
+        true -> {
+            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let stmt_slot: u64 = stmt_handle.arena_index as u64;
+            mutable out_stmt: |projection|::StmtNode = |projection|::empty_stmt();
+            match stmt_slot > 0u64 && stmt_slot <= (parsed.roots.tables.statements.count as u64) && stmt_slot <= parsed.roots.tables.statements.statements.length {
+                false -> {},
+                true -> {
+                    let node: |flow|::StatementNode = parsed.roots.tables.statements.statements[stmt_slot - 1u64];
+                    let expr_count: u64 = target.expr_count;
+                    match node {
+                        |flow|::StatementNode::Call { value } -> {
+                            let call_idx: u64 = handle_to_expr_index(value.expression, expr_count);
+                            out_stmt.kind = |projection|::STMT_CALL;
+                            out_stmt.expr_valid = call_idx < expr_count;
+                            out_stmt.expr = call_idx;
+                            out_stmt.discards_result = value.discards_result;
+                        },
+                        |flow|::StatementNode::LocalData { value } -> {
+                            out_stmt.kind = |projection|::STMT_LOCAL;
+                            out_stmt.local_name = append_identifier(target, source, @parsed.roots.tables.statements.generated_names, value.name);
+                            out_stmt.local_is_mutable = value.is_mutable;
+                            match value.initial_value.arena_index != 0u32 {
+                                false -> {},
+                                true -> {
+                                    let init_idx: u64 = handle_to_expr_index(value.initial_value, expr_count);
+                                    out_stmt.expr_valid = init_idx < expr_count;
+                                    out_stmt.expr = init_idx;
+                                }
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            transition target.overflowed {
+                true -> false,
+                false -> {
+                    target.stmts[out_start + stmt_offset] = out_stmt;
+                    translate_statements_loop(source, parsed, target, handle_base, stmt_count, stmt_offset + 1u64, out_start)
+                }
+            }
+        }
+    }
+}
+
+machine translate_machine_item(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    decl: |machine_decls|::Machine
+) -> |projection|::RootItem {
+    mutable item: |projection|::RootItem = |projection|::empty_item();
+    item.kind = |projection|::ITEM_MACHINE;
+    item.bodyless = decl.bodyless;
+    item.boundary = decl.boundary;
+    item.has_lifetime_params = decl.generics.lifetime_parameters.count > 0u32;
+    item.has_type_params = decl.generics.type_parameters.count > 0u32;
+    item.has_entry = !decl.bodyless;
+
+    let path_first: u64 = decl.path.start.arena_index as u64;
+    let path_count: u64 = decl.path.count as u64;
+    match path_first > 0u64 && path_count > 0u64 && path_first - 1u64 < parsed.roots.members.length && path_count <= parsed.roots.members.length - (path_first - 1u64) {
+        false -> {},
+        true -> {
+            let start_slot: u64 = path_first - 1u64;
+            let count_minus_one: u64 = path_count - 1u64;
+            let last_slot: u64 = start_slot + count_minus_one;
+            match last_slot < parsed.roots.members.length {
+                true -> {
+                    item.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, parsed.roots.members[last_slot]);
+                },
+                false -> {}
+            };
+            match path_count >= 2u64 {
+                true -> {
+                    let attach_base: u64 = target.pool_used;
+                    append_path_joined_loop(
+                        target,
+                        source,
+                        @parsed.roots.tables.expressions.path_text,
+                        @parsed.roots.members[..],
+                        start_slot,
+                        count_minus_one,
+                        0u64
+                    );
+                    let attach_end: u64 = target.pool_used;
+                    item.has_attached_data = true;
+                    item.attached_data = match attach_base <= attach_end {
+                        true -> |projection|::TextSpan { start: attach_base, len: attach_end - attach_base },
+                        false -> |projection|::empty_span()
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+
+    let param_count: u64 = decl.parameters.count as u64;
+    item.entry_param_count = param_count;
+    let param_first: u64 = decl.parameters.start.arena_index as u64;
+    match param_count >= 1u64 && param_first > 0u64 && param_first <= parsed.roots.parameters.items.length {
+        false -> {},
+        true -> {
+            let param0: |machine_decls|::StateParameterNode = parsed.roots.parameters.items[param_first - 1u64];
+            item.param_is_const = param0.is_const;
+            item.param_name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, param0.name);
+            let type_slot: u64 = param0.type_reference.arena_index as u64;
+            match type_slot > 0u64 && type_slot <= parsed.roots.tables.type_references.count && type_slot <= parsed.roots.tables.type_references.nodes.length {
+                false -> {},
+                true -> {
+                    let type_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[type_slot - 1u64];
+                    match type_node {
+                        |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                            item.param_is_ref = true;
+                            item.param_has_lifetime = lifetime.kind != |ids|::IDENT_KIND_MISSING;
+                            item.param_is_exclusive = |semantics|::ref_access_is_exclusive(access);
+                            item.param_is_readable = |semantics|::ref_access_is_readable(access);
+                            let ref_slot: u64 = referee.arena_index as u64;
+                            match ref_slot > 0u64 && ref_slot <= parsed.roots.tables.type_references.count && ref_slot <= parsed.roots.tables.type_references.nodes.length {
+                                false -> {},
+                                true -> {
+                                    let ref_node: |types|::TypeReferenceNode = parsed.roots.tables.type_references.nodes[ref_slot - 1u64];
+                                    match ref_node {
+                                        |types|::TypeReferenceNode::Named { name } -> {
+                                            item.param_referee_name = append_static_name(
+                                                target,
+                                                source,
+                                                @parsed.roots.tables.type_references.generated_names,
+                                                @parsed.roots.tables.type_references.names[..],
+                                                name
+                                            );
+                                        },
+                                        _ -> {}
+                                    };
+                                }
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+        }
+    };
+
+    let stmt_first: u64 = decl.statements.start.arena_index as u64;
+    let scount: u64 = decl.statements.count as u64;
+    let out_start: u64 = target.stmt_count;
+    match scount > 0u64 {
+        false -> {},
+        true ->
+            match stmt_first > 0u64 && stmt_first - 1u64 <= parsed.roots.tables.statements.handles.length && scount <= parsed.roots.tables.statements.handles.length - (stmt_first - 1u64)
+                    && out_start <= target.stmts.length && scount <= target.stmts.length - out_start {
+                false -> {
+                    target.overflowed = true;
+                },
+                true -> {
+                    target.stmt_count = out_start + scount;
+                    item.stmt_start = out_start;
+                    item.stmt_len = scount;
+                    _ = translate_statements_loop(source, parsed, target, stmt_first - 1u64, scount, 0u64, out_start);
+                }
+            }
+    };
+    item
+}
+
+machine translate_use_item(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    import_index: u64
+) -> |projection|::RootItem {
+    mutable item: |projection|::RootItem = |projection|::empty_item();
+    item.kind = |projection|::ITEM_IMPORT;
+    match import_index < parsed.roots.import_count && import_index < parsed.roots.imports.length {
+        false -> item,
+        true -> {
+            let use_decl: |use_items|::UseItem = parsed.roots.imports[import_index];
+            let comp_first: u64 = use_decl.components.start.arena_index as u64;
+            let comp_count: u64 = use_decl.components.count as u64;
+            let is_dep_module: bool = identifier_equals(source, @parsed.roots.tables.expressions.path_text, use_decl.root, "omega") && comp_count == 2u64
+                && comp_first > 0u64 && comp_first + 1u64 <= parsed.roots.members.length && identifier_equals(
+                source,
+                @parsed.roots.tables.expressions.path_text,
+                parsed.roots.members[comp_first - 1u64],
+                "build"
+            ) && identifier_equals(source, @parsed.roots.tables.expressions.path_text, parsed.roots.members[comp_first], "dependency");
+            let alias_span: |projection|::TextSpan = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, use_decl.alias);
+            item.import_is_dependency_module = is_dep_module;
+            item.import_alias = alias_span;
+            match target.alias_count < target.aliases.length {
+                true -> {
+                    target.aliases[target.alias_count] = |rendering|::AliasSpan {
+                        start: alias_span.start,
+                        len: alias_span.len,
+                        is_dependency_import: is_dep_module
+                    };
+                    target.alias_count = target.alias_count + 1u64;
+                },
+                false -> {
+                    target.overflowed = true;
+                }
+            };
+            item
+        }
+    }
+}
+
+machine translate_roots_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    target: @mutable TranslatedBuild,
+    root_index: u64
+) -> bool
+    requires root_index <= parsed.roots.count
+    requires parsed.roots.count <= parsed.roots.items.length
+    terminates by parsed.roots.count - root_index
+{
+    transition root_index < parsed.roots.count {
+        false -> !target.overflowed,
+        true -> {
+            let root: |parser|::Root = parsed.roots.items[root_index];
+            let translated_item: |projection|::RootItem = match root {
+                |parser|::Root::Data { item } -> {
+                    mutable r: |projection|::RootItem = |projection|::empty_item();
+                    r.kind = |projection|::ITEM_DATA;
+                    let name_id: |ids|::Identifier = match item {
+                        |data_items|::DataItem::Definition { definition } -> definition.name,
+                        |data_items|::DataItem::Alias { definition } -> definition.name
+                    };
+                    r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, name_id);
+                    r
+                },
+                |parser|::Root::Domain { declaration } -> {
+                    mutable r: |projection|::RootItem = |projection|::empty_item();
+                    r.kind = |projection|::ITEM_DOMAIN;
+                    r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, declaration.name);
+                    r
+                },
+                |parser|::Root::Trait { declaration } -> {
+                    mutable r: |projection|::RootItem = |projection|::empty_item();
+                    r.kind = |projection|::ITEM_TRAIT;
+                    r.name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, declaration.name);
+                    r
+                },
+                |parser|::Root::Use { index } -> translate_use_item(source, parsed, target, index),
+                |parser|::Root::Machine { declaration } -> translate_machine_item(source, parsed, target, declaration),
+                _ -> |projection|::empty_item()
+            };
+            let item_slot: u64 = target.item_count;
+            transition target.overflowed || item_slot >= target.items.length {
+                true -> {
+                    target.overflowed = true;
+                    false
+                },
+                false -> {
+                    target.items[item_slot] = translated_item;
+                    target.item_count = item_slot + 1u64;
+                    translate_roots_loop(source, parsed, target, root_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Parse `source`, translate into `target`, and run `project_editable_build_dependencies`.
+// Returns `projection::PROJ_OK` on success, `255u8` on lex/parse failure, or
+// `projection::ERR_*` on projection error.
+machine parse_and_project(
+    source: @[u8],
+    parsed: @mutable |syntax|::ParsedText,
+    target: @mutable TranslatedBuild
+) -> u8
+    crashes? Trap
+{
+    reset_translated(target);
+    transition |syntax|::parse_text(source, parsed) {
+        |syntax|::ParseResult::Complete -> {
+            let expr_count: u64 = parsed.roots.tables.expressions.count;
+            transition parsed.roots.count <= parsed.roots.items.length && expr_count <= parsed.roots.tables.expressions.nodes.length && expr_count <= parsed.roots.tables.expressions.spans.length
+                    && expr_count <= target.exprs.length && expr_count <= target.expr_source_spans.length {
+                false -> |projection|::ERR_CAPACITY_EXCEEDED,
+                true -> {
+                    target.expr_count = expr_count;
+                    let exprs_ok: bool = translate_all_exprs_loop(source, parsed, target, expr_count, 0u64);
+                    let roots_ok: bool = match exprs_ok {
+                        true -> translate_roots_loop(source, parsed, target, 0u64),
+                        false -> false
+                    };
+                    transition !roots_ok || target.overflowed {
+                        true -> |projection|::ERR_CAPACITY_EXCEEDED,
+                        false -> {
+                            let item_count: u64 = target.item_count;
+                            transition item_count <= target.items.length {
+                                false -> |projection|::ERR_CAPACITY_EXCEEDED,
+                                true -> {
+                                    let entry: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(
+                                        @target.pool[..],
+                                        @target.items[..],
+                                        item_count
+                                    );
+                                    target.receiver_span = entry.receiver_name;
+                                    let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies(
+                                        @target.pool[..],
+                                        @target.items[..],
+                                        item_count,
+                                        @target.exprs[..],
+                                        expr_count,
+                                        @target.fields[..],
+                                        @target.args[..],
+                                        @target.stmts[..],
+                                        @mutable target.raw_rows,
+                                        @mutable target.accepted_sources,
+                                        @mutable target.accepted_sels,
+                                        @mutable target.accepted_calls,
+                                        @mutable target.projected_rows
+                                    );
+                                    target.projected_count = summary.row_count;
+                                    summary.err
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> 255u8
+    }
+}
+
+// =========================================================================
+// 1:1 port of `dependencies/edit/layout.rs::discover_build_layout`
+// =========================================================================
+
+machine token_spelling_equals(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_index: u64,
+    expected: @[u8]
+) -> bool {
+    bytes_equal(|stream|::spelling(source, |tokens|::stream_span(toks, token_index)), expected)
+}
+
+machine find_build_machine_item_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    root_index: u64
+) -> TokenIndexLookup
+    requires root_index <= parsed.roots.count
+    requires parsed.roots.count <= parsed.roots.items.length
+    terminates by parsed.roots.count - root_index
+{
+    transition root_index < parsed.roots.count {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            transition parsed.roots.items[root_index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let first: u64 = declaration.path.start.arena_index as u64;
+                    let count: u64 = declaration.path.count as u64;
+                    let is_free_build: bool = count == 1u64 && first > 0u64 && first <= parsed.roots.members.length && identifier_equals(
+                        source,
+                        @parsed.roots.tables.expressions.path_text,
+                        parsed.roots.members[first - 1u64],
+                        "build"
+                    );
+                    transition is_free_build {
+                        true -> TokenIndexLookup { found: true, index: root_index },
+                        false -> find_build_machine_item_loop(source, parsed, root_index + 1u64)
+                    }
+                },
+                _ -> find_build_machine_item_loop(source, parsed, root_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_semantic_token_at_span_loop(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    token_index: u64,
+    prev_semantic: u64,
+    has_prev: bool,
+    target_start: u64,
+    target_end: u64
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires token_index <= token_len
+    requires !has_prev || prev_semantic < token_len
+    ensures !result.found || result.index < token_len
+    terminates by token_len - token_index
+{
+    transition token_index < token_len {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            let is_trivia: bool = |tokens|::compact_is_trivia(toks.kinds[token_index]);
+            transition is_trivia {
+                true -> find_semantic_token_at_span_loop(source, toks, token_len, token_index + 1u64, prev_semantic, has_prev, target_start, target_end),
+                false -> {
+                    let sp: |tokens|::TokenSpan = |tokens|::stream_span(toks, token_index);
+                    let is_match: bool = (sp.start as u64) == target_start && (sp.end as u64) == target_end && token_spelling_equals(
+                        source,
+                        toks,
+                        token_index,
+                        "build"
+                    ) && has_prev && token_spelling_equals(source, toks, prev_semantic, "machine");
+                    transition is_match {
+                        true -> TokenIndexLookup { found: true, index: prev_semantic },
+                        false -> find_semantic_token_at_span_loop(source, toks, token_len, token_index + 1u64, token_index, true, target_start, target_end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expect_semantic_spelling(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    after_index: u64,
+    expected: @[u8]
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires after_index <= token_len
+    ensures !result.found || result.index < token_len
+{
+    let next_idx: u64 = |tokens|::next_semantic(@toks.kinds[0u64..token_len], after_index);
+    transition next_idx < token_len && token_spelling_equals(source, toks, next_idx, expected) {
+        true -> TokenIndexLookup { found: true, index: next_idx },
+        false -> TokenIndexLookup { found: false, index: 0u64 }
+    }
+}
+
+machine find_matching_brace_loop(
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    token_index: u64,
+    depth: u64
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires token_index <= token_len
+    ensures !result.found || result.index < token_len
+    terminates by token_len - token_index
+{
+    transition token_index < token_len {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            let code: u8 = toks.kinds[token_index];
+            transition {
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE ->
+                    match depth < 65535u64 {
+                        true -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth + 1u64),
+                        false -> TokenIndexLookup { found: false, index: 0u64 }
+                    },
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE ->
+                    match depth == 0u64 {
+                        true -> TokenIndexLookup { found: false, index: 0u64 },
+                        false ->
+                            match depth == 1u64 {
+                                true -> TokenIndexLookup { found: true, index: token_index },
+                                false -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth - 1u64)
+                            }
+                    },
+                _ -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth)
+            }
+        }
+    }
+}
+
+machine rfind_newline_loop(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result <= offset
+    terminates by offset
+{
+    transition offset == 0u64 {
+        true -> 0u64,
+        false ->
+            match source[offset - 1u64] == 10u8 {
+                true -> offset,
+                false -> rfind_newline_loop(source, offset - 1u64)
+            }
+    }
+}
+
+machine all_horizontal_ws_loop(
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= source.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            let b: u8 = source[start];
+            match b == 32u8 || b == 9u8 || b == 13u8 {
+                true -> all_horizontal_ws_loop(source, start + 1u64, end),
+                false -> false
+            }
+        }
+    }
+}
+
+machine first_control_boundary_loop(
+    parsed: @|syntax|::ParsedText,
+    handle_base: u64,
+    stmt_count: u64,
+    stmt_offset: u64
+) -> BoundaryLookup
+    requires handle_base <= parsed.roots.tables.statements.handles.length
+    requires stmt_count <= parsed.roots.tables.statements.handles.length - handle_base
+    requires stmt_offset <= stmt_count
+    terminates by stmt_count - stmt_offset
+{
+    transition stmt_offset < stmt_count {
+        false -> BoundaryLookup { found: false, offset: 0u64 },
+        true -> {
+            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let slot: u64 = stmt_handle.arena_index as u64;
+            match slot > 0u64 && slot <= (parsed.roots.tables.statements.count as u64) && slot <= parsed.roots.tables.statements.statements.length {
+                false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64),
+                true -> {
+                    let stmt: |flow|::StatementNode = parsed.roots.tables.statements.statements[slot - 1u64];
+                    match stmt {
+                        |flow|::StatementNode::Dispatch { handle } -> {
+                            let dslot: u64 = handle.arena_index as u64;
+                            match dslot > 0u64 && dslot <= parsed.roots.tables.statements.dispatches.items.length {
+                                true ->
+                                    BoundaryLookup {
+                                        found: true,
+                                        offset: parsed.roots.tables.statements.dispatches.items[dslot - 1u64].source_span.span.start
+                                    },
+                                false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
+                            }
+                        },
+                        |flow|::StatementNode::Transition { value } -> BoundaryLookup { found: true, offset: value.source_span.span.start },
+                        _ -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_body_token(
+    code: u8
+) -> u8 {
+    match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET {
+        true -> 1u8,
+        false ->
+            match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
+                    || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET {
+                true -> 2u8,
+                false ->
+                    match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+machine entry_insertion_start_loop(
+    toks: @|tokens|::CompactTokenStream,
+    token_index: u64,
+    body_close: u64,
+    bound: u64,
+    depth: u64,
+    has_start: bool,
+    start_offset: u64
+) -> BoundaryLookup
+    requires body_close <= toks.kinds.length
+    requires token_index <= body_close
+    terminates by body_close - token_index
+{
+    transition token_index < body_close {
+        false -> BoundaryLookup { found: false, offset: 0u64 },
+        true -> {
+            let is_trivia: bool = |tokens|::compact_is_trivia(toks.kinds[token_index]);
+            transition is_trivia {
+                true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, has_start, start_offset),
+                false -> {
+                    let sp: |tokens|::TokenSpan = |tokens|::stream_span(toks, token_index);
+                    let cur_start: u64 = match has_start {
+                        true -> start_offset,
+                        false -> sp.start as u64
+                    };
+                    transition (sp.start as u64) >= bound {
+                        true -> BoundaryLookup { found: true, offset: cur_start },
+                        false -> {
+                            let token_class: u8 = classify_body_token(toks.kinds[token_index]);
+                            transition token_class {
+                                1u8 ->
+                                    match depth < 65535u64 {
+                                        true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth + 1u64, true, cur_start),
+                                        false -> BoundaryLookup { found: false, offset: 0u64 }
+                                    },
+                                2u8 ->
+                                    match depth == 0u64 {
+                                        true -> BoundaryLookup { found: false, offset: 0u64 },
+                                        false -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth - 1u64, true, cur_start)
+                                    },
+                                3u8 ->
+                                    match depth == 0u64 {
+                                        true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, false, 0u64),
+                                        false -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, true, cur_start)
+                                    },
+                                _ -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, true, cur_start)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine discover_build_layout(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    receiver: @[u8]
+) -> |edit|::LayoutDiscovery {
+    transition parsed.roots.count > parsed.roots.items.length || parsed.tokens.token_len > parsed.tokens.kinds.length {
+        true -> |edit|::LayoutDiscovery::NonCanonicalBodyLayout,
+        false -> {
+            let found_root: TokenIndexLookup = find_build_machine_item_loop(source, parsed, 0u64);
+            transition !found_root.found || found_root.index >= parsed.roots.items.length {
+                true -> |edit|::LayoutDiscovery::NonCanonicalBodyLayout,
+                false -> {
+                    transition parsed.roots.items[found_root.index] {
+                        |parser|::Root::Machine { declaration } -> {
+                            let path_first: u64 = declaration.path.start.arena_index as u64;
+                            transition path_first == 0u64 || path_first > parsed.roots.members.length {
+                                true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                false -> {
+                                    let path_slot: u64 = path_first - 1u64;
+                                    let name_span: |rel|::SyntaxSpan = parsed.roots.members[path_slot].source_span.span;
+                                    let token_len: u64 = parsed.tokens.token_len;
+                                    let machine_tok: TokenIndexLookup = find_semantic_token_at_span_loop(
+                                        source,
+                                        @parsed.tokens,
+                                        token_len,
+                                        0u64,
+                                        0u64,
+                                        false,
+                                        name_span.start,
+                                        name_span.end
+                                    );
+                                    transition !machine_tok.found || machine_tok.index >= token_len {
+                                        true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                        false -> {
+                                            let t0: TokenIndexLookup = expect_semantic_spelling(
+                                                source,
+                                                @parsed.tokens,
+                                                token_len,
+                                                machine_tok.index + 1u64,
+                                                "build"
+                                            );
+                                            let t1: TokenIndexLookup = match t0.found && t0.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t0.index + 1u64, "("),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t2: TokenIndexLookup = match t1.found && t1.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t1.index + 1u64, receiver),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t3: TokenIndexLookup = match t2.found && t2.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t2.index + 1u64, ":"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t4: TokenIndexLookup = match t3.found && t3.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t3.index + 1u64, "@"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t5: TokenIndexLookup = match t4.found && t4.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t4.index + 1u64, "mutable"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t6: TokenIndexLookup = match t5.found && t5.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t5.index + 1u64, "BuildPlan"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t7: TokenIndexLookup = match t6.found && t6.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t6.index + 1u64, ")"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let body_open: TokenIndexLookup = match t7.found && t7.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t7.index + 1u64, "{"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            transition !body_open.found || body_open.index >= token_len {
+                                                true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                                false -> {
+                                                    let body_close: TokenIndexLookup = find_matching_brace_loop(
+                                                        @parsed.tokens,
+                                                        token_len,
+                                                        body_open.index,
+                                                        0u64
+                                                    );
+                                                    transition !body_close.found || body_close.index >= token_len {
+                                                        true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                                        false -> {
+                                                            let mspan: |tokens|::TokenSpan = |tokens|::stream_span(@parsed.tokens, machine_tok.index);
+                                                            let mstart: u64 = mspan.start as u64;
+                                                            let indent_line_start: u64 = match mstart <= source.length {
+                                                                true -> rfind_newline_loop(source, mstart),
+                                                                false -> 0u64
+                                                            };
+                                                            let has_clean_indent: bool = mstart <= source.length && indent_line_start <= mstart
+                                                                && all_horizontal_ws_loop(source, indent_line_start, mstart);
+                                                            let indent_start: u64 = match has_clean_indent {
+                                                                true -> indent_line_start,
+                                                                false -> 0u64
+                                                            };
+                                                            let indent_len: u64 = match has_clean_indent {
+                                                                true -> mstart - indent_line_start,
+                                                                false -> 0u64
+                                                            };
+                                                            let open_end: u64 = |tokens|::stream_span(@parsed.tokens, body_open.index).end as u64;
+                                                            let close_start: u64 = |tokens|::stream_span(@parsed.tokens, body_close.index).start as u64;
+
+                                                            let stmt_first: u64 = declaration.statements.start.arena_index as u64;
+                                                            let stmt_count: u64 = declaration.statements.count as u64;
+                                                            let ctrl_bound: BoundaryLookup = match stmt_count > 0u64 && stmt_first > 0u64 && stmt_first - 1u64 <= parsed.roots.tables.statements.handles.length
+                                                                    && stmt_count <= parsed.roots.tables.statements.handles.length - (stmt_first - 1u64) {
+                                                                true -> first_control_boundary_loop(parsed, stmt_first - 1u64, stmt_count, 0u64),
+                                                                false -> BoundaryLookup { found: false, offset: 0u64 }
+                                                            };
+                                                            let nested_first: u64 = declaration.nested_machines.start.arena_index as u64;
+                                                            let boundary: BoundaryLookup = match ctrl_bound.found {
+                                                                true -> ctrl_bound,
+                                                                false ->
+                                                                    match declaration.nested_machines.count > 0u32 && nested_first > 0u64 && nested_first <= parsed.roots.tables.nested_machines.items.length {
+                                                                        true ->
+                                                                            BoundaryLookup {
+                                                                                found: true,
+                                                                                offset: parsed.roots.tables.nested_machines.items[nested_first - 1u64].span.span.start
+                                                                            },
+                                                                        false -> BoundaryLookup { found: false, offset: 0u64 }
+                                                                    }
+                                                            };
+                                                            transition !boundary.found {
+                                                                true ->
+                                                                    |edit|::LayoutDiscovery::Found {
+                                                                        layout: |rendering|::BuildLayout {
+                                                                            indent_start: indent_start,
+                                                                            indent_len: indent_len,
+                                                                            body_open_end: open_end,
+                                                                            body_close_start: close_start,
+                                                                            entry_end_start: close_start
+                                                                        }
+                                                                    },
+                                                                false -> {
+                                                                    transition body_open.index < body_close.index {
+                                                                        false -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                                                        true -> {
+                                                                            let ins: BoundaryLookup = entry_insertion_start_loop(
+                                                                                @parsed.tokens,
+                                                                                body_open.index + 1u64,
+                                                                                body_close.index,
+                                                                                boundary.offset,
+                                                                                0u64,
+                                                                                false,
+                                                                                0u64
+                                                                            );
+                                                                            transition !ins.found {
+                                                                                true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
+                                                                                false ->
+                                                                                    |edit|::LayoutDiscovery::Found {
+                                                                                        layout: |rendering|::BuildLayout {
+                                                                                            indent_start: indent_start,
+                                                                                            indent_len: indent_len,
+                                                                                            body_open_end: open_end,
+                                                                                            body_close_start: close_start,
+                                                                                            entry_end_start: ins.offset
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |edit|::LayoutDiscovery::NonCanonicalBodyLayout
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Revision field source-span lookup for `update --to`
+// =========================================================================
+
+machine find_revision_field_span_loop(
+    translated: @TranslatedBuild,
+    field_start: u64,
+    field_len: u64,
+    field_offset: u64
+) -> SpanLookup
+    requires field_start <= translated.fields.length
+    requires field_len <= translated.fields.length - field_start
+    requires field_offset <= field_len
+    terminates by field_len - field_offset
+{
+    transition field_offset < field_len {
+        false -> SpanLookup {
+                found: false,
+                span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+            },
+        true -> {
+            let f: |projection|::StructFieldNode = translated.fields[field_start + field_offset];
+            let is_rev: bool = |projection|::span_eq_lit(@translated.pool[..], f.name, "revision");
+            match is_rev && f.value_expr < translated.expr_count && f.value_expr < translated.expr_source_spans.length {
+                true -> SpanLookup {
+                        found: true,
+                        span: translated.expr_source_spans[f.value_expr]
+                    },
+                false -> find_revision_field_span_loop(translated, field_start, field_len, field_offset + 1u64)
+            }
+        }
+    }
+}
+
+machine find_matched_git_revision_span(
+    translated: @TranslatedBuild,
+    request_bytes: @[u8],
+    accepted: @|edit|::DependencyRequest,
+    row_index: u64
+) -> SpanLookup
+    requires row_index <= translated.projected_count
+    requires translated.projected_count <= translated.projected_rows.length
+    terminates by translated.projected_count - row_index
+{
+    transition row_index < translated.projected_count {
+        false -> SpanLookup {
+                found: false,
+                span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+            },
+        true -> {
+            let row: |projection|::ProjectedRow = translated.projected_rows[row_index];
+            match |edit|::projected_row_matches_request(@translated.pool[..], @row, request_bytes, accepted) {
+                false -> find_matched_git_revision_span(translated, request_bytes, accepted, row_index + 1u64),
+                true -> {
+                    let src_expr: u64 = row.source_expr;
+                    match src_expr < translated.expr_count && src_expr < translated.exprs.length {
+                        false -> SpanLookup {
+                                found: false,
+                                span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+                            },
+                        true -> {
+                            let e: |projection|::ExprNode = translated.exprs[src_expr];
+                            match e.kind == |projection|::EXPR_STRUCT && e.field_start <= translated.fields.length && e.field_len <= translated.fields.length - e.field_start {
+                                true -> find_revision_field_span_loop(translated, e.field_start, e.field_len, 0u64),
+                                false -> SpanLookup {
+                                        found: false,
+                                        span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Round-trip verified install and update `--to` planners
+// =========================================================================
+
+machine append_to_edges_pool(
+    pool: @mutable [u8],
+    used: u64,
+    src: @[u8]
+) -> |views|::FieldSpan
+    requires used <= pool.length
+{
+    transition src.length <= pool.length - used {
+        false -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
+        true -> {
+            copy_bytes_loop(pool, used, src, 0u64);
+            |views|::FieldSpan { offset: used, length: src.length }
+        }
+    }
+}
+
+machine slice_arg(
+    bytes: @[u8],
+    span: |views|::FieldSpan
+) -> @[u8] {
+    transition span.offset <= bytes.length && span.length <= bytes.length - span.offset {
+        true -> @bytes[span.offset..span.offset + span.length],
+        false -> @"" [..]
+    }
+}
+
+machine plan_install_in_workspace(
+    source: @[u8],
+    request_bytes: @[u8],
+    request: @|edit|::DependencyRequest,
+    work: @mutable EditWorkspace,
+    manual_proposal_out: @mutable [u8]
+) -> BuildEditResult
+    crashes? Trap
+{
+    transition source.length > MAX_EDIT_SOURCE_BYTES {
+        true -> BuildEditResult::Unavailable,
+        false -> {
+            let needs_head_default: bool = request.source_kind == |rendering|::SRC_GIT && request.revision.length == 0u64;
+            mutable normalized_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                source_kind: request.source_kind,
+                has_alias: request.has_alias,
+                alias: request.alias,
+                primary: request.primary,
+                revision: request.revision,
+                selection_kind: request.selection_kind,
+                selection_package: request.selection_package
+            };
+            let norm_ok: bool = match !needs_head_default {
+                true -> true,
+                false -> {
+                    let alias_src: @[u8] = slice_arg(request_bytes, request.alias);
+                    let primary_src: @[u8] = slice_arg(request_bytes, request.primary);
+                    let sel_src: @[u8] = slice_arg(request_bytes, request.selection_package);
+                    let head_src: @[u8] = "HEAD";
+                    match alias_src.length <= 2048u64 && primary_src.length <= 4096u64 && sel_src.length <= 2048u64 && alias_src.length + primary_src.length + sel_src.length + head_src.length <= work.edges_pool.length {
+                        false -> false,
+                        true -> {
+                            let a_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], 0u64, alias_src);
+                            let u1: u64 = alias_src.length;
+                            let p_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u1, primary_src);
+                            let u2: u64 = u1 + primary_src.length;
+                            let r_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u2, head_src);
+                            let u3: u64 = u2 + head_src.length;
+                            let s_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u3, sel_src);
+                            normalized_req.alias = a_span;
+                            normalized_req.primary = p_span;
+                            normalized_req.revision = r_span;
+                            normalized_req.selection_package = s_span;
+                            true
+                        }
+                    }
+                }
+            };
+            transition !norm_ok {
+                true -> BuildEditResult::Unavailable,
+                false -> {
+                    let effective_req_bytes: @[u8] = match needs_head_default {
+                        true -> @work.edges_pool[..],
+                        false -> request_bytes
+                    };
+                    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before);
+                    transition {
+                        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+                        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+                        _ -> {
+                            let rstart: u64 = work.before.receiver_span.start;
+                            let rlen: u64 = work.before.receiver_span.len;
+                            transition rstart <= work.before.pool.length && rlen <= work.before.pool.length - rstart && work.before.alias_count <= work.before.aliases.length {
+                                false -> BuildEditResult::Unavailable,
+                                true -> {
+                                    let receiver: @[u8] = @work.before.pool[rstart..rstart + rlen];
+                                    let layout: |edit|::LayoutDiscovery = discover_build_layout(source, @work.parsed, receiver);
+                                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+                                        source,
+                                        @work.before.pool[..],
+                                        @work.before.projected_rows[..],
+                                        work.before.projected_count,
+                                        receiver,
+                                        @work.before.aliases[0u64..work.before.alias_count],
+                                        @work.before.pool[..],
+                                        layout,
+                                        effective_req_bytes,
+                                        @normalized_req,
+                                        @mutable work.statement_scratch[..],
+                                        @mutable work.inserted_scratch[..],
+                                        @mutable work.replacement_buf[..],
+                                        manual_proposal_out
+                                    );
+                                    transition outcome.status {
+                                        |edit|::EditPlanStatus::Unchanged ->
+                                            BuildEditResult::Ready {
+                                                changed: false,
+                                                expected_sha256: outcome.expected_sha256,
+                                                replacement_length: source.length
+                                            },
+                                        |edit|::EditPlanStatus::Manual { reason } ->
+                                            BuildEditResult::Manual {
+                                                reason: reason,
+                                                proposal_length: outcome.manual_proposal_length
+                                            },
+                                        |edit|::EditPlanStatus::Automatic -> {
+                                            transition outcome.replacement_length <= work.replacement_buf.length {
+                                                false -> BuildEditResult::Unavailable,
+                                                true -> {
+                                                    let after_err: u8 = parse_and_project(
+                                                        @work.replacement_buf[0u64..outcome.replacement_length],
+                                                        @mutable work.parsed,
+                                                        @mutable work.after
+                                                    );
+                                                    let roundtrip_ok: bool = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
+                                                        @work.before.pool[..],
+                                                        @work.before.projected_rows[..],
+                                                        work.before.projected_count,
+                                                        effective_req_bytes,
+                                                        @normalized_req,
+                                                        @work.after.pool[..],
+                                                        @work.after.projected_rows[..],
+                                                        work.after.projected_count
+                                                    );
+                                                    match roundtrip_ok {
+                                                        true ->
+                                                            BuildEditResult::Ready {
+                                                                changed: true,
+                                                                expected_sha256: outcome.expected_sha256,
+                                                                replacement_length: outcome.replacement_length
+                                                            },
+                                                        false ->
+                                                            BuildEditResult::Manual {
+                                                                reason: |edit|::ManualReason::GeneratedEditRejected,
+                                                                proposal_length: outcome.manual_proposal_length
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> BuildEditResult::Unavailable
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_root_git_edges_loop(
+    work: @mutable EditWorkspace,
+    edge_count: u64,
+    edge_index: u64,
+    current_source_len: u64,
+    any_changed: bool,
+    initial_sha256: [u8; 32],
+    next_revision: @[u8],
+    manual_proposal_out: @mutable [u8]
+) -> BuildEditResult
+    requires edge_count <= work.edges.length
+    requires edge_index <= edge_count
+    requires current_source_len <= work.working_source.length
+    terminates by edge_count - edge_index
+    crashes? Trap
+{
+    transition edge_index < edge_count {
+        false -> BuildEditResult::Ready {
+                changed: any_changed,
+                expected_sha256: initial_sha256,
+                replacement_length: current_source_len
+            },
+        true -> {
+            let edge: |accepted_graph|::RootGitEdge = work.edges[edge_index];
+            let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                source_kind: |rendering|::SRC_GIT,
+                has_alias: edge.has_alias,
+                alias: edge.alias,
+                primary: edge.repository,
+                revision: edge.revision,
+                selection_kind: match edge.selection_named {
+                    true -> |rendering|::SEL_NAMED,
+                    false -> |rendering|::SEL_ROOT
+                },
+                selection_package: edge.selection_package
+            };
+            let proj_err: u8 = parse_and_project(@work.working_source[0u64..current_source_len], @mutable work.parsed, @mutable work.before);
+            transition {
+                proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+                proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+                work.before.projected_count > work.before.projected_rows.length -> BuildEditResult::Unavailable,
+                _ -> {
+                    let rev_lookup: SpanLookup = find_matched_git_revision_span(@work.before, @work.edges_pool[..], @accepted_req, 0u64);
+                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+                        @work.working_source[0u64..current_source_len],
+                        @work.before.pool[..],
+                        @work.before.projected_rows[..],
+                        work.before.projected_count,
+                        edge.purpose_is_product,
+                        @work.edges_pool[..],
+                        @accepted_req,
+                        next_revision,
+                        rev_lookup.found,
+                        rev_lookup.span,
+                        @mutable work.replacement_buf[..],
+                        @mutable work.manual_current_buf[..],
+                        manual_proposal_out
+                    );
+                    transition outcome.status {
+                        |edit|::EditPlanStatus::Unchanged ->
+                            apply_root_git_edges_loop(
+                                work,
+                                edge_count,
+                                edge_index + 1u64,
+                                current_source_len,
+                                any_changed,
+                                initial_sha256,
+                                next_revision,
+                                manual_proposal_out
+                            ),
+                        |edit|::EditPlanStatus::Manual { reason } -> BuildEditResult::Manual {
+                                reason: reason,
+                                proposal_length: outcome.manual_proposal_length
+                            },
+                        |edit|::EditPlanStatus::ExpectedGitDependency -> BuildEditResult::ExpectedGitDependency,
+                        |edit|::EditPlanStatus::Automatic -> {
+                            transition outcome.replacement_length <= work.replacement_buf.length && outcome.replacement_length <= work.working_source.length {
+                                false -> BuildEditResult::Unavailable,
+                                true -> {
+                                    let after_err: u8 = parse_and_project(
+                                        @work.replacement_buf[0u64..outcome.replacement_length],
+                                        @mutable work.parsed,
+                                        @mutable work.after
+                                    );
+                                    let roundtrip_ok: bool = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
+                                        @work.before.pool[..],
+                                        @work.before.projected_rows[..],
+                                        work.before.projected_count,
+                                        outcome.matched_row_index,
+                                        @work.edges_pool[..],
+                                        @accepted_req,
+                                        next_revision,
+                                        @work.after.pool[..],
+                                        @work.after.projected_rows[..],
+                                        work.after.projected_count
+                                    );
+                                    transition !roundtrip_ok {
+                                        true ->
+                                            BuildEditResult::Manual {
+                                                reason: |edit|::ManualReason::GeneratedEditRejected,
+                                                proposal_length: outcome.manual_proposal_length
+                                            },
+                                        false -> {
+                                            copy_bytes_loop(
+                                                @mutable work.working_source[..],
+                                                0u64,
+                                                @work.replacement_buf[0u64..outcome.replacement_length],
+                                                0u64
+                                            );
+                                            apply_root_git_edges_loop(
+                                                work,
+                                                edge_count,
+                                                edge_index + 1u64,
+                                                outcome.replacement_length,
+                                                true,
+                                                initial_sha256,
+                                                next_revision,
+                                                manual_proposal_out
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> BuildEditResult::Unavailable
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_update_revision_in_workspace(
+    source: @[u8],
+    lock_bytes: @[u8],
+    selection_span: |views|::FieldSpan,
+    argument_bytes: @[u8],
+    next_revision: @[u8],
+    work: @mutable EditWorkspace,
+    manual_proposal_out: @mutable [u8]
+) -> BuildEditResult
+    crashes? Trap
+{
+    transition source.length > work.working_source.length {
+        true -> BuildEditResult::Unavailable,
+        false -> {
+            let extracted: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
+                lock_bytes,
+                selection_span,
+                argument_bytes,
+                @mutable work.edges_pool[..],
+                @mutable work.edges[..]
+            );
+            transition {
+                extracted.capacity_exceeded -> BuildEditResult::Unavailable,
+                extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection -> BuildEditResult::RevisionNeedsOneSelection,
+                extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency -> BuildEditResult::RevisionNeedsRootGitDependency,
+                !(extracted.status in |accepted_graph|::UpdateSelectionStatus::Selected) || extracted.edge_count == 0u64 || extracted.edge_count > work.edges.length ->
+                    BuildEditResult::InvalidAcceptedGraph,
+                _ -> {
+                    let initial_digest: [u8; 32] = |rendering|::source_digest(source);
+                    copy_bytes_loop(@mutable work.working_source[..], 0u64, source, 0u64);
+                    apply_root_git_edges_loop(work, extracted.edge_count, 0u64, source.length, false, initial_digest, next_revision, manual_proposal_out)
+                }
+            }
+        }
+    }
+}
+
+machine run_install_in_slots(
+    source: @[u8],
+    request_bytes: @[u8],
+    request: @|edit|::DependencyRequest,
+    manual_proposal_out: @mutable [u8],
+    slots: @mutable [EditWorkspace]
+) -> BuildEditResult
+    crashes? Trap
+{
+    transition slots.length > 0u64 {
+        false -> BuildEditResult::Unavailable,
+        true -> plan_install_in_workspace(source, request_bytes, request, @mutable slots[0u64], manual_proposal_out)
+    }
+}
+
+machine run_update_revision_in_slots(
+    source: @[u8],
+    lock_bytes: @[u8],
+    selection_span: |views|::FieldSpan,
+    argument_bytes: @[u8],
+    next_revision: @[u8],
+    manual_proposal_out: @mutable [u8],
+    slots: @mutable [EditWorkspace]
+) -> BuildEditResult
+    crashes? Trap
+{
+    transition slots.length > 0u64 {
+        false -> BuildEditResult::Unavailable,
+        true -> plan_update_revision_in_workspace(source, lock_bytes, selection_span, argument_bytes, next_revision, @mutable slots[0u64], manual_proposal_out)
+    }
+}
+
+public machine plan_install_build_edit(
+    source: @[u8],
+    request_bytes: @[u8],
+    request: @|edit|::DependencyRequest,
+    manual_proposal_out: @mutable [u8]
+) -> BuildEditResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let size: u64 = size_of::<EditWorkspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0u64 {
+        false -> BuildEditResult::Unavailable,
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { .. } -> BuildEditResult::Unavailable,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<EditWorkspace in EditWorkspace::Pages, EditWorkspace> in |run|::Run::Live<EditWorkspace in EditWorkspace::Pages, EditWorkspace> = |run|::Run::initialize_zeroed::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move extent);
+                    let result: BuildEditResult = run_install_in_slots(
+                        source,
+                        request_bytes,
+                        request,
+                        manual_proposal_out,
+                        |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    result
+                }
+            }
+        }
+    }
+}
+
+public machine plan_update_revision_build_edit(
+    source: @[u8],
+    lock_bytes: @[u8],
+    selection_span: |views|::FieldSpan,
+    argument_bytes: @[u8],
+    next_revision: @[u8],
+    manual_proposal_out: @mutable [u8]
+) -> BuildEditResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let size: u64 = size_of::<EditWorkspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0u64 {
+        false -> BuildEditResult::Unavailable,
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { .. } -> BuildEditResult::Unavailable,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<EditWorkspace in EditWorkspace::Pages, EditWorkspace> in |run|::Run::Live<EditWorkspace in EditWorkspace::Pages, EditWorkspace> = |run|::Run::initialize_zeroed::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move extent);
+                    let result: BuildEditResult = run_update_revision_in_slots(
+                        source,
+                        lock_bytes,
+                        selection_span,
+                        argument_bytes,
+                        next_revision,
+                        manual_proposal_out,
+                        |run|::Run::as_mut_slice::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<EditWorkspace in EditWorkspace::Pages, EditWorkspace>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    result
+                }
+            }
+        }
+    }
+}

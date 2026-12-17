@@ -6,8 +6,10 @@
 // All large buffers live off-stack in OS virtual memory (`VirtualMemoryHost`)
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
+use commands/packages/build_edit.omg;
 use commands/packages/recovery.omg as publication;
 use arguments/build_inputs.omg as capture;
+use {omega_package_manager}/driver/build_edit.omg as edit;
 use {omega_package_manager}/driver/command_plan.omg as planning;
 use {wire}/record_views.omg as views;
 use {cli_options}/compile.omg;
@@ -1213,10 +1215,15 @@ machine complete_transaction(
     crashes? Trap
     crashes? Abort
 {
-    let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, arguments);
+    mutable manual_proposal_buf: [u8; 4096];
+    let result: |publication|::Outcome = blocks? |publication|::complete(path, request, selection, arguments, @mutable manual_proposal_buf[..]);
     transition result {
         |publication|::Outcome::Planned { result as plan } -> {
             report_plan(plan, selection, arguments);
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |publication|::Outcome::BuildEdit { result as edit_result } -> {
+            report_build_edit(edit_result, @manual_proposal_buf[..]);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |publication|::Outcome::Discarded ->
@@ -1242,6 +1249,40 @@ machine complete_transaction(
             );
             |process_exit|::ProcessExit::exit_process(1);
         }
+    }
+}
+
+machine report_build_edit(
+    result: |build_edit|::BuildEditResult,
+    manual_proposal_buf: @[u8]
+)
+    reaches |process|::StandardError
+{
+    transition result {
+        |build_edit|::BuildEditResult::Manual { reason, proposal_length } -> {
+            |err|::ErrorConsole::write("build.omg needs a manually placed dependency edit: ");
+            |err|::ErrorConsole::write_line(|edit|::manual_reason_message(reason));
+            match proposal_length > 0u64 && proposal_length <= manual_proposal_buf.length {
+                true -> |err|::ErrorConsole::write_line(@manual_proposal_buf[0u64..proposal_length]),
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("Accepted project files are unchanged; edit the declaration and run omega packages update to review it.");
+        },
+        |build_edit|::BuildEditResult::InvalidBuildSyntax -> |err|::ErrorConsole::write_line("cannot edit invalid package build: cannot parse package build"),
+        |build_edit|::BuildEditResult::InvalidBuild { error_code } -> {
+            |err|::ErrorConsole::write("cannot edit invalid package build: ");
+            |err|::ErrorConsole::write_line(|edit|::projection_error_message(error_code));
+        },
+        |build_edit|::BuildEditResult::ExpectedGitDependency -> |err|::ErrorConsole::write_line("a targeted revision update requires a Git dependency"),
+        |build_edit|::BuildEditResult::RevisionNeedsOneSelection ->
+            |err|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
+        |build_edit|::BuildEditResult::RevisionNeedsRootGitDependency ->
+            |err|::ErrorConsole::write_line("--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision"),
+        |build_edit|::BuildEditResult::InvalidAcceptedGraph ->
+            |err|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
+        |build_edit|::BuildEditResult::Ready { .. } ->
+            |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler"),
+        |build_edit|::BuildEditResult::Unavailable -> |err|::ErrorConsole::write_line("omega packages: could not verify or synchronize the package transaction")
     }
 }
 
