@@ -445,3 +445,43 @@ machine test_package_entry_commitment_matches_v5()
     );
     require_true(invalid.status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
 }
+
+machine test_source_free_custody_seal_binds_owner_and_fails_closed_across_modes()
+    satisfies SourceConsumptionTests::run
+    crashes? Trap
+{
+    mutable token: [u8; 32];
+    token[0u64] = 42u8;
+    token[31u64] = 42u8;
+    mutable other_token: [u8; 32];
+    other_token[0u64] = 99u8;
+    other_token[31u64] = 99u8;
+
+    // Positive: source-free seal binds exact token and reports is_source_free without legacy identity.
+    let sf_owner: |sc|::CheckedSourceOwner = |sc|::seal_checked_source_owner_source_free(token);
+    require_true(|sc|::checked_source_owner_is_source_free(sf_owner));
+    require_true(!|sc|::checked_source_owner_has_legacy_identity(sf_owner));
+    require_true(|sc|::require_source_free_custody_owner(sf_owner, token) == |sc|::CUSTODY_CHECK_OK);
+
+    // Negative twin 1: mismatched source-free token fails closed.
+    require_true(|sc|::require_source_free_custody_owner(sf_owner, other_token) == |sc|::CUSTODY_CHECK_ERR_OWNER_MISMATCH);
+
+    // Negative twin 2: cross-mode check against legacy owner fails closed.
+    require_true(|sc|::require_legacy_custody_owner(sf_owner, 7u64) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+
+    // Positive + negative twins for legacy seal.
+    let legacy_owner: |sc|::CheckedSourceOwner = |sc|::seal_checked_source_owner_legacy(7u64);
+    require_true(!|sc|::checked_source_owner_is_source_free(legacy_owner));
+    require_true(|sc|::checked_source_owner_has_legacy_identity(legacy_owner));
+    require_true(|sc|::require_legacy_custody_owner(legacy_owner, 7u64) == |sc|::CUSTODY_CHECK_OK);
+    require_true(|sc|::require_legacy_custody_owner(legacy_owner, 8u64) == |sc|::CUSTODY_CHECK_ERR_OWNER_MISMATCH);
+    require_true(|sc|::require_source_free_custody_owner(legacy_owner, token) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+
+    // Negative twin 3: corrupted mode tag fails closed on both owner checks.
+    mutable bad_owner: |sc|::CheckedSourceOwner = sf_owner;
+    bad_owner.mode = 99u8;
+    require_true(!|sc|::checked_source_owner_is_source_free(bad_owner));
+    require_true(!|sc|::checked_source_owner_has_legacy_identity(bad_owner));
+    require_true(|sc|::require_source_free_custody_owner(bad_owner, token) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+    require_true(|sc|::require_legacy_custody_owner(bad_owner, 7u64) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+}
