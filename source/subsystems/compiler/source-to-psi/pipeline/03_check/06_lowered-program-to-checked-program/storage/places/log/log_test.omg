@@ -3,6 +3,7 @@
 // call identity transfers, and package field moves).
 
 use interning_and_index.omg as idx;
+use log_entrypoints.omg as ep;
 use transfers_and_packages.omg as tp;
 
 public trait StorageLogTests {
@@ -420,4 +421,15 @@ public machine test_written_roots_bitset()
     // Overflow beyond bitset capacity fails closed with 1u64.
     let overflow: [u64; 1] = [129u64];
     assert_true(|idx|::build_written_roots_bitset(@overflow[..], @mutable words[..]) == 1u64);
+}
+
+public machine test_wired_log_entrypoints()
+    satisfies StorageLogTests::run
+    crashes? Trap
+{
+    let sorted: [u64; 3] = [2u64, 5u64, 9u64];
+    assert_true(|ep|::log_sorted_contains_u64(@sorted[..], 5u64));
+    assert_true(!|ep|::log_sorted_contains_u64(@sorted[..], 4u64));
+    assert_true(|ep|::log_call_identity_transfer_eligible(false, true, 1u64, 2u64, 1u64, |tp|::ACCESS_OWNED, true, true));
+    assert_true(!|ep|::log_call_identity_transfer_eligible(true, true, 1u64, 2u64, 1u64, |tp|::ACCESS_OWNED, true, true));
 }

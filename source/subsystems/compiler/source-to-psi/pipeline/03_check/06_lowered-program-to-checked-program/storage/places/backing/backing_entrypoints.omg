@@ -1,0 +1,24 @@
+// Unified package entrypoints for Stage 06 storage backing regions and
+// byte-view predicate checks.
+
+use backing_regions.omg as br;
+use byte_views_and_predicates.omg as bvp;
+
+public machine backing_enclosing_allocation_len(
+    pool: @[|br|::PathSegment],
+    off: u64,
+    len: u64
+) -> u64 {
+    |br|::enclosing_allocation_len(pool, off, len)
+}
+
+public machine backing_is_plain_byte_element(
+    has_requires: bool,
+    has_scalar_restriction: bool,
+    is_primitive_int: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> bool {
+    |bvp|::is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bits)
+}
