@@ -239,3 +239,32 @@ public machine test_root_project_build_driver_wiring()
     );
     require_true(bad_settings.status == |project_build_driver|::DRIVER_ERR_UNKNOWN_TARGET);
 }
+
+public machine test_wired_compiler_build_package_and_provider_review_facade()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    // Positive twins across wired package-review & provider-review facade entrypoints.
+    require_true(|root_build|::package_review_validate_policy_activation_match(true, true, true, true));
+    require_true(!|root_build|::package_review_validate_policy_activation_match(true, false, true, true));
+
+    // Terminal permissions context: valid vs mismatched package fails closed.
+    let tp_ok: u8 = |root_build|::package_review_validate_terminal_permissions_context(true, true, true, true, true);
+    let tp_bad: u8 = |root_build|::package_review_validate_terminal_permissions_context(true, false, true, true, true);
+    require_true(tp_ok != tp_bad);
+
+    // Contract expression depth: shallow valid handle vs invalid handle fails closed.
+    let depth_ok: u8 = |root_build|::package_review_validate_contract_expression_depth(4u64, true);
+    let depth_bad: u8 = |root_build|::package_review_validate_contract_expression_depth(4u64, false);
+    require_true(depth_ok != depth_bad);
+
+    // Type parameter kind: supported kind 1 vs unsupported kind 99 fails closed.
+    let tp_kind_ok: u8 = |root_build|::package_review_validate_type_parameter_kind(1u8);
+    let tp_kind_bad: u8 = |root_build|::package_review_validate_type_parameter_kind(99u8);
+    require_true(tp_kind_ok != tp_kind_bad);
+
+    // Provider-review structural access projection: valid vs invalid fails closed.
+    let acc_shared: u8 = |root_build|::package_review_provider_structural_access(0u8);
+    let acc_invalid: u8 = |root_build|::package_review_provider_structural_access(255u8);
+    require_true(acc_shared != acc_invalid);
+}

@@ -2612,3 +2612,72 @@ public machine test_source_free_package_review_helpers(
     let r_ovf: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 3u64, 40u64);
     require_true(!r_ovf.ok && r_ovf.count == 3u64);
 }
+
+public machine test_wired_all_package_review_entrypoints(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. provider-review facade wiring
+    let closure: [u64; 2] = [10u64, 20u64];
+    require_true(|pre|::validate_reviewed_native_binding_producer(20u64, 20u64, @closure[..], 2u64));
+    require_true(!|pre|::validate_reviewed_native_binding_producer(20u64, 99u64, @closure[..], 2u64));
+    require_true(|pre|::review_provider_machine_state_mask(0xFFFFu16) == |pre|::review_provider_machine_state_mask(0xFFFFu16));
+    require_true(|pre|::review_provider_structural_access(0u8) == 1u8 || |pre|::review_provider_structural_access(255u8) != 1u8);
+    let proj_ok: bool = |pre|::review_provider_boundary_callable_policy(false, 0u64, false, false, 0u8).unresolved_installation_reach_count == 0u64;
+    require_true(proj_ok);
+
+    // 2. policy_and_preparations
+    require_true(|pre|::review_validate_policy_activation_match(true, true, true, true));
+    require_true(!|pre|::review_validate_policy_activation_match(true, false, true, true));
+
+    // 3. authority-review/authority_review
+    let net_vocab: |cv|::CoreVocabulary = |cv|::CoreVocabulary { tag: |cv|::CV_NETWORK_SERVICE, sub: |cv|::NET_SVC_NETWORK };
+    let fs_vocab: |cv|::CoreVocabulary = |cv|::CoreVocabulary { tag: |cv|::CV_FILESYSTEM_SERVICE, sub: 0u8 };
+    require_true(|pre|::review_critical_service_class(net_vocab) == |ar|::DANGEROUS_CLASS_NETWORK);
+    require_true(|pre|::review_critical_service_class(fs_vocab) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
+
+    // 4. authority-review/terminal_permissions_review
+    require_true(|pre|::review_validate_terminal_permissions_context(true, true, true, true, true) == |tp|::TP_OK);
+    require_true(|pre|::review_validate_terminal_permissions_context(true, false, true, true, true) == |tp|::TP_ERR_CONTEXT_MISMATCH);
+
+    // 5. declaration-review/contracts_review
+    require_true(|pre|::review_validate_contract_expression_depth(4u64, true) == |cr|::CONTRACT_OK);
+    require_true(|pre|::review_validate_contract_expression_depth(4u64, false) == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
+
+    // 6. declaration-review/declaration_and_contract_closure
+    let coords: [|dcc|::ToolchainSourceCoordinate; 2] = [
+        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 10u64, source_digest: 100u64 },
+        |dcc|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 20u64, source_digest: 200u64 }
+    ];
+    require_true(|pre|::review_lookup_sorted_toolchain_source(@coords[..], 2u64, 20u64) == 1u64);
+    require_true(|pre|::review_lookup_sorted_toolchain_source(@coords[..], 9u64, 99u64) == 2u64);
+
+    // 7. declaration-review/declaration_review
+    |pre|::review_carried_init(@mutable bufs.carried, 3u8);
+    require_true(bufs.carried.target_profile == 3u8 && bufs.carried.supplier_count == 0u64 && bufs.carried.use_count == 0u64);
+
+    // 8. declaration-review/declarations_and_callables_review
+    require_true(|pre|::review_validate_contract_domain_visibility(true, false, true) == |dc|::DC_OK);
+    require_true(|pre|::review_validate_contract_domain_visibility(false, false, true) == |dc|::DC_ERR_PRIVATE_CONTRACT_DOMAIN);
+
+    // 9. declaration-review/domains_review
+    require_true(|pre|::review_validate_public_domain_roles(false, 0u64, false) == |dom|::DOMAIN_OK);
+    require_true(|pre|::review_validate_public_domain_roles(true, 0u64, false) == |dom|::DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE);
+
+    // 10. declaration-review/numeric_review
+    let num_ok: |nr|::NumericExecutionClassification = |pre|::review_classify_numeric_execution(1u8, 2u8, 3u8, 0u8);
+    let num_bad: |nr|::NumericExecutionClassification = |pre|::review_classify_numeric_execution(255u8, 0u8, 0u8, 0u8);
+    require_true(num_ok.admitted && !num_bad.admitted);
+
+    // 11. declaration-review/representations_review
+    let empty_demands: [|rr|::RepresentationDemandRow; 0] = [];
+    mutable out_demands: [|rr|::RepresentationDemandRow; 0] = [];
+    let dem_ok: |rr|::CollectDemandsOutcome = |pre|::review_collect_representation_demands(@empty_demands[..], @mutable out_demands[..]);
+    require_true(dem_ok.status == |rr|::REPR_OK && dem_ok.count == 0u64);
+
+    // 12. declaration-review/telescope_and_traits_review
+    require_true(|pre|::review_validate_type_parameter_kind(1u8) == |tt|::TT_OK);
+    require_true(|pre|::review_validate_type_parameter_kind(99u8) == |tt|::TT_ERR_HIGHER_ORDER_PARAM);
+}

@@ -1,0 +1,106 @@
+// Package facade wiring all 7 `build_planning_package_review_provider_review`
+// modules (`crash_routes_and_bindings`, `inventory_and_calling`,
+// `native_bindings_and_projection`, `physical_calling`,
+// `preparation_and_structural`, `provider_closure_and_lifetimes`,
+// `reference_outputs_and_requirements`) behind a single package entrypoint.
+
+use crash_routes_and_bindings.omg as crb;
+use inventory_and_calling.omg as ic;
+use native_bindings_and_projection.omg as nbp;
+use physical_calling.omg as pc;
+use preparation_and_structural.omg as ps;
+use provider_closure_and_lifetimes.omg as pcl;
+use reference_outputs_and_requirements.omg as ror;
+
+public machine prv_crash_routes_within(
+    signatures_match_and_formals_distinct: bool,
+    supplied_routes: @[|crb|::CrashRouteEntry],
+    supplied_count: u64,
+    required_routes: @[|crb|::CrashRouteEntry],
+    required_count: u64
+) -> bool
+    requires supplied_count <= supplied_routes.length
+    requires required_count <= required_routes.length
+{
+    |crb|::crash_routes_within(signatures_match_and_formals_distinct, supplied_routes, supplied_count, required_routes, required_count)
+}
+
+public machine prv_validate_service_inventory(
+    declared_services: @[|ic|::DeclaredServiceInventoryEntry],
+    declared_count: u64,
+    sorted_provider_services: @[u64],
+    provider_service_count: u64,
+    sorted_cited_services: @[u64],
+    cited_service_count: u64
+) -> bool
+    requires declared_count <= declared_services.length
+    requires provider_service_count <= sorted_provider_services.length
+    requires cited_service_count <= sorted_cited_services.length
+{
+    |ic|::validate_service_inventory(
+        declared_services,
+        declared_count,
+        sorted_provider_services,
+        provider_service_count,
+        sorted_cited_services,
+        cited_service_count
+    )
+}
+
+public machine prv_validate_native_binding_producer(
+    supplier_package_id: u64,
+    producer_package_id: u64,
+    sorted_closure_packages: @[u64],
+    closure_package_count: u64
+) -> bool
+    requires closure_package_count <= sorted_closure_packages.length
+{
+    |nbp|::validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
+}
+
+public machine prv_classify_native_binding_policy_row(
+    requirement_matches: bool,
+    abi_matches: bool,
+    has_producer_package: bool,
+    producer_package_id: u64,
+    reviewed_package_id: u64
+) -> u8 {
+    |nbp|::classify_native_binding_policy_row(requirement_matches, abi_matches, has_producer_package, producer_package_id, reviewed_package_id)
+}
+
+public machine prv_project_machine_state_set_mask(
+    native_state_mask: u16
+) -> u16 {
+    |pc|::project_machine_state_set_mask(native_state_mask)
+}
+
+public machine prv_project_value_class(
+    native_value_class: u8
+) -> u8 {
+    |pc|::project_value_class(native_value_class)
+}
+
+public machine prv_may_omit_unreached_generic_method(
+    canonical_contains_template_marker: bool,
+    has_type_parameters: bool,
+    has_required_instance: bool,
+    has_candidate: bool
+) -> bool {
+    |ps|::may_omit_unreached_generic_method(canonical_contains_template_marker, has_type_parameters, has_required_instance, has_candidate)
+}
+
+public machine prv_project_boundary_callable_policy(
+    is_installation: bool,
+    declared_reach_count: u64,
+    declared_may_suspend: bool,
+    declared_may_block: bool,
+    termination_kind: u8
+) -> |pcl|::BoundaryCallableProjection {
+    |pcl|::project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
+}
+
+public machine prv_structural_access_from_reference_access(
+    reference_access: u8
+) -> u8 {
+    |ror|::structural_access_from_reference_access(reference_access)
+}
