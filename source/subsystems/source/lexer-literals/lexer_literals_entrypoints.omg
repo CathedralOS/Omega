@@ -1,0 +1,59 @@
+// Unified package entrypoint for `source/lexer-literals`:
+// wires identifier classification, numeric literal scanning, and quoted byte
+// literal validation/decoding behind one surface.
+
+use identifiers.omg as id;
+use numbers.omg as num;
+use quoted_bytes.omg as qb;
+
+public machine is_ident_start(
+    b: u8
+) -> bool {
+    |id|::is_ident_start(b)
+}
+
+public machine identifier_end(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= src.length
+    ensures result >= pos, result <= src.length
+{
+    |id|::identifier_end(src, pos)
+}
+
+public machine prefix_radix(
+    p: u8
+) -> u64
+    ensures result <= 16
+{
+    |num|::prefix_radix(p)
+}
+
+public machine scan_number(
+    src: @[u8],
+    start: u64
+) -> |num|::NumericSpan
+    requires start < src.length
+{
+    |num|::scan_number(src, start)
+}
+
+public machine scan_quoted_validate(
+    source: @[u8],
+    start: u64
+) -> |qb|::ScannedQuotedLiteral
+    requires start < source.length
+{
+    |qb|::scan_quoted_validate(source, start)
+}
+
+public machine scan_quoted(
+    source: @[u8],
+    start: u64,
+    out: @mutable [u8]
+) -> |qb|::ScannedQuotedLiteral
+    requires start < source.length
+{
+    |qb|::scan_quoted(source, start, out)
+}

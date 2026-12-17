@@ -1,0 +1,71 @@
+// Unified package entrypoint for `foundation/diagnostics`:
+// wires diagnostic records, line cursors, provision coverage forms, refusal
+// identities/kinds, and diagnostic text rendering behind one surface.
+
+use diagnostic.omg as diag;
+use line_cursor.omg as lc;
+use provision.omg as prov;
+use refusal_identities.omg as rids;
+use refusal_kind.omg as rk;
+use text.omg as txt;
+use {omega_source_text}/source_text.omg as st;
+
+public machine diagnostic_error(
+    message_span: |st|::Span
+) -> |diag|::Diagnostic {
+    |diag|::diagnostic_error(message_span)
+}
+
+public machine diagnostic_warning(
+    message_span: |st|::Span
+) -> |diag|::Diagnostic {
+    |diag|::diagnostic_warning(message_span)
+}
+
+public machine line_cursor_new(
+) -> |lc|::LineCursor {
+    |lc|::line_cursor_new()
+}
+
+public machine line_cursor_advance_to(
+    cursor: @mutable |lc|::LineCursor,
+    source: @[u8],
+    byte_offset: u64
+) -> |st|::SourcePosition {
+    |lc|::line_cursor_advance_to(cursor, source, byte_offset)
+}
+
+public machine coverage_form_from_resource(
+    resource: @[u8]
+) -> u8 {
+    |prov|::coverage_form_from_resource(resource)
+}
+
+public machine is_valid_identity(
+    family: u8,
+    code: u16
+) -> bool {
+    |rids|::is_valid_identity(family, code)
+}
+
+public machine refusal_kind_none(
+) -> |rk|::RefusalKind {
+    |rk|::refusal_kind_none()
+}
+
+public machine refusal_kind_new(
+    family: u8,
+    code: u16
+) -> |rk|::RefusalKind {
+    |rk|::refusal_kind_new(family, code)
+}
+
+public machine write_escaped_literal_bytes(
+    source_bytes: @[u8],
+    start: u64,
+    end: u64,
+    output: @mutable [u8],
+    write_offset: u64
+) -> |txt|::FormatOut {
+    |txt|::write_escaped_literal_bytes(source_bytes, start, end, output, write_offset)
+}
