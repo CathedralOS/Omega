@@ -10,6 +10,12 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {allocate_native_pipeline}/allocate_pipeline.omg as s3_pipe;
 use {native03_call_plans}/descriptor_input.omg as s3_cp;
+use {native03_call_plans}/foreign_call_results.omg as s3_cp_fcr;
+use {native03_call_plans}/foreign_call_transport.omg as s3_cp_fct;
+use {native03_call_plans}/foreign_calls.omg as s3_cp_fc;
+use {native03_call_plans}/internal_call_publication.omg as s3_cp_icp;
+use {native03_call_plans}/internal_calls.omg as s3_cp_ic;
+use {native03_call_plans}/primitive_locals.omg as s3_cp_pl;
 use {cold_call_split}/cold_call_split.omg as s3_ccs;
 use {native_entry_planning}/activation_and_imports.omg as s3_ep;
 use {native03_fixed_occurrences}/fixed_occurrences.omg as s3_fo;
@@ -27,10 +33,16 @@ use {allocate_ipra}/ipra.omg as s3_ipra;
 use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
 use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
 use {post_allocation_opt}/optimization.omg as s3_pao;
+use {post_allocation_opt}/plan.omg as s3_pao_plan;
+use {post_allocation_opt}/unit_liveness.omg as s3_pao_ul;
 use {preservation_compute}/preservation_compute.omg as s3_pc;
 use {stage03_pressure_rematerialization}/candidate_and_structure.omg as s3_prem;
 use {stage03_runtime_rematerialization}/admission.omg as s3_rrem;
 use {runtime_spill_recovery}/candidates.omg as s3_rsr;
+use {runtime_spill_recovery}/frontier.omg as s3_rsr_fr;
+use {runtime_spill_recovery}/next_use.omg as s3_rsr_nu;
+use {runtime_spill_recovery}/traffic.omg as s3_rsr_tr;
+use {runtime_spill_recovery}/uses.omg as s3_rsr_us;
 use {runtime_spill_selection}/runtime_spill_selection.omg as s3_rssel;
 use {runtime_spill_slots}/runtime_spill_slots.omg as s3_rssl;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
@@ -401,4 +413,266 @@ public machine stage03_spill_width_for_scalar_type(
     integer_bits: u16
 ) -> u8 {
     |s3_rsu_entry|::rsu_spill_width_for_scalar_type(scalar_kind, integer_bits)
+}
+
+// ---------------------------------------------------------------------------
+// Post-allocation plan and CSR unit-liveness entrypoints (`post_allocation`)
+// ---------------------------------------------------------------------------
+
+public machine stage03_post_alloc_validate_roots(
+    facts: |s3_pao_plan|::PlanRootFacts
+) -> u8 {
+    |s3_pao_plan|::validate_roots(facts)
+}
+
+public machine stage03_post_alloc_prepare_and_lookup_home(
+    homes: @mutable [|s3_pao_plan|::VirtualRegisterHome],
+    vreg: u32
+) -> |s3_pao_plan|::HomeLookupResult {
+    |s3_pao_plan|::prepare_homes_stable_sort(homes);
+    |s3_pao_plan|::lookup_home_sorted(homes, vreg)
+}
+
+public machine stage03_post_alloc_extra_units_mask(
+    baseline_defs_or_clobbers: u64,
+    form_defs_or_clobbers: u64
+) -> u64 {
+    |s3_pao_ul|::extra_units_mask(baseline_defs_or_clobbers, form_defs_or_clobbers)
+}
+
+public machine stage03_post_alloc_compute_function_suffix_effects_csr(
+    block_inst_offsets: @[u32],
+    insts: @[|s3_pao_ul|::InstUnitDesc],
+    units_mask: u64,
+    block_effects_out: @mutable [u8],
+    suffix_effects_out: @mutable [u8]
+) -> bool {
+    |s3_pao_ul|::compute_function_suffix_effects_csr(block_inst_offsets, insts, units_mask, block_effects_out, suffix_effects_out)
+}
+
+public machine stage03_post_alloc_compute_unit_liveness_csr(
+    block_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    live_in_out: @mutable [bool],
+    pred_offsets_scratch: @mutable [u32],
+    pred_counts_scratch: @mutable [u32],
+    pred_blocks_scratch: @mutable [u32],
+    worklist_scratch: @mutable [u32]
+) -> bool {
+    |s3_pao_ul|::compute_unit_liveness_csr(
+        block_effects,
+        succ_offsets,
+        succ_targets,
+        live_in_out,
+        pred_offsets_scratch,
+        pred_counts_scratch,
+        pred_blocks_scratch,
+        worklist_scratch
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Runtime spill recovery entrypoints (`allocation/runtime-spill-recovery`)
+// ---------------------------------------------------------------------------
+
+public data Stage03EstablishedStoresResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine stage03_recovery_find_shortage_witness(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    |s3_rsr_fr|::find_shortage_witness(adjacency, peer_count, seeds, seed_count, capacity, out_members)
+}
+
+public machine stage03_recovery_choose_frontier_route(
+    mode: u8,
+    cert: |s3_rsr_fr|::ShortageCertificate,
+    ordinary_score: |s3_rsr_fr|::RouteScore,
+    obstruction_score: |s3_rsr_fr|::RouteScore,
+    rematerialize_score: |s3_rsr_fr|::RouteScore
+) -> |s3_rsr_fr|::RouteChoice {
+    |s3_rsr_fr|::choose_frontier_route(mode, cert, ordinary_score, obstruction_score, rematerialize_score)
+}
+
+public machine stage03_recovery_exits_on_edge(
+    loop_exits: @[|s3_rsr_nu|::LoopExitEdge],
+    source: u32,
+    target: u32
+) -> u32 {
+    |s3_rsr_nu|::exits_on_edge(loop_exits, source, target)
+}
+
+public machine stage03_recovery_pressure_site_at_definition(
+    block_domains: @[|s3_rsr_nu|::BlockPointDomain],
+    loop_depths: @[u32],
+    failed_occurrences: @[|s3_rsr|::RegOccurrence]
+) -> |s3_rsr_nu|::PressureSite {
+    |s3_rsr_nu|::pressure_site_at_definition(block_domains, loop_depths, failed_occurrences)
+}
+
+public machine stage03_recovery_measure_block_traffic(
+    insts: @[|s3_rsr_tr|::TrafficInstruction],
+    inst_count: u64,
+    speculative: bool,
+    totals: @mutable |s3_rsr_tr|::TrafficTotals,
+    ws: @mutable |s3_rsr_tr|::TrafficDpWorkspace
+)
+    requires inst_count <= insts.length
+{
+    |s3_rsr_tr|::measure_block_traffic(insts, inst_count, speculative, totals, ws);
+}
+
+public machine stage03_recovery_candidate_spill_bytes(
+    totals: |s3_rsr_tr|::TrafficTotals
+) -> |s3_rsr_tr|::CandidateBytesResult {
+    |s3_rsr_tr|::candidate_spill_bytes(totals)
+}
+
+public machine stage03_recovery_classify_spill_width(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    |s3_rsr_us|::classify_spill_width(scalar_kind, integer_bits)
+}
+
+public machine stage03_recovery_collect_established_stores(
+    accesses: @[|s3_rsr_us|::MemoryAccessRow],
+    access_count: u64,
+    definition_inst: u32,
+    out_stores: @mutable [u32]
+) -> Stage03EstablishedStoresResult
+    requires access_count <= accesses.length
+{
+    match |s3_rsr_us|::collect_established_stores(accesses, access_count, definition_inst, out_stores) {
+        res -> Stage03EstablishedStoresResult { ok: res.some, count: res.value }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Call-plan verification & publication entrypoints (`frame_planning/call-plans`)
+// ---------------------------------------------------------------------------
+
+public machine stage03_call_verify_structural_result_layout(
+    check: |s3_cp_fcr|::StructuralResultLayoutCheck
+) -> bool {
+    |s3_cp_fcr|::verify_structural_result_layout(check)
+}
+
+public machine stage03_call_verify_foreign_scalar_result_custody(
+    input: |s3_cp_fcr|::ScalarResultCustodyInput,
+    durable_offsets: @[|s3_cp_fct|::DurableHomeOffset]
+) -> |s3_cp_fcr|::ScalarResultCustodyOutcome {
+    |s3_cp_fcr|::verify_foreign_scalar_result_custody(input, durable_offsets)
+}
+
+public machine stage03_call_compute_durable_home_offsets(
+    candidates: @[|s3_cp_fct|::DurableProducerCandidate],
+    scratch: @mutable [|s3_cp_fct|::DurableProducerCandidate],
+    out_offsets: @mutable [|s3_cp_fct|::DurableHomeOffset]
+) -> |s3_cp_fct|::DurableHomeLayoutResult {
+    |s3_cp_fct|::compute_durable_home_offsets(candidates, scratch, out_offsets)
+}
+
+public machine stage03_call_verify_scalar_result_producer(
+    internal_calls: @[|s3_cp_fct|::CallProducerRow],
+    foreign_calls: @[|s3_cp_fct|::CallProducerRow],
+    observations: @[|s3_cp_fct|::ObservationProducerRow],
+    operation_id: u64,
+    source_value: u64,
+    producer_defines_source_value: bool
+) -> bool {
+    |s3_cp_fct|::verify_scalar_call_result_producer(internal_calls, foreign_calls, observations, operation_id, source_value, producer_defines_source_value)
+}
+
+public machine stage03_call_foreign_invocation_provenance_matches(
+    check: |s3_cp_fct|::ForeignProvenanceCheck
+) -> bool {
+    |s3_cp_fct|::foreign_invocation_provenance_matches(check)
+}
+
+public machine stage03_call_derive_scalar_argument_span(
+    arg: |s3_cp_fc|::ScalarArgSpec,
+    call_operands: @[|s3_cp_fc|::CallOperandMeta],
+    call_operand_count: u64,
+    vregs: @[|s3_cp_fc|::ArgVirtualRegMeta],
+    vreg_count: u64,
+    outgoing_slots: @[|s3_cp_fc|::OutgoingArgSlotMeta],
+    outgoing_count: u64,
+    block_insts: @[|s3_cp_fc|::ArgBlockInst],
+    block_len: u64,
+    out_inst_ids: @mutable [u64]
+) -> |s3_cp_fc|::ArgSpanResult
+    requires call_operand_count <= call_operands.length
+    requires vreg_count <= vregs.length
+    requires outgoing_count <= outgoing_slots.length
+    requires block_len <= block_insts.length
+{
+    |s3_cp_fc|::derive_scalar_argument_span(
+        arg,
+        call_operands,
+        call_operand_count,
+        vregs,
+        vreg_count,
+        outgoing_slots,
+        outgoing_count,
+        block_insts,
+        block_len,
+        out_inst_ids
+    )
+}
+
+public machine stage03_call_collect_parameter_homes(
+    is_hardware_entry: bool,
+    has_structural_contract: bool,
+    params: @[|s3_cp_icp|::IncomingParamRow],
+    param_locs: @[|s3_cp_icp|::AbiLocationEntry],
+    decls: @[|s3_cp_icp|::StructuralTypeDeclRow],
+    out_homes: @mutable [|s3_cp_icp|::ParameterHomeRecord]
+) -> |s3_cp_icp|::ParameterHomesOutcome {
+    |s3_cp_icp|::collect_parameter_homes(is_hardware_entry, has_structural_contract, params, param_locs, decls, out_homes)
+}
+
+public machine stage03_call_find_unique_machine(
+    rows: @[|s3_cp_ic|::MachineIndexRow],
+    count: u64,
+    target_machine: u64
+) -> |s3_cp_ic|::UniqueMachineHit
+    requires count <= rows.length
+{
+    |s3_cp_ic|::find_unique_machine(rows, count, target_machine)
+}
+
+public machine stage03_call_validate_block_view_parameter(
+    param: |s3_cp_ic|::BlockParamViewSpec,
+    arg: |s3_cp_ic|::ViewArgumentSpec
+) -> u64 {
+    |s3_cp_ic|::validate_block_view_parameter(param, arg)
+}
+
+public machine stage03_call_primitive_size(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    |s3_cp_pl|::primitive_size(scalar_kind, integer_bits)
+}
+
+public machine stage03_call_validate_primitive_local_frame_location(
+    homes: @[|s3_cp_pl|::FrameSlotRow],
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    operation: u64,
+    place_id: u64,
+    size: u8
+) -> |s3_cp_pl|::FrameLocationResult {
+    |s3_cp_pl|::validate_primitive_local_frame_location(homes, frame_size_bytes, red_zone_resident_bytes, operation, place_id, size)
 }
