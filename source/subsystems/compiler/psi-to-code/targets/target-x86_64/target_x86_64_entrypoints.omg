@@ -1,0 +1,162 @@
+// Package facade wiring all 15 canonical `backend_target_x86_64` modules:
+// `entry/{callback_geometry, calling_and_keys, generated_entry, hosted_kernel,
+// import_thunk, write_line}`, `inspection`, `instruction_bytes`, and
+// `model/{catalog_and_effects, float_sizes, form_effects, frame_protocol,
+// model_specific_state, physical_model, preservation_storage}`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/preservation_storage.omg as ps;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/plans.omg as pl;
+use entry/callback_geometry.omg as cg;
+use entry/calling_and_keys.omg as ck;
+use entry/generated_entry.omg as ge;
+use entry/hosted_kernel.omg as hk;
+use entry/import_thunk.omg as it;
+use entry/write_line.omg as wl;
+use inspection.omg as insp;
+use instruction_bytes.omg as ib;
+use model/catalog_and_effects.omg as ce;
+use model/float_sizes.omg as fs;
+use model/form_effects.omg as fe;
+use model/frame_protocol.omg as fp;
+use model/model_specific_state.omg as msr;
+use model/physical_model.omg as pm;
+use model/preservation_storage.omg as xps;
+
+public machine x86_callback_field_bytes(
+    root: |na|::MachineRegister,
+    placements: @[|sf|::LayoutPlacementReport]
+) -> |cg|::OptU16 {
+    |cg|::callback_field_bytes(root, placements)
+}
+
+public machine x86_key_call(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |ck|::key_call(variant)
+}
+
+public machine x86_decode_generated_entry(
+    bytes: @[u8],
+    has_body_call: bool,
+    body_call_field: u32,
+    insts_out: @mutable [|pl|::GeneratedEntryInstruction],
+    reg_pool_out: @mutable [|na|::MachineRegister],
+    reads_out: @mutable [|na|::MachineRegister],
+    writes_out: @mutable [|na|::MachineRegister]
+) -> |ge|::X86GeneratedEntryDecode {
+    |ge|::decode_x86_64_generated_entry(bytes, has_body_call, body_call_field, insts_out, reg_pool_out, reads_out, writes_out)
+}
+
+public machine x86_hosted_kernel(
+    target: |tp|::NativeTarget
+) -> |hk|::OptHostedKernel {
+    |hk|::hosted_kernel(target)
+}
+
+public machine x86_import_thunk_footprint_state(
+) -> |voc|::MachineStateSet {
+    |it|::x86_64_import_thunk_footprint_state()
+}
+
+public machine x86_write_line_layout(
+    literal_bytes: u64
+) -> |wl|::WriteLineLayout
+    ensures result.data_start <= result.total_end
+{
+    |wl|::layout(literal_bytes)
+}
+
+public machine x86_decode_immediate_port_write(
+    bytes: @[u8]
+) -> |insp|::PortWriteDecode {
+    |insp|::decode_immediate_port_write(bytes)
+}
+
+public machine x86_decode_instruction_one(
+    bytes: @[u8]
+) -> |ib|::DecodedInst {
+    |ib|::decode_one(bytes)
+}
+
+public machine x86_check_catalog_model(
+    arch: u8,
+    is_canonical_identity: bool
+) -> u8 {
+    |ce|::check_x86_64_catalog_model(arch, is_canonical_identity)
+}
+
+public machine x86_float_result_policy_size(
+    policy: u8
+) -> |fs|::MachineSizeBounds {
+    |fs|::float_result_policy_size(policy)
+}
+
+public machine x86_machine_register_encoding(
+    reg: |na|::MachineRegister
+) -> |fe|::OptU8 {
+    |fe|::x86_64_machine_register_encoding(reg)
+}
+
+public machine x86_expected_stack_probe_touches(
+    frame_size_bytes: u64
+) -> u64 {
+    |fp|::expected_stack_probe_touches(frame_size_bytes)
+}
+
+public machine x86_model_specific_register_state(
+    op_kind: u8,
+    has_selector: bool,
+    selector: u32
+) -> |msr|::MsrStateEffectsResult {
+    |msr|::x86_64_model_specific_register_state(op_kind, has_selector, selector)
+}
+
+public machine x86_fixed_register_view(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    register: |na|::MachineRegister
+) -> |pm|::OptViewId {
+    |pm|::x86_64_fixed_register_view(model_identity, canonical_identity, register)
+}
+
+public machine x86_preservation_storage_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    covered_scratch: @mutable [bool],
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    target: |tp|::NativeTarget,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_conventions: @[|rm|::PreservationConvention],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16],
+    groups_out: @mutable [|ps|::PreservationStorageGroup],
+    group_name_pool_out: @mutable [u8],
+    group_unit_pool_out: @mutable [u16]
+) -> |xps|::X86PreservationCatalogResult {
+    |xps|::x86_64_preservation_storage_catalog(
+        enc,
+        scratch,
+        covered_scratch,
+        model_identity,
+        canonical_model_identity,
+        target,
+        model_unit_count,
+        model_views,
+        model_conventions,
+        model_name_pool,
+        model_unit_pool,
+        groups_out,
+        group_name_pool_out,
+        group_unit_pool_out
+    )
+}

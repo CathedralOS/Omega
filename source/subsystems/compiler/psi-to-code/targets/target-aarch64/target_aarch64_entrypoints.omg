@@ -1,0 +1,148 @@
+// Package facade wiring all 14 canonical `backend_target_aarch64` modules:
+// `entry/{callback_geometry, calling_and_keys, generated_entry, import_thunk,
+// write_line}`, `inspection`, `memory_inspection`, and
+// `model/{catalog_and_effects, float_sizes, form_effects, frame_protocol,
+// physical_model, preservation_storage, saturating_forms}`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_target}/target_profile.omg as tp;
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/preservation_storage.omg as ps;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use entry/callback_geometry.omg as cg;
+use entry/calling_and_keys.omg as ck;
+use entry/generated_entry.omg as ge;
+use entry/import_thunk.omg as it;
+use entry/write_line.omg as wl;
+use inspection.omg as insp;
+use memory_inspection.omg as mem_insp;
+use model/catalog_and_effects.omg as ce;
+use model/float_sizes.omg as fs;
+use model/form_effects.omg as fe;
+use model/frame_protocol.omg as fp;
+use model/physical_model.omg as pm;
+use model/preservation_storage.omg as aps;
+use model/saturating_forms.omg as sat;
+
+public machine a64_callback_field_bytes(
+    root: |na|::MachineRegister,
+    placements: @[|sf|::LayoutPlacementReport]
+) -> |cg|::OptU16 {
+    |cg|::callback_field_bytes(root, placements)
+}
+
+public machine a64_key_call(
+    variant: u32
+) -> |cc|::RegisterConstraintKey {
+    |ck|::key_call(variant)
+}
+
+public machine a64_valid_logical_immediate(
+    word: u32
+) -> bool {
+    |ge|::valid_logical_immediate(word)
+}
+
+public machine a64_import_thunk_footprint_register(
+) -> |na|::MachineRegister {
+    |it|::aarch64_import_thunk_footprint_register()
+}
+
+public machine a64_write_line_layout(
+    literal_bytes: u64
+) -> |wl|::WriteLineLayout
+    ensures result.data_start <= result.data_end && result.data_end <= result.total_end
+{
+    |wl|::layout(literal_bytes)
+}
+
+public machine a64_decode_address_bytes(
+    bytes: @[u8],
+    destination: u8,
+    base: u8
+) -> |insp|::OptU64 {
+    |insp|::decode_address_bytes(bytes, destination, base)
+}
+
+public machine a64_inspect_memory_transfers(
+    bytes: @[u8],
+    range_scratch: @mutable [|mem_insp|::StoreByteRange]
+) -> |mem_insp|::MemoryTransfers {
+    |mem_insp|::inspect_aarch64_memory_transfers(bytes, range_scratch)
+}
+
+public machine a64_digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |ce|::digests_equal(a, b)
+}
+
+public machine a64_float_result_policy_size(
+    policy: u8
+) -> u16 {
+    |fs|::float_result_policy_size(policy)
+}
+
+public machine a64_add_sub_immediate_field(
+    value: u64
+) -> |fe|::OptAddSubImmediateField {
+    |fe|::add_sub_immediate_field(value)
+}
+
+public machine a64_decode_canonical_frame_register(
+    view_id: u16
+) -> |fp|::Aarch64RegDecode {
+    |fp|::decode_canonical_frame_register(view_id)
+}
+
+public machine a64_view_x(
+    index: u8
+) -> u16
+    requires index <= 30u8
+{
+    |pm|::view_x(index)
+}
+
+public machine a64_preservation_storage_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    covered_scratch: @mutable [bool],
+    model_identity: @[u8; 32],
+    canonical_model_identity: @[u8; 32],
+    target: |tp|::NativeTarget,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_conventions: @[|rm|::PreservationConvention],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16],
+    groups_out: @mutable [|ps|::PreservationStorageGroup],
+    group_name_pool_out: @mutable [u8],
+    group_unit_pool_out: @mutable [u16]
+) -> |aps|::A64PreservationCatalogResult {
+    |aps|::aarch64_preservation_storage_catalog(
+        enc,
+        scratch,
+        covered_scratch,
+        model_identity,
+        canonical_model_identity,
+        target,
+        model_unit_count,
+        model_views,
+        model_conventions,
+        model_name_pool,
+        model_unit_pool,
+        groups_out,
+        group_name_pool_out,
+        group_unit_pool_out
+    )
+}
+
+public machine a64_carrier_is_signed(
+    carrier: u8
+) -> bool {
+    |sat|::carrier_is_signed(carrier)
+}
