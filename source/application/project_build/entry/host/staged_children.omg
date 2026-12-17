@@ -262,16 +262,10 @@ machine retain_selected(
     }
 }
 
-machine retain_name(
-    slot: u64,
-    marker: |handles|::MintedMarker,
-    source: Captured,
-    child: |receiver|::Invocation,
-    dependencies: u64,
-    text: @[u8],
-    work: @mutable Workspace
-) -> Result {
-    let length: u64 = match child {
+public machine package_length(
+    child: |receiver|::Invocation
+) -> u64 {
+    match child {
         |receiver|::Invocation::Completed { destination, receiver_type, root_id,.. } ->
             match destination {
                 |product|::Destination::Named { variant, length as size } ->
@@ -282,7 +276,19 @@ machine retain_name(
                 _ -> 0
             },
         _ -> 0
-    };
+    }
+}
+
+machine retain_name(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    source: Captured,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    let length: u64 = package_length(child);
     let start: u64 = work.used;
     let result: Result = match {
         slot != work.pending || marker.status != |handles|::HANDLE_OK -> Result::InvalidRegistration,

@@ -1,0 +1,301 @@
+// A returned package can issue its own Product dependencies. Keep only
+// the active path of declaration checks while the next child reuses the
+// Build VM. A checked name batch grants no services or prepared handles.
+use host/dependency_requests.omg as requests;
+use host/staged_children.omg as children;
+use activation/receiver_inputs.omg as receiver;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {omega_interpreter}/memory/storage.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Frame [copy] {
+    // The parent's retained siblings precede the outgoing requests.
+    first: u64;
+    siblings: u64;
+    registrations: |registrations|::Registrations;
+    names: |views|::FieldSpan;
+    requests: |views|::FieldSpan;
+    directory: |views|::FieldSpan;
+    package: |views|::FieldSpan;
+    result: |receiver|::Invocation;
+}
+
+data Row [copy] {
+    case Request(ticket: |registrations|::Registration, description: |requests|::Dependency);
+    case Sibling(marker: |handles|::MintedMarker, source: |children|::Captured, entry: |staged|::PreparedEntry);
+}
+
+public data Stack {
+    depth: u64;
+    frames: [Frame; |planner|::MAX_MANIFEST_DEPS];
+    count: u64;
+    rows: [Row; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    used: u64;
+    text: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public machine reset(
+    stack: @mutable Stack
+) {
+    stack.depth = 0;
+    stack.count = 0;
+    stack.used = 0;
+}
+
+public data Step [copy] {
+    case Invalid;
+    case Cycle;
+    case Capacity;
+    case Entered;
+}
+
+machine active(
+    stack: @Stack,
+    directory: @[u8],
+    index: u64
+) -> bool
+    requires index <= stack.depth
+    terminates by stack.depth - index
+{
+    transition {
+        index >= stack.depth -> false,
+        index >= stack.frames.length || |views|::view_bytes_equal(@stack.text[..], stack.frames[index].directory, directory) -> true,
+        _ -> active(stack, directory, index + 1)
+    }
+}
+
+// The issuer is the returned child, siblings belong to its parent.
+// Do not reset the parent until every live row and byte has been saved.
+public machine enter(
+    issuer: @|requests|::Host,
+    directory: @[u8],
+    result: |receiver|::Invocation,
+    product: @[u8],
+    siblings: @mutable |children|::Workspace,
+    stack: @mutable Stack
+) -> Step {
+    let count: u64 = issuer.registrations.count;
+    let prior: u64 = siblings.pending;
+    let name: u64 = |children|::package_length(result);
+    let depth: u64 = stack.depth;
+    let first: u64 = stack.count;
+    let start: u64 = stack.used;
+    transition {
+        name == 0 || name > product.length || directory.length == 0 -> Step::Invalid,
+        issuer.registrations.owner.activation_id == 0 || issuer.registrations.awaiting.found || count == 0 || count != issuer.registrations.product_count ->
+            Step::Invalid,
+        count > issuer.issued.length || count > issuer.dependencies.length || issuer.used > issuer.text.length -> Step::Invalid,
+        siblings.checked || prior > siblings.markers.length || prior > siblings.sources.length || prior > siblings.prepared.length || siblings.used > siblings.names.length ->
+            Step::Invalid,
+        depth >= stack.frames.length || first > stack.rows.length || prior > stack.rows.length - first || count > stack.rows.length - first - prior ->
+            Step::Capacity,
+        active(stack, directory, 0) -> Step::Cycle,
+        (start +| siblings.used +| issuer.used +| directory.length +| name) > stack.text.length -> Step::Capacity,
+        _ -> {
+            let names: |bytes|::WriteResult = |bytes|::write_bytes(@mutable stack.text[..], start, @siblings.names[..siblings.used]);
+            let issued: |bytes|::WriteResult = |bytes|::write_bytes(@mutable stack.text[..], names.next_pos, @issuer.text[..issuer.used]);
+            let root: |bytes|::WriteResult = |bytes|::write_bytes(@mutable stack.text[..], issued.next_pos, directory);
+            let saved: |bytes|::WriteResult = |bytes|::write_bytes(@mutable stack.text[..], root.next_pos, @product[..name]);
+            transition {
+                !names.ok || !issued.ok || !root.ok || !saved.ok -> Step::Capacity,
+                !save(issuer, siblings, @mutable stack.rows[first..first + prior + count], prior, 0) -> Step::Invalid,
+                _ -> {
+                    stack.frames[depth] = Frame {
+                        first: first,
+                        siblings: prior,
+                        registrations: issuer.registrations,
+                        names: |views|::FieldSpan { offset: start, length: siblings.used },
+                        requests: |views|::FieldSpan { offset: names.next_pos, length: issuer.used },
+                        directory: |views|::FieldSpan { offset: issued.next_pos, length: directory.length },
+                        package: |views|::FieldSpan { offset: root.next_pos, length: name },
+                        result: result
+                    };
+                    stack.depth = depth + 1;
+                    stack.count = first + prior + count;
+                    stack.used = saved.next_pos;
+                    |children|::reset(siblings);
+                    Step::Entered
+                }
+            }
+        }
+    }
+}
+
+machine save(
+    issuer: @|requests|::Host,
+    siblings: @|children|::Workspace,
+    rows: @mutable [Row],
+    prior: u64,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        index < prior -> {
+            transition {
+                index >= siblings.markers.length || index >= siblings.sources.length || index >= siblings.prepared.length -> false,
+                _ -> {
+                    rows[index] = Row::Sibling {
+                        marker: siblings.markers[index],
+                        source: siblings.sources[index],
+                        entry: siblings.prepared[index]
+                    };
+                    save(issuer, siblings, rows, prior, index + 1)
+                }
+            }
+        },
+        _ -> {
+            let slot: u64 = index - prior;
+            transition {
+                slot >= issuer.issued.length || slot >= issuer.dependencies.length -> false,
+                _ -> {
+                    rows[index] = Row::Request {
+                        ticket: issuer.issued[slot],
+                        description: issuer.dependencies[slot]
+                    };
+                    save(issuer, siblings, rows, prior, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// Only acquisition and the alias join read this projection. Its registration
+// markers remain relative to the original activation, never the current VM.
+public machine project(
+    stack: @Stack,
+    issuer: @mutable |requests|::Host
+) -> bool {
+    let depth: u64 = stack.depth;
+    issuer.registrations = |registrations|::Registrations { .. };
+    issuer.used = 0;
+    transition {
+        depth == 0 || depth > stack.frames.length -> false,
+        _ -> {
+            let frame: Frame = stack.frames[depth - 1];
+            let start: u64 = frame.first +| frame.siblings;
+            let count: u64 = frame.registrations.count;
+            let pos: u64 = frame.requests.offset;
+            let size: u64 = frame.requests.length;
+            transition {
+                stack.count > stack.rows.length || start > stack.count || count == 0 || count != stack.count - start -> false,
+                stack.used > stack.text.length || pos > stack.used || size > stack.used - pos -> false,
+                !|bytes|::patch_bytes(@mutable issuer.text[..], 0, @stack.text[pos..pos + size]) -> false,
+                !restore_requests(@stack.rows[start..stack.count], issuer, 0) -> false,
+                _ -> {
+                    issuer.used = size;
+                    issuer.registrations = frame.registrations;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine restore_requests(
+    rows: @[Row],
+    issuer: @mutable |requests|::Host,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        index >= issuer.issued.length || index >= issuer.dependencies.length -> false,
+        _ -> {
+            transition rows[index] {
+                Row::Request { ticket, description } -> {
+                    issuer.issued[index] = ticket;
+                    issuer.dependencies[index] = description;
+                    restore_requests(rows, issuer, index + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public data Return [copy] {
+    case Invalid;
+    case Refused(reason: |children|::Result);
+    case Joined(result: |receiver|::Invocation, length: u64);
+}
+
+// Check all names and aliases against the original issuer before allowing
+// the caller to consume the held acquisition cursor. Pop only on success.
+public machine leave(
+    stack: @mutable Stack,
+    issuer: @mutable |requests|::Host,
+    siblings: @mutable |children|::Workspace,
+    product: @mutable [u8]
+) -> Return {
+    let depth: u64 = stack.depth;
+    transition {
+        depth == 0 || depth > stack.frames.length || !project(stack, issuer) -> Return::Invalid,
+        _ -> {
+            let frame: Frame = stack.frames[depth - 1];
+            let start: u64 = frame.first;
+            let prior: u64 = frame.siblings;
+            let pos: u64 = frame.names.offset;
+            let size: u64 = frame.names.length;
+            let base: u64 = frame.package.offset;
+            let length: u64 = frame.package.length;
+            let result: |children|::Result = |children|::check(issuer, siblings);
+            transition result {
+                |children|::Result::Checked { count } -> {
+                    |children|::reset(siblings);
+                    transition {
+                        count != frame.registrations.count || start > stack.rows.length || prior > stack.rows.length - start -> Return::Invalid,
+                        stack.used > stack.text.length || pos > stack.used || size > stack.used - pos || base > stack.used || length != stack.used - base ->
+                            Return::Invalid,
+                        !|bytes|::patch_bytes(product, 0, @stack.text[base..stack.used]) -> Return::Invalid,
+                        !|bytes|::patch_bytes(@mutable siblings.names[..], 0, @stack.text[pos..pos + size]) -> Return::Invalid,
+                        !restore_siblings(@stack.rows[start..start + prior], siblings, 0) -> Return::Invalid,
+                        _ -> {
+                            siblings.pending = prior;
+                            siblings.used = size;
+                            stack.count = start;
+                            stack.used = pos;
+                            stack.depth = depth - 1;
+                            Return::Joined { result: frame.result, length: length }
+                        }
+                    }
+                },
+                _ -> Return::Refused { reason: result }
+            }
+        }
+    }
+}
+
+machine restore_siblings(
+    rows: @[Row],
+    siblings: @mutable |children|::Workspace,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        index >= siblings.markers.length || index >= siblings.sources.length || index >= siblings.prepared.length -> false,
+        _ -> {
+            transition rows[index] {
+                Row::Sibling { marker, source, entry } -> {
+                    siblings.markers[index] = marker;
+                    siblings.sources[index] = source;
+                    siblings.prepared[index] = entry;
+                    restore_siblings(rows, siblings, index + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}

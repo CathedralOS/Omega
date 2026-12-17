@@ -39,7 +39,6 @@ public data Result [copy] {
 // Allocate alongside child pages, off the command stack. The parent never
 // lends its arguments or source inventory to a child.
 public data Cursor {
-    inventory: |capture_inputs|::Inventory;
     path: [u8; 12288];
     base: [u8; 4096];
     base_length: u64;
@@ -101,6 +100,7 @@ machine capture_path(
     requester: Requester,
     root: @[u8],
     base_dir: @[u8],
+    inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace
@@ -127,7 +127,7 @@ machine capture_path(
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
-                        @cursor.inventory,
+                        inventory,
                         @mutable cursor.path[..],
                         parsed,
                         inputs
@@ -139,7 +139,7 @@ machine capture_path(
                         marker.structural_type,
                         root,
                         base_dir,
-                        @cursor.inventory,
+                        inventory,
                         @mutable cursor.path[..],
                         parsed,
                         inputs
@@ -184,6 +184,7 @@ public machine capture(
     base_dir: @[u8],
     profile: u8,
     expected: @[u8],
+    inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     library: @mutable |bundled|::Workspace,
     parsed: @mutable |syntax|::ParsedText,
@@ -219,7 +220,7 @@ public machine capture(
                     cursor.owner = host.registrations.owner.activation_id;
                     cursor.count = host.registrations.count;
                     match row.source {
-                        |requests|::Source::Path -> blocks? capture_path(host, requester, root, base_dir, cursor, parsed, inputs),
+                        |requests|::Source::Path -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs),
                         |requests|::Source::Bundled -> {
                             let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library);
                             match {

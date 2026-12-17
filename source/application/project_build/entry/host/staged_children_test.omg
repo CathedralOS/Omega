@@ -4,6 +4,7 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/planned_children.omg as planned;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use host/staged_children.omg as children;
+use host/dependency_scope.omg as scope;
 use host/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
@@ -13,6 +14,7 @@ use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 
 public data Buffers {
+    stack: |scope|::Stack;
     host: |requests|::Host;
     work: |children|::Workspace;
 }
@@ -557,4 +559,54 @@ public machine test_returned_external_child_retains_its_issued_locator(
     require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 14, "/some"));
     require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+}
+
+public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    require_ok(buffers.work.pending == 0 && buffers.stack.depth == 1);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Cycle);
+    buffers.host.text[0] = 0;
+    buffers.host.registrations.count = 0;
+    require_ok(|scope|::project(@buffers.stack, @mutable buffers.host));
+    require_ok(buffers.host.text[0] == 116 && buffers.host.registrations.count == 2);
+    collect(buffers, "system");
+    mutable product: [u8; 16];
+    let returned: |scope|::Return = |scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]);
+    require_ok(buffers.stack.depth == 0 && buffers.work.pending == 1 && !buffers.work.checked);
+    transition returned {
+        |scope|::Return::Joined { result, length } -> {
+            require_ok(length == 6);
+            require_ok(|children|::retain(1, buffers.host.issued[1].marker, result, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
+            require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::Checked);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_nested_return_refuses_an_unmatched_child_without_resuming_the_parent(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    collect(buffers, "server");
+    mutable product: [u8; 16];
+    let returned: |scope|::Return = |scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]);
+    require_ok(returned in |scope|::Return::Refused && buffers.stack.depth == 1 && !buffers.work.checked && buffers.work.pending == 0);
+    |scope|::reset(@mutable buffers.stack);
+    require_ok(!|scope|::project(@buffers.stack, @mutable buffers.host));
 }
