@@ -445,6 +445,30 @@ fn source_machine<'a>(
 }
 
 #[test]
+fn scalar_publication_interns_only_the_selected_declaration_in_wire_order() {
+    let project = TemporaryDirectory::create("psi-scalar-order", false).unwrap();
+    let root = project.path();
+    std::fs::write(root.join("main.omg"), "machine compute(x: u64) -> u64 { x }").unwrap();
+    let path = root.join("compute.psi");
+    let output = inspect(root, "main.omg", "compute", &path);
+    assert!(output.status.success(), "{output:?}");
+    let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let machine = source_machine(saved.semantic_module(), "main.omg::compute");
+    let row = machine.declaration.as_ref().unwrap();
+    // A single scalar body has no prior declarations to share. Its first
+    // uses determine the bytes and fingerprint of the portable artifact.
+    assert_eq!(row.parameter_types.as_slice(), &[row.result_type]);
+    let fields = [
+        row.semantic_declaration,
+        row.machine.identity(),
+        row.state.identity(),
+        row.parameter_types[0],
+        row.callable,
+    ];
+    assert!(fields.windows(2).all(|pair| pair[0] < pair[1]), "{fields:?}");
+}
+
+#[test]
 fn published_source_declarations_allow_a_virtual_build_owner() {
     let project = TemporaryDirectory::create("psi-virtual-build", false).unwrap();
     let root = project.path();

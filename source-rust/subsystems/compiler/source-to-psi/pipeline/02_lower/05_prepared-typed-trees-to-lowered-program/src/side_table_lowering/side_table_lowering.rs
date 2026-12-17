@@ -2870,34 +2870,14 @@ pub(crate) fn publish_machine_declarations(
             )
         };
         let signature = signatures.get(machine_id).ok_or_else(missing)?;
-        let suspends = signature.operational.suspension.unwrap_or(false);
-        let blocks = signature.operational.blocking.unwrap_or(false);
-        let (machine_identity, state_identity) = match &declaration.nominal {
-            Some(source) => (
-                identities.intern(&source.identity(None)),
-                identities.intern(&source.identity(Some(state_name))),
-            ),
-            None => (
-                identities.intern(machine_name),
-                identities.intern(&format!("{machine_name}::{state_name}")),
-            ),
-        };
-        // The proof roster names a concrete callable. Distinct methods,
-        // states and specializations can all share the written name.
-        let (semantic_identity, callable_identity) = declaration.identities(&mut identities);
-        // Saved scalar bodies are checked against the declaration's wire
-        // types. Use the same atom encoding as the terminal consumer.
-        let result_identity = match signature.result {
-            None => identities.intern("unit"),
-            Some(result) => {
-                identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
-            }
-        };
         let terminal_machine = module
             .machines
             .get_mut(machine_id.get() as usize - 1)
             .filter(|machine| machine.id == machine_id)
             .ok_or_else(missing)?;
+        // A closed scalar body owns its complete declaration. Interning the
+        // fallback rows first changes the published identity order even
+        // when the body later supplies exactly the same strings.
         if let Some(source) = &declaration.scalar {
             if !terminal_machine.published_service_ceiling.is_empty()
                 || !terminal_machine.published_synchronous_entries.is_empty()
@@ -2923,6 +2903,29 @@ pub(crate) fn publish_machine_declarations(
             );
             continue;
         }
+        let suspends = signature.operational.suspension.unwrap_or(false);
+        let blocks = signature.operational.blocking.unwrap_or(false);
+        let (machine_identity, state_identity) = match &declaration.nominal {
+            Some(source) => (
+                identities.intern(&source.identity(None)),
+                identities.intern(&source.identity(Some(state_name))),
+            ),
+            None => (
+                identities.intern(machine_name),
+                identities.intern(&format!("{machine_name}::{state_name}")),
+            ),
+        };
+        // The proof roster names a concrete callable. Distinct methods,
+        // states and specializations can all share the written name.
+        let (semantic_identity, callable_identity) = declaration.identities(&mut identities);
+        // Saved scalar bodies are checked against the declaration's wire
+        // types. Use the same atom encoding as the terminal consumer.
+        let result_identity = match signature.result {
+            None => identities.intern("unit"),
+            Some(result) => {
+                identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
+            }
+        };
         let parameter_types = signature
             .parameters
             .iter()
