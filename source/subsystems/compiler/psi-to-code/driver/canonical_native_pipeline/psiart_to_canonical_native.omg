@@ -974,6 +974,7 @@ machine translate_machines(
                                         parameter_count: arity,
                                         parameter_types: parameters,
                                         result_kind: result_kind,
+                                        result_structural_type: machine_summary.body.record_result.storage,
                                         result_scalar_type: result_scalar_type,
                                         blocks_start: block_cursor,
                                         blocks_len: translated.total_blocks - block_cursor

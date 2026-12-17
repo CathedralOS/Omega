@@ -695,6 +695,8 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].result_kind == |abstract_calls|::RESULT_SCALAR);
     require_ok(bufs.bridge_workspace.input_program.functions[1].result_kind == |abstract_calls|::RESULT_STRUCTURAL);
+    require_ok(bufs.bridge_workspace.input_program.functions[0].result_structural_type == 0);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].result_structural_type == 1);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_return_kind == |abstract_calls|::RESULT_STRUCTURAL);
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 1);

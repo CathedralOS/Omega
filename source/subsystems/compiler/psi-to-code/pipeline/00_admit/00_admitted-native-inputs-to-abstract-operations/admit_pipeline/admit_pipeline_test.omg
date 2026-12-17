@@ -170,6 +170,24 @@ machine published_entry(
     }
 }
 
+public machine test_structural_result_keeps_the_declared_storage_identity(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.functions[0].result_structural_type = 37;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.input_program.functions[0].result_kind = |scalar_lower|::MACHINE_RESULT_STRUCTURAL;
+    bufs.input_program.blocks[0].terminator_return_kind = |scalar_lower|::MACHINE_RESULT_STRUCTURAL;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.functions[0].signature.result_structural_type == 37);
+    require_ok(bufs.abstract_program.functions[0].signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.input_program.functions[0].result_structural_type = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+}
+
 public machine test_admits_valid_x86_64_and_aarch64_inputs(
     bufs: @mutable AdmitTestBufs
 )
