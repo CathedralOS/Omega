@@ -1,0 +1,8 @@
+machine park() suspends? {}
+machine main() suspends? {
+    mutable count: u32 = 1;
+    let held: @u32 = @count;
+    suspends? park();
+    count = 2;
+    let observed: u32 = $held;
+}

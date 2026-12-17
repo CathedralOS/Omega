@@ -445,6 +445,15 @@ impl<'a> Storage<'a> {
         &self,
         operation: &Operation,
     ) -> Checked<Vec<StorageEffect>> {
+        // Address observation competes with live exclusive loans at the
+        // selected path, but does not read the contents or retain a loan.
+        if let OperationKind::StorageAddress { source }
+        | OperationKind::StorageAlignment { source } = &operation.kind
+        {
+            return Ok(vec![StorageEffect::Storage(
+                self.argument(source, Construct::Operation(operation.id))?,
+            )]);
+        }
         let payloads = self.call_payload_arguments(operation)?;
         // A write-only argument lends storage the callee cannot observe.
         let mut unread = if operation.kind.declared_invocation().is_some()

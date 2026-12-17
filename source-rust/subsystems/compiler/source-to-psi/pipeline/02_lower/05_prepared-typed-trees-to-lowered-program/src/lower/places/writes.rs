@@ -195,6 +195,7 @@ impl<'a> Lowering<'a> {
         let opened_type = projected.as_ref().and(destination.result);
         let (root, steps, place, expected) =
             continuing!(self.capture_place_as(destination, opened_type));
+        self.require_path_access(root, &steps, source, StructuralAccess::WriteOnlyBorrow)?;
         let (root, steps, place) = self.capture_stored_referent(root, steps, place, source)?;
         let (root, steps, place) =
             self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
@@ -354,6 +355,9 @@ impl<'a> Lowering<'a> {
         let Some((view, _, position)) = self.element_view_projection(root, &steps)? else {
             return Ok((root, steps, exact));
         };
+        // Forwarding replaces this prefix with a new root. Check each
+        // crossed reference before its original access disappears.
+        self.require_path_access(root, &steps[..=position], source, access)?;
         let Step::Index {
             element: record, ..
         } = steps[position]
@@ -508,6 +512,7 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Evaluation<()> {
         let (root, path, exact, actual) = continuing!(self.capture_place(base));
+        self.require_path_access(root, &path, source, StructuralAccess::WriteOnlyBorrow)?;
         let ValueType::Record(record, _, _) = actual else {
             return Err(self.internal("a byte store has no descriptor type"));
         };

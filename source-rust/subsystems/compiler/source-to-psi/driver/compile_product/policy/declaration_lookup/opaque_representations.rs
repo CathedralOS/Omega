@@ -15,7 +15,8 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::{DataSupplyMode, Multiplicity};
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-use syntax_trees::item::Item;
+use syntax_trees::item::{DataDefinition, DataMember, Item};
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 /// Side-table counterpart of [`OpaqueRepresentationSelection`] keyed by Stage 02 [`SymbolId`]s.
@@ -25,6 +26,199 @@ pub struct SideTableOpaqueRepresentationSelection {
     pub carrier_symbol: SymbolId,
     pub copy: OpaqueRepresentationCopyDisposition,
     pub source_span: source_text::SourceSpan,
+}
+
+pub(crate) fn is_representation_trait(
+    syntax: &SyntaxTrees,
+    files: &crate::source_inputs::SourceMap,
+    schema: &syntax_trees::item::TraitDefinition,
+) -> bool {
+    use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+    files
+        .file_at(schema.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .and_then(source_symbol_table::source_symbols::recognize_bundled_core_file)
+        .and_then(|file| CoreVocabularyCatalog::classify_bundled(file, schema.name.as_str(syntax)))
+        == Some(CoreVocabulary::OpaqueRepresentation)
+}
+
+struct CarrierGraph<'syntax> {
+    syntax: &'syntax SyntaxTrees,
+    dense: &'syntax DenseSyntaxIndex,
+    resolved: &'syntax ResolvedSideTable,
+    declarations: Vec<Option<&'syntax Item>>,
+}
+
+impl<'syntax> CarrierGraph<'syntax> {
+    fn new(
+        syntax: &'syntax SyntaxTrees,
+        dense: &'syntax DenseSyntaxIndex,
+        resolved: &'syntax ResolvedSideTable,
+    ) -> Self {
+        let mut declarations = Vec::new();
+        for &handle in syntax.root_item_handles() {
+            if let Some(symbol) = resolved.item_symbol(dense, handle) {
+                let index = symbol.zero_based_index();
+                if index >= declarations.len() {
+                    declarations.resize(index + 1, None);
+                }
+                declarations[index] = Some(syntax.root_item(handle));
+            }
+        }
+        Self {
+            syntax,
+            dense,
+            resolved,
+            declarations,
+        }
+    }
+
+    fn item(&self, symbol: SymbolId) -> Option<&'syntax Item> {
+        self.declarations
+            .get(symbol.zero_based_index())
+            .copied()
+            .flatten()
+    }
+
+    // Each argument refers to the enclosing application. Popping its frame
+    // distinguishes e.g. Box<Box<Word>> from a recursive storage cycle.
+    fn inert(
+        &self,
+        reference: TypeReferenceHandle,
+        bindings: &[(SymbolId, TypeReferenceHandle, usize)],
+        depth: usize,
+    ) -> Option<()> {
+        let remaining = depth.checked_sub(1)?;
+        let types = &self.syntax.type_references;
+        let arguments = match types.type_reference(reference) {
+            TypeReferenceNode::FixedArray { element_type, .. } => {
+                return self.inert(*element_type, bindings, remaining);
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                return self.inert(*base_type, bindings, remaining);
+            }
+            TypeReferenceNode::Named(name)
+                if symbols::BuiltinTypeAtom::is_builtin_type_spelling(name.as_str(self.syntax)) =>
+            {
+                return Some(());
+            }
+            TypeReferenceNode::Named(_) => &[][..],
+            TypeReferenceNode::Generic {
+                arguments,
+                lifetime_arguments,
+                ..
+            } if lifetime_arguments.is_empty() => types.type_reference_handles(*arguments),
+            _ => return None,
+        };
+        let symbol = self.resolved.type_symbol(self.dense, reference)?;
+        if let Some(&(_, argument, parent)) =
+            bindings.iter().rev().find(|binding| binding.0 == symbol)
+        {
+            return self.inert(argument, &bindings[..parent], remaining);
+        }
+        let Item::Data(data) = self.item(symbol)? else {
+            return None;
+        };
+        self.inert_data(data, arguments, bindings, remaining)
+    }
+
+    fn inert_data(
+        &self,
+        data: &DataDefinition,
+        arguments: &[TypeReferenceHandle],
+        bindings: &[(SymbolId, TypeReferenceHandle, usize)],
+        remaining: usize,
+    ) -> Option<()> {
+        if data.supply_mode != DataSupplyMode::CheckedShape
+            || data.cleanup_selection.is_some()
+            || data.properties.multiplicity == Multiplicity::Linear
+        {
+            return None;
+        }
+        let items = &self.syntax.items;
+        let parameters = items.type_parameters(data.type_parameters);
+        if parameters.len() != arguments.len() {
+            return None;
+        }
+        let mut frame = std::borrow::Cow::Borrowed(bindings);
+        for (parameter, &argument) in parameters.iter().zip(arguments) {
+            frame.to_mut().push((
+                self.resolved
+                    .parameter_symbol(parameter.name.source_span())?,
+                argument,
+                bindings.len(),
+            ));
+        }
+        for member in items.data_members(data.members) {
+            match member {
+                DataMember::Field(field) => self.inert(field.type_reference, &frame, remaining)?,
+                DataMember::Variant(variant) => {
+                    for field in items.data_payload_fields(variant.payload) {
+                        self.inert(field.type_reference, &frame, remaining)?;
+                    }
+                }
+                DataMember::Retired(_) => {}
+            }
+        }
+        Some(())
+    }
+
+    fn witness(
+        &self,
+        sources: &crate::source_inputs::SourceMap,
+        operand: &crate::declaration_selection::ProductDeclarationOperand,
+        opaque: SymbolId,
+    ) -> Option<(SymbolId, &'syntax DataDefinition, TypeReferenceHandle)> {
+        let scope = super::SideTableProductScope::new(
+            sources,
+            self.resolved,
+            operand.source_span,
+            &operand.path,
+        );
+        let syntax = self.syntax;
+        let mut candidates = syntax.root_items().filter_map(|item| {
+            let Item::Conformance(witness) = item else {
+                return None;
+            };
+            let alias = witness.alias.as_ref()?;
+            let span = alias.source_span();
+            (sources.source_is_selected(span.source_id)
+                && sources.get(span.source_id)?.dependency_scope
+                    == source_provenance::DependencyScope::Product
+                && scope.contains(sources, alias.as_str(syntax), span, witness.is_public))
+            .then_some(witness)
+        });
+        let (Some(witness), None) = (candidates.next(), candidates.next()) else {
+            return None;
+        };
+        let (_, schema) = self
+            .resolved
+            .static_conformance_argument(witness.trait_name.source_span())?;
+        let Item::Trait(schema) = self.item(schema)? else {
+            return None;
+        };
+        if !is_representation_trait(syntax, sources, schema)
+            || !witness.members.is_empty()
+            || !witness.type_parameters.is_empty()
+            || !witness.lifetime_parameters.is_empty()
+        {
+            return None;
+        }
+        let [subject, carrier] = syntax
+            .type_references
+            .type_reference_handles(witness.trait_arguments)
+        else {
+            return None;
+        };
+        if self.resolved.type_symbol(self.dense, *subject)? != opaque {
+            return None;
+        }
+        let symbol = self.resolved.type_symbol(self.dense, *carrier)?;
+        let Item::Data(data) = self.item(symbol)? else {
+            return None;
+        };
+        Some((symbol, data, *carrier))
+    }
 }
 
 fn find_unique_product_data_in_syntax<'syntax>(
@@ -85,10 +279,8 @@ pub fn collect_opaque_representations_from_side_tables(
         declared,
         BuildOperation::RepresentationSelection,
     )?;
-    let validate_request = |request: &ProductDeclarationRequest| -> Result<
-        SideTableOpaqueRepresentationSelection,
-        Vec<Diagnostic>,
-    > {
+    let graph = CarrierGraph::new(syntax, dense_index, resolved);
+    let validate_request = |request: &ProductDeclarationRequest| {
         request.validate_shape().map_err(|reason| {
             refusal(
                 request,
@@ -130,14 +322,19 @@ pub fn collect_opaque_representations_from_side_tables(
                 ),
             ));
         }
-        let Some((carrier_symbol, carrier_data)) = find_unique_product_data_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            carrier_operand.source_span,
-            &carrier_operand.path,
-        ) else {
+        let witness = graph.witness(sources, carrier_operand, opaque_symbol);
+        let Some((carrier_symbol, carrier_data)) =
+            witness.map(|(symbol, data, _)| (symbol, data)).or_else(|| {
+                find_unique_product_data_in_syntax(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    sources,
+                    carrier_operand.source_span,
+                    &carrier_operand.path,
+                )
+            })
+        else {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
@@ -147,10 +344,11 @@ pub fn collect_opaque_representations_from_side_tables(
                 ),
             ));
         };
-        if carrier_data.supply_mode != DataSupplyMode::CheckedShape
-            || carrier_data.cleanup_selection.is_some()
-            || carrier_data.properties.multiplicity == Multiplicity::Linear
-        {
+        let inert = match witness {
+            Some((_, _, reference)) => graph.inert(reference, &[], 128),
+            None => graph.inert_data(carrier_data, &[], &[], 128),
+        };
+        if inert.is_none() {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,

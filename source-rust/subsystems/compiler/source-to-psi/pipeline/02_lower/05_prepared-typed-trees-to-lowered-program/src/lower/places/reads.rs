@@ -1,5 +1,27 @@
 use super::*;
 
+pub(crate) fn require_access(
+    machine: MachineId,
+    source: SourceOrigin,
+    granted: StructuralAccess,
+    requested: StructuralAccess,
+) -> Checked<()> {
+    let reason = match (granted, requested) {
+        (
+            StructuralAccess::SharedBorrow,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+        ) => {
+            "this place requires mutable source access, and the reference it is reached through grants shared access only"
+        }
+        (
+            StructuralAccess::WriteOnlyBorrow,
+            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow,
+        ) => "cannot read stored contents through write-only access",
+        _ => return Ok(()),
+    };
+    Err(crate::reject(machine, source, reason))
+}
+
 impl<'a> Lowering<'a> {
     /// The scalar payload field `field` of case `case` of the sum `base`
     /// names. Inside the arm of a dispatch on that same place and case it
@@ -168,39 +190,41 @@ impl<'a> Lowering<'a> {
         steps: &[Step],
         source: SourceOrigin,
     ) -> Checked<()> {
-        let refuse = || {
-            crate::reject(
-                self.id,
-                source,
-                "cannot read stored contents through write-only access",
-            )
-        };
-        if self.root_loan_access(root) == Some(StructuralAccess::WriteOnlyBorrow) {
-            return Err(refuse());
+        self.require_path_access(root, steps, source, StructuralAccess::SharedBorrow)
+    }
+
+    pub(super) fn require_path_access(
+        &self,
+        root: PlaceId,
+        steps: &[Step],
+        source: SourceOrigin,
+        requested: StructuralAccess,
+    ) -> Checked<()> {
+        let check = |access| require_access(self.id, source, access, requested);
+        if let Some(access) = self.root_loan_access(root) {
+            check(access)?;
         }
         for step in steps {
             let owner = match step {
                 Step::Referent { owner } | Step::Index { owner, .. } => *owner,
                 _ => continue,
             };
-            if matches!(
-                self.record_type(owner)?.shape,
-                StorageShape::Reference {
-                    access: StructuralAccess::WriteOnlyBorrow,
+            match self.record_type(owner)?.shape {
+                StorageShape::Reference { access, .. }
+                | StorageShape::ElementView {
+                    access: Some(access),
                     ..
-                } | StorageShape::ElementView {
-                    access: Some(StructuralAccess::WriteOnlyBorrow),
-                    ..
-                } | StorageShape::ByteSequence(
+                }
+                | StorageShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BorrowedView {
-                        access: Some(StructuralAccess::WriteOnlyBorrow)
-                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
-                        access: Some(StructuralAccess::WriteOnlyBorrow),
-                        ..
+                        access: Some(access),
                     }
-                )
-            ) {
-                return Err(refuse());
+                    | terminal_psi::ByteSequenceCarrier::BoundedView {
+                        access: Some(access),
+                        ..
+                    },
+                ) => check(access)?,
+                _ => {}
             }
         }
         Ok(())

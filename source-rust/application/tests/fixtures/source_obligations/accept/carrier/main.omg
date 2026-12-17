@@ -1,0 +1,7 @@
+use {omega}/language/core/memory/representation.omg;
+public boundary data Token;
+public data Word { bits: u32; }
+machine destroy(word: Word) { let Word { bits as _ } = move word; }
+public data Layer<Value> { value: Value; }
+public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Layer<Layer<Word>>> { }
+public machine entry() {}

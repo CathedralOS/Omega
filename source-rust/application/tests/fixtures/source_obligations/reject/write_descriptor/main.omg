@@ -1,0 +1,9 @@
+data Cell { value: u32; }
+data Handle<'storage> { cell: @'storage write Cell; }
+machine lend<'storage>(source: @'storage mutable Cell) -> Handle<'storage> {
+    Handle { cell: @write $source }
+}
+machine change(handle: @mutable Handle) {
+    handle.cell.value = handle.cell.value;
+}
+machine main() {}

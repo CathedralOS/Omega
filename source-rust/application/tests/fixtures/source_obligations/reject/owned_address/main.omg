@@ -1,0 +1,5 @@
+data Number [copy] { value: u32; }
+machine main() {
+    let number: Number = Number { value: 42 };
+    let location: address = address_of(number);
+}

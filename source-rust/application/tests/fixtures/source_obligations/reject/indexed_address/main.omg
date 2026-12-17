@@ -1,0 +1,6 @@
+machine main() {
+    mutable items: [u64; 2] = [7, 8];
+    let held: @mutable u64 = @mutable items[1];
+    let location: address = address_of(@items[1]);
+    $held = 13;
+}

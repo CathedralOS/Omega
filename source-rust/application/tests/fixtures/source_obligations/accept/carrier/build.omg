@@ -1,0 +1,5 @@
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "carrier" };
+    Build::select_representation::<|app|::Token, |app|::TokenStorage>(builder);
+}

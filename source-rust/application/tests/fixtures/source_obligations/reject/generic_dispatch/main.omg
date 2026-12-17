@@ -1,0 +1,14 @@
+data Choice<Element> [copy]
+    requires ((self in Choice::Number) && Element == u32)
+        || ((self in Choice::Flag) && Element == bool)
+{
+    case Number(payload: u32);
+    case Flag(payload: bool);
+}
+machine extract<Element>(choice: Choice<Element>) -> Element {
+    match choice { Choice::Number { payload } -> payload }
+}
+machine main() {
+    let choice: Choice<u32> = Choice::Number { payload: 9 };
+    let value: u32 = extract(choice);
+}

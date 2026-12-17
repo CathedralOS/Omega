@@ -360,6 +360,7 @@ impl<'a> Lowering<'a> {
         (root, steps, exact, actual): (PlaceId, Vec<Step>, ExactPlaceId, ValueType),
         temporary: Option<PlaceId>,
     ) -> Checked<Lent> {
+        self.require_path_access(root, &steps, place.source, lent_access)?;
         // A reference or view captures its single operand at formation. Keep
         // the measured descriptor and selector together for its bounds check.
         // A staged call operand already holds its captured address in a root.
