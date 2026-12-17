@@ -1913,8 +1913,9 @@ public machine type_data_definition(
     }
 }
 
-// A scalar binding can retain one closed domain declaration. For arrays
-// and slices the same column describes the element, not the result.
+// Policy integers carry their declaration on the type itself. Other
+// scalars retain a closed domain on the binding. An array or slice
+// binding describes its element and contributes no result domain.
 public machine scalar_dispatch(
     typed: @|tside|::TypedSyntaxSideTable,
     symbol: u32,
@@ -1923,6 +1924,7 @@ public machine scalar_dispatch(
     let id: u64 = symbol as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
     transition {
+        kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::type_data_b(@typed.pool, carrier),
         id == 0 || id > typed.binding_domains.length -> 0,
         kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT -> typed.binding_domains[id - 1],
         _ -> 0
