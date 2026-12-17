@@ -276,6 +276,60 @@ machine test_optimization_rollback_and_display(
     assert_true(all_settled.has_receipt && |osel|::opt_selections_is_empty(all_settled.effective));
     assert_true(|osel|::opt_selections_eq(all_settled.receipt.actually_disabled, three_sel));
     assert_true(|req|::rollback_receipt_is_consistent(all_settled.receipt));
+
+    // Mirrors `rollback_scope_tracks_every_rule_in_the_catalog`.
+    let empty_rb: |req|::OptimizationRollback = |req|::rollback_empty();
+    assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_CHECK, empty_rb).status == |req|::ROLLBACK_SCOPE_OK);
+    assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, empty_rb).status == |req|::ROLLBACK_SCOPE_OK);
+    assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_NATIVE, empty_rb).status == |req|::ROLLBACK_SCOPE_OK);
+    assert_true(|req|::rollback_scope_validate(99u8, empty_rb).status == |req|::ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE);
+
+    let all_psi: |req|::OptimizationRollback = |req|::rollback_disable_all_psi();
+    assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, all_psi).status == |req|::ROLLBACK_SCOPE_OK);
+    verify_rollback_scope_catalog(all_psi, 1u8);
+
+    // Mixed Psi + native rule fails Psi scope and identifies the offending native rule tag.
+    let mixed_tags: [u8; 2] = [
+        |cat|::OPT_CONTROL_FLOW_CLEANUP,
+        |cat|::OPT_SELECTED_ADDRESS_OFFSET_FOLD
+    ];
+    let mixed_rb: |req|::OptimizationRollback = |req|::rollback_from_tags(@mixed_tags[..]).rollback;
+    let mixed_check: |req|::RollbackScopeValidationResult = |req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, mixed_rb);
+    assert_true(mixed_check.status == |req|::ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE && mixed_check.offending_tag == |cat|::OPT_SELECTED_ADDRESS_OFFSET_FOLD);
+
+    // Out-of-catalog mask bits fail closed under rollback_scope_validate.
+    let bad_rb: |req|::OptimizationRollback = |req|::OptimizationRollback { requested_disabled: bad_sel };
+    assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_NATIVE, bad_rb).status == |req|::ROLLBACK_SCOPE_ERR_INVALID_MASK);
+
+    machine verify_rollback_scope_catalog(
+        all_psi_rb: |req|::OptimizationRollback,
+        tag: u8
+    )
+        requires tag >= 1u8 && tag <= 70u8
+        terminates by 70u8 - tag
+        crashes? Trap
+    {
+        transition tag <= 69u8 {
+            true -> {
+                let one_tag: [u8; 1] = [tag];
+                let req_one: |req|::OptimizationRollback = |req|::rollback_from_tags(@one_tag[..]).rollback;
+                let portable: bool = !|cat|::phase_is_post_terminal(|cat|::opt_execution_phase(tag));
+                assert_true(|osel|::opt_selections_contains(all_psi_rb.requested_disabled, tag) == portable);
+                let psi_res: |req|::RollbackScopeValidationResult = |req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, req_one);
+                assert_true((psi_res.status == |req|::ROLLBACK_SCOPE_OK) == portable);
+                match portable {
+                    true -> {},
+                    false -> {
+                        assert_true(psi_res.status == |req|::ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE && psi_res.offending_tag == tag);
+                    }
+                };
+                assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_CHECK, req_one).status == |req|::ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK);
+                assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_NATIVE, req_one).status == |req|::ROLLBACK_SCOPE_OK);
+                verify_rollback_scope_catalog(all_psi_rb, tag + 1u8)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine test_settings_extract_rules(
