@@ -41,6 +41,10 @@ Native code encodes structural domains, access plans and quotient declarations t
   still refuses these modules.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
+  A direct call graph can retain an open suspending provider requirement
+  in portable Psi when every crossing matches its recomputed live values,
+  loan backing and site commitment. This publication check grants no
+  interpreter, Build wait or native execution permission.
   Native lowering requires one checked selection across targets for the
   caller and each synchronous leaf. A selected registrar may delegate to
   the exact installation in its own body when both declare the same

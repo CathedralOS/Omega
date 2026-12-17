@@ -223,6 +223,7 @@ pub(crate) struct SlotScope {
     slot_domains: Vec<Option<String>>,
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
+    implementation_regions: Vec<(usize, Vec<String>)>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
@@ -243,6 +244,7 @@ impl SlotScope {
         self.slot_domains.clear();
         self.markers.clear();
         self.openings.clear();
+        self.implementation_regions.clear();
         self.slot_domains.resize(signature.parameters.len(), None);
         self.symbol_slots.clear();
         self.name_slots.clear();
@@ -424,6 +426,13 @@ fn lower_single_machine(
         scratch.scope.bind_formal(position, None, param_name);
         let dom = context.semantic_domain_for_type_reference(param.type_reference);
         scratch.scope.set_domain(position, dom);
+        let regions = context.implementation_regions(param.type_reference);
+        if !regions.is_empty() {
+            scratch
+                .scope
+                .implementation_regions
+                .push((position, regions));
+        }
     }
     let value_tparams: Vec<String> = context
         .syntax
@@ -577,13 +586,13 @@ fn lower_single_machine(
             _ => {
                 if let Some(view_name) = ranking_view_name.as_deref()
                     && scratch.ranking_subject_handles.len() == 1
-                    && let Some(measure_expr) = lower_user_measure_ranking(
+                    && let Some(measures) = lower_user_measure_ranking(
                         &mut lowerer,
                         view_name,
                         scratch.ranking_subject_handles[0],
                     )?
                 {
-                    vec![measure_expr]
+                    measures
                 } else {
                     let mut lowered = Vec::with_capacity(scratch.ranking_subject_handles.len());
                     for &measure_handle in &scratch.ranking_subject_handles {
@@ -634,6 +643,18 @@ fn lower_single_machine(
     for (index, &statement_handle) in scratch.statement_handles.iter().enumerate() {
         let is_tail = index + 1 == statement_count;
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
+    }
+    let expected = lowerer.context.implementation_regions(state.return_type);
+    if !expected.is_empty() {
+        for statement in &lowered_statements {
+            if let Statement::Arm {
+                target: Target::Value(value),
+                ..
+            } = statement
+            {
+                lowerer.check_implementation_regions(value, &expected)?;
+            }
+        }
     }
 
     partition_common_transfers(lowerer.context, &mut lowered_statements);
@@ -832,6 +853,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             value.result = Some(ValueType::Record(ref_rec_id, qualification, regions));
             return true;
         }
+        // A borrowed slice parameter is caller storage. A stored view must
+        // borrow that backing again, never move the caller's descriptor.
+        if value.result == Some(expected_ty)
+            && let ExpressionKind::Slot(slot) = value.kind
+            && let Some(access) = self.scope.borrowed_access(slot)
+            && let Some(StorageShape::ElementView { element, .. }) = self
+                .context
+                .records
+                .get(ref_rec_id)
+                .map(|record| &record.shape)
+        {
+            *value = Expression {
+                call_context: None,
+                kind: ExpressionKind::CollectionView {
+                    base: Box::new(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot),
+                        result: value.result,
+                        source: value.source,
+                    }),
+                    access,
+                    element: *element,
+                    contract: None,
+                },
+                result: Some(expected_ty),
+                source,
+            };
+            return true;
+        }
         let Some(StorageShape::Reference {
             access: ref_access, ..
         }) = self.context.records.get(ref_rec_id).map(|rec| &rec.shape)
@@ -962,6 +1012,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    fn cast_application(
+        &self,
+        cast: &syntax_trees::expression::TableCastExpression,
+        scalar: ScalarType,
+    ) -> Option<&crate::qualifications::ScalarApplication> {
+        if self.context.scalar_applications.is_empty() {
+            return None;
+        }
+        let name = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(cast.semantic_domain)
+            .last()?
+            .as_str(self.context.syntax);
+        let arguments = self
+            .context
+            .literal_arguments(cast.semantic_domain_arguments)?;
+        self.context.scalar_applications.iter().find(|application| {
+            application.name == name
+                && application.carrier == scalar
+                && application.arguments == arguments
+        })
+    }
+
     fn lower_domain_entry_clauses_for_cast(
         &self,
         cast: &syntax_trees::expression::TableCastExpression,
@@ -975,6 +1050,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .last()
             .map(|ident| ident.as_str(self.context.syntax).to_owned())
             .unwrap_or_default();
+        if let Some(application) = self.cast_application(cast, scalar_type) {
+            return Ok(Some(application.clauses.clone()));
+        }
         let Some(domain_def) = self.context.domain_definition_by_name(&domain_name) else {
             return Ok(None);
         };
@@ -1406,6 +1484,124 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         arg_expr
     }
 
+    fn check_implementation_regions(
+        &self,
+        expression: &Expression,
+        expected: &[String],
+    ) -> Checked<()> {
+        if matches!(expression.kind, ExpressionKind::Record { .. }) {
+            // A fresh constructor takes its regions from the destination type.
+            return Ok(());
+        }
+        let supplied = self.forwarded_regions(expression, Some(expected))?;
+        if supplied != expected {
+            return Err(crate::reject(
+                self.machine_id,
+                expression.source,
+                "an implementation argument must retain its captured region",
+            ));
+        }
+        Ok(())
+    }
+
+    fn forwarded_regions(
+        &self,
+        expression: &Expression,
+        destination: Option<&[String]>,
+    ) -> Checked<Vec<String>> {
+        let unavailable = || {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("unresolved implementation region binding"),
+            )
+        };
+        match &expression.kind {
+            ExpressionKind::Slot(slot) => self
+                .scope
+                .implementation_regions
+                .iter()
+                .find(|(position, _)| position == slot)
+                .map(|(_, regions)| regions.clone())
+                .ok_or_else(unavailable),
+            ExpressionKind::Call {
+                callee: CallTarget::Machine(target),
+                arguments,
+                ..
+            } => {
+                let plan = self
+                    .context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == *target)
+                    .ok_or_else(unavailable)?;
+                let declaration = self
+                    .context
+                    .machine_decl(plan.source)
+                    .ok_or_else(unavailable)?;
+                let items = &self.context.syntax.items;
+                let state = items.state(
+                    *items
+                        .state_handles(declaration.states)
+                        .get(plan.state_index)
+                        .ok_or_else(unavailable)?,
+                );
+                let mut result = self.context.implementation_regions(state.return_type);
+                if result.is_empty() {
+                    return Err(unavailable());
+                }
+                // Bind in the callee's namespace. The caller can have an unrelated
+                // lifetime with the very same spelling as the callee's binder.
+                let mut bindings = Vec::new();
+                for (&parameter, argument) in items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .zip(arguments)
+                {
+                    let formal = self
+                        .context
+                        .implementation_regions(items.state_parameter(parameter).type_reference);
+                    if formal.is_empty() {
+                        continue;
+                    }
+                    let actual = self.forwarded_regions(argument, None)?;
+                    if formal.len() != actual.len() {
+                        return Err(unavailable());
+                    }
+                    for (binder, region) in formal.into_iter().zip(actual) {
+                        if bindings
+                            .iter()
+                            .any(|(name, bound)| name == &binder && bound != &region)
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                expression.source,
+                                "inconsistent implementation region arguments",
+                            ));
+                        }
+                        bindings.push((binder, region));
+                    }
+                }
+                for (position, region) in result.iter_mut().enumerate() {
+                    if let Some((_, actual)) = bindings.iter().find(|(binder, _)| binder == region)
+                    {
+                        *region = actual.clone();
+                    } else {
+                        // An output-only binder is caller-chosen. The callee's
+                        // body must still prove its result for that binder.
+                        let chosen = destination
+                            .and_then(|regions| regions.get(position))
+                            .ok_or_else(unavailable)?;
+                        bindings.push((region.clone(), chosen.clone()));
+                        *region = chosen.clone();
+                    }
+                }
+                Ok(result)
+            }
+            _ => Err(unavailable()),
+        }
+    }
+
     fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
         if let Some(access) = self.return_reference_access {
             if matches!(
@@ -1670,6 +1866,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .context
                     .semantic_domain_for_type_reference(local.type_reference);
                 self.scope.set_domain(slot, local_dom);
+                let regions = self.context.implementation_regions(local.type_reference);
+                if !regions.is_empty() {
+                    self.scope.implementation_regions.push((slot, regions));
+                }
                 if is_ref && !is_stored_ref_local {
                     let access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
@@ -1738,6 +1938,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             },
                         };
                     }
+                    if let Some((_, expected)) = self
+                        .scope
+                        .implementation_regions
+                        .iter()
+                        .find(|(position, _)| *position == slot)
+                    {
+                        self.check_implementation_regions(&init_expr, expected)?;
+                    }
                     let init_is_ref_descriptor = matches!(
                         init_expr.result,
                         Some(ValueType::Record(rec_id, _, _))
@@ -1771,6 +1979,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && let ExpressionKind::Borrow { place, .. } = init_expr.kind
                     {
                         init_expr = *place;
+                    }
+                    if let Some(ValueType::Scalar(carrier, qualification)) = init_expr.result
+                        && !qualification.domains.is_empty()
+                        && value_type.scalar() == Some(carrier)
+                    {
+                        // A binding aliases the produced scalar. Keep its exact
+                        // application until an explicit domain removal creates a new value.
+                        let declared = self.context.resident_qualification(
+                            self.machine_id,
+                            carrier,
+                            local.type_reference,
+                            self.spec_type_args,
+                        )?;
+                        if qualification != declared {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                init_expr.source,
+                                "local domain differs from the supplied scalar application",
+                            ));
+                        }
+                        value_type = ValueType::Scalar(carrier, declared);
+                        self.scope.slots[slot] = value_type;
                     }
                     if !is_ref && init_expr.result != Some(value_type) {
                         self.coerce_literal_expression(
@@ -1923,6 +2153,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
+                    if let Some((_, expected)) = self
+                        .scope
+                        .implementation_regions
+                        .iter()
+                        .find(|(position, _)| *position == slot)
+                    {
+                        self.check_implementation_regions(&value, expected)?;
+                    }
                     if let Some(ValueType::Record(record, ..)) = target_expr.result
                         && let Some(record) = self.context.records.get(record)
                         && record.erased.iter().any(|field| field.value_index)
@@ -4186,7 +4424,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .last()
                                 .map(|ident| ident.as_str(self.context.syntax).to_owned())
                                 .unwrap_or_default();
-                            let effective = operand.result;
+                            let effective = if let Some(application) =
+                                self.cast_application(&cast, scalar_type)
+                            {
+                                let Some(ValueType::Scalar(_, mut qualification)) = operand.result
+                                else {
+                                    unreachable!()
+                                };
+                                qualification.domains = qualification
+                                    .domains
+                                    .with(application.instance)
+                                    .ok_or_else(|| {
+                                        crate::reject(
+                                            self.machine_id,
+                                            source,
+                                            "invalid domain addition",
+                                        )
+                                    })?;
+                                Some(ValueType::Scalar(scalar_type, qualification))
+                            } else {
+                                operand.result
+                            };
                             return Ok(Expression {
                                 call_context: None,
                                 kind: ExpressionKind::Establish {
@@ -4258,6 +4516,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 source,
                             });
                         }
+                    }
+                    if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+                        && entry.kind == language_core::cast_form::CastEntryKind::Remove
+                        && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
+                        && !qualification.domains.is_empty()
+                    {
+                        qualification.domains = self
+                            .cast_application(&cast, scalar)
+                            .and_then(|application| {
+                                qualification.domains.without(application.instance)
+                            })
+                            .ok_or_else(|| {
+                                crate::reject(
+                                    self.machine_id,
+                                    source,
+                                    "domain removal must match the exact application",
+                                )
+                            })?;
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Requalify(Box::new(operand)),
+                            result: Some(ValueType::Scalar(scalar, qualification)),
+                            source,
+                        });
                     }
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
                     // carrier cast preserves the carrier value.
@@ -4826,6 +5108,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         callee_sig_info.as_ref(),
                     );
                     arguments.push(adapted);
+                }
+                if let Some((parameters, _)) = &callee_sig_info {
+                    for (argument, parameter) in arguments.iter().zip(parameters) {
+                        if let (
+                            Some(ValueType::Record(actual, ..)),
+                            ValueType::Record(expected, ..),
+                        ) = (argument.result, *parameter)
+                            && actual != expected
+                            && self.context.conflicting_applications(actual, expected)
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                argument.source,
+                                "call argument differs from the parameter's generic application",
+                            ));
+                        }
+                    }
                 }
                 let callee_result_type = match &callee {
                     CallTarget::Machine(target_id) => {
@@ -8294,6 +8593,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let resident_ty = ValueType::Scalar(cell.scalar_type(), resident_qual);
 
+        let lower_resident = |lowerer: &mut Self, handle| -> Checked<Expression> {
+            let mut value = lowerer.lower_expression(handle)?;
+            if value.result != Some(resident_ty) && resident_qual.domains.is_empty() {
+                lowerer.coerce_literal_expression(handle, &mut value, resident_ty);
+            } else if value.result != Some(resident_ty)
+                && let ExpressionNode::Cast(cast) =
+                    lowerer.context.syntax.expressions.expression(handle)
+                && let ExpressionKind::Establish {
+                    operand, clauses, ..
+                } = &mut value.kind
+                && let Some(application) = lowerer.cast_application(cast, cell.scalar_type())
+                && resident_qual.domains.members().eq([application.instance])
+            {
+                let predicate = application.clauses.clone();
+                let plain = ValueType::plain(cell.scalar_type());
+                lowerer.coerce_literal_expression(cast.value, operand, plain);
+                if operand.result == Some(plain) {
+                    *clauses = predicate;
+                    value.result = Some(resident_ty);
+                }
+            }
+            if value.result != Some(resident_ty) {
+                return Err(crate::reject(
+                    lowerer.machine_id,
+                    value.source,
+                    "atomic operand must have the cell's exact resident type, including its domains",
+                ));
+            }
+            Ok(value)
+        };
         let (event, operands, custody, expr_result) = match method_name.as_str() {
             "load" => {
                 if arg_handles.len() != 1 {
@@ -8306,7 +8635,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     terminal_psi::AtomicAccessEvent::Load { ordering },
                     Vec::new(),
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    result_type.or(Some(resident_ty)),
+                    Some(resident_ty),
                 )
             }
             "store" => {
@@ -8316,17 +8645,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
                     return Ok(None);
                 };
-                let mut val = self.lower_expression(arg_handles[0])?;
-                if val.result != Some(resident_ty) && resident_qual.domains.is_empty() {
-                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
-                }
-                if val.result != Some(resident_ty) {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        val.source,
-                        "atomic operand must have the cell's exact resident type, including its domains",
-                    ));
-                }
+                let val = lower_resident(self, arg_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Store { value: 0, ordering },
                     vec![val],
@@ -8341,22 +8660,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
                     return Ok(None);
                 };
-                let mut val = self.lower_expression(arg_handles[0])?;
-                if val.result != Some(resident_ty) && resident_qual.domains.is_empty() {
-                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
-                }
-                if val.result != Some(resident_ty) {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        val.source,
-                        "atomic operand must have the cell's exact resident type, including its domains",
-                    ));
-                }
+                let val = lower_resident(self, arg_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering },
                     vec![val],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    result_type.or(Some(resident_ty)),
+                    Some(resident_ty),
                 )
             }
             "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" | "fetch_xor" => {
@@ -8367,8 +8676,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(None);
                 };
                 let mut val = self.lower_expression(arg_handles[0])?;
-                if val.result != Some(resident_ty) {
-                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                let operand_type = ValueType::plain(cell.scalar_type());
+                if val.result != Some(operand_type) {
+                    self.coerce_literal_expression(arg_handles[0], &mut val, operand_type);
+                }
+                if val.result != Some(operand_type) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        val.source,
+                        "atomic update needs a bare carrier operand",
+                    ));
                 }
                 let operation = match method_name.as_str() {
                     "fetch_add" => terminal_psi::AtomicReadModifyWrite::FetchAdd,
@@ -8385,7 +8702,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                     vec![val],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
-                    result_type.or(Some(resident_ty)),
+                    Some(resident_ty),
                 )
             }
             "compare_exchange" | "compare_exchange_once" => {
@@ -8398,28 +8715,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(failure) = self.parse_memory_ordering(arg_handles[3]) else {
                     return Ok(None);
                 };
-                let mut expected = self.lower_expression(arg_handles[0])?;
-                if expected.result != Some(resident_ty) && resident_qual.domains.is_empty() {
-                    self.coerce_literal_expression(arg_handles[0], &mut expected, resident_ty);
-                }
-                if expected.result != Some(resident_ty) {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        expected.source,
-                        "atomic operand must have the cell's exact resident type, including its domains",
-                    ));
-                }
-                let mut replacement = self.lower_expression(arg_handles[1])?;
-                if replacement.result != Some(resident_ty) && resident_qual.domains.is_empty() {
-                    self.coerce_literal_expression(arg_handles[1], &mut replacement, resident_ty);
-                }
-                if replacement.result != Some(resident_ty) {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        replacement.source,
-                        "atomic operand must have the cell's exact resident type, including its domains",
-                    ));
-                }
+                let expected = lower_resident(self, arg_handles[0])?;
+                let replacement = lower_resident(self, arg_handles[1])?;
                 let (event, custody) = if method_name == "compare_exchange" {
                     (
                         terminal_psi::AtomicAccessEvent::CompareExchange {
@@ -8458,6 +8755,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             _ => return Ok(None),
         };
 
+        let installs = if matches!(
+            event,
+            terminal_psi::AtomicAccessEvent::ReadModifyWrite { .. }
+        ) && !resident_qual.domains.is_empty()
+        {
+            let mut clauses = Vec::new();
+            let mut names = Vec::new();
+            for domain in resident_qual.domains.members() {
+                let application = self
+                    .context
+                    .scalar_applications
+                    .iter()
+                    .find(|row| row.instance == domain)
+                    .ok_or_else(|| {
+                        crate::reject(self.machine_id, source, "missing atomic resident predicate")
+                    })?;
+                clauses.extend_from_slice(&application.clauses);
+                names.push(application.name.as_str());
+            }
+            Some(crate::body::ResidentEstablishment {
+                clauses,
+                const_values: Vec::new(),
+                stated: Some(
+                    terminal_check_tables::program::EstablishedCondition::AtomicResident(
+                        names.join(", "),
+                    ),
+                ),
+            })
+        } else {
+            None
+        };
         Ok(Some(Expression {
             call_context: None,
             kind: ExpressionKind::Atomic(AtomicOperation::Access(AtomicAccess {
@@ -8465,7 +8793,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 event,
                 operands,
                 result: custody,
-                installs: None,
+                installs,
             })),
             result: expr_result,
             source,
@@ -8851,7 +9179,7 @@ fn lower_user_measure_ranking(
     lowerer: &mut BodyLowerer<'_, '_>,
     view_name: &str,
     subject_handle: ExpressionHandle,
-) -> Checked<Option<Expression>> {
+) -> Checked<Option<Vec<Expression>>> {
     let measure_def = lowerer.context.syntax.root_items().find_map(|item| {
         let syntax_trees::declarations::Item::Measure(measure) = item else {
             return None;
@@ -8874,6 +9202,64 @@ fn lower_user_measure_ranking(
         .expressions
         .expression_handles(measure_def.body)
         .to_vec();
+    if measure_def.lexicographic {
+        let subject = lowerer.lower_expression(subject_handle)?;
+        let unsupported = || {
+            refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Expression("lexicographic measure requires named scalar fields"),
+            )
+        };
+        let Some(ValueType::Record(record, _, _)) = subject.result else {
+            return Err(unsupported());
+        };
+        let metadata = lowerer
+            .context
+            .record_metadata_for(record)
+            .ok_or_else(unsupported)?;
+        let fields = lowerer
+            .context
+            .records
+            .get(record)
+            .ok_or_else(unsupported)?
+            .fields();
+        let mut measures = Vec::with_capacity(body_exprs.len());
+        for component in body_exprs {
+            let ExpressionNode::Name { members, .. } =
+                lowerer.context.syntax.expressions.expression(component)
+            else {
+                return Err(unsupported());
+            };
+            let [name] = lowerer
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+            else {
+                return Err(unsupported());
+            };
+            let field = metadata
+                .field_names
+                .iter()
+                .position(|field| field == name.as_str(lowerer.context.syntax))
+                .ok_or_else(unsupported)?;
+            let result = fields.get(field).ok_or_else(unsupported)?.value_type;
+            measures.push(Expression {
+                call_context: None,
+                source: subject.source,
+                result: Some(result),
+                kind: ExpressionKind::Field {
+                    base: Box::new(subject.clone()),
+                    field,
+                },
+            });
+        }
+        if measures.is_empty() {
+            return Err(unsupported());
+        }
+        return Ok(Some(measures));
+    }
     let [body_expr] = body_exprs.as_slice() else {
         return Ok(None);
     };
@@ -8924,7 +9310,7 @@ fn lower_user_measure_ranking(
     let subject_expr = lowerer.lower_expression(subject_handle)?;
     let source = subject_expr.source;
     let callee_result = lowerer.signatures.get(callee_id).and_then(|sig| sig.result);
-    Ok(Some(Expression {
+    Ok(Some(vec![Expression {
         call_context: None,
         source,
         kind: ExpressionKind::Call {
@@ -8938,7 +9324,7 @@ fn lower_user_measure_ranking(
             designated: None,
         },
         result: callee_result,
-    }))
+    }]))
 }
 
 fn ranking_distance(lower: Expression, upper: Expression) -> Expression {

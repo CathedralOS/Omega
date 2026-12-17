@@ -407,10 +407,16 @@ fn first_unreviewed_hardware_row(
     admission: Admission,
 ) -> Option<(u64, u8)> {
     let interrupts = interrupts::reviewed(module);
+    let portable = std::cell::LazyCell::new(|| {
+        admission == Admission::Publication && transfers::portable_provider_calls(module)
+    });
     first_unreviewed_with(
         module,
         root,
-        reviewed_for_publication,
+        |row| {
+            reviewed_for_publication(row)
+                || (matches!(row, SynchronizationRow::Other(121)) && *portable)
+        },
         |id| local_provider_choice(module, id, admission, interrupts),
         interrupts,
     )

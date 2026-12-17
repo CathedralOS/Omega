@@ -1451,6 +1451,7 @@ fn lower_from_side_tables_internal(
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let mut elaboration = crate::elaboration::lower_side_table_program(
         entry,
+        &context.scalar_applications,
         &bodies,
         &signatures,
         &context.records,
@@ -3176,6 +3177,7 @@ pub fn lower_side_table_declaration_forms(
             let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let mut elaboration = crate::elaboration::lower_side_table_program(
                 entry_id,
+                &[],
                 &bodies,
                 &signatures,
                 &empty_records,
@@ -3329,6 +3331,7 @@ pub fn lower_side_table_declaration_forms(
                 let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
                     entry_id,
+                    &[],
                     &check_bodies,
                     &signatures,
                     &context.records,

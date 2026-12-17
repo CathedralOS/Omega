@@ -251,6 +251,7 @@ pub(super) fn finish_reading_into<'source>(
         Some(&program),
         Some((&program.field_openings, &program.package_schemas)),
         &[],
+        &[],
         parallel_machines,
     )?;
     // The lowered program owns its operations. Release the input bodies before

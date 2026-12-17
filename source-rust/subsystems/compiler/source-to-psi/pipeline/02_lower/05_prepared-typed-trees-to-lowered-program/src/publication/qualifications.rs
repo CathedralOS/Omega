@@ -771,7 +771,72 @@ fn establishment_routes(
     }))
 }
 
+/// A concrete predicate application from the additive type references.
+pub(crate) struct ScalarApplication {
+    pub instance: DomainInstance,
+    pub name: String,
+    pub arguments: Vec<u64>,
+    pub carrier: ScalarType,
+    pub clauses: Vec<semantic_vocabulary::Proposition>,
+}
+
+impl ScalarApplication {
+    pub(crate) fn label(&self) -> String {
+        let mut label = self.name.clone();
+        if !self.arguments.is_empty() {
+            let arguments = self
+                .arguments
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>();
+            label.push_str(&format!("<{}>", arguments.join(", ")));
+        }
+        label
+    }
+}
+
 impl Qualifications {
+    pub(crate) fn declare_applications(
+        &mut self,
+        machine: MachineId,
+        applications: &[ScalarApplication],
+    ) -> Checked<()> {
+        for application in applications {
+            let foreign = |detail| identity(machine, detail);
+            let semantic_domain = self.next_semantic_domain(&foreign)?;
+            let id = ScalarDomainId::new(self.catalog.domains.len() as u64 + 1)
+                .ok_or_else(|| foreign("scalar domain identity overflow"))?;
+            let label = application.label();
+            let proposition = match application.clauses.as_slice() {
+                [] => return Err(foreign("scalar application has no predicate")),
+                [single] => single.clone(),
+                clauses => semantic_vocabulary::Proposition::Conjunction(clauses.to_vec()),
+            };
+            self.catalog.domains.push(ScalarDomainDeclaration {
+                id,
+                semantic_domain,
+                identity: self.identities.intern(&label),
+                carrier: application.carrier,
+                predicate: Some(ScalarDomainPredicate {
+                    subject: semantic_vocabulary::ValueId::new(1).expect("domain subject"),
+                    proposition,
+                }),
+                required_memberships: Some(Vec::new()),
+                establishment_routes: None,
+                access_policy: None,
+            });
+            self.push_scalar_domain(application.instance, id);
+            let source = self.domain_sources.push(DomainSource {
+                application: application.instance,
+                label,
+            });
+            if source != semantic_domain {
+                return Err(foreign("scalar application source identity mismatch"));
+            }
+        }
+        Ok(())
+    }
+
     fn scalar_domain_row(&self, id: ScalarDomainId) -> Option<&ScalarDomainDeclaration> {
         if let Some(index) = id
             .get()

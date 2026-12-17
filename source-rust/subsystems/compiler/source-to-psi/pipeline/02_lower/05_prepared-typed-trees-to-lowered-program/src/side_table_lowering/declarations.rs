@@ -1297,7 +1297,11 @@ fn lower_machine_signature_inner(
                     None
                 } else {
                     match value_type {
-                        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        crate::body::ValueType::Scalar(scalar, qualification) => {
+                            // Recursive transfers locate the borrowed home by structural ID.
+                            context.intern_scalar_element_record(scalar, qualification);
+                            Some(format!("{scalar:?}"))
+                        }
                         crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
                             None
                         }

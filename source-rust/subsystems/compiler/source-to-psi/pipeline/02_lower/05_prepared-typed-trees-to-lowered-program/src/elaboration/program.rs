@@ -93,6 +93,7 @@ pub fn lower_generic(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_side_table_program(
     entry: MachineId,
+    domains: &[qualifications::ScalarApplication],
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
     records: &IdTable<StructuralTypeId, RecordType>,
@@ -138,6 +139,7 @@ pub(crate) fn lower_side_table_program(
         None,
         Some((field_openings, schemas)),
         nominal,
+        domains,
         worker_budget::current_workers() > 1,
     )
     .and_then(PreparedProgram::into_check_form)
@@ -241,6 +243,7 @@ pub(crate) fn lower_program<'source>(
         typed_source,
         declarations,
         declarations.map(|program| (&program.field_openings, program.package_schemas.as_slice())),
+        &[],
         &[],
         worker_budget::current_workers() > 1,
     )
@@ -406,6 +409,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         &[terminal_psi::TerminalPackageSchema],
     )>,
     nominal: &[qualifications::NominalApplication],
+    domains: &[qualifications::ScalarApplication],
     parallel: bool,
 ) -> Checked<PreparedProgram<'source>> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -583,6 +587,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         declared.structural_domains,
         &plain_primitives,
     )?;
+    qualifications.declare_applications(diagnostic, domains)?;
     for (_, record) in records.iter() {
         for field in record
             .fields()

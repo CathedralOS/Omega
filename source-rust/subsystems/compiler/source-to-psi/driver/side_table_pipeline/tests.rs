@@ -3498,10 +3498,9 @@ machine main() {
     write_flag(@cells.flag, false as +FalseOnly);
 }
 "#;
-    assert!(
-        publish_additive_portable(valid_atomic_domain_src, false).is_ok(),
-        "qualified Atomic<bool in FalseOnly> store must publish cleanly"
-    );
+    let qualified = publish_additive_portable(valid_atomic_domain_src, false)
+        .expect("qualified Atomic<bool in FalseOnly> store must publish cleanly");
+    assert_sealed_psi_artifact(&qualified);
 
     let valid_generic_ref_src = r#"
 machine sink<T>(value: @T, hits: @mutable u64) { $hits = 1; }
@@ -4368,27 +4367,6 @@ fn stage05_checker_defect_field_where_index_and_atomic_bounded_fetch_twins() {
         );
     }
 
-    // Both `atomic_bounded_fetch` variants must clear `Stage 06 CheckerDefect`
-    // ("join argument has another scalar carrier"); remaining `UnprovedOperationSafety`
-    // on `100 - observed` is tracked separately for nominal `Atomic<u32 in AtMost<100>>`
-    // domain-catalog wiring.
-    for rel in [
-        "samples/spec/language/atomic_bounded_fetch/main.omg",
-        "samples/spec/language/atomic_bounded_fetch/local/main.omg",
-    ] {
-        if let Err(diags) = run(rel) {
-            assert!(
-                !diags.iter().any(|diag| matches!(
-                    diag.refusal_kind,
-                    Some(diagnostics::RefusalKind::Checking(
-                        diagnostics::CheckingRefusalKind::CheckerDefect
-                    ))
-                )),
-                "expected {rel} to clear Stage 06 CheckerDefect, got: {diags:?}"
-            );
-        }
-    }
-
     // Fail-closed negative twin 1: domain-entry literal violating `u32::AtMost<100>` (`101 <= 100` false).
     let neg_atomic = r#"
 domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
@@ -4420,6 +4398,135 @@ machine main() -> u64 {
         neg_impl_outcome.is_err(),
         "expected mismatched `Choice<'environment, 8u64>` vs `observed::<7u64>` to fail closed"
     );
+}
+
+fn assert_reviewed_provider_crossing(artifact: &CanonicalTerminalArtifact) {
+    let mut module = artifact.view().module().clone();
+    // Portable Psi can describe the requirement before installation.
+    // Neither execution path has a provider at this point.
+    assert!(terminal_codec::first_unreviewed_row(&module, module.entry).is_some());
+    assert!(terminal_codec::first_unreviewed_publication_row(&module, module.entry).is_some());
+    let execution = &mut module.execution;
+    let index = execution
+        .suspension_call_plans
+        .iter()
+        .position(|plan| {
+            matches!(
+                plan.target,
+                terminal_psi::TerminalSuspensionCallTarget::Boundary(_)
+            )
+        })
+        .expect("the provider call suspends with the counter on loan");
+    let plan = &mut execution.suspension_call_plans[index];
+    assert!(!plan.loans.occurrences.is_empty());
+    // Even a matching commitment cannot license a forged loan frontier.
+    plan.loans = Default::default();
+    execution.suspension_call_sites[index].frontier_commitment =
+        terminal_psi::suspension_frontier_commitment(&module.identities, plan);
+    assert!(terminal_codec::admit_psi_publication(&module).is_err());
+    module.execution.suspension_call_plans.remove(index);
+    module.execution.suspension_call_sites.remove(index);
+    module.execution.suspension_call_plan_count -= 1;
+    assert!(terminal_codec::admit_psi_publication(&module).is_err());
+}
+
+#[test]
+fn stage05_publication_and_refusal_twins() {
+    use diagnostics::CheckingRefusalKind;
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |sample: &str| {
+        publish_sample_entry_with_imports(&root, &format!("samples/{sample}"), &library)
+    };
+    for sample in [
+        "spec/language/implementation_region_forwarding/main.omg",
+        "spec/language/implementation_region_forwarding/local/main.omg",
+        "spec/language/atomic_bounded_fetch/main.omg",
+        "spec/language/atomic_bounded_fetch/local/main.omg",
+        "programs/scientific/chromatogram_component_fit/main.omg",
+        "spec/language/nested_machine_invocation/suspending_cycle/controls/borrowed_backing/main.omg",
+        "spec/language/nested_machine_lexicographic_rank/local/main.omg",
+    ] {
+        let artifact = publish(sample).unwrap_or_else(|errors| panic!("{sample}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        if sample.contains("borrowed_backing") {
+            assert_reviewed_provider_crossing(&artifact);
+        }
+    }
+    let assert_refused =
+        |case: &str,
+         result: Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>>,
+         kind,
+         reason: &str| {
+            let Err(errors) = result else {
+                panic!("{case} unexpectedly published")
+            };
+            assert!(
+                errors.iter().any(|diagnostic| diagnostic.refusal_kind
+                    == Some(diagnostics::RefusalKind::Checking(kind))
+                    && diagnostic.message.contains(reason)),
+                "{case}: {errors:?}"
+            );
+        };
+    for (sample, kind, reason) in [
+        (
+            "spec/language/implementation_region_forwarding/invalid_local/main.omg",
+            CheckingRefusalKind::RuleViolation,
+            "captured region",
+        ),
+        (
+            "spec/language/atomic_bounded_fetch/invalid_local/main.omg",
+            CheckingRefusalKind::UnprovedArrivalInvariant,
+            "AtMost",
+        ),
+        (
+            "programs/scientific/chromatogram_component_fit/controls/intended_invalid/invalid.omg",
+            CheckingRefusalKind::UnprovedCallRequirement,
+            "index `5`",
+        ),
+        (
+            "spec/language/nested_machine_invocation/suspending_cycle/invalid_local/main.omg",
+            CheckingRefusalKind::RuleViolation,
+            "call may suspend",
+        ),
+        (
+            "spec/language/nested_machine_lexicographic_rank/invalid_local/main.omg",
+            CheckingRefusalKind::UnprovedTermination,
+            "measure decreases",
+        ),
+    ] {
+        assert_refused(sample, publish(sample), kind, reason);
+    }
+    for (sample, from, to, kind, reason) in [
+        (
+            "implementation_region_forwarding",
+            "forward::<N>(value)",
+            "forward::<8u64>(value)",
+            CheckingRefusalKind::RuleViolation,
+            "generic application",
+        ),
+        (
+            "atomic_bounded_fetch",
+            "fetch_and(mask",
+            "fetch_or(mask",
+            CheckingRefusalKind::IncompleteProof,
+            "atomic update",
+        ),
+        (
+            "atomic_bounded_fetch",
+            "99 as +AtMost<100>",
+            "99 as +AtMost<101>",
+            CheckingRefusalKind::RuleViolation,
+            "exact resident type",
+        ),
+    ] {
+        let source =
+            std::fs::read_to_string(root.join(format!("samples/spec/language/{sample}/main.omg")))
+                .unwrap();
+        assert!(source.contains(from));
+        let outcome = publish_additive_portable_for_entry(&source.replace(from, to), "main", true);
+        assert_refused(to, outcome, kind, reason);
+    }
 }
 
 #[cfg(feature = "legacy-typed-trees")]

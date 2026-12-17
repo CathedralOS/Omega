@@ -913,6 +913,15 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         entry_specialization,
     };
     let (mut elaboration, mathematics) = lower_with_mathematics(input).map_err(|refusal| {
+        if matches!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
+        ) {
+            let mut diagnostic = Diagnostic::error(refusal.detail)
+                .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation);
+            diagnostic.source_span = refusal.source_span;
+            return vec![diagnostic];
+        }
         vec![Diagnostic::error(format!(
             "side-table lowering refused ({:?}) at {:?}: {}",
             refusal.reason, refusal.site, refusal.detail
