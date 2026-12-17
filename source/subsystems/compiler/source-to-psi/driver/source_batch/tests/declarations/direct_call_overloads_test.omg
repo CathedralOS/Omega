@@ -456,16 +456,17 @@ public machine test_direct_call_uses_the_destination_domain()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
 {
+    // Root 0 declares Small. In both orders the destination selects root 2.
     calls(
         "domain u8::Small; machine choose(x: u8) -> u8 in Small { x as +Small } machine choose(x: u8) -> u8 { x } machine main() { let a: u8 = choose(1u8); }",
         1,
-        1,
+        2,
         0
     );
     calls(
         "domain u8::Small; machine choose(x: u8) -> u8 { x } machine choose(x: u8) -> u8 in Small { x as +Small } machine main() { let a: u8 in Small = choose(1u8); }",
         1,
-        1,
+        2,
         0
     );
 }
