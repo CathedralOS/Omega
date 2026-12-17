@@ -471,3 +471,227 @@ machine generate(
         }
     }
 }
+
+// =========================================================================
+// Closed-world binary-search indirect dispatch stub (`#20023`, `isa-alpha`)
+// Mirrors `isa_alpha::indirect_dispatch_code`: callers stage the target
+// `MachineId` in `INDIRECT_DISPATCH_TARGET_REG` (`R5`) and invoke the stub
+// via `CALL`, leaving the return address on the hardware stack so the
+// dispatched callee returns directly to the call site. Only `SCRATCH` (`R3`)
+// is clobbered; `R0`, `R1`, `R2`, `R16..R23`, and `R24..R31` stay untouched.
+// =========================================================================
+
+public const INDIRECT_DISPATCH_SCRATCH_REG: u8 = 3u8;
+public const INDIRECT_DISPATCH_TARGET_REG: u8 = 5u8;
+
+const ALPHA_SIGNED_MAX_U64: u64 = 9223372036854775807u64;
+const DISPATCH_FRAME_SUBTREE: u8 = 0u8;
+const DISPATCH_FRAME_RESOLVE: u8 = 1u8;
+
+public data IndirectDispatchTarget [copy] {
+    machine_id: u64;
+    address: u64;
+}
+
+machine targets_strictly_sorted_signed(
+    targets: @[IndirectDispatchTarget],
+    idx: u64
+) -> bool
+    requires idx <= targets.length
+    terminates by targets.length - idx
+{
+    transition idx >= targets.length {
+        true -> true,
+        false -> {
+            let cur: u64 = targets[idx].machine_id;
+            match cur > ALPHA_SIGNED_MAX_U64 {
+                true -> false,
+                false ->
+                    match idx == 0u64 {
+                        true -> targets_strictly_sorted_signed(targets, idx + 1u64),
+                        false ->
+                            match targets[idx - 1u64].machine_id < cur {
+                                false -> false,
+                                true -> targets_strictly_sorted_signed(targets, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Emits an indirect call site invoking `stub_address` with the target
+// `MachineId` already staged in `INDIRECT_DISPATCH_TARGET_REG` (`R5`).
+public machine emit_indirect_call_site(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    stub_address: u64,
+    outgoing_bytes: u32
+) {
+    match outgoing_bytes != 0u32 {
+        true -> {
+            |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
+            |tape|::pair(t, out, |tape|::ADD, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
+        },
+        false -> {}
+    };
+    |tape|::byte(t, out, |tape|::CALL);
+    |tape|::word(t, out, stub_address);
+    match outgoing_bytes != 0u32 {
+        true -> {
+            |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
+            |tape|::pair(t, out, |tape|::SUB, 1u8, INDIRECT_DISPATCH_SCRATCH_REG);
+        },
+        false -> {}
+    };
+}
+
+// Emits a closed-world binary-search dispatch tree for `targets` (which must
+// be strictly ascending by `machine_id` with `machine_id <= i64::MAX` so
+// Alpha's signed `JLT` matches unsigned order). Compatible with 2-pass
+// sizing (`t.writing == false`) and writing (`t.writing == true`).
+public machine emit_indirect_dispatch_stub(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    targets: @[IndirectDispatchTarget]
+) -> bool {
+    match !targets_strictly_sorted_signed(targets, 0u64) {
+        true -> false,
+        false -> {
+            mutable wk_kind: [u8; 64];
+            mutable wk_a: [u64; 64];
+            mutable wk_b: [u64; 64];
+            zero_u8_64(@mutable wk_kind[..], 0u64);
+            zero_u64_64(@mutable wk_a[..], 0u64);
+            zero_u64_64(@mutable wk_b[..], 0u64);
+            wk_kind[0u64] = DISPATCH_FRAME_SUBTREE;
+            wk_a[0u64] = 0u64;
+            wk_b[0u64] = targets.length;
+            let budget: u64 = match targets.length < 4096u64 {
+                true -> targets.length * 4u64 + 4u64,
+                false -> 16384u64
+            };
+            step(t, out, targets, @mutable wk_kind[..], @mutable wk_a[..], @mutable wk_b[..], 1u64, budget)
+        }
+    }
+
+    machine zero_u8_64(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = 0u8;
+                zero_u8_64(buf, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine zero_u64_64(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = 0u64;
+                zero_u64_64(buf, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine step(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        targets: @[IndirectDispatchTarget],
+        wk_kind: @mutable [u8],
+        wk_a: @mutable [u64],
+        wk_b: @mutable [u64],
+        sp: u64,
+        budget: u64
+    ) -> bool
+        requires sp <= wk_kind.length && wk_a.length == wk_kind.length && wk_b.length == wk_kind.length
+        terminates by budget
+    {
+        transition sp == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let nsp: u64 = sp - 1u64;
+                        let kind: u8 = wk_kind[nsp];
+                        let a: u64 = wk_a[nsp];
+                        let b: u64 = wk_b[nsp];
+                        match kind == DISPATCH_FRAME_RESOLVE {
+                            true -> {
+                                |tape|::resolve(t, out, a);
+                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                            },
+                            false ->
+                                match a > b || b > targets.length {
+                                    true -> false,
+                                    false -> {
+                                        let len: u64 = b - a;
+                                        match len == 0u64 {
+                                            true -> {
+                                                |tape|::byte(t, out, |tape|::TRAP);
+                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                                            },
+                                            false ->
+                                                match len == 1u64 {
+                                                    true ->
+                                                        match a >= targets.length {
+                                                            true -> false,
+                                                            false -> {
+                                                                let entry: IndirectDispatchTarget = targets[a];
+                                                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, entry.machine_id);
+                                                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                                                |tape|::word(t, out, entry.address);
+                                                                |tape|::byte(t, out, |tape|::TRAP);
+                                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        let half: u64 = len / 2u64;
+                                                        let mid: u64 = a + half;
+                                                        match mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let pivot: IndirectDispatchTarget = targets[mid];
+                                                                |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, pivot.machine_id);
+                                                                |tape|::pair(t, out, |tape|::JEQ, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                                                |tape|::word(t, out, pivot.address);
+                                                                |tape|::pair(t, out, |tape|::JLT, INDIRECT_DISPATCH_TARGET_REG, INDIRECT_DISPATCH_SCRATCH_REG);
+                                                                let left_patch: u64 = |tape|::forward(t, out);
+                                                                // Push left subtree, resolve label, then right subtree (LIFO -> right emits first).
+                                                                wk_kind[nsp] = DISPATCH_FRAME_SUBTREE;
+                                                                wk_a[nsp] = a;
+                                                                wk_b[nsp] = mid;
+                                                                wk_kind[nsp + 1u64] = DISPATCH_FRAME_RESOLVE;
+                                                                wk_a[nsp + 1u64] = left_patch;
+                                                                wk_b[nsp + 1u64] = 0u64;
+                                                                wk_kind[nsp + 2u64] = DISPATCH_FRAME_SUBTREE;
+                                                                wk_a[nsp + 2u64] = mid + 1u64;
+                                                                wk_b[nsp + 2u64] = b;
+                                                                step(t, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
