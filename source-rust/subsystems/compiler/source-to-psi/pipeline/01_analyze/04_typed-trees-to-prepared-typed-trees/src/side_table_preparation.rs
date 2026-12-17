@@ -184,6 +184,29 @@ pub fn prepare_syntax_side_table_with_adapters(
     // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
+    // Contracts can observe a layout without a machine body to visit.
+    // Use the sparse resolved calls and the same memoized evaluator as
+    // constant initializers and specialized bodies.
+    for entry in &resolved.call_routes {
+        if matches!(entry.route.kind, CallRouteKind::DataLayout(_))
+            && let Some(expression) = dense_index
+                .expressions
+                .handle_at(entry.expression_slot as usize)
+        {
+            let _ = evaluate_const_expression(
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                &index,
+                &mut prepared,
+                expression,
+                false,
+                0,
+            );
+        }
+    }
+
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
     let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
     prepare_domain_predicates(
