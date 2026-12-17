@@ -580,7 +580,11 @@ fn analyze_slots(
             }
         }
     }
-    if !has_structural_block_param_slot {
+    const NONE_INDEX: u32 = u32::MAX;
+    if !has_structural_block_param_slot
+        || function.blocks.len() >= NONE_INDEX as usize
+        || function.local_storage_slots.len() >= NONE_INDEX as usize
+    {
         return SlotAnalysis {
             entry_idx: 0,
             entry_has_preds: false,
@@ -640,10 +644,10 @@ fn analyze_slots(
         })
         .max()
         .unwrap_or(0);
-    let mut source_block_idx: Vec<Option<usize>> = vec![None; max_source_block];
+    let mut source_block_idx: Vec<u32> = vec![NONE_INDEX; max_source_block];
     for (idx, block) in function.blocks.iter().enumerate() {
         if let SelectedBlockOrigin::Source(src_block) = block.origin {
-            source_block_idx[src_block.get() as usize] = Some(idx);
+            source_block_idx[src_block.get() as usize] = idx as u32;
         }
     }
 
@@ -714,12 +718,12 @@ fn analyze_slots(
                 LocalStorageSlotId::StructuralBlockParameter { block, .. }
                     if local_slot.byte_size == 8 =>
                 {
-                    if let Some(b_idx) = source_block_idx
+                    let b_idx = source_block_idx
                         .get(block.get() as usize)
                         .copied()
-                        .flatten()
-                    {
-                        block_has_8byte_param[b_idx] = true;
+                        .unwrap_or(NONE_INDEX);
+                    if b_idx != NONE_INDEX {
+                        block_has_8byte_param[b_idx as usize] = true;
                     }
                 }
                 LocalStorageSlotId::StructuralBlockParameter { .. } => {}
@@ -805,8 +809,8 @@ fn analyze_slots(
 
     let mut slots: Vec<SlotInfo> = Vec::new();
     let mut slot_to_idx: Vec<(LocalStorageSlotId, usize)> = Vec::new();
-    let mut referent_to_slot_idx: Vec<Option<usize>> = if has_8byte_block_param_slot {
-        vec![None; function.virtual_registers.len()]
+    let mut referent_to_slot_idx: Vec<u32> = if has_8byte_block_param_slot {
+        vec![NONE_INDEX; function.virtual_registers.len()]
     } else {
         Vec::new()
     };
@@ -819,13 +823,14 @@ fn analyze_slots(
         let Some(decl) = block_parameter_lookup.find(block, place) else {
             continue;
         };
-        let Some(b_idx) = source_block_idx
+        let b_idx_u32 = source_block_idx
             .get(block.get() as usize)
             .copied()
-            .flatten()
-        else {
+            .unwrap_or(NONE_INDEX);
+        if b_idx_u32 == NONE_INDEX {
             continue;
-        };
+        }
+        let b_idx = b_idx_u32 as usize;
 
         let mut kind = SlotKind::WholeValue;
         let mut address_promotable = false;
@@ -869,7 +874,7 @@ fn analyze_slots(
         if let SlotKind::Address { referent_reg, .. } = kind
             && let Some(slot_entry) = referent_to_slot_idx.get_mut(referent_reg.0 as usize)
         {
-            *slot_entry = Some(idx);
+            *slot_entry = idx as u32;
         }
         slots.push(SlotInfo {
             slot_id: local_slot.id,
@@ -951,10 +956,12 @@ fn analyze_slots(
                             }
                         }
                         SelectedAddressBase::Register(ptr) => {
-                            if let Some(src_idx) =
-                                referent_to_slot_idx.get(ptr.0 as usize).copied().flatten()
-                            {
-                                EdgeSource::BlockSlot(src_idx)
+                            let src_idx = referent_to_slot_idx
+                                .get(ptr.0 as usize)
+                                .copied()
+                                .unwrap_or(NONE_INDEX);
+                            if src_idx != NONE_INDEX {
+                                EdgeSource::BlockSlot(src_idx as usize)
                             } else if !entry_has_preds
                                 && reg_stats.is_entry_invariant(function, ptr)
                                 && same_register_class(function, ptr, referent_reg)
@@ -2048,8 +2055,9 @@ fn compute_dominators_from_csr(
 }
 
 fn compute_dominators(function: &SelectedFunction) -> Dominators {
+    const NONE_BLOCK: u32 = u32::MAX;
     let n = function.blocks.len();
-    if n == 0 {
+    if n == 0 || n >= NONE_BLOCK as usize {
         return Dominators {
             dom_tin: Vec::new(),
             dom_tout: Vec::new(),
@@ -2061,15 +2069,19 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         .map(|b| b.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut id_to_idx: Vec<Option<usize>> = vec![None; max_id];
+    let mut id_to_idx: Vec<u32> = vec![NONE_BLOCK; max_id];
     for (idx, block) in function.blocks.iter().enumerate() {
-        id_to_idx[block.id.0 as usize] = Some(idx);
+        id_to_idx[block.id.0 as usize] = idx as u32;
     }
-    let entry_idx = id_to_idx
+    let entry_idx_u32 = id_to_idx
         .get(function.entry_block.0 as usize)
         .copied()
-        .flatten()
-        .unwrap_or(0);
+        .unwrap_or(NONE_BLOCK);
+    let entry_idx = if entry_idx_u32 == NONE_BLOCK {
+        0
+    } else {
+        entry_idx_u32 as usize
+    };
 
     // Build flat CSR successor and predecessor lists (4 flat Vecs instead of 2 * N Vecs).
     let mut succ_offsets = Vec::with_capacity(n + 1);
@@ -2078,7 +2090,12 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
     for block in &function.blocks {
         succ_offsets.push(succ_targets.len());
         for succ in terminator_successors(&block.terminator) {
-            if let Some(dst) = id_to_idx.get(succ.block.0 as usize).copied().flatten() {
+            let dst_u32 = id_to_idx
+                .get(succ.block.0 as usize)
+                .copied()
+                .unwrap_or(NONE_BLOCK);
+            if dst_u32 != NONE_BLOCK {
+                let dst = dst_u32 as usize;
                 succ_targets.push(dst);
                 pred_counts[dst] += 1;
             }

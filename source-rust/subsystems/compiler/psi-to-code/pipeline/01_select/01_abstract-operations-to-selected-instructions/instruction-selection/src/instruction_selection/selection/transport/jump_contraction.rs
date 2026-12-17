@@ -1379,8 +1379,9 @@ fn tail_duplicate_empty_returns(
 /// zero-jump straight-line fallthrough when `B` is also unplaced) without
 /// disturbing `EdgeTransfer` ownership or spill-recovery invariants.
 fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
+    const NONE_POS: u32 = u32::MAX;
     let count = function.blocks.len();
-    if count <= 1 {
+    if count <= 1 || count >= NONE_POS as usize {
         return false;
     }
     let max_block_id = function
@@ -1389,24 +1390,25 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
         .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
+    let mut id_to_pos = vec![NONE_POS; max_block_id + 1];
     for (pos, block) in function.blocks.iter().enumerate() {
         let slot = &mut id_to_pos[block.id.0 as usize];
-        if *slot != usize::MAX {
+        if *slot != NONE_POS {
             return false;
         }
-        *slot = pos;
+        *slot = pos as u32;
     }
-    let entry_pos = id_to_pos
+    let entry_pos_u32 = id_to_pos
         .get(function.entry_block.0 as usize)
         .copied()
-        .unwrap_or(usize::MAX);
-    if entry_pos == usize::MAX {
+        .unwrap_or(NONE_POS);
+    if entry_pos_u32 == NONE_POS {
         return false;
     }
+    let entry_pos = entry_pos_u32 as usize;
 
-    let mut ft_next = vec![None; count];
-    let mut ft_prev = vec![None; count];
+    let mut ft_next = vec![NONE_POS; count];
+    let mut ft_prev = vec![NONE_POS; count];
     for (pos, block) in function.blocks.iter().enumerate() {
         if !is_conditional_branch(&block.terminator) {
             continue;
@@ -1415,27 +1417,31 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
         let Some(ft) = succs.get(1) else {
             return false;
         };
-        let dst = id_to_pos
+        let dst_u32 = id_to_pos
             .get(ft.block.0 as usize)
             .copied()
-            .unwrap_or(usize::MAX);
-        if dst == usize::MAX || dst == pos || dst == entry_pos || ft_prev[dst].is_some() {
+            .unwrap_or(NONE_POS);
+        if dst_u32 == NONE_POS
+            || dst_u32 as usize == pos
+            || dst_u32 == entry_pos_u32
+            || ft_prev[dst_u32 as usize] != NONE_POS
+        {
             return false;
         }
-        ft_next[pos] = Some(dst);
-        ft_prev[dst] = Some(pos);
+        ft_next[pos] = dst_u32;
+        ft_prev[dst_u32 as usize] = pos as u32;
     }
-    if ft_prev[entry_pos].is_some() {
+    if ft_prev[entry_pos] != NONE_POS {
         return false;
     }
 
     // Decompose into atomic conditional-fallthrough chains and verify every
     // block belongs to an acyclic chain (matching Stage 12 `derive_order`).
     let mut visited = vec![false; count];
-    let mut chain_tail = vec![usize::MAX; count];
+    let mut chain_tail = vec![NONE_POS; count];
     let mut visited_count = 0usize;
     for root in 0..count {
-        if ft_prev[root].is_some() {
+        if ft_prev[root] != NONE_POS {
             continue;
         }
         let mut cur = root;
@@ -1445,10 +1451,11 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
             }
             visited[cur] = true;
             visited_count += 1;
-            if let Some(next) = ft_next[cur] {
-                cur = next;
+            let next = ft_next[cur];
+            if next != NONE_POS {
+                cur = next as usize;
             } else {
-                chain_tail[root] = cur;
+                chain_tail[root] = cur as u32;
                 break;
             }
         }
@@ -1459,24 +1466,25 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
 
     // Record each chain's preferred next root when its tail ends in an
     // unconditional `Jump` to another chain root.
-    let mut jump_next_root = vec![None; count];
+    let mut jump_next_root = vec![NONE_POS; count];
     let mut remaining_jump_preds = vec![0u32; count];
     for root in 0..count {
-        if ft_prev[root].is_some() {
+        if ft_prev[root] != NONE_POS {
             continue;
         }
-        let tail = chain_tail[root];
+        let tail = chain_tail[root] as usize;
         if let SelectedTerminator::Jump { successor, .. } = &function.blocks[tail].terminator {
-            let target = id_to_pos
+            let target_u32 = id_to_pos
                 .get(successor.block.0 as usize)
                 .copied()
-                .unwrap_or(usize::MAX);
-            if target != usize::MAX
-                && target != entry_pos
-                && target != root
-                && ft_prev[target].is_none()
+                .unwrap_or(NONE_POS);
+            if target_u32 != NONE_POS
+                && target_u32 != entry_pos_u32
+                && target_u32 as usize != root
+                && ft_prev[target_u32 as usize] == NONE_POS
             {
-                jump_next_root[root] = Some(target);
+                jump_next_root[root] = target_u32;
+                let target = target_u32 as usize;
                 remaining_jump_preds[target] = remaining_jump_preds[target].saturating_add(1);
             }
         }
@@ -1496,12 +1504,15 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
         let mut cur_root = start_root;
         loop {
             root_placed[cur_root] = true;
-            let mut cursor = Some(cur_root);
-            while let Some(pos) = cursor {
+            let mut cursor = cur_root as u32;
+            while cursor != NONE_POS {
+                let pos = cursor as usize;
                 order.push(pos);
                 cursor = ft_next[pos];
             }
-            if let Some(next_root) = jump_next_root[cur_root] {
+            let next_root_u32 = jump_next_root[cur_root];
+            if next_root_u32 != NONE_POS {
+                let next_root = next_root_u32 as usize;
                 remaining_jump_preds[next_root] = remaining_jump_preds[next_root].saturating_sub(1);
                 if !root_placed[next_root] {
                     cur_root = next_root;
@@ -1522,13 +1533,13 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
         // Prefer an unplaced root with no unplaced predecessor chain jumping
         // to it (so an `EdgeTransfer` block stays paired after its source).
         let next_root = if let Some(ready) = (min_ready_root_hint..count)
-            .find(|&r| ft_prev[r].is_none() && !root_placed[r] && remaining_jump_preds[r] == 0)
+            .find(|&r| ft_prev[r] == NONE_POS && !root_placed[r] && remaining_jump_preds[r] == 0)
         {
             min_ready_root_hint = ready + 1;
             Some(ready)
         } else {
-            let fallback =
-                (min_unplaced_root_hint..count).find(|&r| ft_prev[r].is_none() && !root_placed[r]);
+            let fallback = (min_unplaced_root_hint..count)
+                .find(|&r| ft_prev[r] == NONE_POS && !root_placed[r]);
             if let Some(r) = fallback {
                 min_unplaced_root_hint = r + 1;
             }
