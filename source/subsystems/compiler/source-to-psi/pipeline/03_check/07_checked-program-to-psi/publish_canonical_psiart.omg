@@ -588,6 +588,29 @@ machine matches_entry(
     }
 }
 
+// Scalar successors carry one value. A checked case can refine the
+// source type, but a wire edge cannot change its payload carrier.
+machine accepts_scalar_jump(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    target: u32,
+    source: |scalar_body|::ScalarType
+) -> bool {
+    let key: u64 = target as u64;
+    transition {
+        key == 0 || key > program.blocks.length || key > program.block_count as u64 -> false,
+        _ -> {
+            let block: |lowered_ir|::LoweredBlock = program.blocks[key - 1];
+            let start: u64 = block.inst_start as u64;
+            transition {
+                block.inst_count == 0 || start >= program.insts.length || start >= program.inst_count as u64 -> false,
+                program.insts[start].op != |lowered_ir|::OP_BLOCK_PARAM -> false,
+                _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, program.insts[start].type_id))
+            }
+        }
+    }
+}
+
 // Stage 06 proves the instruction. Publication retains its operation
 // and attaches evidence to the same machine-local obligation.
 machine proved_arithmetic(
@@ -728,7 +751,7 @@ machine emit_integer_site(
 }
 
 // An anonymous integer literal has no fixed source width. Materialize
-// its checked value at the requested unsigned width. A conversion from
+// its checked value at the requested width, reserving the sign bit. A conversion from
 // an actual fixed-width value still needs the cast's own proof.
 machine typed_literal(
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -742,16 +765,19 @@ machine typed_literal(
     transition {
         cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 || source == 0 || source > slot -> cast,
         source > program.insts.length || source > verdict.ranges.length || slot >= verdict.ranges.length -> cast,
-        !is_fixed_integer_scalar(target) || target.signed || target.width >= 64 || |storage|::fixed_cast_scalar(typed, cast.type_id) == |typed_table|::TYPE_NONE ->
-            cast,
+        !is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id) == |typed_table|::TYPE_NONE -> cast,
         _ -> {
             let literal: |lowered_ir|::LoweredInst = program.insts[source - 1];
             let value: i128 = literal.imm_u64 as i128;
+            let magnitude_bits: u64 = match target.signed {
+                true -> (target.width as u64) -| 1,
+                false -> target.width as u64
+            };
             let fact: |checked_verdict|::Interval = verdict.ranges[source - 1];
             let result: |checked_verdict|::Interval = verdict.ranges[slot];
             transition {
                 literal.op != |lowered_ir|::OP_CONST_UINT || literal.type_id != |typed_table|::TYPE_UNTYPED_INT -> cast,
-                literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || literal.imm_u64 > |bits|::bit_width_mask_u64(target.width as u64) -> cast,
+                literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || literal.imm_u64 > |bits|::bit_width_mask_u64(magnitude_bits) -> cast,
                 !fact.known || fact.minimum != value || fact.maximum != value -> cast,
                 result.known && (result.minimum != value || result.maximum != value) -> cast,
                 _ -> |lowered_ir|::LoweredInst {
@@ -1514,29 +1540,16 @@ machine read_integer_home(
     let home: |projection|::Place = workspace.local_places[local];
     let ty: u32 = program.insts[slot].type_id;
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
-    let index: u64 = workspace.input.struct_op_count;
-    let target: u64 = workspace.input.op_count;
+    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier };
     transition {
         program.locals[local].type_id != ty || !program.locals[local].is_mutable || !is_fixed_integer_scalar(carrier) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         home.access != |declaration|::ACCESS_OWNED || |projection|::whole(home) == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-        index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length -> block_state_error(CANONICAL_PUB_CAPACITY),
+        workspace.input.struct_op_count >= workspace.input.struct_ops.length || workspace.input.op_count >= workspace.input.ops.length ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
+        !|canonical_publish|::push_primitive_read(@mutable workspace.input, state.next_op_id, home.id, home.storage, result) ->
+            block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
-            workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
-                op_tag: |structural|::OP_PRIMITIVE_SCALAR_READ,
-                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-                id_a: home.id,
-                ..
-            };
-            workspace.input.struct_op_count = index + 1;
-            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
-                id: state.next_op_id,
-                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-                constant: index,
-                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier },
-                ..
-            };
-            workspace.input.op_count = target + 1;
             workspace.val_remap[slot] = state.next_value_id;
             workspace.val_types[slot] = carrier;
             block_state_with_op_and_value(state, state.next_op_id +| 1, state.next_value_id +| 1)
@@ -1648,7 +1661,7 @@ machine emit_projection(
             let target: u64 = workspace.input.op_count;
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
-            let aggregate: bool = |projection|::nominal(@typed.pool, inst.type_id);
+            let aggregate: bool = |projection|::owned_call_type(@typed.pool, inst.type_id);
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
@@ -1663,8 +1676,7 @@ machine emit_projection(
                 !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::fixed_storage_scalar(inst.type_id) != |typed_table|::TYPE_NONE ->
                     emit_element_view(typed, verdict, program, root, state, workspace, slot, @path),
                 place == 0 || (membership && member == 0) -> invalid,
-                !write && !workspace.needs_value[slot] && (aggregate || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) ->
-                    state,
+                !write && !workspace.needs_value[slot] && aggregate -> state,
                 !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                 !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
                 !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
@@ -2361,6 +2373,8 @@ machine emit_place(
                         !|projection|::nominal(@typed.pool, record) || |projection|::whole(source) == 0 -> invalid,
                         key >= workspace.storage_types.ids.length || source.storage == 0 || workspace.storage_types.ids[key] != source.storage -> invalid,
                         storage_slot >= workspace.input.structural_type_count || storage_slot >= workspace.input.structural_types.length -> invalid,
+                        reference && inst.op == |lowered_ir|::OP_DEREF && inst.type_id == record && !workspace.needs_value[slot] && |typed_table|::type_data_b(@typed.pool, original) == |projection|::REF_ACCESS_WRITE_ONLY && source.access == |declaration|::ACCESS_WRITE_ONLY_BORROW && |projection|::write_reborrow(program, slot, original) ->
+                            state,
                         reference && (|typed_table|::type_data_b(@typed.pool, original) != |typed_table|::REF_ACCESS_SHARED || source.access != |declaration|::ACCESS_SHARED_BORROW) ->
                             invalid,
                         !reference && source.access != |declaration|::ACCESS_OWNED -> invalid,
@@ -2466,7 +2480,9 @@ machine emit_place(
             transition {
                 initialize && (!array || inst.imm_u64 != b) -> invalid,
                 !array && !|projection|::nominal(@typed.pool, ty) -> invalid,
-                zero && ((!array && !|lowered_ir|::can_zero_record(program, owner)) || a != 0 || b != 0 || inst.imm_u64 != 0) -> invalid,
+                zero && (a != 0 || b != 0 || inst.imm_u64 != 0) -> invalid,
+                zero && kind == |typed_table|::TY_KIND_DATA && !|lowered_ir|::can_zero_record(program, owner) -> invalid,
+                zero && kind == |typed_table|::TY_KIND_GENERIC_INSTANCE && !|lowered_ir|::can_zero_application(program, owner, ty) -> invalid,
                 _ ->
                     match |storage|::declare(resolved, typed, program, ty, false, @mutable workspace.storage_types, @mutable workspace.input) {
                         |storage|::Declaration::Unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
@@ -3762,12 +3778,12 @@ machine translate_program(
                                                     true -> lookup_remapped_type(@workspace.val_types[..], lowered_block.term_val_a),
                                                     false -> |scalar_body|::unknown_type()
                                                 };
-                                                transition (has_jump_arg && (jump_value == 0u64 || !|storage|::value_scalar(jump_type))) || !|cleanup|::carry(
-                                                        @workspace.input,
-                                                        roots,
-                                                        @mutable workspace.ownership,
-                                                        target_block
-                                                    ) {
+                                                transition (has_jump_arg && (jump_value == 0u64 || !|storage|::value_scalar(jump_type) || !accepts_scalar_jump(
+                                                        typed,
+                                                        program,
+                                                        lowered_block.term_target_true,
+                                                        jump_type
+                                                    ))) || !|cleanup|::carry(@workspace.input, roots, @mutable workspace.ownership, target_block) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                                     false -> {
                                                         let arg_start: u64 = workspace.input.arg_count;
@@ -3988,7 +4004,14 @@ machine translate_program(
                     original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF ->
                         layout_constant(typed, original, verdict.ranges[inst_slot]),
                     original.op == |lowered_ir|::OP_INDIRECT_CALL -> {
-                        let target: u32 = |callbacks|::resolve_call(typed, program, @workspace.callbacks, inst_base, inst_slot);
+                        let target: u32 = |callbacks|::resolve_call(
+                            typed,
+                            program,
+                            @workspace.callbacks,
+                            inst_base,
+                            inst_slot,
+                            verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0
+                        );
                         mutable call: |lowered_ir|::LoweredInst = original;
                         let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
                         let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
@@ -4351,33 +4374,28 @@ machine translate_program(
                                                     && |typed_table|::type_kind(@typed.pool, ref_ty) == |typed_table|::TY_KIND_REFERENCE;
                                                 let path_slot: u64 = match returned {
                                                     true -> cell_place.first_seg as u64,
-                                                    false -> workspace.input.path_seg_count
+                                                    false -> 0
                                                 };
                                                 let struct_idx: u64 = workspace.input.struct_op_count;
                                                 let target_slot: u64 = workspace.input.op_count;
                                                 transition {
                                                     stored_value == 0u64 || !|storage|::value_scalar(stored_type) || !writable_cell || !|scalar_body|::same_type(stored_type, |storage|::scalar_type_for_type_id(typed, referent_ty)) ->
                                                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                                                    !|canonical_publish|::primitive_carrier(@workspace.input, cell_place.storage, stored_type) ->
+                                                        block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                                     path_slot >= workspace.input.path_segs.length || struct_idx >= workspace.input.struct_ops.length || target_slot >= workspace.input.ops.length ->
                                                         block_state_error(CANONICAL_PUB_CAPACITY),
                                                     _ -> {
-                                                        match !returned {
-                                                            true -> {
-                                                                workspace.input.path_segs[path_slot] = |canonical_publish|::PublishedPathSeg {
-                                                                    tag: |declaration|::SEG_REFERENT,
-                                                                    ..
-                                                                };
-                                                                workspace.input.path_seg_count = path_slot + 1u64;
-                                                            },
-                                                            false -> {}
-                                                        };
                                                         workspace.input.struct_ops[struct_idx] = |canonical_publish|::PublishedStructOp {
-                                                            op_tag: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+                                                            op_tag: match returned {
+                                                                true -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+                                                                false -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                                                            },
                                                             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                                                             id_a: cell_place_id,
                                                             id_b: stored_value,
                                                             first_a: path_slot as u32,
-                                                            count_a: 1u32,
+                                                            count_a: cell_place.seg_count,
                                                             ..
                                                         };
                                                         workspace.input.struct_op_count = struct_idx + 1u64;
@@ -5085,12 +5103,8 @@ public machine verify_canonical_psiart_closed_module(
 public machine verify_canonical_psiart_v4_bytes(
     bytes: @[u8]
 ) -> u64 {
-    mutable decoded_params: [|scalar_body|::ScalarValue; 64];
-    mutable decoded_ops: [|scalar_body|::ScalarOperation; 64];
-    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    let verified: CanonicalPsiClosedVerification = verify_canonical_psiart_closed_module(bytes, limits, @mutable decoded_params[..], @mutable decoded_ops[..]);
-    match verified.ok {
-        true -> verified.machine_count,
-        false -> 0u64
-    }
+    // A portable module can require providers and operations that the
+    // native scalar reader does not implement. Grant no execution custody.
+    mutable scratch: |report|::ReopenWorkspace;
+    |report|::verify_publication(bytes, @mutable scratch)
 }

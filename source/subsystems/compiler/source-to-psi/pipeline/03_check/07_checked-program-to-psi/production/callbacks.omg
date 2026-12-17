@@ -245,12 +245,64 @@ public machine erased_operand(
     }
 }
 
+// Stage 06 proved the stored specialization and every use of its
+// contract. Only devirtualize a bounded binding when its exact scalar
+// range will be carried by that same direct target.
+machine bound_matches_target(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    local: |ir|::LoweredLocal,
+    binding: u64,
+    stored: u32
+) -> bool {
+    let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
+    transition {
+        target == 0 || target > program.machines.length || target > program.guarantees.length || target > program.result_ranges.length -> false,
+        binding >= typed.callable_contracts.length || binding >= typed.sym_types.length || typed.sym_types[binding] != local.type_id -> false,
+        _ -> {
+            let contract: |types|::CallableContract = typed.callable_contracts[binding];
+            let scope: u64 = contract.signature as u64;
+            let row: |ir|::LoweredMachine = program.machines[target -1];
+            let position: u64 = row.param_start as u64;
+            transition {
+                !contract.service_reach_is_explicit || scope == 0 || scope > program.callable_bounds.length || scope > typed.sym_types.length -> false,
+                typed.sym_types[scope - 1] != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
+                    false,
+                !program.locals[position].is_param || program.locals[position].entry_multiple != 0 -> false,
+                _ -> {
+                    let range: |ir|::EntryRange = program.locals[position].entry_range;
+                    match program.callable_bounds[scope - 1] {
+                        |ir|::CallableBound::Input { maximum } -> program.guarantees[target -1] in |ir|::ScalarGuarantee::Precondition && exact(range, maximum),
+                        |ir|::CallableBound::Output { maximum } ->
+                            program.guarantees[target -1] in |ir|::ScalarGuarantee::Relation && range in |ir|::EntryRange::Unrestricted && exact(
+                                program.result_ranges[target -1],
+                                maximum
+                            ),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine exact(
+        range: |ir|::EntryRange,
+        limit: u64
+    ) -> bool {
+        match range {
+            |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
+            _ -> false
+        }
+    }
+}
+
 machine verified_local(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     id: u64,
-    stored: u32
+    stored: u32,
+    checked: bool
 ) -> u32 {
     transition {
         id == 0 || id > program.locals.length -> 0,
@@ -261,6 +313,7 @@ machine verified_local(
             transition {
                 symbol == 0 || symbol_slot >= typed.callable_contracts.length -> 0,
                 typed.callable_contracts[symbol_slot].plain_closed -> stored,
+                checked && bound_matches_target(typed, program, program.locals[id - 1], symbol_slot, stored) -> stored,
                 _ -> 0
             }
         }
@@ -272,7 +325,8 @@ public machine resolve_call(
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     start: u64,
-    slot: u64
+    slot: u64,
+    checked: bool
 ) -> u32
     requires slot < program.insts.length
 {
@@ -283,7 +337,7 @@ public machine resolve_call(
         stored == 0 -> parameter_target(program, bindings, operand, slot),
         _ -> {
             let id: u64 = program.insts[operand - 1].arg_a as u64;
-            verified_local(typed, program, bindings, id, stored)
+            verified_local(typed, program, bindings, id, stored, checked)
         }
     }
 }

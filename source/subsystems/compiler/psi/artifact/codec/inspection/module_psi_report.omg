@@ -6038,6 +6038,46 @@ public data ReopenWorkspace {
     tables: |catalog|::ModuleCatalogTables;
 }
 
+machine inspect_publication(
+    bytes: @[u8],
+    scratch: @mutable ReopenWorkspace
+) -> |mi|::ModuleInspection {
+    |mi|::read(
+        bytes,
+        |closed|::default_load_limits(),
+        @mutable scratch.identities[..],
+        @mutable scratch.declarations[..],
+        @mutable scratch.metadata,
+        @mutable scratch.tables
+    )
+}
+
+// Validate the complete catalog, attached declarations and evidence before
+// reporting a machine count. Local execution has additional requirements.
+public machine verify_publication(
+    bytes: @[u8],
+    scratch: @mutable ReopenWorkspace
+) -> u64 {
+    match inspect_publication(bytes, scratch) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            transition {
+                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> 0,
+                summary.matched_seal_count != summary.seal_count -> 0,
+                _ ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::Machine { id } ->
+                            match id != 0 {
+                                true -> summary.counts.machine_count,
+                                false -> 0
+                            },
+                        _ -> 0
+                    }
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine reopen_publication_in(
     bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
@@ -6047,14 +6087,7 @@ public machine reopen_publication_in(
     requirements: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
-    match |mi|::read(
-            bytes,
-            |closed|::default_load_limits(),
-            @mutable scratch.identities[..],
-            @mutable scratch.declarations[..],
-            @mutable scratch.metadata,
-            @mutable scratch.tables
-        ) {
+    match inspect_publication(bytes, scratch) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let len: u64 = summary.sections.semantic_len;

@@ -153,7 +153,8 @@ machine field(
                     let at: u64 = fields.published +| ordinal;
                     transition {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
-                        source >= program.field_count || source >= program.fields.length || program.fields[source].type_id != op.type_id -> Member { .. },
+                        source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
+                        |types|::applied_field_type(typed, ty, program.fields[source].symbol) != op.type_id -> Member { .. },
                         at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
                         _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }
@@ -266,6 +267,24 @@ public machine borrow_access(
     }
 }
 
+// A dereference used only to reborrow a write-only place has no value.
+// Keep the checked reference as its source. Never construct an owned copy.
+public machine write_reborrow(
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    reference: u32
+) -> bool {
+    let next: u64 = slot +| 1;
+    transition next < program.insts.length && next < (program.inst_count as u64) {
+        false -> false,
+        true -> {
+            let loan: |ir|::LoweredInst = program.insts[next];
+            loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == REF_ACCESS_WRITE_ONLY && loan.type_id == reference && loan.imm_u64 == 0
+                && loan.selection == 0
+        }
+    }
+}
+
 // loans.rs::lent_from. The checked reference expression does not copy a
 // field into a temporary. Its consumer receives the original field path.
 public machine lend(
@@ -288,6 +307,16 @@ public machine lend(
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
         !owned_call_type(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
+        program.insts[source - 1].op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
+            let origin: u64 = program.insts[source - 1].arg_a as u64;
+            let position: u64 = origin -| 1;
+            transition {
+                source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
+                program.insts[position].type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id) -> invalid,
+                whole(values[position]) == 0 || values[position].access != access || values[position].storage != map.ids[key] -> invalid,
+                _ -> values[position]
+            }
+        },
         _ -> {
             mutable path: Projection;
             let target: u64 = source - 1;
@@ -303,7 +332,20 @@ public machine lend(
                     let local: u64 = base.arg_a as u64;
                     let place: u64 = whole(values[root]);
                     transition {
-                        place == 0 || (base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM) -> invalid,
+                        place == 0 -> invalid,
+                        // An immediately borrowed constructor already owns a
+                        // whole place. Its operands are not local indices.
+                        base.op == |ir|::OP_ARRAY_INIT || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_CASE_INIT -> {
+                            let storage: u64 = values[root].storage;
+                            transition {
+                                count != 0 || root != slot -| 1 || access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+                                values[root].access != |tags|::ACCESS_OWNED || storage != map.ids[key] -> invalid,
+                                storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> invalid,
+                                input.structural_types[storage - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                                _ -> Place { id: place, storage: storage, access: access, .. }
+                            }
+                        },
+                        base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
                         program.locals[local - 1].type_id != base.type_id -> invalid,
                         !permits_loan(typed, program.locals[local - 1], access) -> invalid,

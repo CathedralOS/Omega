@@ -139,10 +139,11 @@ public machine read(
                             let place_id: u64 = |projection|::whole(place);
                             let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
                             place_id != 0 && (place.access == |declaration|::ACCESS_SHARED_BORROW || place.access == |declaration|::ACCESS_MUTABLE_BORROW)
-                                && readable_scalar_ref(@typed.pool, program.insts[ref_id - 1].type_id) == inst.type_id && |codec|::push_referent_read(
+                                && readable_scalar_ref(@typed.pool, program.insts[ref_id - 1].type_id) == inst.type_id && |codec|::push_primitive_read(
                                 input,
                                 op,
                                 place_id,
+                                place.storage,
                                 |scalar|::ScalarValue { id: value, scalar_type: to }
                             )
                         },

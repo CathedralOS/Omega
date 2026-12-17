@@ -1218,6 +1218,7 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     let saved_byte: u8 = bufs.out_bytes[24u64];
     bufs.out_bytes[24u64] = saved_byte ^ 255u8;
     require_ok(!local_admission(@bufs.out_bytes[..n], @identity, 1, 1));
+    require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..n]) == 0);
     let tampered_check: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
         @bufs.out_bytes[0u64..first_pub.result.written],
         load_limits,
@@ -1392,6 +1393,23 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.field_applications[0].type_id = concrete;
     resolved.symbol_parent[(parameter - 1) as u64] = feature;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    resolved.symbol_parent[(parameter - 1) as u64] = owner;
+    let scalar_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let scalar_receiver: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, scalar_start, 1);
+    program.locals[0].type_id = scalar_receiver;
+    typed.field_applications[0].receiver = scalar_receiver;
+    typed.field_applications[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let scalar_row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[0];
+    require_ok(scalar_row.name_start <= bufs.workspace.input.name_pool.length && scalar_row.name_len <= bufs.workspace.input.name_pool.length - scalar_row.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[scalar_row.name_start..scalar_row.name_start + scalar_row.name_len],
+        "generic(name(nominal\\(toolchain-owner\\,path\\(Setting\\)\\)),named(name(u64)))"
+    ));
+    typed.field_applications[0].type_id = |typed_table|::TYPE_BOOL;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
@@ -1735,6 +1753,52 @@ public machine test_scalar_array_and_slice_share_the_primitive_row(
     // Equal widths do not make a signed slice a view of unsigned data.
     let signed: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_I64, 0, 0);
     program.insts[3].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, signed, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_shared_borrow_keeps_array_constructor_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, array, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, 1));
+    require_ok(|lowered_ir|::append_arg(@mutable program, 2));
+    let items: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ARRAY_INIT, array, 0, 2, 2);
+    let loan: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BORROW, shared, items, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(items == 4 && loan == 5);
+    require_ok(|lowered_ir|::append_arg(@mutable program, loan));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, |typed_table|::TYPE_UNIT, 2, 2, 1);
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "observe");
+    _ = |lowered_ir|::append_local(@mutable program, 101, shared, true, false);
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: helper,
+        spec_id: 2,
+        param_count: 1,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: body,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_arg_count == 1 && bufs.workspace.input.struct_args[0].place_id == bufs.workspace.input.struct_op_results[0].place_id);
+    require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    program.insts[4].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, array, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    program.insts[4].arg_b = |typed_table|::REF_ACCESS_MUTABLE;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
@@ -3189,6 +3253,8 @@ public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4(
         },
         _ -> require_ok(false)
     };
+    program.insts[2].type_id = |typed_table|::TYPE_U32;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_call_signature(
@@ -7270,7 +7336,8 @@ public machine test_exclusive_join_keeps_each_original_cell(
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     require_ok(bufs.workspace.input.struct_args[0].place_id != bufs.workspace.input.struct_args[1].place_id);
     require_ok(bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_MUTABLE_BORROW);
-    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    require_ok(bufs.workspace.input.struct_ops[4].count_a == 0);
     require_ok(bufs.workspace.input.struct_ops[4].id_a == bufs.workspace.input.structural_params[0].place_id);
     program.insts[12].arg_a = first;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -7559,6 +7626,38 @@ public machine test_whole_replacement_uses_the_declared_referent(
         |projection|::REF_ACCESS_WRITE_ONLY,
         0
     );
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_write_reborrow_keeps_the_parameter_place(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let reference: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |projection|::REF_ACCESS_WRITE_ONLY);
+    let record: u32 = |typed_table|::type_data_a(@typed.pool, reference);
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 100, reference, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    let block: u32 = program.machines[0].entry_block;
+    let source: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, reference, local, 0, 0);
+    let place: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_DEREF, record, source, 0, 0);
+    let loan: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, reference, place, |projection|::REF_ACCESS_WRITE_ONLY, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(loan > 0 && (loan as u64) <= bufs.workspace.value_places.length && (loan as u64) <= program.insts.length);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let slot: u64 = (loan - 1) as u64;
+    require_ok(bufs.workspace.value_places[slot].id == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(bufs.workspace.value_places[slot].access == |declaration|::ACCESS_WRITE_ONLY_BORROW);
+    program.insts[slot].arg_b = |typed_table|::REF_ACCESS_SHARED;
+    program.insts[slot].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, record, |typed_table|::REF_ACCESS_SHARED, 0);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
@@ -8276,7 +8375,8 @@ public machine test_array_slices_scalar_refs_and_ieee_floats(
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(float_ok.ok && float_ok.written > 0);
+    require_ok(float_ok.ok && float_ok.written > 0 && float_ok.written <= bufs.out_bytes.length);
+    require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..float_ok.written]) == 1);
 
     // Negative twin 2: out-of-range `f32` bit pattern (`imm_u64 > u32::MAX`) must be refused.
     match one_f32 > 0 && (one_f32 as u64) <= program_f.insts.length {
@@ -8503,6 +8603,31 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     );
     require_semantic_round_trip(bufs, literal);
     require_ok(bufs.workspace.input.ops[4].kind == |scalar_body|::INTEGER_CONSTANT && bufs.workspace.input.ops[4].constant == 21 && bufs.workspace.input.ops[4].result.scalar_type.width == 32);
+    program_c.machines[0].return_type = |typed_table|::TYPE_I32;
+    program_c.insts[4].type_id = |typed_table|::TYPE_I32;
+    let signed_literal: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_c,
+        @typed_c,
+        @program_c,
+        @verdict_c,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, signed_literal);
+    require_ok(bufs.workspace.input.ops[4].result.scalar_type.signed && bufs.workspace.input.ops[4].constant == 21);
+    program_c.insts[3].imm_u64 = 2147483648;
+    verdict_c.ranges[3] = |checked_verdict|::unsigned_interval(2147483648, 2147483648);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(
+        @resolved_c,
+        @typed_c,
+        @program_c,
+        @verdict_c,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).ok);
+    program_c.machines[0].return_type = |typed_table|::TYPE_U32;
+    program_c.insts[4].type_id = |typed_table|::TYPE_U32;
+    program_c.insts[3].imm_u64 = 21;
     verdict_c.ranges[3] = |checked_verdict|::unsigned_interval(20, 21);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(
         @resolved_c,
@@ -8597,7 +8722,11 @@ public machine test_scalar_cell_referent_read_and_write(
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(ok_rw.ok && ok_rw.written > 0u64);
+    require_ok(ok_rw.ok && ok_rw.written > 0u64 && ok_rw.written <= bufs.out_bytes.length);
+    require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..ok_rw.written]) == 1);
+    require_ok(bufs.workspace.input.path_seg_count == 0);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
     // Negative twin 1: writing through `@u64` (shared borrow) must be refused fail-closed.
     match p_cell > 0u32 && (p_cell as u64) <= program.locals.length && loaded_ref > 0u32 && (loaded_ref as u64) <= program.insts.length {
         true -> {

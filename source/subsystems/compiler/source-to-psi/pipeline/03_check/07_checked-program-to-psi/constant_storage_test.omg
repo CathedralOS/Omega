@@ -93,6 +93,46 @@ machine payload(
     program.fields[index] = |ir|::SourceField { symbol: field, type_id: declared, .. };
 }
 
+public machine test_zero_requires_the_exact_constant_application(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies ConstantStorageTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Gate");
+    let slot: u64 = (owner as u64) -| 1;
+    |fixtures|::require_ok(owner > 0 && slot < program.records.length && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
+    resolved.type_parameters[slot].start.arena_index = 1;
+    resolved.type_parameters[slot].count = 1;
+    typed.data_parameters[slot].arguments = 1;
+    _ = parameter(@mutable resolved, @mutable typed, owner, "Number", 0);
+    let field: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "code");
+    |fixtures|::require_ok(field > 0 && (field as u64) <= typed.sym_types.length);
+    typed.sym_types[(field - 1) as u64] = |types|::TYPE_U8;
+    program.records[slot] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |ir|::SourceField { symbol: field, type_id: |types|::TYPE_U8, .. };
+    program.field_count = 1;
+    let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+    let first: u32 = typed.pool.args_count;
+    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, zero));
+    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 1);
+    typed.field_applications[0] = |types|::FieldApplication { receiver: receiver, symbol: field, type_id: |types|::TYPE_U8 };
+    typed.field_application_count = 1;
+    _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, receiver, 0, 0, 0);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checks|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    program.zeroable_applications[slot] = receiver;
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.zeroable_applications[slot] = 0;
+    program.zeroable_records[slot] = true;
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_locator_widths_authenticate_nested_application_and_array(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
 )
