@@ -379,7 +379,7 @@ pub(super) fn add_contract_root_defaults<'types>(
         pending.push(DataSubject {
             carrier,
             subject: default_subject,
-            prefix: Vec::new(),
+            prefix: (0, 0),
             clauses: &carrier.requires,
         });
     }
@@ -387,7 +387,7 @@ pub(super) fn add_contract_root_defaults<'types>(
         pending.push(DataSubject {
             carrier,
             subject: root.place,
-            prefix: Vec::new(),
+            prefix: (0, 0),
             clauses: contract_clauses,
         });
     }
@@ -401,7 +401,7 @@ pub(super) fn add_contract_root_defaults<'types>(
             let root_subject = DataSubject {
                 carrier,
                 subject: default_subject,
-                prefix: Vec::new(),
+                prefix: (0, 0),
                 clauses: &carrier.requires,
             };
             let clauses = carrier
@@ -420,7 +420,7 @@ pub(super) fn add_contract_root_defaults<'types>(
 struct DataSubject<'types, 'clauses> {
     carrier: &'types StructuralTypeDeclaration,
     subject: PlaceId,
-    prefix: Vec<Segment>,
+    prefix: (u32, u32),
     clauses: &'clauses [Proposition],
 }
 
@@ -443,19 +443,68 @@ fn clause_storage(term: &ScalarTerm) -> Option<(Version, PlaceId, &[Segment])> {
     }
 }
 
+#[derive(Default)]
+struct ObservedInlineSpans {
+    segments: Vec<Segment>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl ObservedInlineSpans {
+    fn clear(&mut self) {
+        self.segments.clear();
+        self.spans.clear();
+    }
+
+    fn push(&mut self, owners: &[Segment]) {
+        let start = u32::try_from(self.segments.len())
+            .expect("ObservedInlineSpans segment offset fits in u32");
+        let len =
+            u32::try_from(owners.len()).expect("ObservedInlineSpans segment length fits in u32");
+        self.segments.extend_from_slice(owners);
+        self.spans.push((start, len));
+    }
+
+    fn sort_and_dedup(&mut self) {
+        if self.spans.len() <= 1 {
+            return;
+        }
+        let segments = &self.segments;
+        let span_slice = |&(start, len): &(u32, u32)| {
+            let start = start as usize;
+            &segments[start..start + len as usize]
+        };
+        if !self
+            .spans
+            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+        {
+            self.spans
+                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+        }
+        self.spans.dedup_by(|a, b| span_slice(a) == span_slice(b));
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[Segment]> {
+        self.spans.iter().map(|&(start, len)| {
+            let start = start as usize;
+            &self.segments[start..start + len as usize]
+        })
+    }
+}
+
 impl DataSubject<'_, '_> {
-    fn observed_inline_paths(&self) -> Vec<Vec<Segment>> {
-        let mut paths = Vec::new();
+    fn observed_inline_paths_into(&self, paths: &mut ObservedInlineSpans) {
+        paths.clear();
+        let has_prefix = self.prefix.1 != 0;
         for clause in self
             .clauses
             .iter()
-            .filter(|clause| self.prefix.is_empty() || self.inline_clause(clause))
+            .filter(|clause| !has_prefix || self.inline_clause(clause))
         {
             clause.visit_scalar_terms(|term| {
                 let Some((version, root, path)) = clause_storage(term) else {
                     return;
                 };
-                if version != Version::Current && !self.prefix.is_empty() {
+                if version != Version::Current && has_prefix {
                     return;
                 }
                 let owners = if matches!(term, ScalarTerm::ViewExtent { .. }) {
@@ -464,17 +513,11 @@ impl DataSubject<'_, '_> {
                     path.split_last().map_or(&[][..], |(_, owners)| owners)
                 };
                 if root == self.subject && !owners.is_empty() {
-                    paths.push(owners.to_vec());
+                    paths.push(owners);
                 }
             });
         }
-        if paths.len() > 1 {
-            if !paths.is_sorted() {
-                paths.sort_unstable();
-            }
-            paths.dedup();
-        }
-        paths
+        paths.sort_and_dedup();
     }
 
     fn inline_clause(&self, clause: &Proposition) -> bool {
@@ -516,29 +559,30 @@ where
 {
     let types = &scope.module.types.structural_types;
     let mut visited = VisitedCarrierPrefixes::default();
+    let mut observed_paths = ObservedInlineSpans::default();
     let mut defaults = Vec::new();
     while let Some(subject) = pending.pop() {
         // A finite inline value has no type repeated on one storage path.
-        if subject.prefix.len() >= types.len() {
+        if (subject.prefix.1 as usize) >= types.len() {
             return Err(scope.error(
                 BindingError::Malformed("contract projection has a cyclic inline carrier"),
                 "data domain",
             ));
         }
-        for path in subject.observed_inline_paths() {
+        subject.observed_inline_paths_into(&mut observed_paths);
+        for path in observed_paths.iter() {
             let declarations = ordered_declarations(ordered, types);
             let lookup = |id| lookup_unique_declaration(declarations, id);
             let selected = terminal_semantics::visit_canonical_inline_carriers(
                 declarations.iter().copied(),
                 lookup,
                 subject.carrier,
-                &path,
+                path,
                 |depth, carrier| {
                     if carrier.requires.is_empty() {
                         return;
                     }
-                    let prefix = [subject.prefix.as_slice(), &path[..depth]].concat();
-                    if visited.insert(prefix.clone()) {
+                    if let Some(prefix) = visited.insert_concat(subject.prefix, &path[..depth]) {
                         pending.push(DataSubject {
                             carrier,
                             subject: default_subject,
@@ -555,7 +599,7 @@ where
                 ));
             }
         }
-        if !subject.prefix.is_empty() {
+        if subject.prefix.1 != 0 {
             defaults.push(subject);
         }
     }
@@ -563,13 +607,16 @@ where
         defaults.sort_unstable_by(|left, right| {
             right
                 .prefix
-                .len()
-                .cmp(&left.prefix.len())
-                .then_with(|| left.prefix.cmp(&right.prefix))
+                .1
+                .cmp(&left.prefix.1)
+                .then_with(|| visited.slice(left.prefix).cmp(visited.slice(right.prefix)))
         });
     }
-    for mut default in defaults {
-        scope.subject_prefix = std::mem::take(&mut default.prefix);
+    for default in defaults {
+        scope.subject_prefix.clear();
+        scope
+            .subject_prefix
+            .extend_from_slice(visited.slice(default.prefix));
         let clauses = default
             .clauses
             .iter()
@@ -637,7 +684,7 @@ fn data_domains<'a>(
             .map(|(subject, clauses)| DataSubject {
                 carrier: declared,
                 subject,
-                prefix: Vec::new(),
+                prefix: (0, 0),
                 clauses,
             })
             .collect();
@@ -667,17 +714,34 @@ const EMPTY_VISITED_PREFIX_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct VisitedCarrierPrefixes {
-    entries: Vec<(
-        u64,
-        Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
-    )>,
+    segments: Vec<Segment>,
+    entries: Vec<(u64, u32, u32)>,
     slots: Option<Box<[u32]>>,
 }
 
 impl VisitedCarrierPrefixes {
-    fn prefix_hash(prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment]) -> u64 {
-        use std::hash::BuildHasher;
-        arena::BuildIndexHasher.hash_one(prefix)
+    fn slice(&self, span: (u32, u32)) -> &[Segment] {
+        let start = span.0 as usize;
+        &self.segments[start..start + span.1 as usize]
+    }
+
+    fn prefix_hash_parts(head: &[Segment], tail: &[Segment]) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut hasher = arena::BuildIndexHasher.build_hasher();
+        (head.len() + tail.len()).hash(&mut hasher);
+        for segment in head {
+            segment.hash(&mut hasher);
+        }
+        for segment in tail {
+            segment.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    fn matches_parts(existing: &[Segment], head: &[Segment], tail: &[Segment]) -> bool {
+        existing.len() == head.len() + tail.len()
+            && existing[..head.len()] == *head
+            && existing[head.len()..] == *tail
     }
 
     fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
@@ -696,14 +760,22 @@ impl VisitedCarrierPrefixes {
         }
     }
 
-    fn contains(
+    fn contains_parts(
         &self,
-        prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        head_start: usize,
+        head_end: usize,
+        tail: &[Segment],
         hash: u64,
     ) -> bool {
+        let head = &self.segments[head_start..head_end];
         let Some(slots) = self.slots.as_deref() else {
-            return self.entries.iter().any(|(entry_hash, existing)| {
-                *entry_hash == hash && existing.as_slice() == prefix
+            return self.entries.iter().any(|&(entry_hash, start, len)| {
+                entry_hash == hash
+                    && Self::matches_parts(
+                        &self.segments[start as usize..start as usize + len as usize],
+                        head,
+                        tail,
+                    )
             });
         };
         let mask = slots.len() - 1;
@@ -713,8 +785,14 @@ impl VisitedCarrierPrefixes {
             if slot_value == EMPTY_VISITED_PREFIX_SLOT {
                 return false;
             }
-            let (entry_hash, existing) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && existing.as_slice() == prefix {
+            let (entry_hash, start, len) = self.entries[slot_value as usize];
+            if entry_hash == hash
+                && Self::matches_parts(
+                    &self.segments[start as usize..start as usize + len as usize],
+                    head,
+                    tail,
+                )
+            {
                 return true;
             }
             slot_position = (slot_position + 1) & mask;
@@ -723,19 +801,31 @@ impl VisitedCarrierPrefixes {
 
     fn rebuild_slots(&mut self, capacity: usize) {
         let mut slots = vec![EMPTY_VISITED_PREFIX_SLOT; capacity].into_boxed_slice();
-        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+        for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry_hash, entry_index);
         }
         self.slots = Some(slots);
     }
 
-    fn insert(&mut self, prefix: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>) -> bool {
-        let hash = Self::prefix_hash(&prefix);
-        if self.contains(&prefix, hash) {
-            return false;
+    fn insert_concat(&mut self, head_span: (u32, u32), tail: &[Segment]) -> Option<(u32, u32)> {
+        let head_start = head_span.0 as usize;
+        let head_len = head_span.1 as usize;
+        let head_end = head_start + head_len;
+        let hash = Self::prefix_hash_parts(&self.segments[head_start..head_end], tail);
+        if self.contains_parts(head_start, head_end, tail, hash) {
+            return None;
         }
+        let new_start = u32::try_from(self.segments.len())
+            .expect("VisitedCarrierPrefixes segment offset fits in u32");
+        let new_len = u32::try_from(head_len + tail.len())
+            .expect("VisitedCarrierPrefixes segment length fits in u32");
+        self.segments.reserve(head_len + tail.len());
+        if head_len > 0 {
+            self.segments.extend_from_within(head_start..head_end);
+        }
+        self.segments.extend_from_slice(tail);
         let entry_index = self.entries.len();
-        self.entries.push((hash, prefix));
+        self.entries.push((hash, new_start, new_len));
         let entry_count = self.entries.len();
         if entry_count > VISITED_PREFIX_INLINE_THRESHOLD {
             match self.slots.as_deref_mut() {
@@ -755,6 +845,6 @@ impl VisitedCarrierPrefixes {
                 }
             }
         }
-        true
+        Some((new_start, new_len))
     }
 }
