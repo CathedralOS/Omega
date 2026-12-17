@@ -1949,19 +1949,18 @@ fn validate_package_type_application(
         for (arg_index, &arg_handle) in arg_handles.iter().enumerate() {
             if let TypeReferenceNode::SomeOpening(ident) =
                 ast.type_references.type_reference(arg_handle)
-            {
-                if !matches!(
+                && !matches!(
                     type_params.get(arg_index).map(|param| &param.kind),
                     Some(TypeParameterKind::SomeType)
-                ) {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::InvalidConstructorApplication,
-                        ident.source_span(),
-                        None,
-                        Some(target),
-                    );
-                }
+                )
+            {
+                SideTableSymbolIndex::record_refusal(
+                    sink.side_table,
+                    ResolveRefusalKind::InvalidConstructorApplication,
+                    ident.source_span(),
+                    None,
+                    Some(target),
+                );
             }
         }
     } else if hidden_some_count > 0 && arg_handles.len() != public_count {
@@ -2957,50 +2956,6 @@ fn resolve_expression(
     }
 }
 
-fn designated_build_operation_for_call(
-    ast: &SyntaxTrees,
-    call: &TableCallExpression,
-) -> Option<language_core::build_operations::BuildOperation> {
-    if !call.receiver.is_valid() || call.machine_arguments.is_empty() {
-        return None;
-    }
-    let operation =
-        language_core::build_operations::BuildOperation::from_call_target(call.target.as_str(ast))?;
-    if operation == language_core::build_operations::BuildOperation::TestGroupRegistration {
-        if call.target_is_static {
-            return None;
-        }
-        let is_tests_facet = match ast.expressions.expression(call.receiver) {
-            ExpressionNode::Member(member) => {
-                member.case_variant.is_none() && member.member.as_str(ast) == "tests"
-            }
-            ExpressionNode::Name {
-                members,
-                application: None,
-            } => {
-                let parts = ast.expressions.identifier_path_members(*members);
-                parts.len() >= 2 && parts.last().is_some_and(|part| part.as_str(ast) == "tests")
-            }
-            _ => false,
-        };
-        return is_tests_facet.then_some(operation);
-    }
-    if !call.target_is_static {
-        return None;
-    }
-    let ExpressionNode::Name {
-        members,
-        application: None,
-    } = ast.expressions.expression(call.receiver)
-    else {
-        return None;
-    };
-    let [owner] = ast.expressions.identifier_path_members(*members) else {
-        return None;
-    };
-    (owner.as_str(ast) == "Build").then_some(operation)
-}
-
 /// Product declarations have no Build value. Only a selected core query can
 /// defer the original, unapplied name to lookup in the Product source graph.
 fn product_description_operation(
@@ -3189,8 +3144,16 @@ fn resolve_call_expression(
     let designated_build_operation = build_call
         .and_then(|operation| operation.selection())
         .or_else(|| {
-            designated_build_operation_for_call(ast, call)
-                .filter(|operation| operation.uses_tests_facet())
+            // Test operands belong to the Product graph. Typing authenticates the
+            // receiver before recording the operation on this expression.
+            (symbols.is_build_scope_source(source_id)
+                && call.receiver.is_valid()
+                && !call.target_is_static
+                && !call.machine_arguments.is_empty()
+                && language_core::build_operations::BuildFacet::BuildTests
+                    .method(call.target.as_str(ast))
+                    == Some(language_core::build_operations::BuildFacetMethod::Group))
+            .then_some(BuildOperation::TestGroupRegistration)
         });
     for (position, static_arg) in call.machine_arguments.iter().enumerate() {
         // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,

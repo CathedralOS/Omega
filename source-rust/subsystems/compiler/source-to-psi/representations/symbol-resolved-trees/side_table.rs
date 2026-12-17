@@ -458,6 +458,7 @@ pub enum CoreObservation {
 /// with the same spelling never inherit compiler-defined typing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum IntrinsicDeclaration {
+    BuildFacet(language_core::build_operations::BuildFacet),
     CompositionMode,
     TypeWitness,
     Strict,

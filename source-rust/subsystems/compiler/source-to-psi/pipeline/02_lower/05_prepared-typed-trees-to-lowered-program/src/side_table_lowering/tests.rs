@@ -6300,13 +6300,24 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     typed.bind_expression_type(dense_index.expression_slot(call2).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    let caller = prepared
+        .register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        )
+        .unwrap();
+    for handle in [call1, call2] {
+        assert!(prepared.record_closed_call(
+            caller,
+            dense_index.expression_slot(handle).unwrap(),
+            prepared_source::side_table::PreparedCallTarget::Boundary {
+                application_id: length.raw()
+            }
+        ));
+    }
 
     let elaboration = lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
@@ -6369,13 +6380,22 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     neg_resolved.bind_item_symbol(&neg_dense, neg_machine, machine_sym);
     neg_typed
         .bind_type_reference_type(neg_dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
-    neg_prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        neg_dense.expressions.len() as u32,
-    );
+    let invalid_caller = neg_prepared
+        .register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            neg_dense.expressions.len() as u32,
+        )
+        .unwrap();
+    assert!(neg_prepared.record_closed_call(
+        invalid_caller,
+        neg_dense.expression_slot(neg_call).unwrap(),
+        prepared_source::side_table::PreparedCallTarget::Boundary {
+            application_id: length.raw()
+        }
+    ));
     let refusal = lower_from_side_tables(SideTableLoweringInput {
         syntax: &neg_syntax,
         dense_index: &neg_dense,

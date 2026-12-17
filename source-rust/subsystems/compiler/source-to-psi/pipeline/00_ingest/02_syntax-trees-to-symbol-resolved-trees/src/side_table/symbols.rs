@@ -677,11 +677,20 @@ impl SideTableSymbolIndex {
             });
             let intrinsic = match record.kind {
                 SideTableSymbolKind::Data
-                    if name == "CompositionMode"
-                        && record.parent.is_some()
-                        && record.parent == self.build_prelude_module =>
+                    if record.parent.is_some()
+                        && record.parent == self.build_prelude_module
+                        && self.is_toolchain_source(record.source_id) =>
                 {
-                    Intrinsic::CompositionMode
+                    if name == "CompositionMode" {
+                        Intrinsic::CompositionMode
+                    } else {
+                        Intrinsic::BuildFacet(
+                            match language_core::build_operations::BuildFacet::installed(name) {
+                                Some(facet) => facet,
+                                None => continue,
+                            },
+                        )
+                    }
                 }
                 SideTableSymbolKind::Machine
                     if module == Some(BundledFile::CoreAtomic) && name == "fence" =>

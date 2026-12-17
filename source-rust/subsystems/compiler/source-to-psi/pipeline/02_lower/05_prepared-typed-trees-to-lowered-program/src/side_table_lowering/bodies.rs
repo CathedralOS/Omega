@@ -4883,11 +4883,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         _ => (None, operand),
                     };
                     if let Some(intrinsic) = meaning
-                        && let Ok(decl_path) =
-                            terminal_semantics::numeric_primitives::declaration_path(intrinsic)
+                        && let Ok(declaration) =
+                            terminal_semantics::numeric_primitives::float_declaration(intrinsic)
                         && let Some(boundary) =
                             self.context
-                                .numeric_conversion(&decl_path, from_scalar, to_scalar)
+                                .numeric_conversion(declaration, from_scalar, to_scalar)
                     {
                         let callee = CallTarget::Boundary {
                             boundary,
@@ -5062,11 +5062,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         _ => raw_recv,
                     };
                     let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let Some(field_index) =
                         self.context
@@ -5077,11 +5079,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .position(|name| name == &target_name)
                             })
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let Some(field_ty) = self
                         .context
@@ -5090,21 +5094,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .and_then(|rec| rec.fields().get(field_index))
                         .map(|field| field.value_type)
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let field_source = self.origin_for_expression(call.callee);
                     let field_ty =
                         self.opened_field(recv_rec_id, &base_recv, field_ty, field_source)?;
                     let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     receiver_consumed_by_callable_field = true;
                     CallTarget::Selected {
@@ -5172,22 +5180,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
                         callable_expr.result
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     CallTarget::Selected {
                         callable: Box::new(callable_expr),
                         contract,
                     }
                 } else {
-                    return Err(refuse(
+                    let mut error = refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Call("unresolved call target in PreparedSideTable"),
-                    ));
+                    );
+                    error.source_span = source.span();
+                    return Err(error);
                 };
 
                 self.collected_calls.push(SideTableCallSite {

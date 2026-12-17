@@ -552,57 +552,6 @@ struct ConformanceMethodRecord {
     member_index: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BuildFacetKind {
-    BuildLog,
-    BuildDeclarations,
-    BuildTests,
-    TestGroupSettings,
-    RequiredOutput,
-    ProductTypeSchema,
-    ProductProviderRef,
-    Optimizations,
-}
-
-impl BuildFacetKind {
-    fn from_data_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "BuildLog" => Self::BuildLog,
-            "BuildDeclarations" => Self::BuildDeclarations,
-            "BuildTests" => Self::BuildTests,
-            "TestGroupSettings" => Self::TestGroupSettings,
-            "RequiredOutput" => Self::RequiredOutput,
-            "ProductTypeSchema" => Self::ProductTypeSchema,
-            "ProductProviderRef" => Self::ProductProviderRef,
-            "Optimizations" => Self::Optimizations,
-            _ => return None,
-        })
-    }
-
-    fn allows_method(self, method_name: &str) -> bool {
-        match self {
-            Self::BuildLog => method_name == "write_line",
-            Self::BuildDeclarations => matches!(method_name, "entry" | "schema" | "provider"),
-            Self::BuildTests => method_name == "group",
-            Self::TestGroupSettings => matches!(
-                method_name,
-                "engine"
-                    | "tag"
-                    | "stdin"
-                    | "stdout"
-                    | "stderr"
-                    | "file"
-                    | "directory"
-                    | "private_filesystem"
-            ),
-            Self::RequiredOutput | Self::ProductTypeSchema | Self::ProductProviderRef => {
-                method_name == "path"
-            }
-            Self::Optimizations => matches!(method_name, "enable" | "emit_report"),
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
@@ -614,7 +563,6 @@ struct DeclarationIndex {
     trait_items: Vec<(u32, ItemHandle)>,
     fixed_array_extent_calls: Vec<ExpressionHandle>,
     atomic_type_symbols: Vec<u32>,
-    build_facet_type_symbols: Vec<(u32, BuildFacetKind)>,
 }
 
 /// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
@@ -800,12 +748,6 @@ impl DeclarationIndex {
         index.atomic_type_symbols.sort_unstable();
         index.atomic_type_symbols.dedup();
         index
-            .build_facet_type_symbols
-            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
-        index
-            .build_facet_type_symbols
-            .dedup_by_key(|(symbol_id, _)| *symbol_id);
-        index
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -828,12 +770,9 @@ impl DeclarationIndex {
             .map_or(NONE_SENTINEL, |symbol| symbol.raw());
 
         match syntax.items.item(item_handle) {
-            Item::Data(data) => {
+            Item::Data(_) => {
                 if symbol_id != NONE_SENTINEL {
                     self.data_items.push((symbol_id, item_handle));
-                    if let Some(facet) = BuildFacetKind::from_data_name(data.name.as_str(syntax)) {
-                        self.build_facet_type_symbols.push((symbol_id, facet));
-                    }
                 }
             }
             Item::Trait(_) => {
@@ -990,21 +929,6 @@ impl DeclarationIndex {
     #[inline]
     fn is_atomic_type_symbol(&self, symbol_id: u32) -> bool {
         symbol_id != NONE_SENTINEL && self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
-    }
-
-    #[inline]
-    fn is_build_facet_method(&self, symbol_id: u32, method_name: &str) -> bool {
-        if symbol_id == NONE_SENTINEL {
-            return false;
-        }
-        self.build_facet_type_symbols
-            .binary_search_by_key(&symbol_id, |&(id, _)| id)
-            .ok()
-            .is_some_and(|position| {
-                self.build_facet_type_symbols[position]
-                    .1
-                    .allows_method(method_name)
-            })
     }
 
     #[inline]
@@ -4580,10 +4504,7 @@ fn close_specializations(
                                 || (is_data_carrier
                                     && ((index.is_atomic_type_symbol(carrier_row.data_first)
                                         && is_builtin_atomic_method(method_name))
-                                        || index.is_build_facet_method(
-                                            carrier_row.data_first,
-                                            method_name,
-                                        )
+                                        || typed.build_method(global_slot).is_some()
                                         || data_symbol_has_callable_field(
                                             syntax,
                                             dense_index,

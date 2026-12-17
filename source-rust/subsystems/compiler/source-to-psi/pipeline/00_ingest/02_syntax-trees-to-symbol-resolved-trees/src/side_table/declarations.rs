@@ -1025,7 +1025,7 @@ fn index_item(
             let source_id = domain.name.source_span().source_id;
             let leaf_domain_name = domain
                 .qualified_member
-                .as_ref()
+                .as_deref()
                 .unwrap_or(&domain.name)
                 .as_str(ast);
             let name_id = symbols.names.intern(leaf_domain_name);

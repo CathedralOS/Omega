@@ -231,6 +231,11 @@ fn extract_build_companions(
                             selecting_machine = Some(*author);
                             match (operation, method, locator) {
                                 (
+                                    BuildOperation::TestGroupRegistration,
+                                    Selection::PrepareTests | Selection::RegisterTestGroup,
+                                    None,
+                                ) => {}
+                                (
                                     BuildOperation::ProviderSelection,
                                     Selection::SelectProvider | Selection::SelectProviderOption,
                                     None,
@@ -330,7 +335,7 @@ fn extract_build_companions(
                                     ));
                                 }
                             }
-                            if method == Selection::Prepare {
+                            if matches!(method, Selection::Prepare | Selection::PrepareTests) {
                                 companions.declarations.push(Arc::clone(&request));
                             }
                             BuildSelectionRequest::Declaration(request)

@@ -519,12 +519,14 @@ impl SyntaxCopy<'_> {
                 index_arguments: self
                     .copy_type_reference_handle_span(other, domain.index_arguments),
                 is_public: domain.is_public,
-                alias: domain.alias.as_ref().map(|alias| DomainAliasDefinition {
-                    constituents: alias
-                        .constituents
-                        .iter()
-                        .map(|constituent| self.copy_item_identifier_span(other, *constituent))
-                        .collect(),
+                alias: domain.alias.as_ref().map(|alias| {
+                    Box::new(DomainAliasDefinition {
+                        constituents: alias
+                            .constituents
+                            .iter()
+                            .map(|constituent| self.copy_item_identifier_span(other, *constituent))
+                            .collect(),
+                    })
                 }),
                 cleanup_selection: domain
                     .cleanup_selection

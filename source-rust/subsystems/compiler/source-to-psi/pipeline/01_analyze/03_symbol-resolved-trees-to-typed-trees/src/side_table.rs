@@ -1778,60 +1778,79 @@ impl<'input> SideTableTyper<'input> {
         method_name: &str,
         type_argument_count: usize,
         argument_handles: &[ExpressionHandle],
-        _span: SourceSpan,
+        handle: ExpressionHandle,
     ) -> Option<TypeId> {
-        let owner_name = self
-            .data_names
-            .iter()
-            .find_map(|(sym, name)| (*sym == owner_symbol).then_some(name.as_str()))?;
-        let result_ty = match (owner_name, method_name) {
-            ("BuildTests", "group") => {
+        use language_core::build_operations::{BuildFacet as Facet, BuildFacetMethod as Method};
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration::BuildFacet;
+        let BuildFacet(facet) = self.resolved.intrinsic(owner_symbol)? else {
+            return None;
+        };
+        let method = facet.method(method_name)?;
+        let installed = |expected| {
+            let mut matches = self
+                .resolved
+                .intrinsics
+                .iter()
+                .filter_map(|&(symbol, intrinsic)| {
+                    (intrinsic == BuildFacet(expected)).then_some(symbol.raw())
+                });
+            let symbol = matches.next()?;
+            matches.next().is_none().then_some(symbol)
+        };
+        let result = match method {
+            Method::Group => {
                 if !argument_handles.is_empty() || !matches!(type_argument_count, 1 | 2) {
                     return None;
                 }
-                self.lookup_data_symbol_by_name("TestGroupSettings")
-                    .map(|sym| self.typed.type_pool.intern_data(sym))
-                    .map(|data_ty| {
-                        self.typed
-                            .type_pool
-                            .intern_reference(data_ty, REFERENCE_ACCESS_MUTABLE)
-                    })
-                    .unwrap_or(TypeId::UNIT)
+                let settings = self
+                    .typed
+                    .type_pool
+                    .intern_data(installed(Facet::TestGroupSettings)?);
+                self.typed
+                    .type_pool
+                    .intern_reference(settings, REFERENCE_ACCESS_MUTABLE)
             }
-            ("BuildLog", "write_line")
-            | (
-                "TestGroupSettings",
-                "engine" | "tag" | "stdin" | "stdout" | "stderr" | "file" | "directory"
-                | "private_filesystem",
-            )
-            | ("Optimizations", "enable" | "emit_report") => TypeId::UNIT,
-            ("BuildDeclarations", "entry") => self
-                .lookup_data_symbol_by_name("ProductEntryRef")
-                .map(|sym| self.typed.type_pool.intern_data(sym))
-                .unwrap_or(TypeId::UNIT),
-            ("BuildDeclarations", "schema") => self
-                .lookup_data_symbol_by_name("ProductTypeSchema")
-                .map(|sym| self.typed.type_pool.intern_data(sym))
-                .unwrap_or(TypeId::UNIT),
-            ("BuildDeclarations", "provider") => self
-                .lookup_data_symbol_by_name("ProductProviderRef")
-                .map(|sym| self.typed.type_pool.intern_data(sym))
-                .unwrap_or(TypeId::UNIT),
-            ("RequiredOutput" | "ProductTypeSchema" | "ProductProviderRef", "path") => {
+            Method::Entry => self
+                .typed
+                .type_pool
+                .intern_data(installed(Facet::ProductEntryRef)?),
+            Method::Schema => self
+                .typed
+                .type_pool
+                .intern_data(installed(Facet::ProductTypeSchema)?),
+            Method::Provider => self
+                .typed
+                .type_pool
+                .intern_data(installed(Facet::ProductProviderRef)?),
+            Method::RequiredOutputPath
+            | Method::ProductTypeSchemaPath
+            | Method::ProductProviderRefPath => {
                 if !argument_handles.is_empty() {
                     return None;
                 }
-                let byte_slice = self.typed.type_pool.intern_slice(TypeId::U8);
+                let bytes = self.typed.type_pool.intern_slice(TypeId::U8);
                 self.typed
                     .type_pool
-                    .intern_reference(byte_slice, REFERENCE_ACCESS_SHARED)
+                    .intern_reference(bytes, REFERENCE_ACCESS_SHARED)
             }
-            _ => return None,
+            Method::Engine
+            | Method::Tag
+            | Method::Stdin
+            | Method::Stdout
+            | Method::Stderr
+            | Method::File
+            | Method::Directory
+            | Method::PrivateFilesystem
+            | Method::WriteLine
+            | Method::Enable
+            | Method::EmitReport => TypeId::UNIT,
         };
-        for &arg in argument_handles {
-            let _ = self.type_expression(arg, None);
+        for &argument in argument_handles {
+            self.type_expression(argument, None)?;
         }
-        Some(result_ty)
+        self.typed
+            .record_build_method(self.dense_index.expression_slot(handle)?, method);
+        Some(result)
     }
 
     /// Check the installed stub's unit placeholder and its own record type.
@@ -8344,7 +8363,7 @@ impl<'input> SideTableTyper<'input> {
                     method_name,
                     call.machine_arguments.len(),
                     argument_handles,
-                    span,
+                    handle,
                 )
             {
                 return Some(result_ty);

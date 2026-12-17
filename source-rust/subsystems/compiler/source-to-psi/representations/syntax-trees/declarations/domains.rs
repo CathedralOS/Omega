@@ -10,12 +10,12 @@ use crate::item::*;
 pub struct DomainDefinition {
     pub name: Identifier,
     /// Authored member retained before the parser includes a carrier or parent.
-    pub qualified_member: Option<Identifier>,
+    pub qualified_member: Option<Box<Identifier>>,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub target_type: crate::types::TypeReferenceHandle,
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub is_public: bool,
-    pub alias: Option<DomainAliasDefinition>,
+    pub alias: Option<Box<DomainAliasDefinition>>,
     pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
     /// The policy named after `access`: its plan states who may
     /// introduce the domain and who may read or write what it governs.

@@ -281,6 +281,14 @@ pub(crate) fn lower_declarations_and_signatures(
         if is_imported_boundary
             && let Some(ref info) = reachable_info
             && !info.symbols.contains(&symbol_id)
+            && !SymbolId::new(symbol_id)
+                .and_then(|symbol| context.resolved.machine_overload(symbol))
+                .is_some_and(|overload| {
+                    context.resolved.machine_overloads.iter().any(|member| {
+                        member.group == overload.group
+                            && info.symbols.contains(&member.machine_symbol.raw())
+                    })
+                })
         {
             continue;
         }

@@ -1729,7 +1729,7 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
 
 #[test]
 fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
-    let run_facet_call = |facet_name: &str, method_name: &str| {
+    let run_facet_call = |facet_name: &str, method_name: &str, installed: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let facet_data_item =
             syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
@@ -1796,31 +1796,44 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
         );
         let receiver_slot = dense.expression_slot(receiver_expr).unwrap();
         typed.bind_expression_type(receiver_slot, facet_type);
+        if installed
+            && let Some(method) = language_core::build_operations::BuildFacet::installed(facet_name)
+                .and_then(|facet| facet.method(method_name))
+        {
+            typed.record_build_method(dense.expression_slot(call_expr).unwrap(), method);
+        }
 
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
 
     assert!(
-        run_facet_call("BuildLog", "write_line").is_ok(),
+        run_facet_call("BuildLog", "write_line", true).is_ok(),
         "BuildLog::write_line facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildTests", "group").is_ok(),
+        run_facet_call("BuildTests", "group", false)
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "a same-named user record cannot register tests"
+    );
+    assert!(
+        run_facet_call("BuildTests", "group", true).is_ok(),
         "BuildTests::group facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildDeclarations", "entry").is_ok(),
+        run_facet_call("BuildDeclarations", "entry", true).is_ok(),
         "BuildDeclarations::entry facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildLog", "nonexistent")
+        run_facet_call("BuildLog", "nonexistent", true)
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
         "unknown BuildLog method must fail closed with UnresolvedCallTarget"
     );
     assert!(
-        run_facet_call("OrdinaryData", "write_line")
+        run_facet_call("OrdinaryData", "write_line", true)
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),

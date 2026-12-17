@@ -753,11 +753,11 @@ fn named_issuer_and_raw_identity_contract_twins() {
         ),
         (
             format!("{floats}/float_signed_zeros_bad.omg"),
-            "cannot prove ensures clause",
+            "cannot prove ensures contract for exit",
         ),
         (
             format!("{floats}/float_eq_to_identity_bad.omg"),
-            "cannot prove ensures clause",
+            "cannot prove ensures contract for exit",
         ),
     ] {
         let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
@@ -853,7 +853,7 @@ fn access_policy_contract_refusals() {
         ),
         (
             "finite_family_owned_field/invalid_local",
-            "cannot prove ensures clause",
+            "cannot prove ensures contract for exit",
         ),
         (
             "may_write_computed_receiver/invalid_local",
@@ -864,7 +864,7 @@ fn access_policy_contract_refusals() {
         ("progress_selector/invalid_inherited", termination),
         (
             "scalar_boundary_parameter/invalid_local",
-            "cannot prove requires clause",
+            "cannot prove requires contract for call issue",
         ),
         (
             "scalar_domain_call_guarantee/invalid_local",
@@ -3697,7 +3697,7 @@ fn use_import_tail_applied_callable_and_float_meaning_twins() {
         )
         .expect_err("wrong operation or unsatisfied type requirement must fail");
         let reason = if family == "float_meaning_result" {
-            "cannot prove ensures clause"
+            "cannot prove ensures contract for exit"
         } else {
             "TypeMismatch"
         };
@@ -3730,9 +3730,8 @@ fn use_import_tail_recursive_predicate_follows_statement_subjects() {
     std::fs::remove_dir(directory).unwrap();
     let errors = result.expect_err("an inversion must invalidate the seed guarantee");
     assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot prove ensures clause")),
+        errors.iter().any(|error| error.refusal_kind
+            == Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())),
         "{errors:?}"
     );
 }
@@ -3776,9 +3775,8 @@ machine main() crashes? Trap {
         panic!("a false default guarantee must be refused");
     };
     assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot prove ensures clause")),
+        errors.iter().any(|error| error.refusal_kind
+            == Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())),
         "{errors:?}"
     );
 }

@@ -39,16 +39,6 @@ impl BoundaryDeclarationSource {
         &self.semantic
     }
 
-    pub(crate) fn numeric_name(&self, core_sources: &[source_text::SourceId]) -> Option<&str> {
-        match self.origin {
-            BoundaryOrigin::Authored(source) if core_sources.contains(&source) => {
-                Some(&self.machine)
-            }
-            BoundaryOrigin::FloatOperator => Some(&self.machine),
-            _ => None,
-        }
-    }
-
     pub(crate) fn set_declared_types(&mut self, parameters: Vec<String>, result: String) {
         self.parameter_types = parameters;
         self.result_type = result;

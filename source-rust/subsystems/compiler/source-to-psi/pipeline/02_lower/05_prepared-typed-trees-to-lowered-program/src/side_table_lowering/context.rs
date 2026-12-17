@@ -258,8 +258,8 @@ pub(crate) struct SideTableContext<'a> {
     type_to_callable_contract: Vec<Option<CallableContractId>>,
     /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
     machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
-    /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
-    name_to_boundary: Vec<(String, BoundaryMachineId)>,
+    /// Each member of a source overload set shares its declared group symbol.
+    boundary_groups: Vec<(BoundaryMachineId, SymbolId)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
     /// Installed requests never participate in name or overload fallback.
     pub(super) build_requests: Vec<(BoundaryMachineId, SymbolId, BuildRequestOperation)>,
@@ -396,7 +396,7 @@ impl<'a> SideTableContext<'a> {
             selection_to_call: Vec::new(),
             type_to_callable_contract: vec![None; initial_type_capacity],
             machine_to_descriptor: Vec::new(),
-            name_to_boundary: Vec::new(),
+            boundary_groups: Vec::new(),
             lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
             build_protocols: Vec::new(),
@@ -1181,7 +1181,11 @@ impl<'a> SideTableContext<'a> {
         if let Some(app_id) = application_id {
             self.application_to_boundary.push((app_id, boundary_id));
         }
-        self.name_to_boundary.push((name, boundary_id));
+        if let Some(member) = SymbolId::new(symbol_id)
+            && let Some(overload) = self.resolved.machine_overload(member)
+        {
+            self.boundary_groups.push((boundary_id, overload.group));
+        }
         boundary_id
     }
 
@@ -1647,214 +1651,75 @@ impl<'a> SideTableContext<'a> {
             .or_else(|| self.boundary_for_symbol(application_id))
     }
 
+    #[cfg(test)]
     pub(crate) fn boundary_for_name(&self, name: &str) -> Option<BoundaryMachineId> {
         let mut matching = self
-            .name_to_boundary
+            .boundaries
+            .rows
             .iter()
-            .filter(|(entry, _)| entry == name);
-        let first = matching.next()?.1;
+            .filter(|(_, row)| row.declaration.callable == name);
+        let first = matching.next()?.0;
         matching.next().is_none().then_some(first)
     }
-
     pub(crate) fn select_boundary_overload(
         &self,
         current: BoundaryMachineId,
         expected_result: Option<ValueType>,
     ) -> BoundaryMachineId {
-        let Some(expected) = expected_result else {
-            return current;
-        };
-        let Some(current_row) = self.boundaries.row(current) else {
-            return current;
-        };
-        if current_row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-            || current_row.signature.result == Some(expected)
-        {
-            return current;
-        }
-        let Some(current_name) = self
-            .name_to_boundary
-            .iter()
-            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.as_str()))
-        else {
-            return current;
-        };
-        let current_params = &current_row.signature.parameters;
-        self.name_to_boundary
-            .iter()
-            .find_map(|(entry_name, boundary_id)| {
-                if entry_name != current_name {
-                    return None;
-                }
-                self.boundaries
-                    .row(*boundary_id)
-                    .is_some_and(|row| {
-                        row.declaration.origin == current_row.declaration.origin
-                            && row.signature.parameters == *current_params
-                            && row.signature.result == Some(expected)
-                    })
-                    .then_some(*boundary_id)
-            })
+        expected_result
+            .and_then(|expected| self.rebind_boundary_overload(current, expected))
             .unwrap_or(current)
     }
-
     pub(crate) fn rebind_boundary_overload(
-        &mut self,
+        &self,
         current: BoundaryMachineId,
         target_result: ValueType,
     ) -> Option<BoundaryMachineId> {
-        let (current_params, current_sig, current_terminates, origin) = {
-            let row = self.boundaries.row(current)?;
-            if row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait {
-                return None;
-            }
-            (
-                row.signature.parameters.clone(),
-                row.signature.clone(),
-                matches!(
-                    row.envelope.termination,
-                    terminal_psi::TerminalCallableTermination::Terminates { .. }
-                ),
-                row.declaration.origin,
-            )
-        };
-        let current_name = self
-            .name_to_boundary
-            .iter()
-            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.clone()))?;
-        if let Some(existing) =
-            self.name_to_boundary
-                .iter()
-                .find_map(|(entry_name, boundary_id)| {
-                    if entry_name != &current_name {
-                        return None;
-                    }
-                    self.boundaries
-                        .row(*boundary_id)
-                        .is_some_and(|row| {
-                            row.declaration.origin == origin
-                                && row.signature.parameters == current_params
-                                && row.signature.result == Some(target_result)
-                        })
-                        .then_some(*boundary_id)
-                })
-        {
-            return Some(existing);
+        let row = self.boundaries.row(current)?;
+        if row.signature.result == Some(target_result) {
+            return Some(current);
         }
-        // On-demand registration for overloaded imported boundary machines (e.g.
-        // `I32::from_f64(value: f64) -> i32 in |numeric_policy|::Saturating` / `Trapping`)
-        // whose sibling overload was pruned by single-symbol reachability.
-        let target_policy = target_result.qualification().policy;
-        let matching_decl = self.syntax.roots.items.iter().find_map(|&item_handle| {
-            let syntax_trees::declarations::Item::Machine(decl) =
-                self.syntax.items.item(item_handle)
-            else {
-                return None;
-            };
-            if !decl.boundary
-                || !decl.type_parameters.is_empty()
-                || BoundaryOrigin::Authored(decl.name.source_span().source_id) != origin
-                || decl.name.as_str(self.syntax) != current_name
-            {
-                return None;
-            }
-            let states = self.syntax.items.state_handles(decl.states);
-            let first_state = states
-                .first()
-                .map(|&state_handle| self.syntax.items.state(state_handle))?;
-            if self
-                .syntax
-                .items
-                .state_parameters(first_state.parameters)
-                .len()
-                != current_params.len()
-                || !first_state.return_type.is_valid()
-            {
-                return None;
-            }
-            (self.policy_for_type_reference(first_state.return_type) == target_policy)
-                .then_some(decl.terminates_guarantee)
-        });
-        let terminates_guarantee = matching_decl?;
-        let mut sig = current_sig;
-        sig.result = Some(target_result);
-        sig.requires.clear();
-        sig.ensures.clear();
-        sig.crashes = match target_policy {
-            Some(crate::body::Policy::Trapping) => {
-                crate::body::CrashCeiling::Authored(vec![terminal_psi::CrashRouteBucket {
-                    cause: semantic_vocabulary::CrashCause::Trap,
-                    alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
-                }])
-            }
-            _ => crate::body::CrashCeiling::DeclaredNone,
-        };
-        let boundary_id = self.register_boundary(0, None, current_name, sig, origin);
-        if let Some(&(_, operation)) = self
-            .numeric_boundaries
+        let group = self
+            .boundary_groups
             .iter()
-            .find(|(id, _)| *id == current)
-        {
-            self.numeric_boundaries.push((boundary_id, operation));
-        }
-        if (terminates_guarantee || current_terminates)
-            && let Some(boundary) = self.boundaries.rows.get_mut(boundary_id)
-        {
-            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
-                premises: Vec::new(),
-            };
-        }
-        Some(boundary_id)
-    }
-
-    /// Compiler-generated conversions have no authored call expression. Use
-    /// the catalog's full declaration path and scalar signature exclusively.
-    pub(super) fn numeric_conversion(
-        &self,
-        path: &str,
-        source: semantic_vocabulary::ScalarType,
-        target: semantic_vocabulary::ScalarType,
-    ) -> Option<BoundaryMachineId> {
-        let mut candidates = self.name_to_boundary.iter().filter_map(|(name, id)| {
-            if name != path {
-                return None;
-            }
-            let row = self.boundaries.row(*id)?;
-            (row.kind == semantic_vocabulary::BoundaryRequirementKind::Machine
-                && row
-                    .declaration
-                    .numeric_name(&self.resolved.core_float_operation_sources)
-                    == Some(path)
-                && row.signature.parameters.len() == 1
-                && row.signature.parameters[0].scalar() == Some(source)
-                && row.signature.result.and_then(ValueType::scalar) == Some(target))
-            .then_some(*id)
-        });
-        let selected = candidates.next()?;
-        candidates.next().is_none().then_some(selected)
-    }
-
-    pub(crate) fn boundary_for_name_and_arg_types(
-        &self,
-        name: &str,
-        arg_types: &[ValueType],
-    ) -> Option<BoundaryMachineId> {
-        self.name_to_boundary
+            .find_map(|&(candidate, group)| (candidate == current).then_some(group))?;
+        let mut siblings = self
+            .boundary_groups
             .iter()
-            .find_map(|(entry_name, boundary_id)| {
-                if entry_name != name {
+            .filter_map(|&(candidate, owner)| {
+                if owner != group {
                     return None;
                 }
-                self.boundaries
-                    .row(*boundary_id)
-                    .is_some_and(|row| {
-                        row.declaration
-                            .numeric_name(&self.resolved.core_float_operation_sources)
-                            == Some(name)
-                            && row.signature.parameters == arg_types
-                    })
-                    .then_some(*boundary_id)
-            })
+                let sibling = self.boundaries.row(candidate)?;
+                (sibling.signature.parameters == row.signature.parameters
+                    && sibling.signature.result == Some(target_result))
+                .then_some(candidate)
+            });
+        let selected = siblings.next()?;
+        siblings.next().is_none().then_some(selected)
+    }
+    pub(super) fn numeric_conversion(
+        &self,
+        operation: language_core::float_operations::FloatDeclaration,
+        source: ScalarType,
+        target: ScalarType,
+    ) -> Option<BoundaryMachineId> {
+        let mut candidates = self
+            .numeric_boundaries
+            .iter()
+            .filter_map(|&(boundary, declared)| {
+                if declared != operation {
+                    return None;
+                }
+                let row = self.boundaries.row(boundary)?;
+                (row.kind == BoundaryRequirementKind::Machine
+                    && row.signature.parameters.len() == 1
+                    && row.signature.parameters[0].scalar() == Some(source)
+                    && row.signature.result.and_then(ValueType::scalar) == Some(target))
+                .then_some(boundary)
+            });
+        let selected = candidates.next()?;
+        candidates.next().is_none().then_some(selected)
     }
 
     pub(crate) fn intern_float_binary_boundary(
@@ -1927,7 +1792,6 @@ impl<'a> SideTableContext<'a> {
             names: crate::MachineNames::default(),
         });
         self.numeric_boundaries.push((boundary_id, operation));
-        self.name_to_boundary.push((name.to_owned(), boundary_id));
         boundary_id
     }
 

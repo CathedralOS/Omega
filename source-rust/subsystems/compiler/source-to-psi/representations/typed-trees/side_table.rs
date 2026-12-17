@@ -1517,6 +1517,7 @@ pub struct TypedSideTable {
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
+    build_methods: Vec<(u32, language_core::build_operations::BuildFacetMethod)>,
     visitor_bindings: Vec<VisitorBinding>,
     trait_method_calls: Vec<TraitMethodCall>,
     projected_methods: Vec<Option<TraitMethodId>>,
@@ -1555,6 +1556,7 @@ impl PartialEq for TypedSideTable {
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
+            && self.build_methods == other.build_methods
             && self.visitor_bindings == other.visitor_bindings
             && self.trait_method_calls == other.trait_method_calls
             && self.projected_methods == other.projected_methods
@@ -1585,6 +1587,7 @@ impl TypedSideTable {
             coercions: Vec::new(),
             member_fields: Vec::new(),
             call_targets: Vec::new(),
+            build_methods: Vec::new(),
             visitor_bindings: Vec::new(),
             trait_method_calls: Vec::new(),
             projected_methods: Vec::new(),
@@ -1761,6 +1764,31 @@ impl TypedSideTable {
                     entry.expression_slot
                 })?;
         Some(self.call_targets[position].target_symbol)
+    }
+
+    pub fn record_build_method(
+        &mut self,
+        slot: u32,
+        method: language_core::build_operations::BuildFacetMethod,
+    ) {
+        match self
+            .build_methods
+            .binary_search_by_key(&slot, |entry| entry.0)
+        {
+            Ok(index) => self.build_methods[index].1 = method,
+            Err(index) => self.build_methods.insert(index, (slot, method)),
+        }
+    }
+
+    pub fn build_method(
+        &self,
+        slot: u32,
+    ) -> Option<language_core::build_operations::BuildFacetMethod> {
+        let index = self
+            .build_methods
+            .binary_search_by_key(&slot, |entry| entry.0)
+            .ok()?;
+        Some(self.build_methods[index].1)
     }
 
     /// Store the requirement implemented by a resolved conformance member.
