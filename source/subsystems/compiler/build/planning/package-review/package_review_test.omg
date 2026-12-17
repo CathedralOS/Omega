@@ -2537,3 +2537,78 @@ machine test_wired_provider_review_entrypoints(
     require_true(|pre|::classify_reviewed_native_binding_row(false, true, true, 10u64, 10u64) == |nbp|::NATIVE_ROW_INVALID);
     require_true(|pre|::classify_reviewed_native_binding_row(true, false, true, 10u64, 10u64) == |nbp|::NATIVE_ROW_INVALID);
 }
+
+// Mirrors `#19982` source-free package review helpers:
+// `SourceFreePolicySource::checked`, `owns_in_scope_from_file`,
+// `nominal_identity_from_parts`, `surface_service_name_from_reviewed`,
+// and sorted deduplicated `accounted_services` merging.
+public machine test_source_free_package_review_helpers(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. SourceFreePolicySource::checked positive & negative twins.
+    require_true(|pp|::admit_source_free_policy_source(true, false, true) == |pp|::POLICY_SOURCE_OK);
+    require_true(|pp|::admit_source_free_policy_source(false, false, true) == |pp|::POLICY_SOURCE_ERR_OWNER_MISMATCH);
+    require_true(|pp|::admit_source_free_policy_source(true, true, true) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
+    require_true(|pp|::admit_source_free_policy_source(true, false, false) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
+
+    // 2. owns_in_scope_from_file positive & negative twins.
+    require_true(|pp|::owns_in_scope_from_file(true, false, 1u8, 1u8, true, 777u64, 777u64));
+    require_true(!|pp|::owns_in_scope_from_file(false, false, 1u8, 1u8, true, 777u64, 777u64));
+    require_true(!|pp|::owns_in_scope_from_file(true, true, 1u8, 1u8, true, 777u64, 777u64));
+    require_true(!|pp|::owns_in_scope_from_file(true, false, 0u8, 1u8, true, 777u64, 777u64));
+    require_true(!|pp|::owns_in_scope_from_file(true, false, 1u8, 1u8, false, 777u64, 777u64));
+    require_true(!|pp|::owns_in_scope_from_file(true, false, 1u8, 1u8, true, 888u64, 777u64));
+
+    // 3. nominal_identity_from_parts & lookup_sorted_toolchain_source.
+    let tc_sources: [|pp|::ToolchainSourceDigestEntry; 4] = [
+        |pp|::ToolchainSourceDigestEntry { source_id: 2u64, digest_hash: 202u64 },
+        |pp|::ToolchainSourceDigestEntry { source_id: 5u64, digest_hash: 505u64 },
+        |pp|::ToolchainSourceDigestEntry { source_id: 9u64, digest_hash: 909u64 },
+        |pp|::ToolchainSourceDigestEntry { source_id: 14u64, digest_hash: 1414u64 }
+    ];
+    let pkg_nom: |pp|::NominalIdentityResolution = |pp|::nominal_identity_from_parts(8u64, true, 333u64, false, 1u64, @tc_sources[..]);
+    require_true(pkg_nom.status == |pp|::NOMINAL_OWNER_PACKAGE && pkg_nom.owner_hash == 333u64);
+
+    let tc_first: |pp|::NominalIdentityResolution = |pp|::nominal_identity_from_parts(8u64, false, 0u64, true, 2u64, @tc_sources[..]);
+    let tc_mid: |pp|::NominalIdentityResolution = |pp|::nominal_identity_from_parts(8u64, false, 0u64, true, 9u64, @tc_sources[..]);
+    let tc_last: |pp|::NominalIdentityResolution = |pp|::nominal_identity_from_parts(8u64, false, 0u64, true, 14u64, @tc_sources[..]);
+    require_true(tc_first.status == |pp|::NOMINAL_OWNER_TOOLCHAIN_SOURCE && tc_first.owner_hash == 202u64);
+    require_true(tc_mid.status == |pp|::NOMINAL_OWNER_TOOLCHAIN_SOURCE && tc_mid.owner_hash == 909u64);
+    require_true(tc_last.status == |pp|::NOMINAL_OWNER_TOOLCHAIN_SOURCE && tc_last.owner_hash == 1414u64);
+
+    // Negative twins: empty path, absent toolchain source, unsorted toolchain table, and unowned non-toolchain file.
+    require_true(|pp|::nominal_identity_from_parts(0u64, true, 333u64, false, 1u64, @tc_sources[..]).status == |pp|::NOMINAL_ERR_EMPTY_PATH);
+    require_true(|pp|::nominal_identity_from_parts(8u64, false, 0u64, true, 7u64, @tc_sources[..]).status == |pp|::NOMINAL_ERR_MISSING_TOOLCHAIN_SOURCE);
+    require_true(|pp|::nominal_identity_from_parts(8u64, false, 0u64, false, 1u64, @tc_sources[..]).status == |pp|::NOMINAL_ERR_MISSING_CUSTODY);
+    let unsorted_tc: [|pp|::ToolchainSourceDigestEntry; 2] = [
+        |pp|::ToolchainSourceDigestEntry { source_id: 9u64, digest_hash: 909u64 },
+        |pp|::ToolchainSourceDigestEntry { source_id: 2u64, digest_hash: 202u64 }
+    ];
+    require_true(|pp|::nominal_identity_from_parts(8u64, false, 0u64, true, 9u64, @unsorted_tc[..]).status == |pp|::NOMINAL_ERR_MISSING_TOOLCHAIN_SOURCE);
+
+    // 4. surface_service_name_from_reviewed prefers canonical application when present.
+    let app_sel: |pp|::SurfaceServiceNameSelection = |pp|::surface_service_name_from_reviewed(true, 1001u64, 2002u64);
+    let decl_sel: |pp|::SurfaceServiceNameSelection = |pp|::surface_service_name_from_reviewed(false, 1001u64, 2002u64);
+    require_true(app_sel.used_canonical_application && app_sel.name_hash == 1001u64);
+    require_true(!decl_sel.used_canonical_application && decl_sel.name_hash == 2002u64);
+
+    // 5. insert_accounted_service_sorted_unique sorts, deduplicates, and fails closed on capacity.
+    mutable accounted: [u64; 3];
+    let r1: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 0u64, 30u64);
+    require_true(r1.ok && r1.count == 1u64);
+    let r2: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 1u64, 10u64);
+    require_true(r2.ok && r2.count == 2u64);
+    let r3: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 2u64, 10u64);
+    require_true(r3.ok && r3.count == 2u64);
+    let r4: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 2u64, 20u64);
+    require_true(r4.ok && r4.count == 3u64);
+    require_true(accounted[0u64] == 10u64 && accounted[1u64] == 20u64 && accounted[2u64] == 30u64);
+    // Capacity overflow fails closed while existing duplicate still succeeds idempotently.
+    let r_dup_full: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 3u64, 20u64);
+    require_true(r_dup_full.ok && r_dup_full.count == 3u64);
+    let r_ovf: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 3u64, 40u64);
+    require_true(!r_ovf.ok && r_ovf.count == 3u64);
+}
