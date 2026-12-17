@@ -1,0 +1,23 @@
+// Parent facade wiring `resident_and_activation_primitives`
+// (`stage05_resident_and_activation_primitives`) into `stage05_compilation`.
+
+use {stage05_resident_and_activation_primitives}/resident_index.omg as res_idx;
+
+public machine resident_storage_placement_status(
+    present_ref_id: u64,
+    present_domain_mask: u64,
+    query_ref_id: u64
+) -> u64 {
+    mutable table: |res_idx|::TypeRefTable = |res_idx|::empty_type_ref_table();
+    table.rows[0u64] = |res_idx|::TypeRefRow {
+        ref_id: present_ref_id,
+        is_rigid: false,
+        domain_mask: present_domain_mask,
+        policy: 1u64,
+        unconstrained_ref: 0u64,
+        index_identity: 1u64
+    };
+    table.len = 1u64;
+    let outcome: |res_idx|::ResidentIndexResult = |res_idx|::qualified_storage_placement(@table, query_ref_id);
+    outcome.status
+}

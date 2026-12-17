@@ -1,5 +1,6 @@
 use identity_tables.omg as idt;
 use mathematics.omg as math;
+use compilation_entrypoints.omg as comp_ep;
 
 public data Trap {}
 
@@ -952,4 +953,14 @@ public machine test_indexed_template_set_inline_and_open_spill()
         |idt|::IndexedTemplateKey { arena_index: 25u32, generation: 2u32 }
     ));
     require_true(set.entry_count == 32u64);
+}
+
+public machine test_wired_resident_and_activation_primitives_subpackage()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    // Present non-rigid ref with nonzero domain mask -> Ok (0); zero domain mask -> Violation (2); missing ref -> ForeignIdentity (3).
+    require_true(|comp_ep|::resident_storage_placement_status(10u64, 1u64, 10u64) == 0u64);
+    require_true(|comp_ep|::resident_storage_placement_status(10u64, 0u64, 10u64) == 2u64);
+    require_true(|comp_ep|::resident_storage_placement_status(10u64, 1u64, 99u64) == 3u64);
 }

@@ -4,6 +4,7 @@
 use signatures.omg as sig;
 use inhabitation.omg as inh;
 use outcome.omg as out;
+use body_entrypoints.omg as body_ep;
 
 public trait Stage05LoweringBodyTests {
     machine run()
@@ -1335,4 +1336,13 @@ public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
     require_true(res2.error_code == 0u8);
     require_true(o_buf[0u64].published_causes_mask == 3u8);
     require_true(o_buf[2u64].completes_normally && o_buf[2u64].published_causes_mask == 2u8);
+}
+
+public machine test_wired_body_and_signatures_subpackage()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    require_true(|body_ep|::body_domain_key_cmp(1u64, 2u64, 3u64, 1u64, 2u64, 3u64) == 0u64);
+    require_true(|body_ep|::body_domain_key_cmp(1u64, 1u64, 9u64, 1u64, 2u64, 0u64) == 1u64);
+    require_true(|body_ep|::body_domain_key_cmp(1u64, 2u64, 9u64, 1u64, 2u64, 3u64) == 2u64);
 }

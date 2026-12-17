@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use elaboration_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_elaboration" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "sum_disposal_and_selections" }));
     _ = builder.tests.group::<|test|::Stage05ElaborationTests::run>();
 }

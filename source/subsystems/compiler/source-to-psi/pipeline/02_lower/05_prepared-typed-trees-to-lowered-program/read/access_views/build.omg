@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use access_views_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_access_views" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "projections_and_identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "result_lifetimes_and_views" }));
     _ = builder.tests.group::<|test|::Stage05AccessViewsTests::run>();
 }

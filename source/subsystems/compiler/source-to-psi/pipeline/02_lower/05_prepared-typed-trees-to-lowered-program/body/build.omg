@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use body_test.omg as btest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_lowering_body" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body_and_signatures" }));
     _ = builder.tests.group::<|btest|::Stage05LoweringBodyTests::run>();
 }
