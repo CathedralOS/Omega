@@ -3009,3 +3009,210 @@ machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
         };
     }
 }
+
+machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code: [u8; 2048];
+
+    // 1. `emit_zero_words` unrolled (16 bytes = 2 words) and looped (80 bytes = 10 words),
+    //    preserving the trailing sentinel byte right past the zeroed span.
+    check_zero_words(@mutable code[..], 16u64, 16u64);
+    check_zero_words(@mutable code[..], 80u64, 80u64);
+    check_zero_words(@mutable code[..], 0u64, 8u64);
+
+    // 2. `emit_copy_ptr_bytes`: tail-only (3B), unrolled+tail (19B), looped+tail (43B).
+    check_copy_bytes(@mutable code[..], 3u64);
+    check_copy_bytes(@mutable code[..], 19u64);
+    check_copy_bytes(@mutable code[..], 43u64);
+
+    // 3. `emit_store_encoded_scalar` + `emit_load_encoded_scalar` round-trips across
+    //    u8, i8, u16, i16 (-25 -> 0xE7 0xFF), u32, i32, u64 (high bit set), and i64 min.
+    check_encoded_scalar(@mutable code[..], 1u8, false, 250u64, 250u64);
+    check_encoded_scalar(@mutable code[..], 1u8, true, 18446744073709551609u64, 18446744073709551609u64);
+    check_encoded_scalar(@mutable code[..], 1u8, true, 127u64, 127u64);
+    check_encoded_scalar(@mutable code[..], 2u8, false, 65000u64, 65000u64);
+    check_encoded_scalar(@mutable code[..], 2u8, true, 18446744073709551591u64, 18446744073709551591u64);
+    check_encoded_scalar(@mutable code[..], 4u8, false, 305419896u64, 305419896u64);
+    check_encoded_scalar(@mutable code[..], 4u8, true, 18446744073709428160u64, 18446744073709428160u64);
+    check_encoded_scalar(@mutable code[..], 8u8, false, 18364758544493064720u64, 18364758544493064720u64);
+    check_encoded_scalar(@mutable code[..], 8u8, true, 9223372036854775808u64, 9223372036854775808u64);
+
+    // 4. Negative twins: reg >= 32 fails closed on all 4 emitters.
+    mutable tb: |tape|::Tape;
+    require_true(!|operations|::emit_zero_words(@mutable tb, @mutable code[..], 32u8, 16u64));
+    require_true(!|operations|::emit_copy_ptr_bytes(@mutable tb, @mutable code[..], 32u8, 16u8, 16u64));
+    require_true(!|operations|::emit_copy_ptr_bytes(@mutable tb, @mutable code[..], 16u8, 32u8, 16u64));
+    require_true(!|operations|::emit_load_encoded_scalar(@mutable tb, @mutable code[..], 32u8, 0u8));
+    require_true(!|operations|::emit_load_encoded_scalar(@mutable tb, @mutable code[..], 16u8, 32u8));
+    require_true(!|operations|::emit_store_encoded_scalar(@mutable tb, @mutable code[..], 32u8, 16u8));
+    require_true(!|operations|::emit_store_encoded_scalar(@mutable tb, @mutable code[..], 16u8, 32u8));
+
+    machine emit_fill_nonzero(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        base: u64,
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                |tape|::immediate(t, out, 3u8, base +% idx);
+                |tape|::immediate(t, out, 4u8, ((idx % 200u64) + 17u64));
+                |tape|::pair(t, out, |tape|::STOREB, 3u8, 4u8);
+                emit_fill_nonzero(t, out, base, count, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_zero_words(
+        code_buf: @mutable [u8],
+        byte_size: u64,
+        expected_zero_bytes: u64
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        // Fill first word, last word, and sentinel at expected_zero_bytes with non-zero bytes.
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 123456789u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 18u8, expected_zero_bytes -% 8u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 18u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 19u8, expected_zero_bytes);
+        |tape|::immediate(@mutable t, code_buf, 20u8, 99u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STOREB, 19u8, 20u8);
+        require_true(|operations|::emit_zero_words(@mutable t, code_buf, 16u8, byte_size));
+        // Result R0 = first_word + last_word + sentinel_byte (must equal 99).
+        |tape|::pair(@mutable t, code_buf, |tape|::LOAD, 0u8, 16u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::LOAD, 21u8, 18u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::ADD, 0u8, 21u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::LOADB, 22u8, 19u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::ADD, 0u8, 22u8);
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        let len: u64 = t.length;
+        t.length = 0u64;
+        t.writing = true;
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 123456789u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 18u8, expected_zero_bytes -% 8u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 18u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 19u8, expected_zero_bytes);
+        |tape|::immediate(@mutable t, code_buf, 20u8, 99u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STOREB, 19u8, 20u8);
+        require_true(|operations|::emit_zero_words(@mutable t, code_buf, 16u8, byte_size));
+        |tape|::pair(@mutable t, code_buf, |tape|::LOAD, 0u8, 16u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::LOAD, 21u8, 18u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::ADD, 0u8, 21u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::LOADB, 22u8, 19u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::ADD, 0u8, 22u8);
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                require_true(r.ok && r.value == 99u64);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine check_copy_bytes(
+        code_buf: @mutable [u8],
+        byte_size: u64
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_fill_nonzero(@mutable t, code_buf, 0u64, byte_size, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
+        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, 16u8, 17u8, byte_size));
+        |tape|::immediate(@mutable t, code_buf, 18u8, byte_size);
+        |tape|::immediate(@mutable t, code_buf, 19u8, byte_size);
+        require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 17u8, 18u8, 16u8, 19u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        let len: u64 = t.length;
+        t.length = 0u64;
+        t.writing = true;
+        emit_fill_nonzero(@mutable t, code_buf, 0u64, byte_size, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
+        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, 16u8, 17u8, byte_size));
+        |tape|::immediate(@mutable t, code_buf, 18u8, byte_size);
+        |tape|::immediate(@mutable t, code_buf, 19u8, byte_size);
+        require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 17u8, 18u8, 16u8, 19u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                require_true(r.ok && r.value == 1u64);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine check_encoded_scalar(
+        code_buf: @mutable [u8],
+        width_bytes: u8,
+        signed: bool,
+        in_val: u64,
+        want_val: u64
+    )
+        crashes? Trap
+    {
+        let codec: u64 = |operations|::encode_scalar_storage_codec(width_bytes, signed);
+        mutable t: |tape|::Tape;
+        // Descriptor at addr 0: { address = 32, codec = codec }
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 32u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 18u8, 8u64);
+        |tape|::immediate(@mutable t, code_buf, 19u8, codec);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 18u8, 19u8);
+        |tape|::immediate(@mutable t, code_buf, 20u8, in_val);
+        require_true(|operations|::emit_store_encoded_scalar(@mutable t, code_buf, 16u8, 20u8));
+        require_true(|operations|::emit_load_encoded_scalar(@mutable t, code_buf, 16u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        let len: u64 = t.length;
+        t.length = 0u64;
+        t.writing = true;
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 32u64);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable t, code_buf, 18u8, 8u64);
+        |tape|::immediate(@mutable t, code_buf, 19u8, codec);
+        |tape|::pair(@mutable t, code_buf, |tape|::STORE, 18u8, 19u8);
+        |tape|::immediate(@mutable t, code_buf, 20u8, in_val);
+        require_true(|operations|::emit_store_encoded_scalar(@mutable t, code_buf, 16u8, 20u8));
+        require_true(|operations|::emit_load_encoded_scalar(@mutable t, code_buf, 16u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                require_true(r.ok && r.value == want_val);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+}
