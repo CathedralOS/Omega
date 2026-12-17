@@ -1174,3 +1174,58 @@ public machine test_select_full_parameter_carriers(
         }
     }
 }
+
+public machine test_select_scalar_bit_operations_across_targets_and_reject_invalid(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_ALPHA);
+    bufs.abstract_program.operation_count = 3;
+    bufs.abstract_program.blocks[0].row.op_count = 3;
+    bufs.abstract_program.blocks[0].operations_len = 3;
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
+        result_value_id: 3,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1,
+        ..
+    };
+    bufs.abstract_program.operations[1] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_TRAILING_ZEROS,
+        result_value_id: 4,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U16,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3,
+        ..
+    };
+    bufs.abstract_program.operations[2] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_SWAP_BYTES,
+        result_value_id: 5,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 4,
+        ..
+    };
+    bufs.abstract_program.terminators[0].value_id = 5;
+
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[0].auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS
+        && bufs.selected_program.instructions[0].shift_amount == 8u8);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[1].auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS
+        && bufs.selected_program.instructions[1].shift_amount == 16u8);
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[2].auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES
+        && bufs.selected_program.instructions[2].shift_amount == 64u8);
+
+    // Same selection works for x86-64 and AArch64.
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+
+    // Negative twin: signed carrier must refuse.
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+}

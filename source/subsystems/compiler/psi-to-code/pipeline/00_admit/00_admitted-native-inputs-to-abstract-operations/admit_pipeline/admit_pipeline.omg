@@ -236,8 +236,11 @@ machine lower_operation_entry(
     let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
     let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
+    let is_bit_op: bool = |abstract_ir|::is_scalar_bit_op(op_kind);
     let extend_ok: bool = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0 && source_op.immediate_magnitude < 64);
     let minmax_ok: bool = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
+    let bit_op_ok: bool = !is_bit_op || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0
+        && source_op.left_value_id != 0 && source_op.result_value_id != 0 && |abstract_ir|::valid_scalar_bit_op(op_kind, source_op.result_scalar_type));
     let conversion_ok: bool = match conversion {
         false -> source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT,
         true ->
@@ -251,8 +254,8 @@ machine lower_operation_entry(
             )
     };
     let is_known_op: bool = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
-        || is_extend || is_minmax || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not || is_shift
-        || is_compare || is_call || is_storage) && extend_ok && minmax_ok;
+        || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not
+        || is_shift || is_compare || is_call || is_storage) && extend_ok && minmax_ok && bit_op_ok;
     match is_known_op {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {

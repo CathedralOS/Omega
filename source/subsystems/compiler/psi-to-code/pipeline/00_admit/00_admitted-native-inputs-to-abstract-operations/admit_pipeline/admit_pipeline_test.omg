@@ -871,3 +871,46 @@ public machine test_call_operands_partition_the_published_table(
     bufs.input_program.operations[0].arguments.count = 0;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
 }
+
+public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signed_or_binary(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1,
+        ..
+    };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS);
+
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+
+    // Negative twins: signed carrier, secondary operand, immediate, or bool carrier must refuse.
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.input_program.operations[1].right_value_id = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.input_program.operations[1].right_value_id = 0;
+    bufs.input_program.operations[1].has_immediate = true;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.input_program.operations[1].has_immediate = false;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}

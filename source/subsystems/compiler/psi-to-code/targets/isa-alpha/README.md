@@ -57,8 +57,9 @@ The hosted source path handles standalone files with a zero-argument unit
 `main`. This backend accepts verified scalar blocks and direct calls. It
 supports same-signedness comparisons, bit-test branches, wrapping arithmetic
 (including negation, negated/shifted multiply, signed/wrapping/unsigned 64-bit
-division and remainder, bitwise OR/XOR, bitfield extraction, shifted/extended
-ALU, and 64-bit shifts and immediate right-rotates), saturating addition,
+division and remainder, bitwise AND/OR/XOR, bitfield extraction, shifted/extended
+ALU, 64-bit shifts and immediate right-rotates, and unsigned 8/16/32/64-bit
+leading zeros, trailing zeros, and byte swap), saturating addition,
 subtraction, multiplication, division and remainder, trapping integer
 arithmetic, shifts and conversions on standard integer widths up to 64 bits,
 and 1/2/4/8-byte little-endian memory loads and stores. Narrow saturating
