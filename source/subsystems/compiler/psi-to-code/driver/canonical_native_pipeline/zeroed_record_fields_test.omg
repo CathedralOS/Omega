@@ -319,6 +319,74 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
         && updated.right_value_id == 2);
 }
 
+public machine test_mutable_record_preserves_packed_storage_and_signed_width(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    bufs.publish_input.blocks.records.count = 0;
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(24);
+    locals.layout.fields[1] = |scalar_body|::signed_type(33);
+    locals.layout.fields[2] = |scalar_body|::unsigned_type(48);
+    locals.layout.fields[3] = |scalar_body|::unsigned_type(56);
+    locals.next_register = 6;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 4));
+    mutable span: |inputs|::Span;
+    require_ok(|inputs|::append(
+        @mutable bufs.publish_input.blocks.records,
+        @mutable span,
+        |inputs|::Input {
+            place: 1,
+            count: 4,
+            storage: 1,
+            access: |selectors|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ));
+    mutable pointer: [u64; 1];
+    mutable at: u64 = 0;
+    require_ok(|places|::call_arguments(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        true,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable pointer[..]
+    ));
+    require_ok(at == 5 && pointer[0] == 6);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].local_storage_bytes == 31);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].storage_access_bytes == 3);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].storage_access_bytes == 5);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].storage_access_bytes == 6);
+    require_ok(bufs.bridge_workspace.input_program.operations[4].storage_access_bytes == 7);
+    let read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        left: 1,
+        constant: 1,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result: |scalar_body|::ScalarValue { id: 5, scalar_type: |scalar_body|::signed_type(33) },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @pointer[..0],
+        @mutable locals,
+        read,
+        |abstract_ir|::SCALAR_TYPE_I64,
+        false,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 7);
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    let extend: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_byte_offset == 8 && load.storage_access_bytes == 5);
+    require_ok(extend.operation_kind == |abstract_ir|::ADMIT_OP_SEXT && extend.left_value_id == load.result_value_id && extend.immediate_magnitude == 33);
+}
+
 public machine test_record_edges_assign_the_same_parameter_registers_from_different_sources(
     bufs: @mutable RecordFieldTestBufs
 )

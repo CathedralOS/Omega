@@ -800,8 +800,7 @@ machine access_field(
     let bytes: u32 = field.byte_size;
     let store: bool = source != 0;
     transition {
-        at >= operations.length || field.address == 0 || store == (destination != 0) || (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) ->
-            FieldStep { next_dest: at, .. },
+        at >= operations.length || field.address == 0 || store == (destination != 0) || bytes == 0 || bytes > 8 -> FieldStep { next_dest: at, .. },
         _ -> {
             operations[at] = |ir|::AdmittedOpInput {
                 operation_kind: match store {
