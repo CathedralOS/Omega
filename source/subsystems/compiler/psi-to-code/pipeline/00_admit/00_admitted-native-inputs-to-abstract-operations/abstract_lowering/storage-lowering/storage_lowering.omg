@@ -551,3 +551,169 @@ public machine build_dedup_predecessor_csr(
         }
     }
 }
+
+// Machine effect operation kinds (`machine/operation/effects.rs`).
+public const EFFECT_PORT_WRITE: u8 = 1u8;
+public const EFFECT_ACTIVATE_TASK_REGISTER: u8 = 2u8;
+public const EFFECT_READ_TASK_REGISTER: u8 = 3u8;
+public const EFFECT_RELOAD_SEGMENT_DESCRIPTORS: u8 = 4u8;
+public const EFFECT_READ_SEGMENT_SELECTOR: u8 = 5u8;
+public const EFFECT_GLOBAL_DESCRIPTOR_TABLE: u8 = 6u8;
+public const EFFECT_FX_STATE: u8 = 7u8;
+public const EFFECT_REGISTER_ACCESS: u8 = 8u8;
+
+public data PrimitiveLocalCheck [copy] {
+    has_structural_result: bool;
+    has_unique_place_and_producer: bool;
+    producer_is_establish_primitive_local: bool;
+    result_matches_place_and_type: bool;
+    multiplicity: u8;
+    type_is_primitive_scalar: bool;
+    storage_scalar_type_id: u32;
+    has_value_scalar_type: bool;
+    value_scalar_type_id: u32;
+}
+
+public data PrimitiveScalarReadCheck [copy] {
+    has_scalar_result: bool;
+    result_scalar_type_id: u32;
+    source_is_owned_result: bool;
+    source_is_parameter: bool;
+    source_parameter_access: u8;
+    has_storage_leaf_scalar: bool;
+    storage_leaf_scalar_id: u32;
+    has_package_projected_field: bool;
+    package_field_is_scalar: bool;
+    package_field_scalar_id: u32;
+}
+
+public data WriteOnlyPrimitiveStoreCheck [copy] {
+    has_store_destination: bool;
+    has_value_scalar_type: bool;
+    value_scalar_type_id: u32;
+    write_only_projection_accessible: bool;
+    custody_preserved: bool;
+    has_projected_leaf_type: bool;
+    projected_leaf_type_id: u32;
+}
+
+// Mirrors `operations/storage/primitive_storage.rs::lower` for `EstablishPrimitiveLocal`.
+public machine admit_establish_primitive_local(
+    check: PrimitiveLocalCheck
+) -> bool {
+    check.has_structural_result && check.has_unique_place_and_producer && check.producer_is_establish_primitive_local && check.result_matches_place_and_type
+        && check.multiplicity == MULTIPLICITY_UNRESTRICTED && check.type_is_primitive_scalar && check.has_value_scalar_type && check.storage_scalar_type_id == check.value_scalar_type_id
+}
+
+// Mirrors `operations/storage/primitive_storage.rs::lower` for `PrimitiveScalarRead`.
+public machine admit_primitive_scalar_read(
+    check: PrimitiveScalarReadCheck
+) -> bool {
+    let readable_param: bool = check.source_is_parameter && (check.source_parameter_access == ACCESS_OWNED || check.source_parameter_access == ACCESS_SHARED_BORROW
+        || check.source_parameter_access == ACCESS_MUTABLE_BORROW);
+    let source_ok: bool = check.source_is_owned_result || readable_param;
+    match check.has_scalar_result && source_ok && check.has_storage_leaf_scalar {
+        false -> false,
+        true -> {
+            match check.has_package_projected_field {
+                true -> check.package_field_is_scalar && check.package_field_scalar_id == check.result_scalar_type_id,
+                false -> check.storage_leaf_scalar_id == check.result_scalar_type_id
+            }
+        }
+    }
+}
+
+// Mirrors `operations/storage/primitive_storage.rs::owned_state_storage_parameter`.
+public machine admit_owned_state_storage_parameter(
+    has_unique_place: bool,
+    place_kind: u8,
+    block_param_matches_place_and_pos: bool,
+    access: u8
+) -> bool {
+    has_unique_place && place_kind == PLACE_KIND_BLOCK_PARAMETER && block_param_matches_place_and_pos && access == ACCESS_OWNED
+}
+
+// Mirrors `operations/storage/structural_establishment.rs::lower` for `EstablishByteSequenceLiteral`.
+public machine admit_establish_byte_sequence_literal(
+    literal_destination_found: bool,
+    type_declaration_found: bool,
+    is_borrowed_byte_sequence_view: bool
+) -> bool {
+    literal_destination_found && type_declaration_found && is_borrowed_byte_sequence_view
+}
+
+// Mirrors `operations/storage/structural_establishment.rs::lower` for `EstablishRecord`
+// duplicate package field rejection (`InstantiatedFieldTypes::from_fields`).
+public machine admit_establish_record_fields(
+    has_structural_result: bool,
+    instantiated_field_ids: @[u32]
+) -> bool {
+    match has_structural_result {
+        false -> false,
+        true -> check_no_duplicate_fields(instantiated_field_ids, 0u64)
+    }
+
+    machine field_seen_earlier(
+        fields: @[u32],
+        limit: u64,
+        target: u32,
+        scan: u64
+    ) -> bool
+        requires limit <= fields.length && scan <= limit
+        terminates by limit - scan
+    {
+        transition scan < limit {
+            false -> false,
+            true -> {
+                match fields[scan] == target {
+                    true -> true,
+                    false -> field_seen_earlier(fields, limit, target, scan + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_no_duplicate_fields(
+        fields: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= fields.length
+        terminates by fields.length - idx
+    {
+        transition idx < fields.length {
+            false -> true,
+            true -> {
+                match field_seen_earlier(fields, idx, fields[idx], 0u64) {
+                    true -> false,
+                    false -> check_no_duplicate_fields(fields, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operations/machine/operation/effects.rs::lower` for `WriteOnlyPrimitiveStore`.
+public machine admit_write_only_primitive_store(
+    check: WriteOnlyPrimitiveStoreCheck
+) -> bool {
+    check.has_store_destination && check.has_value_scalar_type && check.write_only_projection_accessible && check.custody_preserved && check.has_projected_leaf_type
+        && check.projected_leaf_type_id == check.value_scalar_type_id
+}
+
+// Mirrors `operations/machine/operation/effects.rs::lower` descriptor-table scalar-result admission.
+public machine admit_machine_effect_result(
+    effect_kind: u8,
+    has_scalar_result: bool
+) -> bool {
+    match effect_kind {
+        1u8 -> true,
+        2u8 -> has_scalar_result,
+        3u8 -> has_scalar_result,
+        4u8 -> has_scalar_result,
+        5u8 -> has_scalar_result,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        _ -> false
+    }
+}

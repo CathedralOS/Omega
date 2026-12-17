@@ -389,3 +389,142 @@ machine test_atomic_events_dedup_predecessor_csr()
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64 && offsets[3u64] == 2u64);
     assert_true(preds[0u64] == 0u32 && preds[1u64] == 2u32);
 }
+
+machine test_primitive_storage_establishment_and_effects_admission()
+    satisfies AdmitStorageLoweringTests::run
+    crashes? Trap
+{
+    // EstablishPrimitiveLocal positive and negative twins.
+    let prim_ok: |storage_lowering|::PrimitiveLocalCheck = |storage_lowering|::PrimitiveLocalCheck {
+        has_structural_result: true,
+        has_unique_place_and_producer: true,
+        producer_is_establish_primitive_local: true,
+        result_matches_place_and_type: true,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        type_is_primitive_scalar: true,
+        storage_scalar_type_id: 4u32,
+        has_value_scalar_type: true,
+        value_scalar_type_id: 4u32
+    };
+    assert_true(|storage_lowering|::admit_establish_primitive_local(prim_ok));
+    let prim_affine: |storage_lowering|::PrimitiveLocalCheck = |storage_lowering|::PrimitiveLocalCheck {
+        has_structural_result: true,
+        has_unique_place_and_producer: true,
+        producer_is_establish_primitive_local: true,
+        result_matches_place_and_type: true,
+        multiplicity: |storage_lowering|::MULTIPLICITY_AFFINE,
+        type_is_primitive_scalar: true,
+        storage_scalar_type_id: 4u32,
+        has_value_scalar_type: true,
+        value_scalar_type_id: 4u32
+    };
+    assert_true(!|storage_lowering|::admit_establish_primitive_local(prim_affine));
+
+    // PrimitiveScalarRead: plain read, opened package field override, and write-only refusal.
+    let read_plain: |storage_lowering|::PrimitiveScalarReadCheck = |storage_lowering|::PrimitiveScalarReadCheck {
+        has_scalar_result: true,
+        result_scalar_type_id: 8u32,
+        source_is_owned_result: false,
+        source_is_parameter: true,
+        source_parameter_access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        has_storage_leaf_scalar: true,
+        storage_leaf_scalar_id: 8u32,
+        has_package_projected_field: false,
+        package_field_is_scalar: false,
+        package_field_scalar_id: 0u32
+    };
+    assert_true(|storage_lowering|::admit_primitive_scalar_read(read_plain));
+
+    let read_write_only: |storage_lowering|::PrimitiveScalarReadCheck = |storage_lowering|::PrimitiveScalarReadCheck {
+        has_scalar_result: true,
+        result_scalar_type_id: 8u32,
+        source_is_owned_result: false,
+        source_is_parameter: true,
+        source_parameter_access: |storage_lowering|::ACCESS_WRITE_ONLY_BORROW,
+        has_storage_leaf_scalar: true,
+        storage_leaf_scalar_id: 8u32,
+        has_package_projected_field: false,
+        package_field_is_scalar: false,
+        package_field_scalar_id: 0u32
+    };
+    assert_true(!|storage_lowering|::admit_primitive_scalar_read(read_write_only));
+
+    let read_pkg_ok: |storage_lowering|::PrimitiveScalarReadCheck = |storage_lowering|::PrimitiveScalarReadCheck {
+        has_scalar_result: true,
+        result_scalar_type_id: 12u32,
+        source_is_owned_result: true,
+        source_is_parameter: false,
+        source_parameter_access: |storage_lowering|::ACCESS_WRITE_ONLY_BORROW,
+        has_storage_leaf_scalar: true,
+        storage_leaf_scalar_id: 8u32,
+        has_package_projected_field: true,
+        package_field_is_scalar: true,
+        package_field_scalar_id: 12u32
+    };
+    assert_true(|storage_lowering|::admit_primitive_scalar_read(read_pkg_ok));
+
+    let read_pkg_mismatch: |storage_lowering|::PrimitiveScalarReadCheck = |storage_lowering|::PrimitiveScalarReadCheck {
+        has_scalar_result: true,
+        result_scalar_type_id: 8u32,
+        source_is_owned_result: true,
+        source_is_parameter: false,
+        source_parameter_access: |storage_lowering|::ACCESS_OWNED,
+        has_storage_leaf_scalar: true,
+        storage_leaf_scalar_id: 8u32,
+        has_package_projected_field: true,
+        package_field_is_scalar: true,
+        package_field_scalar_id: 12u32
+    };
+    assert_true(!|storage_lowering|::admit_primitive_scalar_read(read_pkg_mismatch));
+
+    // Owned state storage parameter and EstablishByteSequenceLiteral / EstablishRecord.
+    assert_true(|storage_lowering|::admit_owned_state_storage_parameter(
+        true,
+        |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
+        true,
+        |storage_lowering|::ACCESS_OWNED
+    ));
+    assert_true(!|storage_lowering|::admit_owned_state_storage_parameter(
+        true,
+        |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
+        true,
+        |storage_lowering|::ACCESS_MUTABLE_BORROW
+    ));
+    assert_true(|storage_lowering|::admit_establish_byte_sequence_literal(true, true, true));
+    assert_true(!|storage_lowering|::admit_establish_byte_sequence_literal(true, true, false));
+
+    let unique_fields: [u32; 3] = [1u32, 4u32, 9u32];
+    let dup_fields: [u32; 3] = [1u32, 4u32, 1u32];
+    assert_true(|storage_lowering|::admit_establish_record_fields(true, @unique_fields[..]));
+    assert_true(!|storage_lowering|::admit_establish_record_fields(true, @dup_fields[..]));
+    assert_true(!|storage_lowering|::admit_establish_record_fields(false, @unique_fields[..]));
+
+    // WriteOnlyPrimitiveStore and machine effect scalar-result checks.
+    let wo_ok: |storage_lowering|::WriteOnlyPrimitiveStoreCheck = |storage_lowering|::WriteOnlyPrimitiveStoreCheck {
+        has_store_destination: true,
+        has_value_scalar_type: true,
+        value_scalar_type_id: 4u32,
+        write_only_projection_accessible: true,
+        custody_preserved: true,
+        has_projected_leaf_type: true,
+        projected_leaf_type_id: 4u32
+    };
+    assert_true(|storage_lowering|::admit_write_only_primitive_store(wo_ok));
+    let wo_bad_custody: |storage_lowering|::WriteOnlyPrimitiveStoreCheck = |storage_lowering|::WriteOnlyPrimitiveStoreCheck {
+        has_store_destination: true,
+        has_value_scalar_type: true,
+        value_scalar_type_id: 4u32,
+        write_only_projection_accessible: true,
+        custody_preserved: false,
+        has_projected_leaf_type: true,
+        projected_leaf_type_id: 4u32
+    };
+    assert_true(!|storage_lowering|::admit_write_only_primitive_store(wo_bad_custody));
+
+    assert_true(|storage_lowering|::admit_machine_effect_result(|storage_lowering|::EFFECT_ACTIVATE_TASK_REGISTER, true));
+    assert_true(!|storage_lowering|::admit_machine_effect_result(|storage_lowering|::EFFECT_ACTIVATE_TASK_REGISTER, false));
+    assert_true(|storage_lowering|::admit_machine_effect_result(|storage_lowering|::EFFECT_READ_SEGMENT_SELECTOR, true));
+    assert_true(!|storage_lowering|::admit_machine_effect_result(|storage_lowering|::EFFECT_READ_SEGMENT_SELECTOR, false));
+    assert_true(|storage_lowering|::admit_machine_effect_result(|storage_lowering|::EFFECT_PORT_WRITE, false));
+    assert_true(!|storage_lowering|::admit_machine_effect_result(99u8, true));
+}
