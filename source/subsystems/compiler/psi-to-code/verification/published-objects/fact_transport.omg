@@ -2873,3 +2873,1048 @@ public machine audit_selected_function_inventory_with_inlining(
     check_selected_inventory_loop(inventory, inventory_count, 0u64, @reachable_scratch[..], report, violations, violation_count);
     verified_edge_count
 }
+
+// =========================================================================
+// Unambiguous constant-operand lookup, backed non-exact token verification,
+// selected exact-token reconciliation, and shifted-product recovery
+// (`fact_transport.rs`, `#18819` & `#18824`).
+// =========================================================================
+
+public const BACKED_NON_EXACT_WRAPPING_DIVIDE: u8 = 0u8;
+public const BACKED_NON_EXACT_WRAPPING_REMAINDER: u8 = 1u8;
+public const BACKED_NON_EXACT_STRUCTURAL_ADD_ONLY: u8 = 2u8;
+public const BACKED_NON_EXACT_STRUCTURAL_ADD_OR_SUBTRACT: u8 = 3u8;
+public const BACKED_NON_EXACT_STRUCTURAL_SUBTRACT_OR_DIVIDE: u8 = 4u8;
+
+public data SignedInt128 [copy] {
+    hi: i64;
+    lo: u64;
+}
+
+public data IntegerConstantRecord [copy] {
+    machine_id: u64;
+    value_id: u64;
+    value_hi: i64;
+    value_lo: u64;
+}
+
+public data IntegerConstantLookup [copy] {
+    found: bool;
+    value_hi: i64;
+    value_lo: u64;
+}
+
+public data SelectedExactTokenRecord [copy] {
+    record: ExactOperationTokenRecord;
+    has_left_literal: bool;
+    left_literal_hi: i64;
+    left_literal_lo: u64;
+    has_right_literal: bool;
+    right_literal_hi: i64;
+    right_literal_lo: u64;
+}
+
+public data BackedNonExactFact [copy] {
+    machine_id: u64;
+    obligation_id: u64;
+    accepted_fact: [u8; 32];
+    kind: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+}
+
+public data ShiftedProductDefinitionRecord [copy] {
+    machine_id: u64;
+    operator_kind: u8;
+    scalar_type_id: u32;
+    value_id: u64;
+    operation_id: u64;
+    has_left_value: bool;
+    left_value_id: u64;
+    has_right_value: bool;
+    right_value_id: u64;
+}
+
+data OptionalValueId [copy] {
+    has_value: bool;
+    value_id: u64;
+}
+
+machine signed_128_eq(
+    left_hi: i64,
+    left_lo: u64,
+    right_hi: i64,
+    right_lo: u64
+) -> bool {
+    left_hi == right_hi && left_lo == right_lo
+}
+
+machine signed_128_negate_positive(
+    value_hi: i64,
+    value_lo: u64
+) -> SignedInt128
+    requires value_hi > 0i64 || (value_hi == 0i64 && value_lo > 0u64)
+{
+    match value_lo == 0u64 {
+        true -> SignedInt128 { hi: 0i64 - value_hi, lo: 0u64 },
+        false -> SignedInt128 { hi: -1i64 - value_hi, lo: (U64_MAX - value_lo) + 1u64 }
+    }
+}
+
+machine integer_constant_lt(
+    left: @IntegerConstantRecord,
+    right: @IntegerConstantRecord
+) -> bool {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.value_id < right.value_id || (left.value_id == right.value_id
+        && signed_128_less(left.value_hi, left.value_lo, right.value_hi, right.value_lo))))
+}
+
+machine integer_constant_eq(
+    left: @IntegerConstantRecord,
+    right: @IntegerConstantRecord
+) -> bool {
+    left.machine_id == right.machine_id && left.value_id == right.value_id && signed_128_eq(left.value_hi, left.value_lo, right.value_hi, right.value_lo)
+}
+
+machine integer_constant_key_lt(
+    row: @IntegerConstantRecord,
+    machine_id: u64,
+    value_id: u64
+) -> bool {
+    row.machine_id < machine_id || (row.machine_id == machine_id && row.value_id < value_id)
+}
+
+// Mirrors `fact_transport.rs::collect_integer_constants` sorting and exact-triple
+// deduplication. Conflicting `(machine_id, value_id)` rows with distinct values
+// remain adjacent so `lookup_integer_constant` rejects both.
+public machine sort_and_dedup_integer_constants(
+    constants: @mutable [IntegerConstantRecord],
+    constant_count: u64
+) -> u64
+    requires constant_count <= constants.length
+    ensures result <= constant_count
+{
+    match constant_count <= 1u64 {
+        true -> constant_count,
+        false -> {
+            build_heap(constants, constant_count, constant_count / 2u64);
+            drain_heap(constants, constant_count);
+            dedup_sorted(constants, constant_count, 1u64, 0u64)
+        }
+    }
+
+    machine sift_down(
+        rows: @mutable [IntegerConstantRecord],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= rows.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < rows.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                            true ->
+                                match integer_constant_lt(@rows[left_child], @rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match best_child < heap_count && best_child < rows.length && integer_constant_lt(@rows[root_index], @rows[best_child]) {
+                            true -> {
+                                let saved: IntegerConstantRecord = rows[root_index];
+                                rows[root_index] = rows[best_child];
+                                rows[best_child] = saved;
+                                sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_heap(
+        rows: @mutable [IntegerConstantRecord],
+        heap_count: u64,
+        next_parent: u64
+    )
+        requires heap_count <= rows.length
+        terminates by next_parent
+    {
+        transition next_parent > 0u64 {
+            true -> {
+                let parent_index: u64 = next_parent - 1u64;
+                sift_down(rows, heap_count, parent_index, 64u64);
+                build_heap(rows, heap_count, parent_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine drain_heap(
+        rows: @mutable [IntegerConstantRecord],
+        remaining: u64
+    )
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let top: IntegerConstantRecord = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = top;
+                sift_down(rows, last_index, 0u64, 64u64);
+                drain_heap(rows, last_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine dedup_sorted(
+        rows: @mutable [IntegerConstantRecord],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires limit <= rows.length && write_index < read_index && read_index <= limit
+        ensures result <= limit
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            true ->
+                match integer_constant_eq(@rows[write_index], @rows[read_index]) {
+                    true -> dedup_sorted(rows, limit, read_index + 1u64, write_index),
+                    false -> {
+                        let next_write: u64 = write_index + 1u64;
+                        rows[next_write] = rows[read_index];
+                        dedup_sorted(rows, limit, read_index + 1u64, next_write)
+                    }
+                },
+            false -> write_index + 1u64
+        }
+    }
+}
+
+machine integer_constant_lower_bound(
+    sorted_constants: @[IntegerConstantRecord],
+    lo: u64,
+    hi: u64,
+    machine_id: u64,
+    value_id: u64
+) -> u64
+    requires lo <= hi && hi <= sorted_constants.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match integer_constant_key_lt(@sorted_constants[mid], machine_id, value_id) {
+                        true -> integer_constant_lower_bound(sorted_constants, mid + 1u64, hi, machine_id, value_id),
+                        false -> integer_constant_lower_bound(sorted_constants, lo, mid, machine_id, value_id)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::lookup_integer_constant` (`#18824`).
+// Over sorted, deduplicated `(machine_id, value_id, value)` triples, two rows
+// sharing `(machine_id, value_id)` carry conflicting constants and both are rejected.
+public machine lookup_integer_constant(
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    machine_id: u64,
+    value_id: u64
+) -> IntegerConstantLookup
+    requires constant_count <= sorted_constants.length
+{
+    let first: u64 = integer_constant_lower_bound(sorted_constants, 0u64, constant_count, machine_id, value_id);
+    match first < constant_count && sorted_constants[first].machine_id == machine_id && sorted_constants[first].value_id == value_id {
+        false -> IntegerConstantLookup { found: false, value_hi: 0i64, value_lo: 0u64 },
+        true -> {
+            let has_conflict: bool = constant_count > 0u64 && first < constant_count - 1u64 && sorted_constants[first + 1u64].machine_id == machine_id
+                && sorted_constants[first + 1u64].value_id == value_id;
+            match has_conflict {
+                true -> IntegerConstantLookup { found: false, value_hi: 0i64, value_lo: 0u64 },
+                false -> IntegerConstantLookup {
+                        found: true,
+                        value_hi: sorted_constants[first].value_hi,
+                        value_lo: sorted_constants[first].value_lo
+                    }
+            }
+        }
+    }
+}
+
+machine constant_agrees(
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    machine_id: u64,
+    value_id: u64,
+    literal_hi: i64,
+    literal_lo: u64
+) -> bool
+    requires constant_count <= sorted_constants.length
+{
+    let lookup: IntegerConstantLookup = lookup_integer_constant(sorted_constants, constant_count, machine_id, value_id);
+    lookup.found && signed_128_eq(lookup.value_hi, lookup.value_lo, literal_hi, literal_lo)
+}
+
+machine resolve_selected_operand(
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    machine_id: u64,
+    is_commutative: bool,
+    actual_has: bool,
+    actual_value_id: u64,
+    has_literal: bool,
+    literal_hi: i64,
+    literal_lo: u64,
+    expected_has: bool,
+    expected_value_id: u64,
+    other_has: bool,
+    other_value_id: u64
+) -> OptionalValueId
+    requires constant_count <= sorted_constants.length
+{
+    match !has_literal {
+        true -> OptionalValueId { has_value: actual_has, value_id: actual_value_id },
+        false ->
+            match expected_has && constant_agrees(sorted_constants, constant_count, machine_id, expected_value_id, literal_hi, literal_lo) {
+                true -> OptionalValueId { has_value: true, value_id: expected_value_id },
+                false ->
+                    match is_commutative && other_has && constant_agrees(sorted_constants, constant_count, machine_id, other_value_id, literal_hi, literal_lo) {
+                        true -> OptionalValueId { has_value: true, value_id: other_value_id },
+                        false -> OptionalValueId { has_value: false, value_id: 0u64 }
+                    }
+            }
+    }
+}
+
+// Mirrors `fact_transport.rs::restore_operands` (`#18819` & `#18824`).
+// Accounts for both operands of a selected exact operation: a register without a
+// source is never a wildcard, positive-immediate `Add <-> Subtract` sign flips are
+// checked against the original negative constant, and literal operands require an
+// unambiguous constant definition in `sorted_constants`.
+public machine restore_selected_operands(
+    original: @ExactOperationTokenRecord,
+    selected: @mutable SelectedExactTokenRecord,
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64
+) -> bool
+    requires constant_count <= sorted_constants.length
+{
+    let orig_op: u8 = original.operator_kind;
+    let sel_op: u8 = selected.record.operator_kind;
+    let right_hi: i64 = selected.right_literal_hi;
+    let right_lo: u64 = selected.right_literal_lo;
+    let is_add_sub_swap: bool = (orig_op == EXACT_ADD && sel_op == EXACT_SUBTRACT) || (orig_op == EXACT_SUBTRACT && sel_op == EXACT_ADD);
+    let effective_right: SignedInt128 = match is_add_sub_swap && selected.has_right_literal {
+        true ->
+            match right_hi > 0i64 || (right_hi == 0i64 && right_lo > 0u64) {
+                true -> {
+                    selected.record.operator_kind = orig_op;
+                    signed_128_negate_positive(right_hi, right_lo)
+                },
+                false -> SignedInt128 { hi: right_hi, lo: right_lo }
+            },
+        false -> SignedInt128 { hi: right_hi, lo: right_lo }
+    };
+    let is_comm: bool = exact_arithmetic_is_commutative(orig_op);
+    let resolved_left: OptionalValueId = resolve_selected_operand(
+        sorted_constants,
+        constant_count,
+        original.machine_id,
+        is_comm,
+        selected.record.has_left_value,
+        selected.record.left_value_id,
+        selected.has_left_literal,
+        selected.left_literal_hi,
+        selected.left_literal_lo,
+        original.has_left_value,
+        original.left_value_id,
+        original.has_right_value,
+        original.right_value_id
+    );
+    let resolved_right: OptionalValueId = resolve_selected_operand(
+        sorted_constants,
+        constant_count,
+        original.machine_id,
+        is_comm,
+        selected.record.has_right_value,
+        selected.record.right_value_id,
+        selected.has_right_literal,
+        effective_right.hi,
+        effective_right.lo,
+        original.has_right_value,
+        original.right_value_id,
+        original.has_left_value,
+        original.left_value_id
+    );
+    selected.record.has_left_value = resolved_left.has_value;
+    selected.record.left_value_id = resolved_left.value_id;
+    selected.record.has_right_value = resolved_right.has_value;
+    selected.record.right_value_id = resolved_right.value_id;
+    selected.record.has_left_value && selected.record.has_right_value
+}
+
+machine backed_fact_key_lt(
+    row: @BackedNonExactFact,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32]
+) -> bool {
+    row.machine_id < machine_id || (row.machine_id == machine_id && (row.obligation_id < obligation_id || (row.obligation_id == obligation_id
+        && digest32_cmp(@row.accepted_fact, accepted_fact) < 0i8)))
+}
+
+machine backed_fact_key_eq(
+    row: @BackedNonExactFact,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32]
+) -> bool {
+    row.machine_id == machine_id && row.obligation_id == obligation_id && digest32_eq(@row.accepted_fact, accepted_fact)
+}
+
+machine backed_fact_full_lt(
+    left: @BackedNonExactFact,
+    right: @BackedNonExactFact
+) -> bool {
+    backed_fact_key_lt(left, right.machine_id, right.obligation_id, @right.accepted_fact) || (backed_fact_key_eq(
+        left,
+        right.machine_id,
+        right.obligation_id,
+        @right.accepted_fact
+    ) && (left.kind < right.kind || (left.kind == right.kind && (left.left_value_id < right.left_value_id || (left.left_value_id == right.left_value_id
+        && left.right_value_id < right.right_value_id)))))
+}
+
+machine backed_fact_full_eq(
+    left: @BackedNonExactFact,
+    right: @BackedNonExactFact
+) -> bool {
+    backed_fact_key_eq(left, right.machine_id, right.obligation_id, @right.accepted_fact) && left.kind == right.kind && left.left_value_id == right.left_value_id
+        && left.right_value_id == right.right_value_id
+}
+
+// Mirrors `fact_transport.rs::collect_backed_non_exact_facts` sorting and deduplication.
+public machine sort_and_dedup_backed_non_exact_facts(
+    backed_facts: @mutable [BackedNonExactFact],
+    backed_count: u64
+) -> u64
+    requires backed_count <= backed_facts.length
+    ensures result <= backed_count
+{
+    match backed_count <= 1u64 {
+        true -> backed_count,
+        false -> {
+            build_heap(backed_facts, backed_count, backed_count / 2u64);
+            drain_heap(backed_facts, backed_count);
+            dedup_sorted(backed_facts, backed_count, 1u64, 0u64)
+        }
+    }
+
+    machine sift_down(
+        rows: @mutable [BackedNonExactFact],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= rows.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < rows.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                            true ->
+                                match backed_fact_full_lt(@rows[left_child], @rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match best_child < heap_count && best_child < rows.length && backed_fact_full_lt(@rows[root_index], @rows[best_child]) {
+                            true -> {
+                                let saved: BackedNonExactFact = rows[root_index];
+                                rows[root_index] = rows[best_child];
+                                rows[best_child] = saved;
+                                sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_heap(
+        rows: @mutable [BackedNonExactFact],
+        heap_count: u64,
+        next_parent: u64
+    )
+        requires heap_count <= rows.length
+        terminates by next_parent
+    {
+        transition next_parent > 0u64 {
+            true -> {
+                let parent_index: u64 = next_parent - 1u64;
+                sift_down(rows, heap_count, parent_index, 64u64);
+                build_heap(rows, heap_count, parent_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine drain_heap(
+        rows: @mutable [BackedNonExactFact],
+        remaining: u64
+    )
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let top: BackedNonExactFact = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = top;
+                sift_down(rows, last_index, 0u64, 64u64);
+                drain_heap(rows, last_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine dedup_sorted(
+        rows: @mutable [BackedNonExactFact],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires limit <= rows.length && write_index < read_index && read_index <= limit
+        ensures result <= limit
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            true ->
+                match backed_fact_full_eq(@rows[write_index], @rows[read_index]) {
+                    true -> dedup_sorted(rows, limit, read_index + 1u64, write_index),
+                    false -> {
+                        let next_write: u64 = write_index + 1u64;
+                        rows[next_write] = rows[read_index];
+                        dedup_sorted(rows, limit, read_index + 1u64, next_write)
+                    }
+                },
+            false -> write_index + 1u64
+        }
+    }
+}
+
+machine backed_fact_lower_bound(
+    sorted_backed: @[BackedNonExactFact],
+    lo: u64,
+    hi: u64,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32]
+) -> u64
+    requires lo <= hi && hi <= sorted_backed.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match backed_fact_key_lt(@sorted_backed[mid], machine_id, obligation_id, accepted_fact) {
+                        true -> backed_fact_lower_bound(sorted_backed, mid + 1u64, hi, machine_id, obligation_id, accepted_fact),
+                        false -> backed_fact_lower_bound(sorted_backed, lo, mid, machine_id, obligation_id, accepted_fact)
+                    }
+            }
+        }
+    }
+}
+
+machine backed_fact_run_end(
+    sorted_backed: @[BackedNonExactFact],
+    backed_count: u64,
+    cursor: u64,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32]
+) -> u64
+    requires backed_count <= sorted_backed.length && cursor <= backed_count
+    ensures result <= backed_count
+    terminates by backed_count - cursor
+{
+    transition cursor < backed_count {
+        false -> cursor,
+        true ->
+            match backed_fact_key_eq(@sorted_backed[cursor], machine_id, obligation_id, accepted_fact) {
+                true -> backed_fact_run_end(sorted_backed, backed_count, cursor + 1u64, machine_id, obligation_id, accepted_fact),
+                false -> cursor
+            }
+    }
+}
+
+machine backed_non_exact_entry_matches(
+    entry: @BackedNonExactFact,
+    downstream: @ExactOperationTokenRecord
+) -> bool {
+    match entry.kind == BACKED_NON_EXACT_WRAPPING_DIVIDE {
+        true ->
+            downstream.operator_kind == EXACT_DIVIDE && check_exact_operands(
+                EXACT_DIVIDE,
+                true,
+                entry.left_value_id,
+                true,
+                entry.right_value_id,
+                downstream.has_left_value,
+                downstream.left_value_id,
+                downstream.has_right_value,
+                downstream.right_value_id
+            ) == OPERAND_EXACT,
+        false ->
+            match entry.kind == BACKED_NON_EXACT_WRAPPING_REMAINDER {
+                true ->
+                    downstream.operator_kind == EXACT_REMAINDER && check_exact_operands(
+                        EXACT_REMAINDER,
+                        true,
+                        entry.left_value_id,
+                        true,
+                        entry.right_value_id,
+                        downstream.has_left_value,
+                        downstream.left_value_id,
+                        downstream.has_right_value,
+                        downstream.right_value_id
+                    ) == OPERAND_EXACT,
+                false ->
+                    match entry.kind == BACKED_NON_EXACT_STRUCTURAL_ADD_ONLY {
+                        true -> downstream.operator_kind == EXACT_ADD,
+                        false ->
+                            match entry.kind == BACKED_NON_EXACT_STRUCTURAL_ADD_OR_SUBTRACT {
+                                true -> downstream.operator_kind == EXACT_ADD || downstream.operator_kind == EXACT_SUBTRACT,
+                                false ->
+                                    match entry.kind == BACKED_NON_EXACT_STRUCTURAL_SUBTRACT_OR_DIVIDE {
+                                        true -> downstream.operator_kind == EXACT_SUBTRACT || downstream.operator_kind == EXACT_DIVIDE,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `fact_transport.rs::verify_backed_non_exact_token` (`#18819`).
+public machine verify_backed_non_exact_token(
+    sorted_backed: @[BackedNonExactFact],
+    start: u64,
+    end: u64,
+    downstream: @ExactOperationTokenRecord
+) -> bool
+    requires start <= end && end <= sorted_backed.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> false,
+        true ->
+            match backed_non_exact_entry_matches(@sorted_backed[start], downstream) {
+                true -> true,
+                false -> verify_backed_non_exact_token(sorted_backed, start + 1u64, end, downstream)
+            }
+    }
+}
+
+machine reconcile_selected_loop(
+    sorted_upstream: @[ExactOperationTokenRecord],
+    upstream_count: u64,
+    sorted_backed: @[BackedNonExactFact],
+    backed_count: u64,
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    selected_tokens: @[SelectedExactTokenRecord],
+    selected_count: u64,
+    selected_index: u64,
+    remaining_downstream_scratch: @mutable [ExactOperationTokenRecord],
+    remaining_count: u64,
+    report: @mutable FactTransportAuditReport
+) -> u64
+    requires upstream_count <= sorted_upstream.length
+    requires backed_count <= sorted_backed.length
+    requires constant_count <= sorted_constants.length
+    requires selected_count <= selected_tokens.length
+    requires selected_index <= selected_count
+    requires selected_count <= remaining_downstream_scratch.length
+    requires remaining_count <= selected_index
+    ensures result <= selected_count
+    terminates by selected_count - selected_index
+{
+    transition selected_index < selected_count {
+        false -> remaining_count,
+        true -> {
+            mutable candidate: SelectedExactTokenRecord = selected_tokens[selected_index];
+            let orig_idx: u64 = token_lower_bound(sorted_upstream, upstream_count, @candidate.record);
+            let has_original: bool = orig_idx < upstream_count && token_key_eq(@sorted_upstream[orig_idx], @candidate.record);
+            let next_remaining: u64 = match !digest32_is_zero(@candidate.record.accepted_fact) && !has_original {
+                true -> {
+                    let backed_start: u64 = backed_fact_lower_bound(
+                        sorted_backed,
+                        0u64,
+                        backed_count,
+                        candidate.record.machine_id,
+                        candidate.record.obligation_id,
+                        @candidate.record.accepted_fact
+                    );
+                    let backed_end: u64 = backed_fact_run_end(
+                        sorted_backed,
+                        backed_count,
+                        backed_start,
+                        candidate.record.machine_id,
+                        candidate.record.obligation_id,
+                        @candidate.record.accepted_fact
+                    );
+                    match backed_start < backed_end {
+                        true -> {
+                            report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
+                            match verify_backed_non_exact_token(sorted_backed, backed_start, backed_end, @candidate.record) {
+                                true -> {
+                                    report.exact_tokens_retained = sat_inc_u64(report.exact_tokens_retained);
+                                },
+                                false -> {
+                                    report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+                                    report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                }
+                            };
+                            remaining_count
+                        },
+                        false -> {
+                            remaining_downstream_scratch[remaining_count] = candidate.record;
+                            remaining_count + 1u64
+                        }
+                    }
+                },
+                false ->
+                    match has_original {
+                        true ->
+                            match restore_selected_operands(@sorted_upstream[orig_idx], @mutable candidate, sorted_constants, constant_count) {
+                                true -> {
+                                    remaining_downstream_scratch[remaining_count] = candidate.record;
+                                    remaining_count + 1u64
+                                },
+                                false -> {
+                                    report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
+                                    report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+                                    report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                    remaining_count
+                                }
+                            },
+                        false -> {
+                            remaining_downstream_scratch[remaining_count] = candidate.record;
+                            remaining_count + 1u64
+                        }
+                    }
+            };
+            reconcile_selected_loop(
+                sorted_upstream,
+                upstream_count,
+                sorted_backed,
+                backed_count,
+                sorted_constants,
+                constant_count,
+                selected_tokens,
+                selected_count,
+                selected_index + 1u64,
+                remaining_downstream_scratch,
+                next_remaining,
+                report
+            )
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::reconcile_selected_exact_tokens` (`#18819` & `#18824`).
+// Sorts `upstream_tokens`, sorts & deduplicates `backed_non_exact_facts` and
+// `integer_constants`, verifies backed non-exact facts and unambiguous literal
+// operand restorations (including `Add <-> Subtract` positive-immediate sign flips),
+// and audits remaining exact tokens while preserving honest denominators.
+public machine reconcile_selected_exact_tokens(
+    upstream_tokens: @mutable [ExactOperationTokenRecord],
+    upstream_count: u64,
+    backed_non_exact_facts: @mutable [BackedNonExactFact],
+    backed_count: u64,
+    integer_constants: @mutable [IntegerConstantRecord],
+    constant_count: u64,
+    selected_tokens: @[SelectedExactTokenRecord],
+    selected_count: u64,
+    remaining_downstream_scratch: @mutable [ExactOperationTokenRecord],
+    retained_flags: @mutable [bool],
+    upstream_invalid: @mutable [bool],
+    strict: bool
+) -> FactTransportAuditReport
+    requires upstream_count <= upstream_tokens.length
+    requires backed_count <= backed_non_exact_facts.length
+    requires constant_count <= integer_constants.length
+    requires selected_count <= selected_tokens.length
+    requires selected_count <= remaining_downstream_scratch.length
+    requires upstream_count <= retained_flags.length
+    requires upstream_count <= upstream_invalid.length
+{
+    mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
+    sort_tokens_heapsort(upstream_tokens, upstream_count);
+    let unique_backed: u64 = sort_and_dedup_backed_non_exact_facts(backed_non_exact_facts, backed_count);
+    let unique_constants: u64 = sort_and_dedup_integer_constants(integer_constants, constant_count);
+    let remaining_count: u64 = reconcile_selected_loop(
+        @upstream_tokens[..],
+        upstream_count,
+        @backed_non_exact_facts[..],
+        unique_backed,
+        @integer_constants[..],
+        unique_constants,
+        selected_tokens,
+        selected_count,
+        0u64,
+        remaining_downstream_scratch,
+        0u64,
+        @mutable report
+    );
+    let token_report: FactTransportAuditReport = audit_exact_token_records(
+        upstream_tokens,
+        upstream_count,
+        @remaining_downstream_scratch[..],
+        remaining_count,
+        retained_flags,
+        upstream_invalid,
+        strict
+    );
+    merge_fact_transport_reports(@mutable report, @token_report);
+    report
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    count: u64,
+    index: u64,
+    target: u64
+) -> bool
+    requires count <= values.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> false,
+        true ->
+            match values[index] == target {
+                true -> true,
+                false -> u64_slice_contains(values, count, index + 1u64, target)
+            }
+    }
+}
+
+machine pow2_u64(
+    shift: u8
+) -> u64
+    requires shift < 64u8
+{
+    step(shift, 1u64)
+
+    machine step(
+        remaining: u8,
+        acc: u64
+    ) -> u64
+        requires remaining < 64u8 && acc <= 9223372036854775808u64
+        terminates by remaining
+    {
+        transition remaining == 0u8 {
+            true -> acc,
+            false ->
+                match acc <= 4611686018427387904u64 {
+                    true -> step(remaining - 1u8, acc * 2u64),
+                    false -> 0u64
+                }
+        }
+    }
+}
+
+machine shifted_product_scan(
+    definitions: @[ShiftedProductDefinitionRecord],
+    definition_count: u64,
+    index: u64,
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    machine_id: u64,
+    provenance_values: @[u64],
+    provenance_value_count: u64,
+    provenance_operations: @[u64],
+    provenance_operation_count: u64,
+    scalar_type_id: u32,
+    input_value_id: u64,
+    multiplier_lo: u64,
+    match_count: u64,
+    matched_value_id: u64
+) -> TemporaryExactResult
+    requires definition_count <= definitions.length
+    requires index <= definition_count
+    requires constant_count <= sorted_constants.length
+    requires provenance_value_count <= provenance_values.length
+    requires provenance_operation_count <= provenance_operations.length
+    terminates by definition_count - index
+{
+    transition index < definition_count {
+        false ->
+            TemporaryExactResult {
+                found: match_count == 1u64,
+                value_id: match match_count == 1u64 {
+                    true -> matched_value_id,
+                    false -> 0u64
+                }
+            },
+        true -> {
+            let row: ShiftedProductDefinitionRecord = definitions[index];
+            let left_direct: bool = row.has_left_value && row.left_value_id == input_value_id && row.has_right_value && constant_agrees(
+                sorted_constants,
+                constant_count,
+                machine_id,
+                row.right_value_id,
+                0i64,
+                multiplier_lo
+            );
+            let right_direct: bool = row.has_right_value && row.right_value_id == input_value_id && row.has_left_value && constant_agrees(
+                sorted_constants,
+                constant_count,
+                machine_id,
+                row.left_value_id,
+                0i64,
+                multiplier_lo
+            );
+            let is_match: bool = row.machine_id == machine_id && row.operator_kind == EXACT_MULTIPLY && row.scalar_type_id == scalar_type_id && u64_slice_contains(
+                provenance_values,
+                provenance_value_count,
+                0u64,
+                row.value_id
+            ) && u64_slice_contains(provenance_operations, provenance_operation_count, 0u64, row.operation_id) && (left_direct || right_direct);
+            match is_match {
+                true ->
+                    match match_count >= 1u64 {
+                        true -> TemporaryExactResult { found: false, value_id: 0u64 },
+                        false ->
+                            shifted_product_scan(
+                                definitions,
+                                definition_count,
+                                index + 1u64,
+                                sorted_constants,
+                                constant_count,
+                                machine_id,
+                                provenance_values,
+                                provenance_value_count,
+                                provenance_operations,
+                                provenance_operation_count,
+                                scalar_type_id,
+                                input_value_id,
+                                multiplier_lo,
+                                1u64,
+                                row.value_id
+                            )
+                    },
+                false ->
+                    shifted_product_scan(
+                        definitions,
+                        definition_count,
+                        index + 1u64,
+                        sorted_constants,
+                        constant_count,
+                        machine_id,
+                        provenance_values,
+                        provenance_value_count,
+                        provenance_operations,
+                        provenance_operation_count,
+                        scalar_type_id,
+                        input_value_id,
+                        multiplier_lo,
+                        match_count,
+                        matched_value_id
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::shifted_product` (`#18824`).
+// Recovers an exact 64-bit integer product `input * (1 + (1 << shift))` only when
+// the original operation and result are in provenance, the constant multiplier is
+// unambiguously backed in `sorted_constants`, and strictly one product matches.
+public machine recover_shifted_product(
+    definitions: @[ShiftedProductDefinitionRecord],
+    definition_count: u64,
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    machine_id: u64,
+    provenance_values: @[u64],
+    provenance_value_count: u64,
+    provenance_operations: @[u64],
+    provenance_operation_count: u64,
+    scalar_type_id: u32,
+    is_64_bit_integer: bool,
+    input_value_id: u64,
+    shift: u8
+) -> TemporaryExactResult
+    requires definition_count <= definitions.length
+    requires constant_count <= sorted_constants.length
+    requires provenance_value_count <= provenance_values.length
+    requires provenance_operation_count <= provenance_operations.length
+{
+    match !is_64_bit_integer || shift >= 64u8 {
+        true -> TemporaryExactResult { found: false, value_id: 0u64 },
+        false -> {
+            let pow2: u64 = pow2_u64(shift);
+            match pow2 == 0u64 || pow2 > U64_MAX - 1u64 {
+                true -> TemporaryExactResult { found: false, value_id: 0u64 },
+                false -> {
+                    let multiplier_lo: u64 = 1u64 + pow2;
+                    shifted_product_scan(
+                        definitions,
+                        definition_count,
+                        0u64,
+                        sorted_constants,
+                        constant_count,
+                        machine_id,
+                        provenance_values,
+                        provenance_value_count,
+                        provenance_operations,
+                        provenance_operation_count,
+                        scalar_type_id,
+                        input_value_id,
+                        multiplier_lo,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
