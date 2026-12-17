@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use inputs_test.omg as test;
+use inputs_subpackages_test.omg as sub_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,5 +8,30 @@ machine build(
     builder.product = BuildProduct::Package { name: "build_inputs" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/build-observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/build-value" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/completed-outputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/filesystem-runtime" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/filesystem-scope" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/output-custody-and-obligations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/product-queries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_execution/program-launch" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/build-declarations-and-library" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/bundled-record" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/compilation-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/entries-and-bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/provider-and-native-bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/provider-identity-and-defaults" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package/selection-and-generated" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/core-artifact-store" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/import-resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/logical-inventory-and-assembly" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/source-consumption" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/source-entry-and-canonical-fs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/source-frontier-and-file-read" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/source-imports" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source/source-snapshot" }));
     _ = builder.tests.group::<|test|::BuildInputsTests::run>();
+    _ = builder.tests.group::<|sub_tests|::BuildInputsSubpackagesTests::run>();
 }

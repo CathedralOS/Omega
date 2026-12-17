@@ -1,0 +1,113 @@
+use inputs_subpackages.omg as sub;
+
+public trait BuildInputsSubpackagesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_all_24_build_inputs_nested_subpackages()
+    satisfies BuildInputsSubpackagesTests::run
+    crashes? Trap
+{
+    // 1. build-observations
+    assert_true(|sub|::inputs_snapshot_capture_mode(true) != |sub|::inputs_snapshot_capture_mode(false));
+
+    // 2. build-value
+    assert_true(|sub|::inputs_cpu_feature_profile_count() >= 1u64);
+
+    // 3. completed-outputs
+    let h1: [u8; 32] = |sub|::inputs_completed_content_identity("alpha");
+    let h2: [u8; 32] = |sub|::inputs_completed_content_identity("beta");
+    assert_true(h1[0u64] != h2[0u64] || h1[1u64] != h2[1u64]);
+
+    // 4. filesystem-runtime
+    assert_true(|sub|::inputs_map_errno_to_io_kind(2i32) != |sub|::inputs_map_errno_to_io_kind(13i32));
+
+    // 5. filesystem-scope
+    assert_true(|sub|::inputs_directory_provider_kind(2u8) != |sub|::inputs_directory_provider_kind(0u8));
+
+    // 6. output-custody-and-obligations
+    assert_true(|sub|::inputs_paths_collide("out/a.bin", "out/a.bin"));
+    assert_true(!|sub|::inputs_paths_collide("out/a.bin", "out/b.bin"));
+
+    // 7. product-queries
+    assert_true(|sub|::inputs_validate_frontier_entry(true, false, false, false, false) == 0u8);
+    assert_true(|sub|::inputs_validate_frontier_entry(false, false, false, false, true) != 0u8);
+
+    // 8. program-launch
+    assert_true(|sub|::inputs_validate_logical_dir("/pkg/sub"));
+    assert_true(!|sub|::inputs_validate_logical_dir("../escape"));
+
+    // 9. declarations/build-declarations-and-library
+    assert_true(|sub|::inputs_declaration_canonical_tag(0u8) != |sub|::inputs_declaration_canonical_tag(1u8));
+
+    // 10. package/bundled-record
+    assert_true(|sub|::inputs_package_error_category(0u8) != |sub|::inputs_package_error_category(255u8));
+
+    // 11. package/compilation-inputs
+    assert_true(|sub|::inputs_package_name_spans_equal("foo:foo", 0u64, 3u64, 4u64, 3u64));
+    assert_true(!|sub|::inputs_package_name_spans_equal("foo:bar", 0u64, 3u64, 4u64, 3u64));
+
+    // 12. package/entries-and-bindings
+    assert_true(|sub|::inputs_resolve_binding_metadata_source(true, false) != |sub|::inputs_resolve_binding_metadata_source(false, true));
+
+    // 13. package/provider-and-native-bindings
+    assert_true(|sub|::inputs_collect_single_provider_seed(10u32, 20u32, true, true) == 2u64);
+    assert_true(|sub|::inputs_collect_single_provider_seed(10u32, 10u32, false, false) == 0u64);
+
+    // 14. package/provider-identity-and-defaults
+    assert_true(|sub|::inputs_encode_decl_kind_tag(0u8) != |sub|::inputs_encode_decl_kind_tag(1u8));
+
+    // 15. package/selection-and-generated
+    assert_true(|sub|::inputs_contract_closure_len(0u8) >= 1u64);
+    assert_true(|sub|::inputs_contract_closure_len(255u8) == 0u64);
+
+    // 16. source/anonymous-owner
+    assert_true(|sub|::inputs_anon_metadata_row_ceiling_ok(10u64, 4u64));
+    assert_true(!|sub|::inputs_anon_metadata_row_ceiling_ok(100000000u64, 4u64));
+
+    // 17. source/core-artifact-store
+    let profs: [u8; 4] = [1u8, 2u8, 1u8, 3u8];
+    assert_true(|sub|::inputs_dedup_target_profiles_count(@profs[..]) == 3u64);
+
+    // 18. source/import-resolution
+    assert_true(|sub|::inputs_import_scope_order(0u8) != |sub|::inputs_import_scope_order(1u8));
+
+    // 19. source/logical-inventory-and-assembly
+    assert_true(|sub|::inputs_has_omg_extension("main.omg", 0u64, 8u64));
+    assert_true(!|sub|::inputs_has_omg_extension("main.txt", 0u64, 8u64));
+
+    // 20. source/source-consumption
+    assert_true(|sub|::inputs_is_valid_source_unit_kind(0u8));
+    assert_true(!|sub|::inputs_is_valid_source_unit_kind(255u8));
+
+    // 21. source/source-entry-and-canonical-fs
+    assert_true(|sub|::inputs_entry_metadata_row_ceiling(10u64, 4u64) == 0u8);
+    assert_true(|sub|::inputs_entry_metadata_row_ceiling(100000000u64, 4u64) != 0u8);
+
+    // 22. source/source-frontier-and-file-read
+    let roots: [u64; 3] = [10u64, 20u64, 30u64];
+    assert_true(|sub|::inputs_registered_root_has_build_file(@roots[..], 20u64));
+    assert_true(!|sub|::inputs_registered_root_has_build_file(@roots[..], 25u64));
+
+    // 23. source/source-imports
+    assert_true(|sub|::inputs_contains_sorted_build_file("build.omg:other.omg", 0u64, 9u64, 0u64, 9u64));
+    assert_true(!|sub|::inputs_contains_sorted_build_file("build.omg:other.omg", 0u64, 9u64, 10u64, 9u64));
+
+    // 24. source/source-snapshot
+    assert_true(|sub|::inputs_snapshot_compare_spans("a.omg:b.omg", 0u64, 5u64, 6u64, 5u64) < 0i8);
+    assert_true(|sub|::inputs_snapshot_compare_spans("a.omg:a.omg", 0u64, 5u64, 6u64, 5u64) == 0i8);
+}
