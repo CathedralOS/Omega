@@ -1,0 +1,57 @@
+// Unified entrypoints for all 5 `source_complexity` modules:
+// `inputs_and_estimate`, `lengths_and_summaries`, `paths`, `report`,
+// and `work_algebra`.
+
+use inputs_and_estimate.omg as ie;
+use lengths_and_summaries.omg as ls;
+use paths.omg;
+use report.omg as rep;
+use work_algebra.omg as wa;
+
+// 1. inputs_and_estimate.omg
+public machine complexity_fact_absent(
+) -> |ie|::NumberFact {
+    |ie|::fact_absent()
+}
+
+// 2. lengths_and_summaries.omg
+public machine complexity_lengths_get(
+    entries: @[|ls|::SlotLengthEntry],
+    count: u64,
+    slot_id: u64
+) -> |ls|::LengthLookup
+    requires count <= entries.length
+{
+    |ls|::lengths_get(entries, count, slot_id)
+}
+
+// 3. paths.omg
+public machine complexity_operation_is_simple_header_op(
+    operation: |paths|::PathOperation
+) -> bool {
+    |paths|::operation_is_simple_header_op(operation)
+}
+
+// 4. report.omg
+public machine complexity_select_helper_machine(
+    name_bytes: @[u8],
+    machine_ids: @[u64],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    machine_count: u64,
+    target_name: @[u8]
+) -> |rep|::HelperSelection
+    requires machine_count <= machine_ids.length
+    requires machine_count <= name_starts.length
+    requires machine_count <= name_lengths.length
+{
+    |rep|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
+}
+
+// 5. work_algebra.omg
+public machine complexity_effective_analysis_limit(
+    has_override: bool,
+    override_limit: u64
+) -> u64 {
+    |wa|::effective_analysis_limit(has_override, override_limit)
+}

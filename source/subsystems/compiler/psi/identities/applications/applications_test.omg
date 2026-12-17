@@ -370,3 +370,29 @@ public machine test_wired_application_identity_subpackages(
     require_true(|aep|::index_array_length_valid("literal(16)"));
     require_true(!|aep|::index_array_length_valid("const-parameter()"));
 }
+
+public machine test_wired_all_applications_direct_modules(
+    bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+{
+    // 1. callback_declarations.omg (fail-closed zero commitment)
+    mutable zero_commit: [u8; 32];
+    require_true(!|aep|::apps_private_callback_slot_validate(@mutable bufs.dde, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, zero_commit, "app"));
+
+    // 2. closed_callables.omg + 4. encoding.omg
+    mutable writer: |encoding|::Writer = |aep|::apps_encoding_start();
+    mutable out: [u8; 1024];
+    let no_params: [|closed|::Scalar; 0] = [];
+    |aep|::apps_encode_closed_callable_contract(@mutable out[..], @mutable writer, @no_params[..], |closed|::Scalar::Unit);
+    require_true(writer.ok && writer.length > 0u64);
+
+    // 3. conformance_identity.omg (positive non-empty callable vs fail-closed empty callable)
+    require_true(|aep|::apps_machine_app_commitment_init(@mutable bufs.dde, "pkg::f"));
+    require_true(!|aep|::apps_machine_app_commitment_init(@mutable bufs.dde, ""));
+
+    // 5. opaque_representations.omg (fail-closed invalid origin tag)
+    let bad_op: |orep|::OpaqueCommitmentResult = |aep|::apps_selected_application_commitment(@mutable bufs.dde, zero_commit, 255u8, 255u8, 255u8);
+    require_true(!bad_op.ok);
+}

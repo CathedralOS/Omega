@@ -1,0 +1,50 @@
+// Unified entrypoints for all 5 `native_optimization_unit_semantics` modules:
+// `cleanup_and_callable_contracts`, `results_and_case_conditions`,
+// `storage_and_access`, `unit_flow_adapter`, and `unit_flow_operations_and_calls`.
+
+use cleanup_and_callable_contracts.omg as ccc;
+use results_and_case_conditions.omg as rc;
+use storage_and_access.omg as sa;
+use unit_flow_adapter.omg as ufa;
+use unit_flow_operations_and_calls.omg as ufoc;
+
+// 1. cleanup_and_callable_contracts.omg
+public machine ous_classify_callable_definition_kind(
+    is_select_machine: bool,
+    is_opened_primitive_read: bool,
+    has_primary_invocation: bool,
+    has_stored_definition: bool
+) -> u64
+    reaches none
+{
+    |ccc|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, has_primary_invocation, has_stored_definition)
+}
+
+// 2. results_and_case_conditions.omg
+public machine ous_agree_interpretations(
+    alts: @[|rc|::OptU64]
+) -> |rc|::OptU64 {
+    |rc|::agree_interpretations(alts)
+}
+
+// 3. storage_and_access.omg
+public machine ous_structural_access_can_supply(
+    source: u8,
+    presented: u8
+) -> bool {
+    |sa|::structural_access_can_supply(source, presented)
+}
+
+// 4. unit_flow_adapter.omg
+public machine ous_cohort_tracks_native_address_effects(
+    cohort_nodes: @[|ufoc|::UnitNodeInputRow]
+) -> bool {
+    |ufa|::cohort_tracks_native_address_effects(cohort_nodes)
+}
+
+// 5. unit_flow_operations_and_calls.omg
+public machine ous_slot_kind_tracks_views(
+    slot_kind: u8
+) -> bool {
+    |ufoc|::slot_kind_tracks_views(slot_kind)
+}

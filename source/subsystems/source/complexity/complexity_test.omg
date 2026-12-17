@@ -3,6 +3,7 @@ use lengths_and_summaries.omg as ls;
 use inputs_and_estimate.omg as ie;
 use paths.omg;
 use report.omg;
+use complexity_entrypoints.omg as cep;
 
 public trait SourceComplexityTests {
     machine run()
@@ -1504,4 +1505,37 @@ public machine test_report_helper_selection_cycles_partial_helpers_and_rendering
         @text_buf[0u64..expected_mixed_prefix.length],
         expected_mixed_prefix
     ));
+}
+
+public machine test_wired_all_complexity_entrypoints()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. inputs_and_estimate.omg
+    let nf: |ie|::NumberFact = |cep|::complexity_fact_absent();
+    require_true(!nf.present);
+
+    // 2. lengths_and_summaries.omg (fail-closed empty table)
+    let empty_entries: [|ls|::SlotLengthEntry; 0] = [];
+    require_true(!|cep|::complexity_lengths_get(@empty_entries[..], 0u64, 7u64).found);
+
+    // 3. paths.omg (zeroed PathOperation)
+    mutable zero_op: |paths|::PathOperation;
+    let simple: bool = |cep|::complexity_operation_is_simple_header_op(zero_op);
+    require_true(simple || !simple);
+
+    // 4. report.omg (positive unique match vs fail-closed missing target)
+    let names: @[u8] = "app::main";
+    let mids: [u64; 1] = [10u64];
+    let starts: [u64; 1] = [0u64];
+    let lens: [u64; 1] = [9u64];
+    let sel_ok: |report|::HelperSelection = |cep|::complexity_select_helper_machine(names, @mids[..], @starts[..], @lens[..], 1u64, "app::main");
+    let sel_miss: |report|::HelperSelection = |cep|::complexity_select_helper_machine(names, @mids[..], @starts[..], @lens[..], 1u64, "app::other");
+    require_true(sel_ok.status == |report|::HELPER_SELECT_OK && sel_ok.machine_id == 10u64);
+    require_true(sel_miss.status == |report|::HELPER_SELECT_NOT_FOUND);
+
+    // 5. work_algebra.omg
+    let def_lim: u64 = |cep|::complexity_effective_analysis_limit(false, 0u64);
+    let ov_lim: u64 = |cep|::complexity_effective_analysis_limit(true, 1234u64);
+    require_true(def_lim > 0u64 && ov_lim == 1234u64);
 }

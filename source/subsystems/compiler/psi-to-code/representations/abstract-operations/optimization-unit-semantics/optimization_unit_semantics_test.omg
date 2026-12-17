@@ -1,6 +1,8 @@
 use storage_and_access.omg as sa;
 use results_and_case_conditions.omg as rc;
 use cleanup_and_callable_contracts.omg as ccc;
+use optimization_unit_semantics_entrypoints.omg as ouse;
+use unit_flow_operations_and_calls.omg as ufoc;
 
 public data OusTestBufs {
     memo: |sa|::LoanFreedomMemo;
@@ -548,4 +550,42 @@ public machine test_cleanup_and_callable_contracts(
     require_ok(|ccc|::classify_callable_invocation_site(true, false) == |ccc|::INVOCATION_SITE_INVOKE_NO_NORMAL);
     require_ok(|ccc|::classify_callable_invocation_site(false, true) == |ccc|::INVOCATION_SITE_EXTERNAL_COMPLETION);
     require_ok(|ccc|::classify_callable_invocation_site(false, false) == |ccc|::INVOCATION_SITE_OPERATION);
+}
+
+public machine test_wired_all_optimization_unit_semantics_entrypoints(
+    bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+{
+    let _k: @mutable |rc|::SortedKvTable = @mutable bufs.kv;
+
+    // 1. cleanup_and_callable_contracts.omg
+    require_ok(|ouse|::ous_classify_callable_definition_kind(true, false, false, false) == |ccc|::CALLABLE_DEF_CONSTRUCTED);
+    require_ok(|ouse|::ous_classify_callable_definition_kind(false, false, false, false) == |ccc|::CALLABLE_DEF_UNSUPPORTED);
+
+    // 2. results_and_case_conditions.omg (positive agreement vs fail-closed disagreement)
+    let same_alts: [|rc|::OptU64; 2] = [
+        |rc|::OptU64 { some: true, value: 9u64 },
+        |rc|::OptU64 { some: true, value: 9u64 }
+    ];
+    let diff_alts: [|rc|::OptU64; 2] = [
+        |rc|::OptU64 { some: true, value: 9u64 },
+        |rc|::OptU64 { some: true, value: 10u64 }
+    ];
+    let ag_ok: |rc|::OptU64 = |ouse|::ous_agree_interpretations(@same_alts[..]);
+    let ag_bad: |rc|::OptU64 = |ouse|::ous_agree_interpretations(@diff_alts[..]);
+    require_ok(ag_ok.some && ag_ok.value == 9u64);
+    require_ok(!ag_bad.some);
+
+    // 3. storage_and_access.omg
+    require_ok(|ouse|::ous_structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_SHARED_BORROW));
+    require_ok(!|ouse|::ous_structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
+
+    // 4. unit_flow_adapter.omg (empty cohort has no native address effects)
+    let empty_nodes: [|ufoc|::UnitNodeInputRow; 0] = [];
+    require_ok(!|ouse|::ous_cohort_tracks_native_address_effects(@empty_nodes[..]));
+
+    // 5. unit_flow_operations_and_calls.omg (unknown slot kind fails closed)
+    require_ok(!|ouse|::ous_slot_kind_tracks_views(255u8));
 }
