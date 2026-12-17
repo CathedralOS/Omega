@@ -1,0 +1,38 @@
+// Canonical facade entrypoints for the selected-instructions aegraph trial package.
+// Wires all 4 sibling modules (chain, context, screen, trial).
+
+use chain.omg as ch;
+use context.omg as ctx;
+use screen.omg as sc;
+use trial.omg as tr;
+
+public machine aegraph_trial_empty_chains_state(
+) -> |ch|::ChainsState {
+    |ch|::empty_chains_state()
+}
+
+public machine aegraph_trial_round_up_alignment(
+    bytes: i64
+) -> i64
+    requires bytes >= 0i64 - |ctx|::CONTEXT_MAX_ABS && bytes <= |ctx|::CONTEXT_MAX_ABS
+    ensures result >= 0i64 - |ctx|::CONTEXT_MAX_ABS - 16i64 && result <= |ctx|::CONTEXT_MAX_ABS + 16i64
+{
+    |ctx|::round_up_alignment(bytes)
+}
+
+public machine aegraph_trial_empty_screen_candidate(
+) -> |sc|::ScreenCandidate {
+    |sc|::empty_screen_candidate()
+}
+
+public machine aegraph_trial_empty_site_coord(
+) -> |tr|::SiteCoord {
+    |tr|::empty_site_coord()
+}
+
+public machine aegraph_trial_site_coord_eq(
+    left: |tr|::SiteCoord,
+    right: |tr|::SiteCoord
+) -> bool {
+    |tr|::site_coord_eq(left, right)
+}

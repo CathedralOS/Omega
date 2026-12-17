@@ -2,6 +2,7 @@ use trial.omg as tr;
 use chain.omg as ch;
 use screen.omg as sc;
 use context.omg as ctx;
+use aegraph_trial_entrypoints.omg as entry;
 
 public trait AegraphTrialTests {
     machine run()
@@ -452,4 +453,17 @@ public machine test_context_placement_and_alignment_oracle()
     };
     // Mask 0b111: body0 32->16 (-16), body1 48->32 (-16), body2 16->16 (0) => 96 - 32 = 64.
     require_true(|ctx|::predict_joint_placement(aligned_model, 7u64) == 64i64);
+}
+
+public machine test_wired_all_aegraph_trial_entrypoints()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    let chains: |ch|::ChainsState = |entry|::aegraph_trial_empty_chains_state();
+    require_true(chains.count == 0u64);
+    require_true(|entry|::aegraph_trial_round_up_alignment(17i64) == 32i64);
+    let cand: |sc|::ScreenCandidate = |entry|::aegraph_trial_empty_screen_candidate();
+    require_true(cand.width == 0u64);
+    let coord: |tr|::SiteCoord = |entry|::aegraph_trial_empty_site_coord();
+    require_true(|entry|::aegraph_trial_site_coord_eq(coord, cand.coord));
 }

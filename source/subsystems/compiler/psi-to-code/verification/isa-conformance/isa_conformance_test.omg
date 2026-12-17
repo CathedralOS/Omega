@@ -2,6 +2,7 @@ use isa_conformance.omg as harness;
 use float_result_policy.omg as float_policy;
 use narrow_load.omg as narrow;
 use system_call.omg as syscall;
+use isa_conformance_entrypoints.omg as entry;
 
 public trait IsaConformanceTests {
     machine run()
@@ -340,4 +341,15 @@ public machine test_system_call_and_effect_catalog_conformance()
     mutable dummy_exact: |narrow|::NarrowLoadExact;
     let over_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_X86_64, over_roster, dummy_exact);
     require_true(!over_verdict.passed && over_verdict.failure_code == |narrow|::NARROW_LOAD_ERR_ROSTER_CAPACITY);
+}
+
+public machine test_wired_all_isa_conformance_entrypoints()
+    satisfies IsaConformanceTests::run
+    crashes? Trap
+{
+    let form: |float_policy|::FloatResultPolicyForm = |entry|::isa_conformance_float_form_by_index(0u64);
+    require_true(|entry|::isa_conformance_float_form_is_binary32(form));
+    require_true(|entry|::isa_conformance_target_architecture(|harness|::TARGET_PROFILE_LINUX_X86_64) == |harness|::ARCH_X86_64);
+    require_true(|entry|::isa_conformance_narrow_load_family_for_width(1u16) == |harness|::ALTERNATIVE_FAMILY_LOAD8);
+    require_true(|entry|::isa_conformance_representative_syscall_number(1u64) == 211i64);
 }

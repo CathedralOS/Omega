@@ -6,6 +6,7 @@ use exclusions.omg as ex;
 use physical.omg as phys;
 use closure.omg as clo;
 use receipt.omg as rcpt;
+use behavior_exclusions_entrypoints.omg as entry;
 
 public data Trap [copy] {}
 
@@ -518,4 +519,29 @@ public machine test_intrusive_service_reverse_children_propagation(
     mutable none_reached: [bool; 5] = [false, false, false, false, false];
     |clo|::propagate_excluded_services_intrusive(@child_head[..], @child_node[..], @child_next[..], e3, @mutable none_reached[..], @mutable worklist[..], 0u64);
     require_true(!none_reached[0u64] && !none_reached[1u64] && !none_reached[4u64]);
+}
+
+public machine test_wired_all_behavior_exclusions_entrypoints(
+    _bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+{
+    let report: |clo|::ClosureReport = |clo|::ClosureReport {
+        prohibited_count: 0u64,
+        gap_count: 0u64,
+        first_gap_kind: |clo|::GAP_NONE,
+        first_gap_target: 0u64
+    };
+    require_true(|entry|::behavior_exclusions_closure_verdict(report) == |clo|::VERDICT_SATISFIED);
+
+    let empty_ex: |ex|::BehaviorExclusions = |entry|::behavior_exclusions_empty();
+    require_true(|entry|::behavior_exclusions_is_empty(empty_ex));
+
+    let leaves: [|phys|::AuthorityClosureLeaf; 0] = [];
+    let phys_res: |phys|::PhysicalClosureResult = |entry|::behavior_exclusions_validate_physical_authority_closure(empty_ex, @leaves[..]);
+    require_true(phys_res.status == |phys|::PHYS_OK);
+
+    let z: [u8; 32] = |entry|::behavior_exclusions_zero_digest32();
+    require_true(|entry|::behavior_exclusions_digest32_eq(z, z));
 }
