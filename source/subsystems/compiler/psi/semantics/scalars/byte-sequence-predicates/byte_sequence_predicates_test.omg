@@ -313,3 +313,75 @@ machine scalar_constants_deep_chain()
         }
     }
 }
+
+// Mirrors Rust `#19969` (`byte_result_predicates` + `shared_clause_byte_predicates`):
+// propagates `ByteSequencePredicate(result) == true` from authenticated callee `ensures`.
+machine test_byte_result_predicates_with_callee_ensures()
+    satisfies PsiSemanticsByteSequencePredicatesTests::run
+    crashes? Trap
+{
+    let domains: [|bps|::ByteDomainRow; 1] = [|bps|::ByteDomainRow { domain_id: 10u64, carrier_type_id: 1u64, complete_predicate_theory: true, has_byte_predicate: true, byte_predicate_bit: |predicates|::BP_NON_EMPTY, has_no_required_memberships: true, theory_kind: |bps|::THEORY_TRUTH,.. }];
+    let quals: [u64; 1] = [10u64];
+    let ensures_rows: [|bps|::ClauseBytePredicateRow; 5] = [
+        // Matching callee result clause -> establishes BP_ASCII_ONLY.
+        |bps|::ClauseBytePredicateRow {
+            subject_place: 7u64,
+            path_empty: true,
+            equals_true: true,
+            predicate_bit: |predicates|::BP_ASCII_ONLY
+        },
+        // Wrong place -> ignored.
+        |bps|::ClauseBytePredicateRow {
+            subject_place: 8u64,
+            path_empty: true,
+            equals_true: true,
+            predicate_bit: |predicates|::BP_NO_NUL
+        },
+        // Non-empty path -> ignored.
+        |bps|::ClauseBytePredicateRow {
+            subject_place: 7u64,
+            path_empty: false,
+            equals_true: true,
+            predicate_bit: |predicates|::BP_NO_NUL
+        },
+        // Equals false -> ignored.
+        |bps|::ClauseBytePredicateRow {
+            subject_place: 7u64,
+            path_empty: true,
+            equals_true: false,
+            predicate_bit: |predicates|::BP_NO_NUL
+        },
+        // Non-single-bit predicate mask -> ignored.
+        |bps|::ClauseBytePredicateRow {
+            subject_place: 7u64,
+            path_empty: true,
+            equals_true: true,
+            predicate_bit: 3u8
+        }
+    ];
+
+    // Positive twin: unions domain qualification (BP_NON_EMPTY) with callee ensures (BP_ASCII_ONLY).
+    let with_ensures: |bps|::ByteQualificationResult = |bps|::byte_result_predicates_with_ensures(@domains[..], 1u64, @quals[..], true, 7u64, @ensures_rows[..]);
+    assert_true(with_ensures.ok && with_ensures.predicates_mask == (|predicates|::BP_NON_EMPTY | |predicates|::BP_ASCII_ONLY));
+
+    // Negative twins: has_callee_result = false, target_place = 0, or invalid domain qualification fails closed.
+    let without_ensures: |bps|::ByteQualificationResult = |bps|::byte_result_predicates_with_ensures(
+        @domains[..],
+        1u64,
+        @quals[..],
+        false,
+        7u64,
+        @ensures_rows[..]
+    );
+    assert_true(without_ensures.ok && without_ensures.predicates_mask == |predicates|::BP_NON_EMPTY);
+    assert_true(|bps|::shared_clause_byte_predicates(@ensures_rows[..], 0u64) == 0u8);
+    let bad_carrier: |bps|::ByteQualificationResult = |bps|::byte_result_predicates_with_ensures(
+        @domains[..],
+        999u64,
+        @quals[..],
+        true,
+        7u64,
+        @ensures_rows[..]
+    );
+    assert_true(!bad_carrier.ok);
+}

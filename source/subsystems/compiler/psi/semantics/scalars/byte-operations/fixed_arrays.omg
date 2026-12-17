@@ -84,3 +84,157 @@ public machine fixed_array_consequences(
         }
     }
 }
+
+// Mirrors `fixed_arrays.rs::argument_predicates` and `consequences_at` (`#19969`):
+// enclosing record `DefaultRequirements` invariants attach bounds at a canonical
+// field prefix (`self.field[i] <= 127`). Only rows whose prefix equals
+// `expected_prefix` contribute to the fixed-array cells at that path.
+public data PrefixedCellBoundRow [copy] {
+    prefix_start: u64;
+    prefix_len: u64;
+    index: u64;
+    low: u8;
+    high: u8;
+}
+
+public data EnclosingFieldStep [copy] {
+    is_field: bool;
+    canonical_field_id: u64;
+}
+
+public machine enclosing_suffix_is_pure_fields(
+    steps: @[EnclosingFieldStep],
+    start: u64
+) -> bool {
+    transition start > steps.length {
+        true -> false,
+        false -> scan(steps, start)
+    }
+
+    machine scan(
+        steps: @[EnclosingFieldStep],
+        pos: u64
+    ) -> bool
+        requires pos <= steps.length
+        terminates by steps.length - pos
+    {
+        transition pos >= steps.length {
+            true -> true,
+            false ->
+                match steps[pos].is_field {
+                    false -> false,
+                    true -> scan(steps, pos + 1u64)
+                }
+        }
+    }
+}
+
+public machine fixed_array_consequences_at(
+    length: u64,
+    expected_prefix: @[u64],
+    row_prefix_fields: @[u64],
+    raw_bounds: @[PrefixedCellBoundRow],
+    asserted_mask: u8,
+    scratch: @mutable [u8]
+) -> u8 {
+    let universal: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8 | |predicates|::BP_NO_NUL;
+    transition {
+        length == 0u64 -> asserted_mask | universal,
+        length > raw_bounds.length || length > scratch.length -> asserted_mask | |predicates|::BP_NON_EMPTY,
+        _ -> {
+            clear(@mutable scratch[..length], 0u64);
+            collect(expected_prefix, row_prefix_fields, raw_bounds, @mutable scratch[..length], 0u64);
+            asserted_mask | |predicates|::BP_NON_EMPTY | intersect(@scratch[..length], 0u64, universal)
+        }
+    }
+
+    machine clear(
+        cells: @mutable [u8],
+        position: u64
+    )
+        requires position <= cells.length
+        terminates by cells.length - position
+    {
+        transition position < cells.length {
+            false -> {},
+            true -> {
+                cells[position] = 0u8;
+                clear(cells, position + 1u64)
+            }
+        }
+    }
+
+    machine prefix_matches(
+        expected: @[u64],
+        fields: @[u64],
+        start: u64,
+        len: u64,
+        offset: u64
+    ) -> bool
+        requires len == expected.length
+        requires start <= fields.length && len <= fields.length - start
+        requires offset <= len
+        terminates by len - offset
+    {
+        transition offset >= len {
+            true -> true,
+            false ->
+                match fields[start + offset] == expected[offset] {
+                    false -> false,
+                    true -> prefix_matches(expected, fields, start, len, offset + 1u64)
+                }
+        }
+    }
+
+    machine collect(
+        expected: @[u64],
+        fields: @[u64],
+        bounds: @[PrefixedCellBoundRow],
+        cells: @mutable [u8],
+        position: u64
+    )
+        requires position <= bounds.length
+        terminates by bounds.length - position
+    {
+        transition position >= bounds.length {
+            true -> {},
+            false -> {
+                let bound: PrefixedCellBoundRow = bounds[position];
+                let valid_prefix: bool = bound.prefix_len == expected.length && bound.prefix_start <= fields.length && bound.prefix_len <= fields.length - bound.prefix_start;
+                let matches: bool = match valid_prefix && bound.index < cells.length {
+                    true -> prefix_matches(expected, fields, bound.prefix_start, bound.prefix_len, 0u64),
+                    false -> false
+                };
+                match matches && bound.index < cells.length {
+                    true -> {
+                        let ascii: u8 = match bound.high <= 127u8 {
+                            true -> |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8,
+                            false -> 0u8
+                        };
+                        let no_nul: u8 = match bound.low != 0u8 {
+                            true -> |predicates|::BP_NO_NUL,
+                            false -> 0u8
+                        };
+                        cells[bound.index] = cells[bound.index] | ascii | no_nul;
+                    },
+                    false -> {}
+                };
+                collect(expected, fields, bounds, cells, position + 1u64)
+            }
+        }
+    }
+
+    machine intersect(
+        cells: @[u8],
+        position: u64,
+        common: u8
+    ) -> u8
+        requires position <= cells.length
+        terminates by cells.length - position
+    {
+        transition {
+            position == cells.length || common == 0u8 -> common,
+            _ -> intersect(cells, position + 1u64, common & cells[position])
+        }
+    }
+}

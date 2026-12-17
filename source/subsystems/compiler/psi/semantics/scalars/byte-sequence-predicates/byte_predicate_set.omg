@@ -142,3 +142,65 @@ public machine byte_qualification_predicates_in(
         }
     }
 }
+
+// Mirrors `byte_sequence_predicates.rs::shared_clause_byte_predicates` and
+// `byte_result_predicates` (`#19969`): inspects `requires` or authenticated
+// callee `ensures` clauses for `ByteSequencePredicate(target_place) == true`.
+public data ClauseBytePredicateRow [copy] {
+    subject_place: u64;
+    path_empty: bool;
+    equals_true: bool;
+    predicate_bit: u8;
+}
+
+public machine shared_clause_byte_predicates(
+    clauses: @[ClauseBytePredicateRow],
+    target_place: u64
+) -> u8 {
+    transition target_place == 0u64 {
+        true -> 0u8,
+        false -> scan(clauses, target_place, 0u64, 0u8)
+    }
+
+    machine scan(
+        clauses: @[ClauseBytePredicateRow],
+        target_place: u64,
+        position: u64,
+        mask: u8
+    ) -> u8
+        requires position <= clauses.length
+        terminates by clauses.length - position
+    {
+        transition position >= clauses.length {
+            true -> mask,
+            false -> {
+                let row: ClauseBytePredicateRow = clauses[position];
+                let valid: bool = row.subject_place == target_place && row.path_empty && row.equals_true && |predicates|::bp_is_predicate_bit(row.predicate_bit);
+                let next_mask: u8 = match valid {
+                    true -> mask | row.predicate_bit,
+                    false -> mask
+                };
+                scan(clauses, target_place, position + 1u64, next_mask)
+            }
+        }
+    }
+}
+
+public machine byte_result_predicates_with_ensures(
+    domains: @[ByteDomainRow],
+    carrier_id: u64,
+    qualifications: @[u64],
+    has_callee_result: bool,
+    callee_result_place: u64,
+    callee_ensures: @[ClauseBytePredicateRow]
+) -> ByteQualificationResult {
+    let base: ByteQualificationResult = byte_qualification_predicates_in(domains, carrier_id, qualifications);
+    transition !base.ok || !has_callee_result {
+        true -> base,
+        false ->
+            ByteQualificationResult {
+                ok: true,
+                predicates_mask: base.predicates_mask | shared_clause_byte_predicates(callee_ensures, callee_result_place)
+            }
+    }
+}
