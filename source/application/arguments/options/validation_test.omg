@@ -1,5 +1,7 @@
 use validation.omg as cap;
 use build_section.omg as section;
+use compile.omg as comp;
+use options_entrypoints.omg as entry;
 use {wire}/record_views.omg as views;
 
 public trait CliArgumentPoliciesTests {
@@ -295,4 +297,29 @@ public machine test_registered_runs_require_source_without_runtime_cases()
     assert_true(|cap|::validate_run_flag_combinations(true, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
     assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
     assert_true(|cap|::validate_run_flag_combinations(false, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+}
+
+public machine test_unified_options_entrypoints()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    // build_section: non-empty diagnostic message for invalid section issue.
+    assert_true(|entry|::build_section_diagnostic(|section|::Issue::Saved).length > 0u64);
+    assert_true(|entry|::build_section_diagnostic(|section|::Issue::Nul).length > 0u64);
+
+    // compile: batch outcome combination prefers failure over complete.
+    assert_true(|entry|::combine_two_outcomes(|comp|::BatchOutcomeKind::Complete, |comp|::BatchOutcomeKind::Complete) in |comp|::BatchOutcomeKind::Complete);
+    assert_true(|entry|::combine_two_outcomes(|comp|::BatchOutcomeKind::Complete, |comp|::BatchOutcomeKind::Reject) in |comp|::BatchOutcomeKind::Reject);
+
+    // subcommands: bytes equality & trimmed non-empty checks.
+    assert_true(|entry|::bytes_equal("build", "build"));
+    assert_true(!|entry|::bytes_equal("build", "run"));
+    assert_true(|entry|::is_trimmed_non_empty("  x  "));
+    assert_true(!|entry|::is_trimmed_non_empty("   \t\n "));
+
+    // validation: trusted artifact digest + run flag combination positive and fail-closed.
+    assert_true(|entry|::trusted_artifact_digest_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    assert_true(!|entry|::trusted_artifact_digest_valid("not-a-digest"));
+    assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|entry|::validate_run_flag_combinations(false, false, false, true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
 }

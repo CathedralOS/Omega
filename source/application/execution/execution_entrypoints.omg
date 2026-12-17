@@ -1,0 +1,56 @@
+// Unified package entrypoint for `application/execution`:
+// wires host CPU observation admission, observation/case formatting, execution
+// work-budget policies, and run exit-status presentation behind one surface.
+
+use host_cpu_features.omg as hcpu;
+use observation_and_cases.omg as obs;
+use policy.omg as pol;
+use run.omg as run_mod;
+
+public machine admits_host_observations(
+    host: u8,
+    target: u8,
+    contained: bool
+) -> bool
+    reaches none
+{
+    |hcpu|::admits_host_observations(host, target, contained)
+}
+
+public machine write_u64_decimal(
+    out: @mutable [u8],
+    pos: u64,
+    val: u64
+) -> |obs|::FormatResult
+    requires pos <= out.length
+{
+    |obs|::write_u64_decimal(out, pos, val)
+}
+
+public machine contained_default_limits(
+) -> |pol|::ContainedPolicyLimits {
+    |pol|::contained_default_limits()
+}
+
+public machine resolve_run_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64,
+    is_contained: bool
+) -> u64 {
+    |pol|::resolve_run_work_budget(has_explicit_budget, explicit_budget, is_contained)
+}
+
+public machine present_terminal_exit_status(
+    outcome: |run_mod|::RunOutcomeKind,
+    status: |run_mod|::RunStatusKind,
+    external_return_code: i32
+) -> i32 {
+    |run_mod|::present_terminal_exit_status(outcome, status, external_return_code)
+}
+
+public machine compile_failure_exit_status(
+    is_compilation_error: bool,
+    is_incomplete_refusal: bool
+) -> i32 {
+    |run_mod|::compile_failure_exit_status(is_compilation_error, is_incomplete_refusal)
+}
