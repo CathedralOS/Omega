@@ -4,6 +4,7 @@ use production/stored_views.omg as views;
 use production/scalar_views.omg;
 use production/constructors.omg;
 use production/structural_joins.omg as joins;
+use production/boolean_edges.omg;
 use cleanup.omg;
 use production/boundary_calls.omg;
 use production/call_arguments.omg;
@@ -112,6 +113,7 @@ public data CanonicalPsiPublishWorkspace {
     application_target: u32;
     reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
+    layout: |boolean_edges|::Layout;
     storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
     callbacks: |callbacks|::Bindings;
@@ -137,6 +139,8 @@ data MachineBlockState [copy] {
     next_obligation_id: u64;
     first_op: u64;
     first_block: u64;
+    segment_op: u64;
+    segment_param: u64;
     has_structural_join: bool;
     error_code: u8;
     next_op_id: u64;
@@ -861,6 +865,74 @@ machine map_scalar_op_kind(
         opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_GT -> |scalar_body|::INTEGER_LESS_THAN,
         opcode == |lowered_ir|::OP_LE || opcode == |lowered_ir|::OP_GE -> |scalar_body|::INTEGER_LESS_OR_EQUAL,
         _ -> 0u8
+    }
+}
+
+machine emit_logical(
+    instruction: |lowered_ir|::LoweredInst,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState {
+    let left: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+    let right: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+    let left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+    let right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
+    let block: u64 = workspace.input.blocks.count;
+    let param: u64 = workspace.input.blocks.param_count;
+    let arg: u64 = workspace.input.arg_count;
+    transition {
+        instruction.type_id != |typed_table|::TYPE_BOOL || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
+            block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        block >= |scalar_body|::MAX_BLOCKS - 1 || param >= workspace.input.blocks.params.length || arg >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= workspace.val_remap.length || slot >= workspace.val_types.length ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let id: u64 = (block -| state.first_block) +| 1;
+            let and_op: bool = instruction.op == |lowered_ir|::OP_LOG_AND;
+            workspace.input.args[arg] = match and_op {
+                true -> right,
+                false -> left
+            };
+            workspace.input.args[arg + 1] = match and_op {
+                true -> left,
+                false -> right
+            };
+            workspace.input.arg_count = arg + 2;
+            workspace.input.blocks.rows[block] = |scalar_body|::ScalarBlock {
+                id: id,
+                first_param: state.segment_param,
+                param_count: param -| state.segment_param,
+                first_op: state.segment_op,
+                op_count: workspace.input.op_count -| state.segment_op,
+                exit: |scalar_body|::ScalarExit::Conditional {
+                    condition: left,
+                    when_true: |scalar_body|::ScalarSuccessor {
+                        edge: state.next_edge_id,
+                        target: id +| 1,
+                        argument_start: arg,
+                        argument_count: 1
+                    },
+                    when_false: |scalar_body|::ScalarSuccessor {
+                        edge: state.next_edge_id +| 1,
+                        target: id +| 1,
+                        argument_start: arg + 1,
+                        argument_count: 1
+                    }
+                }
+            };
+            workspace.input.blocks.count = block + 1;
+            workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: left_type };
+            workspace.input.blocks.param_count = param + 1;
+            workspace.val_remap[slot] = state.next_value_id;
+            workspace.val_types[slot] = left_type;
+            mutable next: MachineBlockState = state;
+            next.next_value_id = state.next_value_id +| 1;
+            next.next_edge_id = state.next_edge_id +| 2;
+            next.segment_op = workspace.input.op_count;
+            next.segment_param = param;
+            next.entry_block = false;
+            next
+        }
     }
 }
 
@@ -2876,7 +2948,8 @@ machine translate_program(
                                             true -> CANONICAL_PUB_INVALID_CFG,
                                             false -> {
                                                 let first_output_block: u64 = workspace.input.blocks.count;
-                                                transition first_output_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_output_block {
+                                                let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable workspace.layout);
+                                                transition emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block {
                                                     true -> CANONICAL_PUB_CAPACITY,
                                                     false -> {
                                                         // The declared result follows the scalar formals. Each
@@ -2897,6 +2970,8 @@ machine translate_program(
                                                             next_op_id: 1u64,
                                                             first_op: workspace.input.op_count,
                                                             first_block: first_output_block,
+                                                            segment_op: 0,
+                                                            segment_param: 0,
                                                             has_structural_join: false,
                                                             next_value_id: match return_is_unit {
                                                                 true -> scalars +| 1,
@@ -2934,7 +3009,7 @@ machine translate_program(
                                                                     return_scalar_type,
                                                                     declared_mask,
                                                                     first_output_block,
-                                                                    block_count,
+                                                                    emitted_blocks,
                                                                     workspace.input.block_ext_count -| first_extension,
                                                                     @mutable workspace.input
                                                                 )
@@ -3000,8 +3075,8 @@ machine translate_program(
                                                                     result_multiplicity: shape.multiplicity,
                                                                     structural_place_count: (workspace.input.structural_place_count -| first_place) as u32,
                                                                     first_block: first_output_block,
-                                                                    block_count: block_count,
-                                                                    entry_block: local_entry_block,
+                                                                    block_count: emitted_blocks,
+                                                                    entry_block: |boolean_edges|::target (@workspace.layout, local_entry_block),
                                                                     result: |scalar_body|::ScalarValue {
                                                                         id: declared_result_id,
                                                                         scalar_type: return_scalar_type
@@ -3201,6 +3276,7 @@ machine translate_program(
                         block_start,
                         block_count,
                         state.first_block,
+                        @workspace.layout,
                         @workspace.value_places[..],
                         @mutable workspace.input
                     ) {
@@ -3209,19 +3285,19 @@ machine translate_program(
                 }
             },
             true -> {
-                let output_block_slot: u64 = workspace.input.blocks.count;
-                transition output_block_slot >= |scalar_body|::MAX_BLOCKS {
+                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS {
                     true -> block_state_error(CANONICAL_PUB_CAPACITY),
                     false -> {
                         let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + block_offset];
-                        let first_block_param: u64 = workspace.input.blocks.param_count;
-                        let first_op: u64 = workspace.input.op_count;
+                        let source_first_op: u64 = workspace.input.op_count;
                         let inst_base: u64 = lowered_block.inst_start as u64;
                         let inst_count: u64 = lowered_block.inst_count as u64;
                         // An earlier block need not dominate this one.
                         workspace.block_byte_values = zero_value::<[u64; 256]>();
                         mutable start: MachineBlockState = state;
                         start.entry_block = state.entry_block && block_offset == 0;
+                        start.segment_op = source_first_op;
+                        start.segment_param = workspace.input.blocks.param_count;
                         start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
                             true -> lowered_block.term_val_a,
                             false -> 0
@@ -3230,9 +3306,16 @@ machine translate_program(
                             true -> emit_block_ops(resolved, typed, verdict, program, inst_base, 0u64, inst_count, local_start, local_count, start, workspace),
                             false -> block_state_error(CANONICAL_PUB_CAPACITY)
                         };
-                        transition ops_state.error_code != CANONICAL_PUB_OK {
-                            true -> ops_state,
+                        transition ops_state.error_code != CANONICAL_PUB_OK || workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS {
+                            true ->
+                                match ops_state.error_code != CANONICAL_PUB_OK {
+                                    true -> ops_state,
+                                    false -> block_state_error(CANONICAL_PUB_CAPACITY)
+                                },
                             false -> {
+                                let first_op: u64 = ops_state.segment_op;
+                                let first_block_param: u64 = ops_state.segment_param;
+                                let output_block_slot: u64 = workspace.input.blocks.count;
                                 let emitted_param_count: u64 = match workspace.input.blocks.param_count >= first_block_param {
                                     true -> workspace.input.blocks.param_count - first_block_param,
                                     false -> 0u64
@@ -3241,7 +3324,7 @@ machine translate_program(
                                     true -> workspace.input.op_count - first_op,
                                     false -> 0u64
                                 };
-                                let local_block_id: u64 = block_offset + 1u64;
+                                let local_block_id: u64 = (output_block_slot -| state.first_block) +| 1;
                                 let term_kind: u8 = lowered_block.terminator_kind;
                                 match {
                                     term_kind == |lowered_ir|::TERM_RETURN -> {
@@ -3268,7 +3351,7 @@ machine translate_program(
                                         };
                                         transition valid && |cleanup|::return_discards(
                                                 @mutable workspace.input,
-                                                first_op,
+                                                source_first_op,
                                                 output_block_slot,
                                                 shape.storage != 0
                                             ) {
@@ -3366,7 +3449,7 @@ machine translate_program(
                                                                     exit: |scalar_body|::ScalarExit::Jump {
                                                                         successor: |scalar_body|::ScalarSuccessor {
                                                                             edge: edge_id,
-                                                                            target: target_block,
+                                                                            target: |boolean_edges|::target (@workspace.layout, target_block),
                                                                             argument_start: jump_arg_start,
                                                                             argument_count: jump_arg_count
                                                                         }
@@ -3412,7 +3495,7 @@ machine translate_program(
                                                         program,
                                                         @workspace.local_places[..],
                                                         @verdict.moved_into_argument[..],
-                                                        first_op,
+                                                        source_first_op,
                                                         output_block_slot,
                                                         block_start,
                                                         true_target,
@@ -3434,13 +3517,13 @@ machine translate_program(
                                                                 condition: condition_value,
                                                                 when_true: |scalar_body|::ScalarSuccessor {
                                                                     edge: true_edge,
-                                                                    target: true_target,
+                                                                    target: |boolean_edges|::target (@workspace.layout, true_target),
                                                                     argument_start: 0u64,
                                                                     argument_count: 0u64
                                                                 },
                                                                 when_false: |scalar_body|::ScalarSuccessor {
                                                                     edge: false_edge,
-                                                                    target: false_target,
+                                                                    target: |boolean_edges|::target (@workspace.layout, false_target),
                                                                     argument_start: 0u64,
                                                                     argument_count: 0u64
                                                                 }
@@ -4302,6 +4385,14 @@ machine translate_program(
                                     workspace
                                 )
                             }
+                        }
+                    },
+                    |boolean_edges|::logical(opcode) -> {
+                        let next: MachineBlockState = emit_logical(instruction, inst_slot, state, workspace);
+                        transition next.error_code == CANONICAL_PUB_OK {
+                            false -> next,
+                            true ->
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                         }
                     },
                     opcode == |lowered_ir|::OP_NE -> {

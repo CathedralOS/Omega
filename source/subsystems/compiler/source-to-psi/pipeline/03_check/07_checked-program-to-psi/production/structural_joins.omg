@@ -1,6 +1,7 @@
 // A match can carry one result from each arm. Copyable nominal values use
 // a structural edge argument and a block place, never a scalar value id.
 use production/field_projection.omg as projection;
+use production/boolean_edges.omg;
 use production/storage_types.omg as storage;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -113,13 +114,14 @@ public machine finish(
     first: u64,
     count: u64,
     output: u64,
+    layout: @|boolean_edges|::Layout,
     places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     transition {
         first > program.blocks.length || count > program.blocks.length - first -> false,
         output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
-        _ -> visit(program, first, count, output, places, input, 0)
+        _ -> visit(program, first, count, output, layout, places, input, 0)
     }
 
     machine visit(
@@ -127,6 +129,7 @@ public machine finish(
         first: u64,
         count: u64,
         output: u64,
+        layout: @|boolean_edges|::Layout,
         places: @[|projection|::Place],
         input: @mutable |codec|::CanonicalPublishInput,
         offset: u64
@@ -143,10 +146,10 @@ public machine finish(
                 let at: u64 = row.inst_start as u64;
                 transition {
                     row.inst_count == 0 || at >= program.insts.length || at >= places.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
-                        visit(program, first, count, output, places, input, offset + 1),
+                        visit(program, first, count, output, layout, places, input, offset + 1),
                     !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id, false) -> false,
-                    !attach(input, output +| offset, places[at]) -> false,
-                    _ -> visit(program, first, count, output, places, input, offset + 1)
+                    !attach(input, output +| (|boolean_edges|::target (layout, offset + 1) -| 1), places[at]) -> false,
+                    _ -> visit(program, first, count, output, layout, places, input, offset + 1)
                 }
             }
         }
