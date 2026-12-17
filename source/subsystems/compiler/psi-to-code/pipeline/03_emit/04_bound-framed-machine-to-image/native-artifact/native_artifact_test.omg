@@ -13,6 +13,7 @@ use package_publication.omg as pkgpub;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
 use native_artifact.omg as na;
+use native_artifact_entrypoints.omg as naep;
 use native_artifact_replay.omg as nar;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
@@ -3563,4 +3564,83 @@ public machine test_wired_all_native_artifact_direct_modules(
     ];
     require_ok(|na|::na_validate_unique_root_descriptors(@uniq_roots[..]));
     require_ok(!|na|::na_validate_unique_root_descriptors(@dup_roots[..]));
+}
+
+public machine test_native_artifact_entrypoints_facade(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // alpha + native_artifact + artifact_identity_v20 + publication_and_identities
+    let t1: [u8; 18] = |naep|::alpha_tape_file_name();
+    let t2: [u8; 18] = |naep|::na_alpha_tape_file_name();
+    require_ok(t1[0u64] == 111u8 && t2[0u64] == 111u8);
+    let empty_fc: [|aid|::ForeignCallCustodyRow; 0] = [];
+    let d1: [u8; 32] = |naep|::foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
+    let d2: [u8; 32] = |naep|::foreign_call_custody_digest(@mutable bufs.enc, @empty_fc[..], "");
+    require_ok(|naep|::bytes32_eq(d1, d2));
+    mutable d3: [u8; 32] = d1;
+    d3[0u64] = d3[0u64] ^ 1u8;
+    require_ok(!|naep|::bytes32_eq(d1, d3));
+
+    // component_description + evidence + fragment_and_receipt_publication
+    let called: [u64; 1] = [42u64];
+    let empty_cands: [|cd|::ProviderCandidateRow; 0] = [];
+    require_ok(|naep|::component_references_requirement(@called[..], @empty_cands[..], 1u64, 42u64));
+    require_ok(!|naep|::component_references_requirement(@called[..], @empty_cands[..], 1u64, 99u64));
+    let sk: |ev|::SettlementKey = |ev|::SettlementKey {
+        machine: 1u64,
+        site_kind: 2u8,
+        site_id: 3u64,
+        boundary: 4u64,
+        operation_ordinal: 5u64
+    };
+    let sk2: |ev|::SettlementKey = |ev|::SettlementKey {
+        machine: 1u64,
+        site_kind: 2u8,
+        site_id: 9u64,
+        boundary: 4u64,
+        operation_ordinal: 5u64
+    };
+    require_ok(|naep|::settlement_key_eq(sk, sk));
+    require_ok(!|naep|::settlement_key_eq(sk, sk2));
+    require_ok(|naep|::is_local_single_component_filename("component.o"));
+    require_ok(!|naep|::is_local_single_component_filename("sub/component.o"));
+
+    // hosted_builtins_and_settlement_identity + native_artifact_replay
+    let tgt_bad: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: 255u8,
+        object_format: 255u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    require_ok(!|naep|::hosted_builtin_supports_target(tgt_bad));
+    let psi1: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 7u64, program_fingerprint: d1 };
+    let psi2: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 8u64, program_fingerprint: d1 };
+    require_ok(|naep|::terminal_psi_id_eq(psi1, psi1));
+    require_ok(!|naep|::terminal_psi_id_eq(psi1, psi2));
+
+    // package_publication + package_wasm_and_dynamic_elf
+    require_ok(|naep|::package_root_basename_matches("/tmp/demo.app", "demo"));
+    require_ok(!|naep|::package_root_basename_matches("/tmp/other.app", "demo"));
+    let bad_wasm: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|naep|::validate_wasm_artifact_contents(true, false, "app.wasm", @bad_wasm[..]) != 0u8);
+
+    // provider_execution + provider_settlements + runtime_layout
+    let span_a: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 3u64 };
+    let span_b: |pe|::ReqSpan = |pe|::ReqSpan { start: 3u64, len: 3u64 };
+    require_ok(|naep|::req_spans_eq(span_a, span_b, "abcabc"));
+    require_ok(!|naep|::req_spans_eq(span_a, span_b, "abcdef"));
+    require_ok(!|naep|::is_supported_inplace_realization(255u8));
+    let uniq_roots: [|rl|::RootDescriptorKey; 2] = [
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 0u64 },
+        |rl|::RootDescriptorKey { machine_id: 2u64, data_offset: 8u64 }
+    ];
+    let dup_roots: [|rl|::RootDescriptorKey; 2] = [
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 0u64 },
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 8u64 }
+    ];
+    require_ok(|naep|::validate_unique_root_descriptors(@uniq_roots[..]));
+    require_ok(!|naep|::validate_unique_root_descriptors(@dup_roots[..]));
 }
