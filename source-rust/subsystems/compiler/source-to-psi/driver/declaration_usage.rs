@@ -18,6 +18,14 @@ use source_provenance::DependencyScope;
 use std::cmp::Ordering;
 use symbols::{SymbolHandle, SymbolKind};
 
+/// Roots for unused-declaration reporting only. Product typing can retain
+/// Build files, but each pass owns the declarations in its own scope.
+#[derive(Clone, Copy)]
+pub(crate) enum AdvisoryRoots<'a> {
+    Build(source_text::SourceId),
+    Product(Option<&'a str>),
+}
+
 fn merge_owned_advisories<V>(
     target: &mut Vec<(AdvisoryKey, V)>,
     mut incoming: Vec<(AdvisoryKey, V)>,
@@ -199,11 +207,14 @@ impl DeclarationUsageAdvisories {
         resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
         prepared: &prepared_source::side_table::PreparedSideTable,
         sources: &crate::source_inputs::SourceMap,
-        entry_name: Option<&str>,
+        roots: AdvisoryRoots<'_>,
     ) {
         use syntax_trees::item::Item;
 
-        let active_entry = entry_name.unwrap_or("main");
+        let purpose = match roots {
+            AdvisoryRoots::Build(_) => DependencyScope::Build,
+            AdvisoryRoots::Product(_) => DependencyScope::Product,
+        };
         let mut used_symbols: Vec<u32> = Vec::with_capacity(
             resolved.expr_syms.len() + resolved.type_syms.len() + prepared.closed_calls.len(),
         );
@@ -298,10 +309,23 @@ impl DeclarationUsageAdvisories {
             let Some(file) = sources.get(span.source_id) else {
                 continue;
             };
-            if file.origin != source_admission::SourceOrigin::User {
+            if file.origin != source_admission::SourceOrigin::User
+                || file.dependency_scope != purpose
+            {
                 continue;
             }
-            let is_entry = kind_label == "machine" && name == active_entry;
+            let is_entry = match (syntax.root_item(handle), roots) {
+                (Item::Machine(machine), AdvisoryRoots::Build(entry)) => {
+                    span.source_id == entry
+                        && machine.attached_data.is_none()
+                        && (name == "build"
+                            || name.starts_with(crate::BuildStageSource::PROFILE_PREFIX))
+                }
+                (Item::Machine(_), AdvisoryRoots::Product(selected)) => {
+                    name == selected.unwrap_or("main")
+                }
+                _ => false,
+            };
             let seen = is_entry
                 || used_item_slots.binary_search(&item_slot).is_ok()
                 || (item_sym != 0 && used_symbols.binary_search(&item_sym).is_ok());
@@ -620,6 +644,61 @@ mod tests {
     }
 
     #[test]
+    fn build_entries_are_roots_only_in_the_selected_build_file() {
+        let text = "machine build() {} machine build_profile_fast() {} machine main() {}";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut file = sources
+            .add_with_metadata(
+                "build.omg".into(),
+                text.into(),
+                ".".into(),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .clone();
+        file.dependency_scope = DependencyScope::Build;
+        let id = file.source_id;
+        let sources = crate::source_inputs::SourceMap::from_files(vec![file]);
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let mut syntax = syntax_trees::SyntaxTrees::new(id);
+        source_parser::parse_with_origin(&mut syntax, id, Arc::from(text), None, &tokens).unwrap();
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok());
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok());
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        );
+        let warnings = |roots| {
+            let mut usage = DeclarationUsageAdvisories::default();
+            usage.observe_side_tables(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                &prepared,
+                &sources,
+                roots,
+            );
+            usage.warnings()
+        };
+        let selected = warnings(AdvisoryRoots::Build(id));
+        assert_eq!(selected.len(), 1);
+        assert!(selected[0].message.contains("unused machine `main`"));
+        assert_eq!(
+            warnings(AdvisoryRoots::Build(source_text::SourceId(id.0 + 1))).len(),
+            3
+        );
+        assert!(warnings(AdvisoryRoots::Product(None)).is_empty());
+    }
+
+    #[test]
     fn side_table_observe_usage_and_claims_without_typed_trees() {
         let source_text = "\
 boundary machine ungranted_axiom(value: u64) -> u64 ensures result == value;
@@ -697,7 +776,7 @@ machine main() -> u64 {
             &typed.resolved,
             &prepared,
             &sources,
-            Some("main"),
+            AdvisoryRoots::Product(Some("main")),
         );
         advisories.observe_claims_side_tables(
             &typed.ast,
