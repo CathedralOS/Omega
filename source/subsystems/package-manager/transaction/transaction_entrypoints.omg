@@ -1,0 +1,57 @@
+// Parent facade wiring all 3 `package-manager/transaction` child subpackages
+// (`planning-and-proposal`, `restricted-build-grants`, `review-and-state`) into
+// `package_manager_transaction_primitives`.
+
+use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
+use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
+use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as tx_rev;
+
+public data TxBudgetSummary [copy] {
+    status: u64;
+    document_bytes: u64;
+    appended_patches: u64;
+}
+
+public machine tx_is_network_source(
+    source: @[u8]
+) -> bool {
+    |tx_plan|::is_network_source(source)
+}
+
+public machine tx_cmp_grant_key32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8 {
+    |tx_grants|::cmp_key32(a, b)
+}
+
+public machine tx_budget_single_source_diff(
+    header_bytes: u64,
+    patch_ok: bool,
+    patch_bytes: u64,
+    fallback_bytes: u64,
+    count: u64,
+    byte_limit: u64
+) -> TxBudgetSummary {
+    let empty_row: |tx_rev|::SourceDiffPatchRow = |tx_rev|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 0u64 };
+    let rows: [|tx_rev|::SourceDiffPatchRow; 8] = [
+        |tx_rev|::SourceDiffPatchRow {
+            patch_ok: patch_ok,
+            patch_bytes: patch_bytes,
+            fallback_bytes: fallback_bytes
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let out: |tx_rev|::SourceDiffBudgetOutcome = |tx_rev|::budget_source_diff_document(header_bytes, @rows, count, byte_limit);
+    TxBudgetSummary {
+        status: out.status,
+        document_bytes: out.document_bytes,
+        appended_patches: out.appended_patches
+    }
+}

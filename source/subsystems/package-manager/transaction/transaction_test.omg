@@ -1,5 +1,6 @@
 use planning_selection.omg as ps;
 use proposal_validation.omg as pv;
+use transaction_entrypoints.omg as txe;
 
 public trait TransactionPrimitivesTests {
     machine run()
@@ -186,4 +187,30 @@ public machine test_proposal_target_and_resume_validation()
         _ -> false
     };
     require_true(is_oob_acc);
+}
+
+public machine test_wired_transaction_subpackages()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    // 1. planning-and-proposal (`pm_transaction_planning_and_proposal`)
+    let net_src: [u8; 9] = [104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 120u8];
+    let file_src: [u8; 9] = [102u8, 105u8, 108u8, 101u8, 58u8, 47u8, 47u8, 47u8, 97u8];
+    require_true(|txe|::tx_is_network_source(@net_src[..]));
+    require_true(!|txe|::tx_is_network_source(@file_src[..]));
+
+    // 2. restricted-build-grants (`pm_restricted_build_grants`)
+    mutable k_lo: [u8; 32];
+    mutable k_hi: [u8; 32];
+    k_lo[31u64] = 1u8;
+    k_hi[31u64] = 2u8;
+    require_true(|txe|::tx_cmp_grant_key32(@k_lo, @k_hi) < 0i8);
+    require_true(|txe|::tx_cmp_grant_key32(@k_lo, @k_lo) == 0i8);
+    require_true(|txe|::tx_cmp_grant_key32(@k_hi, @k_lo) > 0i8);
+
+    // 3. review-and-state (`package_manager_transaction_review_and_state`)
+    let ok_budget: |txe|::TxBudgetSummary = |txe|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 1u64, 100u64);
+    require_true(ok_budget.status == 0u64 && ok_budget.document_bytes == 30u64 && ok_budget.appended_patches == 1u64);
+    let bad_budget: |txe|::TxBudgetSummary = |txe|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 9u64, 100u64);
+    require_true(bad_budget.status == 6u64);
 }
