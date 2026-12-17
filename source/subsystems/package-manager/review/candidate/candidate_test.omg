@@ -3,6 +3,8 @@ use review_set.omg as rs;
 use semantic_bindings.omg as sb;
 use candidate_entrypoints.omg as ce;
 use bundled_review_store.omg as brs;
+use candidate.omg as cand;
+use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
 use {wire}/hashes/sha256.omg as sha;
 use {wire}/hashes/digest_encoder.omg as de;
 
@@ -12,6 +14,8 @@ public data ReviewCandidateBufs {
     table: |sb|::ConsumerSemanticBindingsTable;
     inputs: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
     derived: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
+    cand_work: |cand|::CandidateWorkBufs;
+    cache: |brs|::RetainedReviewTable;
 }
 
 public trait ReviewCandidateTests {
@@ -997,4 +1001,557 @@ public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
     |brs|::retained_review_clear(@mutable cache);
     assert_true(cache.count == 0u64 && !|brs|::retained_review_lookup(@cache, @k20).found);
     assert_true(bufs.inputs.length == 16u64);
+}
+
+machine init_valid_obs(
+    obs: @mutable |cand|::OccurrenceCompileObservation,
+    package_id: u32,
+    purpose: u8,
+    target_id: u32,
+    exec_id: u32,
+    commit_seed: u64,
+    audit_digest: u64,
+    policy_bytes: u64,
+    reencoded_bytes: u64,
+    tag_byte: u8
+) {
+    obs.package_id = package_id;
+    obs.purpose = purpose;
+    obs.bundled_eligible = false;
+    obs.has_bundled_store_key = false;
+    obs.bundled_store_key = cand_make_digest32(tag_byte);
+    obs.evaluated_build_product_digest = cand_make_digest32(tag_byte);
+    obs.build_snapshot_digest = cand_make_digest32(0x01u8);
+    obs.inputs_digest = cand_make_digest32(tag_byte);
+    obs.source_inputs_digest = cand_make_digest32(tag_byte);
+    obs.provider_inputs_digest = cand_make_digest32(tag_byte);
+    obs.same_restricted_requests = true;
+    obs.same_eval_usage = true;
+    obs.same_observation_summary = true;
+    obs.same_preparations = true;
+    obs.same_build_handoff = true;
+    obs.compiled_invariants = |cand_ros|::CompiledOccurrenceCheck {
+        key_id: package_id as u64,
+        subject_root_id: package_id as u64,
+        handoff_root_id: package_id as u64,
+        source_commit: commit_seed,
+        handoff_commit: commit_seed,
+        bundle_pkg_id: package_id as u64,
+        bundle_commit: commit_seed,
+        bundle_target: target_id as u64,
+        expected_target: target_id as u64,
+        bundle_exec_profile: exec_id as u64,
+        expected_exec_profile: exec_id as u64,
+        selection_observation_digest: 0u64,
+        observation_summary_digest: 0u64,
+        purpose: purpose,
+        bundle_purpose: purpose,
+        bundle_exec_profile_present: true,
+        expected_exec_profile_present: true,
+        has_selection_observation: false,
+        has_observation_summary: false
+    };
+    obs.consumed_source_commitment = commit_seed;
+    obs.review_source_commitment = commit_seed;
+    obs.has_handoff_consumed_units = true;
+    obs.handoff_consumed_commitment = commit_seed;
+    obs.review_handoff_commitment = commit_seed;
+    obs.has_component_description = false;
+    obs.component_description_package = 0u64;
+    obs.service_audit_digest = audit_digest;
+    obs.policy_canonical_bytes = policy_bytes;
+    obs.reencoded_policy_bytes = reencoded_bytes;
+    obs.policy_commitment = cand_make_digest32(tag_byte);
+    obs.candidate_count = 0u64;
+    obs.completion_receipts = 2u64;
+    obs.completion_units = 5u64;
+    obs.required_dep_count = 0u64;
+    obs.scope_package_count = 1u64;
+    obs.scope_packages[0u64] = package_id;
+}
+
+machine init_test_obs_set(
+    obs: @mutable [|cand|::OccurrenceCompileObservation; 4],
+    with_candidate: bool
+) {
+    init_valid_obs(@mutable obs[0u64], 3u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 3001u64, 555u64, 100u64, 120u64, 0x31u8);
+    obs[0u64].bundled_eligible = true;
+    init_valid_obs(@mutable obs[1u64], 3u32, |rs|::PURPOSE_BUILD, 20u32, 20u32, 3002u64, 555u64, 150u64, 170u64, 0x32u8);
+    obs[1u64].bundled_eligible = true;
+    obs[1u64].has_bundled_store_key = true;
+    init_valid_obs(@mutable obs[2u64], 2u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 2001u64, 555u64, 200u64, 220u64, 0x21u8);
+    obs[2u64].required_dep_count = 1u64;
+    obs[2u64].required_deps[0u64] = |cand|::RequiredDependencyRef {
+        package_position: 2u64,
+        package_id: 3u32,
+        purpose: |rs|::PURPOSE_PRODUCT
+    };
+    init_valid_obs(@mutable obs[3u64], 1u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 1001u64, 777u64, 300u64, 300u64, 0x11u8);
+    obs[3u64].required_dep_count = 2u64;
+    obs[3u64].required_deps[0u64] = |cand|::RequiredDependencyRef {
+        package_position: 1u64,
+        package_id: 2u32,
+        purpose: |rs|::PURPOSE_PRODUCT
+    };
+    obs[3u64].required_deps[1u64] = |cand|::RequiredDependencyRef {
+        package_position: 2u64,
+        package_id: 3u32,
+        purpose: |rs|::PURPOSE_BUILD
+    };
+    match with_candidate {
+        true -> {
+            obs[3u64].candidate_count = 1u64;
+            obs[3u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+                binding: |rs|::SemanticBindingEntry {
+                    role: |rs|::ROLE_CONSOLE,
+                    provider_id: 2u32,
+                    permission_count: 1u32,
+                    permission_hash: 42u64
+                },
+                has_settled_permissions: false,
+                settled_permission_count: 0u32,
+                settled_permission_hash: 0u64
+            };
+        },
+        false -> {}
+    };
+}
+
+public machine test_candidate_lookups_and_admit(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    // 1. Endpoint-checked O(log N) lookup_consumer_semantic_bindings & contains_required_instance.
+    bufs.table.group_count = 4u64;
+    bufs.table.groups[0u64].consumer = 10u32;
+    bufs.table.groups[0u64].purpose = |rs|::PURPOSE_PRODUCT;
+    bufs.table.groups[1u64].consumer = 10u32;
+    bufs.table.groups[1u64].purpose = |rs|::PURPOSE_BUILD;
+    bufs.table.groups[2u64].consumer = 20u32;
+    bufs.table.groups[2u64].purpose = |rs|::PURPOSE_PRODUCT;
+    bufs.table.groups[3u64].consumer = 30u32;
+    bufs.table.groups[3u64].purpose = |rs|::PURPOSE_PRODUCT;
+    let l0: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 10u32, |rs|::PURPOSE_PRODUCT);
+    let l1: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 10u32, |rs|::PURPOSE_BUILD);
+    let l2: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 20u32, |rs|::PURPOSE_PRODUCT);
+    let l3: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 30u32, |rs|::PURPOSE_PRODUCT);
+    let l_before: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 5u32, |rs|::PURPOSE_PRODUCT);
+    let l_gap: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 25u32, |rs|::PURPOSE_PRODUCT);
+    let l_after: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings(@bufs.table, 40u32, |rs|::PURPOSE_PRODUCT);
+    assert_true(l0.found && l0.group_index == 0u64);
+    assert_true(l1.found && l1.group_index == 1u64);
+    assert_true(l2.found && l2.group_index == 2u64);
+    assert_true(l3.found && l3.group_index == 3u64);
+    assert_true(!l_before.found && !l_gap.found && !l_after.found);
+
+    let reqs: [|cand|::RequiredInstanceKey; 3] = [
+        |cand|::RequiredInstanceKey { package_id: 10u32, purpose: |rs|::PURPOSE_PRODUCT },
+        |cand|::RequiredInstanceKey { package_id: 20u32, purpose: |rs|::PURPOSE_BUILD },
+        |cand|::RequiredInstanceKey { package_id: 30u32, purpose: |rs|::PURPOSE_PRODUCT }
+    ];
+    let reqs_s: @[|cand|::RequiredInstanceKey] = @reqs[0u64..3u64];
+    assert_true(|ce|::cand_contains_required_instance(reqs_s, 10u32, |rs|::PURPOSE_PRODUCT));
+    assert_true(|ce|::cand_contains_required_instance(reqs_s, 20u32, |rs|::PURPOSE_BUILD));
+    assert_true(|ce|::cand_contains_required_instance(reqs_s, 30u32, |rs|::PURPOSE_PRODUCT));
+    assert_true(!|ce|::cand_contains_required_instance(reqs_s, 20u32, |rs|::PURPOSE_PRODUCT));
+    assert_true(!|ce|::cand_contains_required_instance(reqs_s, 5u32, |rs|::PURPOSE_PRODUCT));
+    assert_true(!|ce|::cand_contains_required_instance(reqs_s, 99u32, |rs|::PURPOSE_PRODUCT));
+
+    // 2. Graph setup: root (idx=0, id=1) -> dep_a (idx=1, id=2, Product),
+    //    root -> dep_b (idx=2, id=3, Build), dep_a -> dep_b (Product).
+    //    Dependency-first order: [2 (dep_b), 1 (dep_a), 0 (root)].
+    //    Occurrences: dep_b(Product), dep_b(Build), dep_a(Product), root(Product).
+    let pkgs: [|cand|::CandidatePackageDescriptor; 3] = [
+        |cand|::CandidatePackageDescriptor {
+            package_id: 1u32,
+            custody_package_id: 1u32,
+            coverage_package_id: 1u32,
+            resolution_id: 101u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 2u32,
+            custody_package_id: 2u32,
+            coverage_package_id: 2u32,
+            resolution_id: 202u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 3u32,
+            custody_package_id: 3u32,
+            coverage_package_id: 3u32,
+            resolution_id: 303u64
+        }
+    ];
+    let edges: [|cand_ros|::DependencyEdge; 3] = [
+        |cand_ros|::DependencyEdge {
+            requester_idx: 0u64,
+            selected_idx: 1u64,
+            purpose: |cand_ros|::PURPOSE_PRODUCT
+        },
+        |cand_ros|::DependencyEdge {
+            requester_idx: 0u64,
+            selected_idx: 2u64,
+            purpose: |cand_ros|::PURPOSE_BUILD
+        },
+        |cand_ros|::DependencyEdge {
+            requester_idx: 1u64,
+            selected_idx: 2u64,
+            purpose: |cand_ros|::PURPOSE_PRODUCT
+        }
+    ];
+    let dep_order: [u64; 3] = [2u64, 1u64, 0u64];
+    let pkgs_s: @[|cand|::CandidatePackageDescriptor] = @pkgs[0u64..3u64];
+    let edges_s: @[|cand_ros|::DependencyEdge] = @edges[0u64..3u64];
+    let dep_order_s: @[u64] = @dep_order[0u64..3u64];
+
+    // 2a. Admit fails without execution profile because dep_b is needed for Build.
+    let masks_fail: @mutable [u8] = @mutable bufs.cand_work.masks[..];
+    let work_fail: @mutable [u64] = @mutable bufs.cand_work.worklist[..];
+    let admit_no_exec: |cand|::AdmitPassResult = |ce|::cand_admit_review_pass(
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        10u32,
+        false,
+        0u32,
+        masks_fail,
+        work_fail,
+        @mutable bufs.cand_work.plan
+    );
+    assert_true(admit_no_exec.status == |cand|::CAND_ERR_UNSUPPORTED_BUILD_ACTIVATION);
+    assert_true(admit_no_exec.offending_package_id == 3u32);
+
+    // 2b. Admit fails on custody/package identity mismatch.
+    let bad_pkgs: [|cand|::CandidatePackageDescriptor; 3] = [
+        |cand|::CandidatePackageDescriptor {
+            package_id: 1u32,
+            custody_package_id: 1u32,
+            coverage_package_id: 1u32,
+            resolution_id: 101u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 2u32,
+            custody_package_id: 99u32,
+            coverage_package_id: 2u32,
+            resolution_id: 202u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 3u32,
+            custody_package_id: 3u32,
+            coverage_package_id: 3u32,
+            resolution_id: 303u64
+        }
+    ];
+    let masks_id: @mutable [u8] = @mutable bufs.cand_work.masks[..];
+    let work_id: @mutable [u64] = @mutable bufs.cand_work.worklist[..];
+    let admit_bad_id: |cand|::AdmitPassResult = |ce|::cand_admit_review_pass(
+        @bad_pkgs[0u64..3u64],
+        0u64,
+        edges_s,
+        dep_order_s,
+        10u32,
+        true,
+        20u32,
+        masks_id,
+        work_id,
+        @mutable bufs.cand_work.plan
+    );
+    assert_true(admit_bad_id.status == |cand|::CAND_ERR_IDENTITY_MISMATCH);
+    assert_true(admit_bad_id.offending_package_id == 2u32);
+
+    // 2c. Positive admit expands 4 occurrences in dependency-first order.
+    let masks_ok: @mutable [u8] = @mutable bufs.cand_work.masks[..];
+    let work_ok: @mutable [u64] = @mutable bufs.cand_work.worklist[..];
+    let admit_ok: |cand|::AdmitPassResult = |ce|::cand_admit_review_pass(
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        10u32,
+        true,
+        20u32,
+        masks_ok,
+        work_ok,
+        @mutable bufs.cand_work.plan
+    );
+    assert_true(admit_ok.status == |cand|::CAND_OK);
+    assert_true(bufs.cand_work.plan.occurrence_count == 4u64);
+    assert_true(bufs.cand_work.plan.occurrences[0u64].package_id == 3u32 && bufs.cand_work.plan.occurrences[0u64].purpose == |rs|::PURPOSE_PRODUCT
+        && bufs.cand_work.plan.occurrences[0u64].checked_target_id == 10u32);
+    assert_true(bufs.cand_work.plan.occurrences[1u64].package_id == 3u32 && bufs.cand_work.plan.occurrences[1u64].purpose == |rs|::PURPOSE_BUILD
+        && bufs.cand_work.plan.occurrences[1u64].checked_target_id == 20u32);
+    assert_true(bufs.cand_work.plan.occurrences[2u64].package_id == 2u32 && bufs.cand_work.plan.occurrences[2u64].purpose == |rs|::PURPOSE_PRODUCT
+        && bufs.cand_work.plan.occurrences[2u64].checked_target_id == 10u32);
+    assert_true(bufs.cand_work.plan.occurrences[3u64].package_id == 1u32 && bufs.cand_work.plan.occurrences[3u64].purpose == |rs|::PURPOSE_PRODUCT
+        && bufs.cand_work.plan.occurrences[3u64].checked_target_id == 10u32);
+}
+
+public machine test_candidate_two_pass_orchestrator(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    let pkgs: [|cand|::CandidatePackageDescriptor; 3] = [
+        |cand|::CandidatePackageDescriptor {
+            package_id: 1u32,
+            custody_package_id: 1u32,
+            coverage_package_id: 1u32,
+            resolution_id: 101u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 2u32,
+            custody_package_id: 2u32,
+            coverage_package_id: 2u32,
+            resolution_id: 202u64
+        },
+        |cand|::CandidatePackageDescriptor {
+            package_id: 3u32,
+            custody_package_id: 3u32,
+            coverage_package_id: 3u32,
+            resolution_id: 303u64
+        }
+    ];
+    let edges: [|cand_ros|::DependencyEdge; 3] = [
+        |cand_ros|::DependencyEdge {
+            requester_idx: 0u64,
+            selected_idx: 1u64,
+            purpose: |cand_ros|::PURPOSE_PRODUCT
+        },
+        |cand_ros|::DependencyEdge {
+            requester_idx: 0u64,
+            selected_idx: 2u64,
+            purpose: |cand_ros|::PURPOSE_BUILD
+        },
+        |cand_ros|::DependencyEdge {
+            requester_idx: 1u64,
+            selected_idx: 2u64,
+            purpose: |cand_ros|::PURPOSE_PRODUCT
+        }
+    ];
+    let dep_order: [u64; 3] = [2u64, 1u64, 0u64];
+    let pkgs_s: @[|cand|::CandidatePackageDescriptor] = @pkgs[0u64..3u64];
+    let edges_s: @[|cand_ros|::DependencyEdge] = @edges[0u64..3u64];
+    let dep_order_s: @[u64] = @dep_order[0u64..3u64];
+
+    // 3. Custody closure (all 3 packages valid).
+    bufs.closure.count = 3u64;
+    bufs.closure.entries[0u64] = |rs|::SourceCustodyEntry {
+        package_id: 1u32,
+        has_captured_source: true,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[1u64] = |rs|::SourceCustodyEntry {
+        package_id: 2u32,
+        has_captured_source: false,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[2u64] = |rs|::SourceCustodyEntry {
+        package_id: 3u32,
+        has_captured_source: true,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+    |brs|::retained_review_clear(@mutable bufs.cache);
+
+    // Build discovery observations (0 candidates -> Pass 1 short-circuits!).
+    mutable disc_obs: [|cand|::OccurrenceCompileObservation; 4];
+    init_test_obs_set(@mutable disc_obs, false);
+
+    // 3a. Closed session refused immediately.
+    let closed_out: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        false,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @disc_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(closed_out.status == |cand|::CAND_ERR_SESSION_CLOSED);
+    assert_true(!closed_out.ran_bound_pass);
+
+    // 3b. Discovery-only short-circuit (0 discovered bindings) + service-audit propagation (3 deps re-encoded to root's 777).
+    let disc_only: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @disc_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(disc_only.status == |cand|::CAND_OK);
+    assert_true(!disc_only.ran_bound_pass);
+    assert_true(disc_only.discovered_binding_count == 0u64);
+    assert_true(disc_only.occurrence_count == 4u64);
+    assert_true(disc_only.service_audit_updated_count == 3u64);
+    assert_true(disc_only.retained_policy_canonical_total == 120u64 + 170u64 + 220u64 + 300u64);
+    assert_true(disc_only.discovery_accounting.fresh_compiled_occurrences == 4u64);
+    assert_true(disc_only.total_accounting.receipt_count == 8u64);
+    assert_true(bufs.cand_work.final_reviews.count == 4u64);
+
+    // 4. Two-pass discovery -> bound with all 3 reuse tiers!
+    //    Attach a semantic binding candidate on root (dep_b provides Console to root).
+    init_test_obs_set(@mutable disc_obs, true);
+    // Populate warm cache for dep_b(Build) so Pass 2 hits Tier 2 when inputs change slightly.
+    let store_key_b: [u8; 32] = cand_make_digest32(0x32u8);
+    assert_true(|brs|::retained_review_insert(
+        @mutable bufs.cache,
+        |brs|::RetainedReviewSlot {
+            key: store_key_b,
+            record_handle: 99u64,
+            policy_bytes: 150u64,
+            policy_commitment: cand_make_digest32(0x32u8)
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+
+    mutable bound_obs: [|cand|::OccurrenceCompileObservation; 4];
+    init_test_obs_set(@mutable bound_obs, true);
+    // occ 0 (dep_b Product): bundled_eligible & exact match -> Tier 1 CARRY_FORWARD
+    // occ 1 (dep_b Build): bundled_eligible, different inputs_digest so misses Tier 1, hits Tier 2 BUNDLED_STORE_HIT
+    bound_obs[1u64].inputs_digest = cand_make_digest32(0x99u8);
+    // occ 2 (dep_a Product): non-bundled, exact match -> Tier 3 CARRY_FORWARD
+    // occ 3 (root Product): inputs_digest changed (bound semantic bindings), same source_inputs_digest -> Tier 3 REUSE_SOURCE
+    bound_obs[3u64].inputs_digest = cand_make_digest32(0xAAu8);
+    bound_obs[3u64].provider_inputs_digest = cand_make_digest32(0xBBu8);
+
+    let two_pass: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @bound_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(two_pass.status == |cand|::CAND_OK);
+    assert_true(two_pass.ran_bound_pass);
+    assert_true(two_pass.discovered_binding_count == 1u64);
+    assert_true(two_pass.occurrence_count == 4u64);
+    assert_true(two_pass.bound_accounting.carried_occurrences == 2u64);
+    assert_true(two_pass.bound_accounting.bundled_store_hits == 1u64);
+    assert_true(two_pass.bound_accounting.reused_source_occurrences == 1u64);
+    assert_true(two_pass.bound_accounting.fresh_compiled_occurrences == 0u64);
+    // Pass 1: dep_b(Build) hits the warm cache (0 receipts), other 3 compile fresh (6 receipts).
+    // Pass 2: carried & store-hit occurrences add 0 receipts; only reused root adds 2 receipts.
+    assert_true(two_pass.discovery_accounting.bundled_store_hits == 1u64);
+    assert_true(two_pass.discovery_accounting.fresh_compiled_occurrences == 3u64);
+    assert_true(two_pass.discovery_accounting.receipt_count == 6u64);
+    assert_true(two_pass.bound_accounting.receipt_count == 2u64);
+    assert_true(two_pass.total_accounting.receipt_count == 8u64);
+    assert_true(bufs.cand_work.pass2_states[0u64].action == |cand|::RESOLVE_ACTION_CARRY_FORWARD);
+    assert_true(bufs.cand_work.pass2_states[1u64].action == |cand|::RESOLVE_ACTION_BUNDLED_STORE_HIT);
+    assert_true(bufs.cand_work.pass2_states[2u64].action == |cand|::RESOLVE_ACTION_CARRY_FORWARD);
+    assert_true(bufs.cand_work.pass2_states[3u64].action == |cand|::RESOLVE_ACTION_REUSE_SOURCE_ONLY);
+
+    // 5. Negative twins in Pass 2 preserve Pass 1 discovery accounting!
+    // 5a. Source consumption drift in Pass 2 root.
+    bound_obs[3u64].consumed_source_commitment = 999999u64;
+    let drift_out: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @bound_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(drift_out.status == |cand|::CAND_ERR_SOURCE_CONSUMPTION_DRIFT);
+    assert_true(drift_out.offending_package_id == 1u32);
+    assert_true(drift_out.ran_bound_pass);
+    assert_true(drift_out.discovery_accounting.receipt_count == 6u64);
+    assert_true(drift_out.total_accounting.receipt_count == 8u64);
+    bound_obs[3u64].consumed_source_commitment = 1001u64;
+
+    // 5b. Compiled invariant failure on fresh/reused compile.
+    bound_obs[3u64].compiled_invariants.bundle_target = 999u64;
+    let inv_out: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @bound_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(inv_out.status == |cand|::CAND_ERR_COMPILED_INVARIANTS);
+    assert_true(inv_out.offending_package_id == 1u32);
+    bound_obs[3u64].compiled_invariants.bundle_target = 10u64;
+
+    // 5c. Post-compilation source custody failure (snapshot invalid on dep_a).
+    bufs.closure.entries[1u64].snapshot_valid = false;
+    let cust_out: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @bound_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(cust_out.status == |cand|::CAND_ERR_SOURCE_CUSTODY);
+    assert_true(cust_out.offending_package_id == 2u32);
+    bufs.closure.entries[1u64].snapshot_valid = true;
+
+    // 5d. Policy canonical byte budget overflow in Pass 2.
+    bound_obs[3u64].policy_canonical_bytes = |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES;
+    let bud_out: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass(
+        true,
+        pkgs_s,
+        0u64,
+        edges_s,
+        dep_order_s,
+        @bufs.closure,
+        10u32,
+        true,
+        20u32,
+        @disc_obs[0u64..4u64],
+        @bound_obs[0u64..4u64],
+        @bufs.cache,
+        @mutable bufs.cand_work
+    );
+    assert_true(bud_out.status == |cand|::CAND_ERR_RETAINED_POLICY_BUDGET);
+    assert_true(bud_out.offending_package_id == 1u32);
+    bound_obs[3u64].policy_canonical_bytes = 300u64;
 }
