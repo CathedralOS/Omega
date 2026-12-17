@@ -76,7 +76,7 @@ machine bytes_eq(
     }
 }
 
-machine test_provision_limits_codes_and_retained_validation(
+public machine test_provision_limits_codes_and_retained_validation(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -137,7 +137,7 @@ machine test_provision_limits_codes_and_retained_validation(
     }
 }
 
-machine test_refusal_kind_identities_across_families(
+public machine test_refusal_kind_identities_across_families(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -157,7 +157,7 @@ machine test_refusal_kind_identities_across_families(
     require_true(!|rk|::refusal_kind_write_identity(k_bad, @mutable bufs.out[..], 0).ok);
 }
 
-machine test_diagnostic_rendering_locations_and_join_messages(
+public machine test_diagnostic_rendering_locations_and_join_messages(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -207,7 +207,7 @@ machine test_diagnostic_rendering_locations_and_join_messages(
     require_true(joined.ok && bytes_eq(@bufs.out[..], joined.next_pos, @exp_join[..]));
 }
 
-machine test_windows_verbatim_path_prefix_stripping(
+public machine test_windows_verbatim_path_prefix_stripping(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -232,7 +232,7 @@ machine test_windows_verbatim_path_prefix_stripping(
     require_true(r4.ok && bytes_eq(@bufs.out[..], r4.next_pos, @p_short[..]));
 }
 
-machine test_bounded_escaped_diagnostics_and_bracketed_names(
+public machine test_bounded_escaped_diagnostics_and_bracketed_names(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -294,7 +294,7 @@ machine test_bounded_escaped_diagnostics_and_bracketed_names(
     require_true(ctx_out.ok && bytes_eq(@bufs.out[..], ctx_out.next_pos, @expected_ctx[..]));
 }
 
-machine test_diagnostics_fail_closed_tags_spans_and_overflow(
+public machine test_diagnostics_fail_closed_tags_spans_and_overflow(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
@@ -346,7 +346,7 @@ machine test_diagnostics_fail_closed_tags_spans_and_overflow(
     require_true(!|txt|::write_location(@msg_pool[..], @inv_res, @mutable bufs.out[..], 0u64).ok);
 }
 
-machine test_line_cursor_lf_crlf_utf8_and_batch(
+public machine test_line_cursor_lf_crlf_utf8_and_batch(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run

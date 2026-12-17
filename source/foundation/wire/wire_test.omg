@@ -134,7 +134,7 @@ machine decode_hex(
     }
 }
 
-machine test_codec_header_and_cursor_roundtrip(
+public machine test_codec_header_and_cursor_roundtrip(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -175,7 +175,7 @@ machine test_codec_header_and_cursor_roundtrip(
     require_true(bad_magic.status == |cur|::HEADER_WRONG_MAGIC);
 }
 
-machine test_incomplete_read_does_not_consume_input(
+public machine test_incomplete_read_does_not_consume_input(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -274,7 +274,7 @@ machine test_incomplete_read_does_not_consume_input(
     require_true(|fnv|::fnv1a_finish(h_direct) == |fnv|::fnv1a_finish(h_bytes));
 }
 
-machine test_fnv1a_vectors_and_framing(
+public machine test_fnv1a_vectors_and_framing(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -317,7 +317,7 @@ machine test_fnv1a_vectors_and_framing(
     require_true(r.ok);
 }
 
-machine test_domain_digest_encoder_blake3_and_framing(
+public machine test_domain_digest_encoder_blake3_and_framing(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -365,7 +365,7 @@ machine test_domain_digest_encoder_blake3_and_framing(
     require_true(bytes_eq(@emp_a[..], 32u64, @emp_b[..]));
 }
 
-machine test_sha1_checked_fips_vectors_and_shambles_collision(
+public machine test_sha1_checked_fips_vectors_and_shambles_collision(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -424,7 +424,7 @@ machine test_sha1_checked_fips_vectors_and_shambles_collision(
     require_true(bytes_eq(@r_col_stream.digest[..], 20u64, @r_col.digest[..]));
 }
 
-machine test_sha256_fips_180_4_vectors_and_streaming(
+public machine test_sha256_fips_180_4_vectors_and_streaming(
     bufs: @mutable WireTestBufs
 )
     satisfies WireTests::run
@@ -624,7 +624,7 @@ machine verify_blake3_large_stream_vector(
     require_true(|b3|::hash_eq(@wide_hash, @short_hash));
 }
 
-machine test_blake3_official_vectors_and_streaming(
+public machine test_blake3_official_vectors_and_streaming(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
@@ -681,7 +681,7 @@ machine test_blake3_official_vectors_and_streaming(
     verify_blake3_large_stream_vector(bufs, 16384u64, @exp_16384[..]);
 }
 
-machine test_blake3_keyed_derive_key_and_xof(
+public machine test_blake3_keyed_derive_key_and_xof(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
@@ -781,7 +781,7 @@ machine test_blake3_keyed_derive_key_and_xof(
     require_true(bytes_eq(@bufs.hex_out[..], 140u64, @exp_derive_xof[..]));
 }
 
-machine test_record_views_schema_and_projections(
+public machine test_record_views_schema_and_projections(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
@@ -918,7 +918,7 @@ machine test_record_views_schema_and_projections(
     require_true(!copy_fail.ok && copy_fail.copied_length == 0u64);
 }
 
-machine test_tagged_vocabulary_validation_and_lookup(
+public machine test_tagged_vocabulary_validation_and_lookup(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run
@@ -1000,7 +1000,7 @@ machine test_tagged_vocabulary_validation_and_lookup(
     require_true(span_check.status == |tv|::VOCAB_INVALID_NAME_SPAN && span_check.offending_index == 0u64);
 }
 
-machine test_error_display_fixed_and_invalid_formatting(
+public machine test_error_display_fixed_and_invalid_formatting(
     bufs: @mutable WireExtraTestBufs
 )
     satisfies WireExtraTests::run

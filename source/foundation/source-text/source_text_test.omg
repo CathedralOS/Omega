@@ -71,7 +71,7 @@ machine bytes_equal(
     }
 }
 
-machine test_span_and_source_span_constructors(
+public machine test_span_and_source_span_constructors(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
@@ -96,7 +96,7 @@ machine test_span_and_source_span_constructors(
     require_true(!|st|::source_span_eq(sp1, sp3));
 }
 
-machine test_source_position_utf8_and_multiline(
+public machine test_source_position_utf8_and_multiline(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
@@ -147,7 +147,7 @@ machine test_source_position_utf8_and_multiline(
     require_true(pm_end.line == 2 && pm_end.column == 4);
 }
 
-machine test_byte_view_equality_independent_of_owner_and_offset(
+public machine test_byte_view_equality_independent_of_owner_and_offset(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
@@ -174,7 +174,7 @@ machine test_byte_view_equality_independent_of_owner_and_offset(
     require_true(!|st|::source_bytes_eq(@storage[..], view_r.range, @storage[..], other_r.range));
 }
 
-machine test_display_literal_bytes_escapes_and_bounds(
+public machine test_display_literal_bytes_escapes_and_bounds(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
@@ -215,7 +215,7 @@ machine test_display_literal_bytes_escapes_and_bounds(
     require_true(!|st|::display_literal_bytes(@empty_buf[0..0], @mutable one_byte[..]).ok);
 }
 
-machine test_utf8_validation_and_write_escaped_bytes(
+public machine test_utf8_validation_and_write_escaped_bytes(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run

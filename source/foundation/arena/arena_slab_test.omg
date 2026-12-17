@@ -68,7 +68,7 @@ machine require_true(
     }
 }
 
-machine test_extent_ledger_conservation_and_refusals(
+public machine test_extent_ledger_conservation_and_refusals(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
@@ -117,7 +117,7 @@ machine test_extent_ledger_conservation_and_refusals(
     require_true(!bg_next.in_use && !bad_grow_ledger.ok && bad_grow_ledger.err_code == |slab|::SLAB_ERR_INVALID_GROW);
 }
 
-machine test_token_stream_view_stack_and_extent_grow(
+public machine test_token_stream_view_stack_and_extent_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
@@ -205,7 +205,7 @@ machine test_token_stream_view_stack_and_extent_grow(
     }
 }
 
-machine test_program_view_widened_u32_and_rehash_grow(
+public machine test_program_view_widened_u32_and_rehash_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
@@ -308,7 +308,7 @@ machine test_program_view_widened_u32_and_rehash_grow(
     }
 }
 
-machine test_output_view_encodings_fixups_file_mode_and_grow(
+public machine test_output_view_encodings_fixups_file_mode_and_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
@@ -377,7 +377,7 @@ machine test_output_view_encodings_fixups_file_mode_and_grow(
     require_true(!view.ok && view.err_code == |slab|::SLAB_ERR_CAPACITY);
 }
 
-machine test_image_view_unrolled_copy_zero_and_grow(
+public machine test_image_view_unrolled_copy_zero_and_grow(
     bufs: @mutable ArenaSlabTestBufs
 )
     satisfies ArenaSlabTests::run
