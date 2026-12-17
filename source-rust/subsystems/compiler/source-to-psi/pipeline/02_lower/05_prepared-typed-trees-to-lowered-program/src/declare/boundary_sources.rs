@@ -100,6 +100,67 @@ impl BoundaryDeclarationSource {
     }
 }
 
+// The authored path and parameter coordinates distinguish overloads. The
+// proof itself uses compiler type identities, not callable spelling atoms.
+impl BoundaryDeclarationSource {
+    pub(crate) fn scalar_body(
+        package: semantic_vocabulary::PackageKeyIdentity,
+        path: &str,
+        machine: String,
+        state: String,
+        modes: Vec<(bool, bool, language_core::BindingRelevance)>,
+        signature: &Signature,
+    ) -> Option<Self> {
+        use application_identity::type_identity::{
+            compiler_type_atom,
+            encoding::{CoordinateTag as Tag, atom, callable_declaration_path, compound},
+            package_declaration_identity,
+            vocabulary::{Label, TypeForm},
+        };
+        if !signature.erased.is_empty()
+            || !signature.borrowed.is_empty()
+            || !signature.membership_requires.is_empty()
+            || !signature.membership_ensures.is_empty()
+            || !signature.content_ensures.is_empty()
+            || modes.len() != signature.parameters.len()
+        {
+            return None;
+        }
+        let mut source = Self::for_side_table_boundary(&machine, signature);
+        if signature.result.is_some() {
+            compiler_type_atom(&source.result_type)?;
+        }
+        let flag = |value| if value { "yes" } else { "no" };
+        let mut coordinates = Vec::with_capacity(modes.len());
+        for (&(mutable, constant, _), ty) in modes.iter().zip(&source.parameter_types) {
+            let name = compiler_type_atom(ty)?;
+            coordinates.push(compound(
+                Tag::Parameter,
+                [
+                    atom(Tag::Mutable, flag(mutable)),
+                    atom(Tag::Const, flag(constant)),
+                    compound(TypeForm::Named, [atom(Label::Name, &name)]),
+                ],
+            ));
+        }
+        source.callable = compound(
+            Tag::NamedCallable,
+            [
+                atom(Tag::Path, &machine),
+                atom(Tag::Parameters, &coordinates.join(",")),
+                atom(Tag::ResultDispatch, ""),
+            ],
+        );
+        source.state = state;
+        source.semantic = package_declaration_identity(
+            package,
+            &callable_declaration_path(path, &source.callable),
+        );
+        source.parameter_modes = modes;
+        Some(source)
+    }
+}
+
 pub(crate) fn boundary_declaration(
     _typed: Option<()>,
     domain_sources: &arena::IdTable<
@@ -111,6 +172,24 @@ pub(crate) fn boundary_declaration(
     proof: &terminal_psi::MachineContract,
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     identities: &mut TerminalIdentityTableBuilder,
+) -> Result<CheckedMachineDeclaration, &'static str> {
+    checked_declaration(
+        source,
+        signature,
+        proof,
+        structural_types,
+        identities,
+        false,
+    )
+}
+
+pub(crate) fn checked_declaration(
+    source: &BoundaryDeclarationSource,
+    signature: &Signature,
+    proof: &MachineContract,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    identities: &mut TerminalIdentityTableBuilder,
+    body: bool,
 ) -> Result<CheckedMachineDeclaration, &'static str> {
     let mut commitment = Commitment(DomainDigestEncoder::new(COMMITMENT_DOMAIN));
     source.callable.hash(&mut commitment);
@@ -152,15 +231,27 @@ pub(crate) fn boundary_declaration(
     if content_rows != signature.content_ensures.len() {
         return Err("boundary declaration lost an authored content guarantee");
     }
-    let sources: &[(source_text::SourceId, [u8; 32])] = &[];
     proof.crash_routes.hash(&mut commitment);
     signature.termination.hash(&mut commitment);
+    if body {
+        // Provider declarations add their own envelope below. A closed
+        // scalar body without services commits the public axes directly.
+        (
+            matches!(signature.reaches, crate::body::Ceiling::Authored(_)),
+            matches!(signature.invokes, crate::body::Ceiling::Authored(_)),
+            signature.declared_crash_routes().is_some(),
+        )
+            .hash(&mut commitment);
+        [source.may_suspend, source.may_block].hash(&mut commitment);
+    }
+    let semantic_declaration = body.then(|| identities.intern(&source.semantic));
     let specialization = None;
     Ok(CheckedMachineDeclaration {
         crypto_round: None,
         machine: NominalDeclarationIdentity::new(identities.intern(&source.machine)),
         state: NominalDeclarationIdentity::new(identities.intern(&source.state)),
-        semantic_declaration: identities.intern(&source.semantic),
+        semantic_declaration: semantic_declaration
+            .unwrap_or_else(|| identities.intern(&source.semantic)),
         parameter_types: source
             .parameter_types
             .iter()

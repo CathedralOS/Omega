@@ -1225,8 +1225,9 @@ pub(super) fn needs_static_arguments(
 /// The selected syntax declaration supplies the file. Two imported machines
 /// can have the same name, even when their packages also share a filename.
 pub(super) struct NominalSource {
+    pub(super) package: Option<semantic_vocabulary::PackageKeyIdentity>,
     owner: String,
-    path: String,
+    pub(super) path: String,
 }
 
 impl NominalSource {
@@ -1261,27 +1262,33 @@ pub(super) fn nominal_source(
         )
     };
     let file = sources.get(source).ok_or_else(missing)?;
-    let owner = if let Some(package) = file.package_identity {
-        byte_atom(OwnerForm::Package, &package.digest())
-    } else if file.origin.is_toolchain() {
-        byte_atom(
+    let package = match file.package_identity {
+        None if !file.origin.is_toolchain() => Some(
+            semantic_vocabulary::PackageKeyIdentity::from_digest(
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .ok_or_else(missing)?,
+        ),
+        other => other,
+    };
+    let owner = match package {
+        Some(key) => byte_atom(OwnerForm::Package, &key.digest()),
+        None => byte_atom(
             OwnerForm::ToolchainSource,
             &sources
                 .toolchain_source_identity_digest(source)
                 .map_err(|_| missing())?,
-        )
-    } else {
-        byte_atom(
-            OwnerForm::Package,
-            &sources.content_digest(source).ok_or_else(missing)?,
-        )
+        ),
     };
-
     let path = format!(
         "{}::{name}",
         file.logical_filename().map_err(|_| missing())?
     );
-    Ok(NominalSource { owner, path })
+    Ok(NominalSource {
+        package,
+        owner,
+        path,
+    })
 }
 
 /// Retain the declaring source of a nominal cleanup. A standalone file has no
