@@ -1,5 +1,6 @@
 use structural_scalars_and_bitfields.omg as sc;
 use fragmented_and_scalar_lowering.omg as fsl;
+use packed_f32x8_lowering.omg as pf8;
 
 public trait StructuralScalarsAndBitfieldsTests {
     machine run()
@@ -365,4 +366,362 @@ public machine test_atomic_outcome_and_float_classify_lowering()
         && insts[2u64].imm_u8 == 8u8);
     // Second call with same (operation, place) fails closed on duplicate local slot!
     assert_true(|fsl|::emit_ieee_float_classify(@mutable st, @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fspec) == |fsl|::SEL_ERR_INVALID);
+}
+
+machine mk_packed_keys(
+    has_256: bool,
+    has_512: bool
+) -> |pf8|::PackedConstraintKeys {
+    |pf8|::PackedConstraintKeys {
+        address_offset: 1u32,
+        frame_address: 2u32,
+        store: 3u32,
+        has_load32: true,
+        load32: 4u32,
+        has_fadd_f32: true,
+        fadd_f32: 5u32,
+        has_packed_load_128: true,
+        packed_load_128: 6u32,
+        has_packed_store_128: true,
+        packed_store_128: 7u32,
+        has_packed_load_256: has_256,
+        packed_load_256: 8u32,
+        has_packed_store_256: has_256,
+        packed_store_256: 9u32,
+        has_packed_load_512: has_512,
+        packed_load_512: 10u32,
+        has_packed_store_512: has_512,
+        packed_store_512: 11u32,
+        has_packed_copy_512_reg: has_512,
+        packed_copy_512_reg: 12u32,
+        has_packed_load_32_zero_extend: has_256,
+        packed_load_32_zero_extend: 13u32,
+        has_packed_store_32: has_256,
+        packed_store_32: 14u32,
+        has_packed_splat_f32x8_reg: has_256,
+        packed_splat_f32x8_reg: 15u32,
+        has_packed_hsum_f32x8_to_f32_reg: has_256,
+        packed_hsum_f32x8_to_f32_reg: 16u32,
+        has_packed_convert_f32x8_to_i32x8_sat_reg: has_256,
+        packed_convert_f32x8_to_i32x8_sat_reg: 17u32,
+        has_packed_convert_i32x8_to_f32x8_reg: has_256,
+        packed_convert_i32x8_to_f32x8_reg: 18u32,
+        has_packed_add_f32x8_reg: has_256,
+        packed_add_f32x8_reg: 19u32,
+        has_packed_sub_f32x8_reg: has_256,
+        packed_sub_f32x8_reg: 20u32,
+        has_packed_mul_f32x8_reg: has_256,
+        packed_mul_f32x8_reg: 21u32,
+        has_packed_min_f32x8_reg: has_256,
+        packed_min_f32x8_reg: 22u32,
+        has_packed_max_f32x8_reg: has_256,
+        packed_max_f32x8_reg: 23u32,
+        has_packed_fma_f32x8_reg: has_256,
+        packed_fma_f32x8_reg: 24u32,
+        has_packed_add_f32x16: has_512,
+        packed_add_f32x16: 25u32,
+        has_packed_mul_f32x16: has_512,
+        packed_mul_f32x16: 26u32,
+        has_packed_fma_f32x16: has_512,
+        packed_fma_f32x16: 27u32,
+        has_packed_convert_f32x4_to_i32x4_sat_reg: true,
+        packed_convert_f32x4_to_i32x4_sat_reg: 28u32,
+        has_packed_convert_i32x4_to_f32x4_reg: true,
+        packed_convert_i32x4_to_f32x4_reg: 29u32,
+        has_packed_add_f32x4_reg: true,
+        packed_add_f32x4_reg: 30u32,
+        has_packed_sub_f32x4_reg: true,
+        packed_sub_f32x4_reg: 31u32,
+        has_packed_mul_f32x4_reg: true,
+        packed_mul_f32x4_reg: 32u32,
+        has_packed_min_f32x4_reg: true,
+        packed_min_f32x4_reg: 33u32,
+        has_packed_max_f32x4_reg: true,
+        packed_max_f32x4_reg: 34u32,
+        has_packed_fma_f32x4_reg: true,
+        packed_fma_f32x4_reg: 35u32
+    }
+}
+
+machine mk_packed_state(
+    has_avx512f: bool,
+    has_256: bool
+) -> |pf8|::PackedEmitState {
+    |pf8|::PackedEmitState {
+        has_avx512f: has_avx512f,
+        keys: mk_packed_keys(has_256, has_avx512f),
+        next_vreg: 200u32,
+        vreg_len: 0u64,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64
+    }
+}
+
+machine mk_f32_shape(
+    lanes: u32
+) -> |pf8|::PackedOperandShape
+    requires lanes <= 64u32
+{
+    |pf8|::PackedOperandShape {
+        elem_kind: |pf8|::ELEM_IEEE_FLOAT,
+        elem_bits: 32u16,
+        lane_count: lanes,
+        byte_size: lanes * 4u32,
+        alignment: 16u32
+    }
+}
+
+machine mk_i32_shape(
+    lanes: u32
+) -> |pf8|::PackedOperandShape
+    requires lanes <= 64u32
+{
+    |pf8|::PackedOperandShape {
+        elem_kind: |pf8|::ELEM_SIGNED_INT,
+        elem_bits: 32u16,
+        lane_count: lanes,
+        byte_size: lanes * 4u32,
+        alignment: 16u32
+    }
+}
+
+machine mk_packed_input(
+    place: u64,
+    ptr_vreg: u32,
+    offset: u32,
+    shape: |pf8|::PackedOperandShape
+) -> |pf8|::PackedInputSpec {
+    |pf8|::PackedInputSpec {
+        access: |pf8|::ACCESS_SHARED_BORROW,
+        place: place,
+        shape_ok: true,
+        shape: shape,
+        has_pointer: true,
+        pointer_vreg: ptr_vreg,
+        projected_byte_offset: offset
+    }
+}
+
+public machine test_packed_f32x8_avx512_and_avx2_lowering()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    // Classification positive & negative twins.
+    assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_UNARY, |pf8|::PF_UN_SPLAT_F32X8));
+    assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_UNARY, |pf8|::PF_UN_HSUM_F32X8));
+    assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_BINARY, |pf8|::PF_BIN_ADD_F32X16));
+    assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_TERNARY, |pf8|::PF_TERN_FMA_F32X16));
+    assert_true(!|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_UNARY, |pf8|::PF_UN_SQRT_F32X4));
+    assert_true(!|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_BINARY, |pf8|::PF_BIN_ADD_F32X4));
+    assert_true(!|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_TERNARY, |pf8|::PF_TERN_FMA_F32X4));
+    assert_true(|pf8|::is_f32x16_wide_op(|pf8|::PF_FAMILY_TERNARY, |pf8|::PF_TERN_FMA_F32X16));
+    assert_true(!|pf8|::is_f32x16_wide_op(|pf8|::PF_FAMILY_TERNARY, |pf8|::PF_TERN_FMA_F32X8));
+
+    mutable vregs: [|pf8|::PackedVreg; 64];
+    mutable insts: [|fsl|::EmittedInst; 64];
+    mutable fps: [|fsl|::EmittedFootprint; 32];
+    mutable slots: [|fsl|::EmittedLocalSlot; 8];
+    mutable ptrs: [|fsl|::EmittedPointer; 8];
+
+    let s16: |pf8|::PackedOperandShape = mk_f32_shape(16u32);
+    let s8: |pf8|::PackedOperandShape = mk_f32_shape(8u32);
+    let si8: |pf8|::PackedOperandShape = mk_i32_shape(8u32);
+    let s1: |pf8|::PackedOperandShape = mk_f32_shape(1u32);
+
+    // 1. AVX-512 FmaF32x16 with projected offset on input0:
+    //    AddressOffset + FrameAddress + 3x PackedLoad512 + PackedCopy512Reg (after rotate_left(1))
+    //    + PackedFmaF32x16([va, vb, acc, out]) + PackedStore512 = 8 instructions!
+    mutable st: |pf8|::PackedEmitState = mk_packed_state(true, true);
+    let fma16_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 10u64,
+        family: |pf8|::PF_FAMILY_TERNARY,
+        op: |pf8|::PF_TERN_FMA_F32X16,
+        result_place: 99u64,
+        result_shape_ok: true,
+        result_shape: s16,
+        input0: mk_packed_input(1u64, 10u32, 64u32, s16),
+        input1: mk_packed_input(2u64, 11u32, 0u32, s16),
+        input2: mk_packed_input(3u64, 12u32, 0u32, s16)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma16_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 8u64 && st.fp_len == 4u64 && st.slot_len == 1u64 && st.ptr_len == 1u64);
+    assert_true(insts[0u64].kind == |pf8|::PIK_ADDRESS_OFFSET && insts[0u64].imm_u32 == 64u32);
+    assert_true(insts[1u64].kind == |pf8|::PIK_FRAME_ADDRESS);
+    assert_true(insts[2u64].kind == |pf8|::PIK_PACKED_LOAD_512 && insts[2u64].op0 == insts[0u64].op1);
+    assert_true(insts[3u64].kind == |pf8|::PIK_PACKED_LOAD_512 && insts[3u64].op0 == 11u32);
+    assert_true(insts[4u64].kind == |pf8|::PIK_PACKED_LOAD_512 && insts[4u64].op0 == 12u32);
+    // rotate_left(1) moved vacc (insts[2].op1) to operands[2]; PackedCopy512Reg copies it into acc.
+    let v_acc_loaded: u32 = insts[2u64].op1;
+    let v_a_loaded: u32 = insts[3u64].op1;
+    let v_b_loaded: u32 = insts[4u64].op1;
+    assert_true(insts[5u64].kind == |pf8|::PIK_PACKED_COPY_512_REG && insts[5u64].op0 == v_acc_loaded);
+    let v_acc_copy: u32 = insts[5u64].op1;
+    assert_true(insts[6u64].kind == |pf8|::PIK_PACKED_FMA_F32X16 && insts[6u64].op_count == 4u8);
+    assert_true(insts[6u64].op0 == v_a_loaded && insts[6u64].op1 == v_b_loaded && insts[6u64].op2 == v_acc_copy);
+    assert_true(insts[7u64].kind == |pf8|::PIK_PACKED_STORE_512 && insts[7u64].op1 == insts[6u64].op3);
+    assert_true(vregs[2u64].scalar_bits == 512u16 && vregs[2u64].reg_class == |pf8|::REG_CLASS_VEC512);
+    assert_true(fps[0u64].byte_offset == 64u32 && fps[0u64].byte_count == 64u32 && fps[3u64].byte_count == 64u32);
+
+    // 2. AVX2/FMA 256-bit path for FmaF32x16 (no AVX-512): splits into 2x 32B chunks at offsets 0 and 32.
+    //    FrameAddress + 2 * (3x Load256 + FmaF32x8Reg + Store256) = 1 + 10 = 11 instructions (plus AddressOffset = 12).
+    st = mk_packed_state(false, true);
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma16_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 12u64 && st.fp_len == 8u64);
+    assert_true(insts[5u64].kind == |pf8|::PIK_PACKED_FMA_F32X8_REG && insts[5u64].op0 == insts[2u64].op1 && insts[5u64].op1 == insts[3u64].op1
+        && insts[5u64].op2 == insts[4u64].op1);
+    assert_true(insts[6u64].kind == |pf8|::PIK_PACKED_STORE_256 && insts[6u64].imm_u32 == 0u32);
+    assert_true(insts[7u64].kind == |pf8|::PIK_PACKED_LOAD_256 && insts[7u64].imm_u32 == 32u32);
+    assert_true(insts[11u64].kind == |pf8|::PIK_PACKED_STORE_256 && insts[11u64].imm_u32 == 32u32);
+
+    // 3. AVX2 SplatF32x8, HsumF32x8, and ConvertF32x8ToI32x8Saturating.
+    st = mk_packed_state(false, true);
+    let splat_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 11u64,
+        family: |pf8|::PF_FAMILY_UNARY,
+        op: |pf8|::PF_UN_SPLAT_F32X8,
+        result_place: 50u64,
+        result_shape_ok: true,
+        result_shape: s8,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s1),
+        input1: mk_packed_input(0u64, 0u32, 0u32, s1),
+        input2: mk_packed_input(0u64, 0u32, 0u32, s1)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], splat_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 4u64 && insts[1u64].kind == |pf8|::PIK_PACKED_LOAD_32_ZERO_EXTEND && insts[2u64].kind == |pf8|::PIK_PACKED_SPLAT_F32X8_REG
+        && insts[3u64].kind == |pf8|::PIK_PACKED_STORE_256);
+
+    st = mk_packed_state(false, true);
+    let hsum_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 12u64,
+        family: |pf8|::PF_FAMILY_UNARY,
+        op: |pf8|::PF_UN_HSUM_F32X8,
+        result_place: 51u64,
+        result_shape_ok: true,
+        result_shape: s1,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s8),
+        input1: mk_packed_input(0u64, 0u32, 0u32, s8),
+        input2: mk_packed_input(0u64, 0u32, 0u32, s8)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], hsum_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 4u64 && insts[2u64].kind == |pf8|::PIK_PACKED_HSUM_F32X8_TO_F32_REG && insts[3u64].kind == |pf8|::PIK_PACKED_STORE_32
+        && fps[1u64].byte_count == 4u32);
+
+    st = mk_packed_state(false, true);
+    let conv_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 13u64,
+        family: |pf8|::PF_FAMILY_UNARY,
+        op: |pf8|::PF_UN_CONVERT_F32X8_TO_I32X8_SAT,
+        result_place: 52u64,
+        result_shape_ok: true,
+        result_shape: si8,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s8),
+        input1: mk_packed_input(0u64, 0u32, 0u32, s8),
+        input2: mk_packed_input(0u64, 0u32, 0u32, s8)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], conv_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 4u64 && insts[2u64].kind == |pf8|::PIK_PACKED_CONVERT_F32X8_TO_I32X8_SAT_REG);
+}
+
+public machine test_packed_f32x8_128_fallback_and_negative_twins()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    mutable vregs: [|pf8|::PackedVreg; 64];
+    mutable insts: [|fsl|::EmittedInst; 64];
+    mutable fps: [|fsl|::EmittedFootprint; 32];
+    mutable slots: [|fsl|::EmittedLocalSlot; 8];
+    mutable ptrs: [|fsl|::EmittedPointer; 8];
+
+    let s8: |pf8|::PackedOperandShape = mk_f32_shape(8u32);
+    let s1: |pf8|::PackedOperandShape = mk_f32_shape(1u32);
+
+    // 1. 128-bit fallback SplatF32x8: FrameAddress + 1 Load32 + 8 scalar 4B Stores = 10 instructions, 9 footprints.
+    mutable st: |pf8|::PackedEmitState = mk_packed_state(false, false);
+    let splat_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 20u64,
+        family: |pf8|::PF_FAMILY_UNARY,
+        op: |pf8|::PF_UN_SPLAT_F32X8,
+        result_place: 60u64,
+        result_shape_ok: true,
+        result_shape: s8,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s1),
+        input1: mk_packed_input(0u64, 0u32, 0u32, s1),
+        input2: mk_packed_input(0u64, 0u32, 0u32, s1)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], splat_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 10u64 && st.fp_len == 9u64);
+    assert_true(insts[1u64].kind == |pf8|::PIK_LOAD32 && insts[2u64].kind == |pf8|::PIK_STORE && insts[2u64].imm_u32 == 0u32 && insts[9u64].kind == |pf8|::PIK_STORE
+        && insts[9u64].imm_u32 == 28u32);
+
+    // 2. 128-bit fallback HsumF32x8: FrameAddress + 8 Load32 + 7 binary-tree Fadd + 1 Store = 17 instructions.
+    st = mk_packed_state(false, false);
+    let hsum_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 21u64,
+        family: |pf8|::PF_FAMILY_UNARY,
+        op: |pf8|::PF_UN_HSUM_F32X8,
+        result_place: 61u64,
+        result_shape_ok: true,
+        result_shape: s1,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s8),
+        input1: mk_packed_input(0u64, 0u32, 0u32, s8),
+        input2: mk_packed_input(0u64, 0u32, 0u32, s8)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], hsum_row) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 17u64 && st.fp_len == 9u64);
+    // Verify tree pairing: s0 = lanes[0] + lanes[4], ..., total = p0 + p1.
+    assert_true(insts[9u64].kind == |pf8|::PIK_FADD_F32 && insts[9u64].op0 == insts[1u64].op1 && insts[9u64].op1 == insts[5u64].op1);
+    assert_true(insts[15u64].kind == |pf8|::PIK_FADD_F32 && insts[15u64].op0 == insts[13u64].op2 && insts[15u64].op1 == insts[14u64].op2);
+    assert_true(insts[16u64].kind == |pf8|::PIK_STORE && insts[16u64].op1 == insts[15u64].op2);
+
+    // 3. 128-bit fallback FmaF32x8: 2x 16B chunks with [va, vb, vacc, vout] operand order!
+    st = mk_packed_state(false, false);
+    mutable fma8_row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 22u64,
+        family: |pf8|::PF_FAMILY_TERNARY,
+        op: |pf8|::PF_TERN_FMA_F32X8,
+        result_place: 62u64,
+        result_shape_ok: true,
+        result_shape: s8,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s8),
+        input1: mk_packed_input(2u64, 11u32, 0u32, s8),
+        input2: mk_packed_input(3u64, 12u32, 0u32, s8)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma8_row) == |pf8|::PF_OK);
+    // FrameAddress + 2 * (3x Load128 + FmaF32x4Reg + Store128) = 11 instructions.
+    assert_true(st.inst_len == 11u64 && st.fp_len == 8u64);
+    assert_true(insts[4u64].kind == |pf8|::PIK_PACKED_FMA_F32X4_REG);
+    // vacc = insts[1].op1, va = insts[2].op1, vb = insts[3].op1 -> [va, vb, vacc, vout].
+    assert_true(insts[4u64].op0 == insts[2u64].op1 && insts[4u64].op1 == insts[3u64].op1 && insts[4u64].op2 == insts[1u64].op1);
+    assert_true(insts[5u64].kind == |pf8|::PIK_PACKED_STORE_128 && insts[5u64].imm_u32 == 0u32);
+    assert_true(insts[10u64].kind == |pf8|::PIK_PACKED_STORE_128 && insts[10u64].imm_u32 == 16u32);
+
+    // 4. Negative twins: MutableBorrow, aliasing input==result, wrong result element type, missing copy_512 key.
+    st = mk_packed_state(false, false);
+    fma8_row.input0.access = |pf8|::ACCESS_MUTABLE_BORROW;
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma8_row) == |pf8|::PF_ERR_INVALID);
+    fma8_row.input0.access = |pf8|::ACCESS_SHARED_BORROW;
+    fma8_row.input1.place = fma8_row.result_place;
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma8_row) == |pf8|::PF_ERR_INVALID);
+    fma8_row.input1.place = 2u64;
+    fma8_row.result_shape = mk_i32_shape(8u32);
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], fma8_row) == |pf8|::PF_ERR_INVALID);
+
+    // Missing packed_copy_512_reg on AVX-512 FmaF32x16 fails closed.
+    st = mk_packed_state(true, true);
+    st.keys.has_packed_copy_512_reg = false;
+    let s16: |pf8|::PackedOperandShape = mk_f32_shape(16u32);
+    let bad_zmm: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 23u64,
+        family: |pf8|::PF_FAMILY_TERNARY,
+        op: |pf8|::PF_TERN_FMA_F32X16,
+        result_place: 70u64,
+        result_shape_ok: true,
+        result_shape: s16,
+        input0: mk_packed_input(1u64, 10u32, 0u32, s16),
+        input1: mk_packed_input(2u64, 11u32, 0u32, s16),
+        input2: mk_packed_input(3u64, 12u32, 0u32, s16)
+    };
+    assert_true(|pf8|::emit_f32x8(@mutable st, @mutable vregs[..], @mutable insts[..], @mutable fps[..], @mutable slots[..], @mutable ptrs[..], bad_zmm) == |pf8|::PF_ERR_INVALID);
 }
