@@ -242,16 +242,10 @@ debug = 0
 # on; only codegen changes.
 opt-level = 1
 
-# Favor a smaller compiler and less LLVM work during release builds. This
-# can cost some throughput when the resulting compiler builds Omega packages.
-# Four units keep code generation parallel without repeating local ThinLTO.
+# Use Cargo's standard release optimization defaults (opt-level = 3, default
+# codegen-units = 16) for compiler throughput, while keeping local builds fast
+# and binaries stripped of symbols.
 [profile.release]
-opt-level = "z"
-codegen-units = 4
+opt-level = 3
 lto = "off"
 strip = "symbols"
-
-# Proof search and verification run faster at "s" on the source package.
-# Limit the extra compiler size to the lowered-program checker.
-[profile.release.package.lowered-program-to-checked-program]
-opt-level = "s"
