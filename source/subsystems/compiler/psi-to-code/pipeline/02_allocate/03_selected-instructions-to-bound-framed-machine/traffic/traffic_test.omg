@@ -1,6 +1,7 @@
 use spill_cost.omg as sc;
 use schedule.omg as sch;
 use traffic.omg as tr;
+use traffic_entrypoints.omg as ep;
 
 public trait AllocationTrafficTests {
     machine run()
@@ -405,4 +406,25 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
     require_ok(!|tr|::collect_initial_copies_csr(@fn_inst_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable tiny_ids[..]).ok);
     let bad_offsets: [u32; 4] = [0u32, 4u32, 2u32, 5u32];
     require_ok(!|tr|::collect_initial_copies_csr(@bad_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable copy_ids[..]).ok);
+}
+
+public machine test_traffic_entrypoints_wiring()
+    satisfies AllocationTrafficTests::run
+    crashes? Trap
+{
+    require_ok(|ep|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
+    require_ok(!|ep|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
+
+    let a: |sch|::TrafficCount = |sch|::TrafficCount { stores: 2u64, reloads: 3u64 };
+    let b: |sch|::TrafficCount = |sch|::TrafficCount { stores: 1u64, reloads: 4u64 };
+    let sum: |sch|::TrafficCount = |ep|::traffic_schedule_add(a, b);
+    require_ok(sum.stores == 3u64 && sum.reloads == 7u64);
+    require_ok(|ep|::traffic_schedule_better(1u64, 2u64, 2u64, 3u64));
+    require_ok(!|ep|::traffic_schedule_better(3u64, 3u64, 1u64, 2u64));
+
+    require_ok(|ep|::traffic_is_copy_instruction_kind(|sc|::INST_COPY_I64));
+    require_ok(!|ep|::traffic_is_copy_instruction_kind(|sc|::INST_CALL));
+    let transforms: [u8; 2] = [|tr|::REWRITE_RUNTIME_SPILL, |tr|::REWRITE_RUNTIME_SPLIT];
+    let counts: |tr|::RecoveryRewriteCounts = |ep|::traffic_count_recovery_rewrites(@transforms[..], 0u64);
+    require_ok(counts.spills == 1u64 && counts.splits == 1u64);
 }

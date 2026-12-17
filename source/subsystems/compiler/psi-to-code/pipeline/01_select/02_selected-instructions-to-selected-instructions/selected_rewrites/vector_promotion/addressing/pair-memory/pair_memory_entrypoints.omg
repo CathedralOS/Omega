@@ -1,0 +1,42 @@
+// Unified package entrypoints for Stage 02 addressing adjacent load/store
+// pairing models and block pairing passes.
+
+use pair_model.omg as pm;
+use pair_pass.omg as pp;
+
+public machine pair_memory_kind_is_load(
+    kind: u8
+) -> bool {
+    |pm|::pair_kind_is_load(kind)
+}
+
+public machine pair_memory_kind_stride(
+    kind: u8
+) -> u32 {
+    |pm|::pair_kind_stride(kind)
+}
+
+public machine pair_memory_intervals_disjoint(
+    off1: u32,
+    width1: u32,
+    off2: u32,
+    width2: u32
+) -> bool {
+    |pm|::intervals_disjoint(off1, width1, off2, width2)
+}
+
+public machine pair_memory_collect_multi_def_flags(
+    entry_def_vregs: @[u32],
+    body_insts: @[|pm|::InstRec],
+    body_count: u64,
+    term_insts: @[|pm|::InstRec],
+    term_count: u64,
+    seen_def: @mutable [u8],
+    multi_def: @mutable [u8]
+)
+    requires body_count <= body_insts.length
+    requires term_count <= term_insts.length
+    requires seen_def.length == multi_def.length
+{
+    |pp|::collect_pair_multi_def_flags(entry_def_vregs, body_insts, body_count, term_insts, term_count, seen_def, multi_def);
+}

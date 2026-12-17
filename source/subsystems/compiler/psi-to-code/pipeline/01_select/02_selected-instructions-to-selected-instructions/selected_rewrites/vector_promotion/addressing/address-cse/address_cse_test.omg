@@ -1,5 +1,6 @@
 use large_offset_split.omg as los;
 use same_block_cse.omg as cse;
+use address_cse_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|los|::InstRec; 48];
@@ -573,4 +574,37 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
         @mutable bufs.prov_moves[..]
     );
     require_true(pos_res.changed && pos_res.kept_len == 2u64 && bufs.insts[1u64].op0 == 1u64);
+}
+
+public machine test_address_cse_entrypoints_wiring(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap
+{
+    let _unused: u64 = bufs.insts.length;
+    let load_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_LOAD64, 16u32, 8u8);
+    let other_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_OTHER, 16u32, 8u8);
+    require_true(load_spec.valid && !other_spec.valid);
+
+    let k1: |cse|::PureKey = |cse|::PureKey {
+        base: 1u64,
+        imm_val: 0u64,
+        byte_offset: 8u32,
+        kind: 1u8,
+        reg_class: 0u8,
+        scalar_type: 0u8
+    };
+    let k2: |cse|::PureKey = |cse|::PureKey {
+        base: 1u64,
+        imm_val: 0u64,
+        byte_offset: 16u32,
+        kind: 1u8,
+        reg_class: 0u8,
+        scalar_type: 0u8
+    };
+    require_true(|ep|::address_cse_key_eq(k1, k1));
+    require_true(!|ep|::address_cse_key_eq(k1, k2));
+    require_true(|ep|::address_cse_key_lt(k1, k2));
+    require_true(!|ep|::address_cse_key_lt(k2, k1));
 }

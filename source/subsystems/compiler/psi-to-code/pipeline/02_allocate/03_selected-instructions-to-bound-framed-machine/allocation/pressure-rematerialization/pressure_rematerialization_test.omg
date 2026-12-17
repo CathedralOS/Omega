@@ -2,6 +2,7 @@
 
 use candidate_and_structure.omg as cs;
 use application.omg as ap;
+use pressure_rematerialization_entrypoints.omg as ep;
 
 public trait Stage03PressureRematerializationTests {
     machine run()
@@ -539,4 +540,41 @@ public machine test_pressure_rematerialization_fail_closed_guards()
     );
     assert_true(r_mixed.status == |ap|::APPLY_OK && r_mixed.inserted_at == 1u64 && r_mixed.rewritten_terminator);
     assert_true(body[2u64].operand_vreg == 10u64 && mixed_term[0u64].operand_vreg == 10u64);
+}
+
+public machine test_pressure_rematerialization_entrypoints_wiring()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::pressure_remat_sat_add_u64(3u64, 4u64) == 7u64);
+    let ids_ok: [u64; 2] = [0u64, 1u64];
+    let ids_dup: [u64; 2] = [0u64, 0u64];
+    mutable seen: [u64; 1] = [0u64];
+    assert_true(|ep|::pressure_remat_validate_dense_instruction_ids(@ids_ok[..], 2u64, @mutable seen[..]));
+    seen[0u64] = 0u64;
+    assert_true(!|ep|::pressure_remat_validate_dense_instruction_ids(@ids_dup[..], 2u64, @mutable seen[..]));
+
+    let bad_action: |cs|::DerivedAction = |cs|::DerivedAction {
+        outcome: 99u64,
+        block_id: 0u64,
+        victim_vreg: 1u64,
+        imm_value: 7u64,
+        fresh_instr_id: 10u64,
+        fresh_vreg_id: 10u64,
+        rewrites_off: 0u64,
+        rewrites_len: 0u64
+    };
+    let no_uses: [|cs|::FutureUseRow; 0] = [];
+    mutable body: [|ap|::BlockInstructionRow; 0] = [];
+    mutable term: [|ap|::BlockInstructionRow; 0] = [];
+    mutable settlements: [|ap|::BoundarySettlementRow; 0] = [];
+    let r_bad: |ap|::ApplyResult = |ep|::pressure_remat_apply_action(
+        bad_action,
+        @no_uses[..],
+        @mutable body[..],
+        0u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(r_bad.status == |ap|::APPLY_ERR_DECISION_MISMATCH);
 }

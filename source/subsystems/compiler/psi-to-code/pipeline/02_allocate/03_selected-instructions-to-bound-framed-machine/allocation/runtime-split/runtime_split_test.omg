@@ -3,6 +3,7 @@
 
 use admission.omg as ad;
 use rewrite_and_before_use.omg as rw;
+use runtime_split_entrypoints.omg as ep;
 
 public trait Stage03RuntimeSplitTests {
     machine run()
@@ -671,4 +672,44 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
         15u64
     );
     assert_true(bu_ovf_settle.status == |ad|::ERR_IDENTITY_OVERFLOW && mut_ops[1u64].vreg == 4u64 && max_settlements[0u64].instruction_index == |ad|::U64_MAX);
+}
+
+public machine test_runtime_split_entrypoints_wiring()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+{
+    let ok_copy: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    assert_true(|ep|::runtime_split_copy_row_supports_class(ok_copy, 1u64));
+    assert_true(!|ep|::runtime_split_copy_row_supports_class(ok_copy, 2u64));
+
+    let bad_admitted: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
+        status: |ad|::ERR_UNSUPPORTED_VALUE,
+        copy_kind: |ad|::COPY_I64,
+        def_block_idx: 0u64,
+        def_instr_idx: 0u64,
+        use_count: 0u64,
+        use_blocks_len: 0u64,
+        fresh_instr_id: 10u64,
+        fresh_vreg_id: 10u64
+    };
+    let blocks: [u64; 0] = [];
+    mutable ops: [|ad|::SplitOperandRow; 0] = [];
+    mutable edges: [|ad|::EdgeBindingRow; 0] = [];
+    mutable settles: [|rw|::SettlementRow; 0] = [];
+    let rw_res: |rw|::RewriteSummary = |ep|::runtime_split_apply_def_split_rewrite(
+        bad_admitted,
+        1u64,
+        @blocks[..],
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable settles[..]
+    );
+    assert_true(rw_res.status == |ad|::ERR_UNSUPPORTED_VALUE);
 }

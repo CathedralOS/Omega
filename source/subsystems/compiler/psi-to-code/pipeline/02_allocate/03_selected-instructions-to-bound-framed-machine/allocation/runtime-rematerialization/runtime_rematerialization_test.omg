@@ -2,6 +2,7 @@
 
 use admission.omg as adm;
 use rewrite.omg as rw;
+use runtime_rematerialization_entrypoints.omg as ep;
 
 public trait Stage03RuntimeRematerializationTests {
     machine run()
@@ -1815,4 +1816,37 @@ public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
         @mutable use_blocks[..]
     );
     assert_true(r_neg.status == |adm|::ERR_UNSUPPORTED_USE);
+}
+
+public machine test_runtime_rematerialization_entrypoints_wiring()
+    satisfies Stage03RuntimeRematerializationTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::runtime_remat_sat_add_u64(10u64, 5u64) == 15u64);
+    assert_true(|ep|::runtime_remat_is_pure_constant_class(|adm|::CLASS_MATERIALIZE_I64));
+    assert_true(!|ep|::runtime_remat_is_pure_constant_class(|adm|::CLASS_INCOMING_FRAME_LOAD));
+
+    let insts: [|adm|::SelectedInstInfo; 0] = [];
+    mutable ops: [|adm|::SelectedOperandInfo; 0] = [];
+    mutable term_ops: [|adm|::SelectedOperandInfo; 0] = [];
+    mutable succs: [|adm|::SuccessorBindingInfo; 0] = [];
+    mutable copies: [|rw|::EmittedCopy; 0] = [];
+    mutable views: [u64; 0] = [];
+    mutable vregs: [u64; 0] = [];
+    let summary: |rw|::RewriteSummary = |ep|::runtime_remat_rewrite_block_single(
+        0u64,
+        1u64,
+        @insts[..],
+        @mutable ops[..],
+        0u64,
+        0u64,
+        @mutable term_ops[..],
+        @mutable succs[..],
+        10u64,
+        20u64,
+        @mutable copies[..],
+        @mutable views[..],
+        @mutable vregs[..]
+    );
+    assert_true(summary.status == |adm|::REMAT_OK && summary.emitted_copies == 0u64);
 }
