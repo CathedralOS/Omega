@@ -1,0 +1,205 @@
+// Runtime indices are values, even when their syntax is a named type
+// argument. Only intern an integer or a binder when an application uses it.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+use types/type_declarations.omg;
+
+public machine snapshot(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable
+) -> |types|::IndexValue {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
+        false -> |types|::IndexValue::Unknown,
+        true ->
+            match expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } ->
+                    match !value.negative && !value.is_large {
+                        true -> |types|::IndexValue::Literal { value: value.magnitude },
+                        false -> |types|::IndexValue::Unknown
+                    },
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let binding: u64 = resolved.expr_syms[id - 1] as u64;
+                    binding_value(typed, binding)
+                },
+                _ -> |types|::IndexValue::Unknown
+            }
+    }
+    machine binding_value(
+        typed: @|types|::TypedSyntaxSideTable,
+        binding: u64
+    ) -> |types|::IndexValue {
+        transition binding > 0 && binding <= typed.index_values.length {
+            true -> typed.index_values[binding - 1],
+            false -> |types|::IndexValue::Unknown
+        }
+    }
+}
+
+// Substitute by formal position. The public signature owns the index,
+// including when the implementation spells its parameters differently.
+public machine bind_result(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    operands: |rel|::PageHandleSpan,
+    declared: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = |types|::type_data_b(@typed.pool, declared) as u64;
+    let count: u64 = |types|::type_data_c(@typed.pool, declared) as u64;
+    let start: u64 = typed.pool.args_count as u64;
+    transition {
+        !|types|::is_ok(typed) || |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
+        first > start || start > typed.pool.args.length || count > start - first -> {
+            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |types|::TYPE_NONE
+        },
+        !needs_binding(@typed.pool, first, count) -> declared,
+        _ -> {
+            substitute(expressions, resolved, operands, first, count, typed);
+            let owner: u32 = |types|::type_data_a(@typed.pool, declared);
+            |type_declarations|::finish_instance(owner, start as u32, count as u32, typed)
+        }
+    }
+
+    machine needs_binding(
+        pool: @|types|::TypePool,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> false,
+            first >= pool.args.length -> true,
+            |types|::type_kind(pool, pool.args[first]) == |types|::TY_KIND_INPUT_INDEX -> true,
+            _ -> needs_binding(pool, first + 1, count - 1)
+        }
+    }
+
+    machine substitute(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        operands: |rel|::PageHandleSpan,
+        first: u64,
+        count: u64,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        terminates by count
+    {
+        transition {
+            count == 0 || !|types|::is_ok(typed) -> {},
+            first >= typed.pool.args.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let original: u32 = typed.pool.args[first];
+                let position: u32 = |types|::type_data_b(@typed.pool, original);
+                let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
+                let bound: u32 = match {
+                    |types|::type_kind(@typed.pool, original) != |types|::TY_KIND_INPUT_INDEX -> original,
+                    operands.start.arena_index > 0 && position < operands.count -> capture_operand(expressions, resolved, handle, typed),
+                    _ -> {
+                        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                        |types|::TYPE_NONE
+                    }
+                };
+                transition {
+                    bound == |types|::TYPE_NONE -> {},
+                    |types|::append_type_arg(@mutable typed.pool, bound) -> substitute(expressions, resolved, operands, first + 1, count - 1, typed),
+                    _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+                }
+            }
+        }
+    }
+
+    machine capture_operand(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        handle: u64,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    ) -> u32 {
+        transition handle > 0 && handle <= expressions.handle_count as u64 && handle <= expressions.expression_handles.length {
+            true -> {
+                let captured: |types|::IndexValue = snapshot(expressions, resolved, expressions.expression_handles[handle - 1], typed);
+                |type_declarations|::index_argument(typed, captured)
+            },
+            false -> {
+                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+// A mutable borrow may escape or write. Preserve the fact only for a
+// direct call whose completed body is on this page and never refers to
+// that parameter. Another argument may still be read or changed.
+public machine unused_input(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    caller: u32,
+    callee: u32,
+    position: u32
+) -> bool {
+    let owner: u64 = caller as u64;
+    let target: u64 = callee as u64;
+    transition {
+        owner == 0 || owner > resolved.symbol_parent.length || target == 0 || target > resolved.machine_overloads.length -> false,
+        resolved.symbol_kind[target -1] != |symbols|::KIND_MACHINE || resolved.symbol_parent[owner - 1] != resolved.symbol_parent[target -1] -> false,
+        |symbols|::body_deferred(resolved, callee) || |symbols|::overloaded(resolved, callee) || expressions.count > resolved.expr_syms.length -> false,
+        _ -> {
+            let declaration: |symbols|::MachineOverload = resolved.machine_overloads[target -1];
+            let slot: u64 = (declaration.parameters as u64) + (position as u64);
+            transition declaration.free && declaration.has_body && declaration.parameters > 0 && position < declaration.parameter_count && slot > 0
+                    && slot <= 4294967295 {
+                false -> false,
+                true -> {
+                    let parameter: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, (slot - 1) as u32, |symbols|::KIND_PARAMETER);
+                    parameter != 0 && absent(@resolved.expr_syms[..], parameter, expressions.count)
+                }
+            }
+        }
+    }
+
+    machine absent(
+        bindings: @[u32],
+        parameter: u32,
+        remaining: u64
+    ) -> bool
+        requires remaining <= bindings.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            bindings[remaining - 1] == parameter -> false,
+            _ -> absent(bindings, parameter, remaining - 1)
+        }
+    }
+}
+
+public machine invalidate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    target: |rel|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let id: u64 = target.arena_index as u64;
+    transition id > 0 && id <= resolved.expr_syms.length {
+        true -> clear(typed, resolved.expr_syms[id - 1] as u64),
+        false -> {}
+    }
+    machine clear(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        binding: u64
+    ) {
+        transition binding > 0 && binding <= typed.index_values.length {
+            true -> {
+                typed.index_values[binding - 1] = |types|::IndexValue::Unknown;
+            },
+            false -> {}
+        }
+    }
+}

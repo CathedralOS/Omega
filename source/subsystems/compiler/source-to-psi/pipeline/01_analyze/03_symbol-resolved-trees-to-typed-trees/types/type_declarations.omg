@@ -6,6 +6,7 @@ use declarations/mathematical_predicates.omg as predicates;
 use {typed_trees_static_operand_binding}/static_operand_binding.omg as binding;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -514,7 +515,50 @@ machine lifetime_instance(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, resolved.type_parameters[index - 1].count, arguments.count);
             |tside|::TYPE_NONE
         },
+        // A callable alias keeps its signature after validating lifetime arity.
+        lookup_symbol_kind(resolved, symbol) == |rside|::KIND_TYPE_ALIAS -> get_sym_type(typed, symbol),
         _ -> instance_type(tables, symbol, arguments, TYPE_PHASE_FINISH, stack, typed)
+    }
+}
+
+public machine index_argument(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    captured: |tside|::IndexValue
+) -> u32 {
+    let result: u32 = match captured {
+        |tside|::IndexValue::Literal { value } -> |tside|::intern_u64_argument(@mutable typed.pool, value),
+        |tside|::IndexValue::Input { symbol, position } -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INPUT_INDEX, symbol, position, 0),
+        |tside|::IndexValue::Unknown -> |tside|::TYPE_NONE
+    };
+    match result == |tside|::TYPE_NONE {
+        true -> {
+            let reason: u8 = match captured in |tside|::IndexValue::Unknown {
+                true -> |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                false -> |tside|::TYPE_REFUSAL_CAPACITY
+            };
+            |tside|::record_refusal(typed, reason, 0, 0, 0, 0);
+        },
+        false -> {}
+    };
+    result
+}
+
+public machine named_argument(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    kind: u8,
+    symbol: u32,
+    carrier: u32
+) -> u32 {
+    let binding: u64 = symbol as u64;
+    transition (kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER) && |tside|::is_int_type(@typed.pool, carrier) {
+        false -> carrier,
+        true -> {
+            let saved: |tside|::IndexValue = match binding > 0 && binding <= typed.index_values.length {
+                true -> typed.index_values[binding - 1],
+                false -> |tside|::IndexValue::Unknown
+            };
+            index_argument(typed, saved)
+        }
     }
 }
 
@@ -661,7 +705,7 @@ machine lower_static_type(
                     let ty: u32 = match argument {
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
                             match application.arguments.count == 0 {
-                                true -> get_sym_type(typed, symbol),
+                                true -> static_argument_type(resolved, symbol, typed),
                                 false -> instance_type(tables, symbol, application.arguments, STATIC_FINISH, stack, typed)
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
@@ -676,6 +720,21 @@ machine lower_static_type(
                 }
             }
         }
+    }
+}
+
+machine static_argument_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= typed.index_values.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_CONSTANT && typed.index_values[id - 1] in |tside|::IndexValue::Literal {
+        true -> {
+            let captured: |tside|::IndexValue = typed.index_values[id - 1];
+            index_argument(typed, captured)
+        },
+        false -> get_sym_type(typed, symbol)
     }
 }
 
@@ -695,9 +754,15 @@ machine lower_extent(
                 false -> |rside|::SYMBOL_NONE
             };
             let kind: u8 = lookup_symbol_kind(resolved, symbol);
-            transition kind == |rside|::KIND_CONSTANT || kind == |rside|::KIND_GENERIC_PARAM {
-                true -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol },
-                false -> {
+            let binding: u64 = symbol as u64;
+            transition {
+                kind == |rside|::KIND_CONSTANT && binding > 0 && binding <= typed.index_values.length ->
+                    match typed.index_values[binding - 1] {
+                        |tside|::IndexValue::Literal { value } -> |tside|::FixedArrayLength::Literal { value: value },
+                        _ -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol }
+                    },
+                kind == |rside|::KIND_GENERIC_PARAM -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol },
+                _ -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, name.source_span.span.start, name.source_span.span.end, 0, 0);
                     |tside|::FixedArrayLength::Missing
                 }
@@ -1049,7 +1114,7 @@ public machine lower_type_or_application(
                                                                                             0,
                                                                                             0
                                                                                         ),
-                                                                                    false -> sym_ty
+                                                                                    false -> named_argument(typed, sym_kind, sym, sym_ty)
                                                                                 }
                                                                         }
                                                                 }
@@ -1141,6 +1206,8 @@ public machine lower_type_or_application(
                                                             },
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
                                                                 close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
+                                                            base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && |tside|::type_kind(@typed.pool, get_sym_type(typed, base_sym)) == |tside|::TY_KIND_MACHINE ->
+                                                                lifetime_instance(tables, resolved, base_sym, lifetime_arguments.count, arguments, stack, typed),
                                                             // A lifetime-only declaration has no slots for type arguments.
                                                             base_kind == |rside|::KIND_DATA && arguments.count != 0 && elided_lifetime_application(resolved, base_sym) -> {
                                                                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, arguments.count);
@@ -2361,6 +2428,15 @@ machine lower_state_parameters(
                         ),
                     false -> {
                         set_sym_type(typed, symbol, ty);
+                        match destination in ParameterDestination::MachineArguments && (symbol as u64) <= typed.index_values.length && |tside|::is_int_type(
+                                @typed.pool,
+                                ty
+                            ) {
+                            true -> {
+                                typed.index_values[(symbol - 1) as u64] = |tside|::IndexValue::Input { symbol: symbol, position: offset as u32 };
+                            },
+                            false -> {}
+                        };
                         bind_scalar_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
                         bind_callable(
                             resolved,
@@ -2672,7 +2748,60 @@ public machine type_const_signature(
         false -> {
             let declared_type: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
             set_sym_type(typed, constant_symbol, declared_type);
+            let id: u64 = constant_symbol as u64;
+            match declared_type == |tside|::TYPE_U64 && id > 0 && id <= typed.index_values.length {
+                true -> {
+                    typed.index_values[id - 1] = closed_extent(@tables.expressions, declaration.initializer);
+                },
+                false -> {}
+            };
             declared_type
+        }
+    }
+}
+
+// Only exact, closed u64 expressions can select an extent here. The normal
+// constant worklist still checks the initializer and its declared carrier.
+public machine closed_extent(
+    page: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle
+) -> |tside|::IndexValue {
+    mutable pending: [|rel|::PageHandle; 64];
+    pending[0] = handle;
+    sum(page, @mutable pending[..], 1, 0, page.count)
+
+    machine sum(
+        page: @|exprs|::ExpressionTable,
+        pending: @mutable [|rel|::PageHandle],
+        count: u64,
+        total: u64,
+        remaining: u64
+    ) -> |tside|::IndexValue
+        terminates by remaining
+    {
+        transition {
+            count == 0 -> |tside|::IndexValue::Literal { value: total },
+            remaining == 0 || count > pending.length -> |tside|::IndexValue::Unknown,
+            _ -> {
+                let handle: |rel|::PageHandle = pending[count - 1];
+                let id: u64 = handle.arena_index as u64;
+                transition id > 0 && id <= page.count && id <= page.nodes.length {
+                    false -> |tside|::IndexValue::Unknown,
+                    true -> {
+                        let node: |exprs|::ExpressionNode = page.nodes[id - 1];
+                        transition node {
+                            |exprs|::ExpressionNode::Integer { value,.. } if !value.negative && !value.is_large && !value.has_landing && value.magnitude <= 18446744073709551615u64 - total ->
+                                sum(page, pending, count - 1, total +| value.magnitude, remaining - 1),
+                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT && count < pending.length && expression.left.generation == handle.generation && expression.right.generation == handle.generation -> {
+                                pending[count - 1] = expression.left;
+                                pending[count] = expression.right;
+                                sum(page, pending, count + 1, total, remaining - 1)
+                            },
+                            _ -> |tside|::IndexValue::Unknown
+                        }
+                    }
+                }
+            }
         }
     }
 }

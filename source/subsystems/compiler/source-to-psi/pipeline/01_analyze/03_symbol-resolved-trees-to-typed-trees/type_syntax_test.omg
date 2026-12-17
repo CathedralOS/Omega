@@ -1,4 +1,5 @@
 use types/type_declarations.omg;
+use types/input_indices.omg;
 use type_syntax.omg as typer;
 use types/type_calls_and_items.omg as call_item;
 use types/type_domains_and_patterns.omg as dom_pat;
@@ -59,6 +60,7 @@ public trait TypeSyntaxTests {
 machine require_ok(
     condition: bool
 )
+    ensures condition
     crashes? Trap
 {
     transition condition {
@@ -597,6 +599,115 @@ public machine test_call_arguments_use_their_parameter_destinations()
     };
     |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_shared_call_lending()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U32, |tside|::REF_ACCESS_SHARED, 0);
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U32, |tside|::REF_ACCESS_MUTABLE, 0);
+    require_ok(|tside|::accepts_call_argument(@typed.pool, shared, |tside|::TYPE_U32));
+    require_ok(!|tside|::types_compatible(@typed.pool, shared, |tside|::TYPE_U32));
+    require_ok(!|tside|::accepts_call_argument(@typed.pool, shared, |tside|::TYPE_U64));
+    require_ok(!|tside|::accepts_call_argument(@typed.pool, exclusive, |tside|::TYPE_U32));
+}
+
+public machine test_exact_extent_sum()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.count = 3;
+    let extent: |tside|::IndexValue = |type_declarations|::closed_extent(@tables.expressions, make_handle(2));
+    require_ok(
+        match extent {
+            |tside|::IndexValue::Literal { value } -> value == 5,
+            _ -> false
+        }
+    );
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral {
+            magnitude: 18446744073709551615u64,
+            radix: |numbers|::RADIX_DECIMAL,
+            ..
+        },
+        ..
+    };
+    require_ok(|type_declarations|::closed_extent(@tables.expressions, make_handle(2)) in |tside|::IndexValue::Unknown);
+}
+
+// The two inputs share a carrier. Only the second supplies the result index.
+public machine test_captured_input_index()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "row");
+    let callee: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 3);
+    let indexed_name: u32 = |rside|::intern_name(@mutable resolved.names, "Indexed");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, indexed_name, true, 1, 0, 0);
+    let bound_name: u32 = |rside|::intern_name(@mutable resolved.names, "bound");
+    let bound: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, callee, bound_name, false, 5, 0, 0);
+    let limit_name: u32 = |rside|::intern_name(@mutable resolved.names, "limit");
+    let limit: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, callee, limit_name, false, 0, 0, 0);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(7), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 5), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(16), .. };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    tables.expressions.handle_count = 2;
+    resolved.expr_syms[1] = limit;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(limit > 0 && (limit as u64) <= typed.index_values.length && callee > 0 && (callee as u64) <= resolved.machine_overloads.length);
+    let initial: |tside|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, make_handle(2), @typed);
+    typed.index_values[(limit - 1) as u64] = initial;
+    let saved: |tside|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, make_handle(1), @typed);
+    let expected: u32 = |tside|::intern_u64_argument(@mutable typed.pool, 16);
+    let formal: u32 = |type_declarations|::index_argument(@mutable typed, |tside|::IndexValue::Input { symbol: bound, position: 1 });
+    let start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, formal));
+    let declared: u32 = |type_declarations|::finish_instance(owner, start, 1, @mutable typed);
+    let operands: |rel|::PageHandleSpan = make_span(0, 2);
+    let result: u32 = |input_indices|::bind_result(@tables.expressions, @resolved, operands, declared, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && result != declared && result != 0);
+    let first: u64 = |tside|::type_data_b(@typed.pool, result) as u64;
+    require_ok(first < typed.pool.args.length && typed.pool.args[first] == expected);
+    resolved.machine_overloads[(callee - 1) as u64] = |rside|::MachineOverload {
+        free: true,
+        has_body: true,
+        parameters: 5,
+        parameter_count: 2,
+        ..
+    };
+    require_ok(|input_indices|::unused_input(@tables.expressions, @resolved, callee, callee, 1));
+    resolved.expr_syms[2] = bound;
+    require_ok(!|input_indices|::unused_input(@tables.expressions, @resolved, callee, callee, 1));
+    |input_indices|::invalidate(@resolved, make_handle(1), @mutable typed);
+    require_ok(|type_declarations|::index_argument(@mutable typed, saved) == expected);
+    require_ok(|input_indices|::bind_result(@tables.expressions, @resolved, operands, declared, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
 public machine test_type_alias_cycle_refusal()
