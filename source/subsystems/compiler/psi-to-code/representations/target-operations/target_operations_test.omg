@@ -1,8 +1,19 @@
 use {backend_native_body_plan}/body_plan.omg as bp;
 use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+use {legalized_operations}/interrupt_geometry.omg as ig;
+use {legalized_operations}/legalized_plan.omg as lp;
+use {legalized_operations}/scalar_graph.omg as sg;
 use {legalized_operations}/structural_inputs.omg as si;
+use {legalized_operations}/structural_step_walker.omg as ssw;
+use {legalized_operations}/validation.omg as val;
 use {target_vocabulary}/arithmetic.omg as arith;
+use {target_vocabulary}/calling_and_foreign_identity.omg as cfid;
+use {target_vocabulary}/identity_codec.omg as idc;
 use {target_vocabulary}/operations.omg as tvops;
+use {target_vocabulary}/provenance.omg as prov;
+use {target_vocabulary}/publication.omg as pubf;
+use {target_vocabulary}/values.omg as vals;
 use control_flow.omg as cf;
 use operations.omg as toops;
 use target_operations.omg as to;
@@ -402,4 +413,252 @@ public machine test_wired_body_plan_and_legalized_operations_entrypoints()
     };
     require_true(|toe|::exact_cast_carriers_supported(i32_desc, u64_desc));
     require_true(!|toe|::exact_cast_carriers_supported(i32_desc, wide_bad));
+}
+
+public machine test_wired_all_legalized_and_vocabulary_entrypoints()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+{
+    // 1. interrupt_geometry: valid vs zero-extent fail-closed
+    let int_in: |ig|::InstalledInterruptInputs = |ig|::InstalledInterruptInputs {
+        table_bytes: 4096u32,
+        gdt_bytes: 64u32,
+        tss_bytes: 104u32,
+        stack_record_valid: true,
+        stack_size: 16u32,
+        stack_align: 8u16,
+        stack_words_offset: 0u32,
+        stack_ist_offset: 8u32,
+        arrival_record_valid: true,
+        arrival_size: 16u32,
+        arrival_align: 8u16,
+        arrival_vector_offset: 0u32,
+        arrival_frame_offset: 8u32,
+        frame_case_count: 3u32,
+        frame_all_cases_empty: true,
+        frame_tag_byte_offset: 0u32,
+        frame_tag_byte_size: |tp|::CASE_TAG_BYTE_SIZE as u32
+    };
+    let int_ok: |ig|::InstalledInterruptOperandLayout = |toe|::derive_target_interrupt_layout(int_in);
+    require_true(int_ok.error == |ig|::INT_GEOM_OK && int_ok.stack_stride == 16u32 && int_ok.arrival_stride == 16u32);
+    mutable int_bad: |ig|::InstalledInterruptInputs = int_in;
+    int_bad.table_bytes = 0u32;
+    require_true(|toe|::derive_target_interrupt_layout(int_bad).error == |ig|::INT_GEOM_ERR_EXTENT);
+
+    // 2. legalized_plan: lookup + total op count
+    let funcs: [|lp|::LegalizedFunctionSummary; 2] = [
+        |lp|::LegalizedFunctionSummary { machine_id: 10u64, instruction_count: 7u64 },
+        |lp|::LegalizedFunctionSummary { machine_id: 20u64, instruction_count: 5u64 }
+    ];
+    let fsum_ok: |toe|::LegalizedFunctionLookupSummary = |toe|::lookup_legalized_function_and_count(@funcs[..], 20u64);
+    require_true(fsum_ok.found && fsum_ok.function_index == 1u64 && fsum_ok.total_operations == 12u64);
+    require_true(!|toe|::lookup_legalized_function_and_count(@funcs[..], 99u64).found);
+
+    // 3. reference_geometry: borrow crossing + storage bounds
+    let no_elems: [|si|::RuntimeElement; 0] = [];
+    require_true(|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 8u32, 8u32, @no_elems[..]));
+    require_true(!|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_SHARED, |tvops|::ACCESS_EXCLUSIVE, false, 16u32, 8u32, 8u32, @no_elems[..]));
+    require_true(!|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 12u32, 8u32, @no_elems[..]));
+
+    // 4. scalar_graph + validation
+    let sblocks: [|sg|::ScalarBlockHeader; 2] = [
+        |sg|::ScalarBlockHeader {
+            block_id: 1u64,
+            instructions_start: 0u32,
+            instructions_length: 2u32,
+            terminator_index: 0u32
+        },
+        |sg|::ScalarBlockHeader {
+            block_id: 2u64,
+            instructions_start: 2u32,
+            instructions_length: 3u32,
+            terminator_index: 1u32
+        }
+    ];
+    let vblocks: [|val|::LegalizedBlockRow; 2] = [
+        |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 2u64 },
+        |val|::LegalizedBlockRow { block_id: 2u64, instruction_count: 3u64 }
+    ];
+    let prods: [|val|::StructuralProducerRow; 2] = [
+        |val|::StructuralProducerRow {
+            place_id: 50u64,
+            block_index: 0u64,
+            instruction_position: 1u64
+        },
+        |val|::StructuralProducerRow {
+            place_id: 50u64,
+            block_index: 1u64,
+            instruction_position: 2u64
+        }
+    ];
+    let gq: |toe|::LegalizedGraphQuerySummary = |toe|::find_legalized_scalar_block_and_producers(@sblocks[..], @vblocks[..], @prods[..], 2u64, 50u64);
+    require_true(gq.scalar_block_found && gq.scalar_block_index == 1u64 && gq.validation_block_found && gq.producer_start == 0u64 && gq.producer_end == 2u64);
+
+    // 5. structural_step_walker
+    let rec_types: [|ssw|::TypeEntry; 2] = [
+        |ssw|::TypeEntry {
+            id: 1u64,
+            kind: |ssw|::TKind_RECORD,
+            byte_size: 16u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 1u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        },
+        |ssw|::TypeEntry {
+            id: 2u64,
+            kind: |ssw|::TKind_SCALAR,
+            byte_size: 8u32,
+            alignment: 8u16,
+            element_or_referent_id: 0u64,
+            array_len_or_capacity: 0u64,
+            owned_seq_elements_offset: 0u32,
+            elem_view_length_offset: 0u32,
+            ref_granted_access: 0u8,
+            fields_start: 0u32,
+            fields_len: 0u32,
+            cases_start: 0u32,
+            cases_len: 0u32
+        }
+    ];
+    let rec_fields: [|ssw|::FieldEntry; 1] = [|ssw|::FieldEntry { id: 10u64, identity: 10u64, is_erased: false, val_kind: |ssw|::FVAL_STRUCTURAL, child_type_id: 2u64, scalar_tag: 0u8, scalar_byte_size: 8u32, is_atomic: false, has_authored_offset: true, authored_offset: 8u32, field_byte_size: 8u32, field_alignment: 8u16, has_repeated_stride: false, repeated_stride: 0u32, has_stored_scalar: false, stored_scalar_tag: 0u8, stored_scalar_bytes: 0u32, is_fragmented: false, frag_byte_start: 0u32, frag_byte_len: 0u32, byte_seq_capacity: 0u64 }];
+    let no_cases: [|ssw|::CaseEntry; 0] = [];
+    let walk_steps: [|ssw|::StepSegment; 1] = [|ssw|::StepSegment { kind: |ssw|::STEP_FIELD, id_or_pos: 10u64, obligation: 0u64 }];
+    mutable out_elems: [|si|::RuntimeElement; 2] = [
+        |si|::RuntimeElement {
+            index: 0u64,
+            obligation: 0u64,
+            stride: 0u32,
+            has_extent: false,
+            extent: 0u64
+        },
+        |si|::RuntimeElement {
+            index: 0u64,
+            obligation: 0u64,
+            stride: 0u32,
+            has_extent: false,
+            extent: 0u64
+        }
+    ];
+    let walked: |ssw|::StorageWalkResult = |toe|::walk_and_validate_structural_storage_steps(
+        1u64,
+        @walk_steps[..],
+        @rec_types[..],
+        @rec_fields[..],
+        @no_cases[..],
+        @mutable out_elems[..]
+    );
+    require_true(walked.ok && walked.selected_type_id == 2u64 && walked.byte_offset == 8u32);
+
+    // 6. target_vocabulary facts across 8 modules
+    let accesses: [u8; 1] = [|tvops|::ACCESS_OWNED];
+    let roots: [u64; 3] = [1u64, 4u64, 9u64];
+    let case_slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
+        byte_offset: 8u32,
+        index_start: 1u32,
+        index_end: 4u32,
+        scalar_descriptor: false
+    };
+    let zero_dig: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let entry: |pubf|::AdmittedEntry = |pubf|::AdmittedEntry::Published {
+        entry: |pubf|::PublishedEntry {
+            terminal: |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_dig },
+            target_profile: |tp|::PROFILE_MACOS_ARM64,
+            contract_entry: 0u64,
+            schema_declaration: 1u32,
+            schema_application: 1u32,
+            physical_source_digest: zero_dig
+        }
+    };
+    let vfacts: |toe|::TargetVocabularyFactsSummary = |toe|::verify_target_vocabulary_facts(
+        |tvops|::ATOMIC_LOAD,
+        |tvops|::ORDER_ACQUIRE,
+        @accesses[..],
+        @roots[..],
+        |tp|::PROFILE_MACOS_ARM64,
+        42u64,
+        case_slot,
+        @zero_dig,
+        entry,
+        |tp|::PROFILE_MACOS_ARM64
+    );
+    require_true(vfacts.atomic_legal && vfacts.publishes_abi && vfacts.roots_strictly_ordered && vfacts.owner_kind == |prov|::OWNER_OPERATION
+        && vfacts.case_slot_indices == 3u32 && vfacts.zero_digest_detected && vfacts.entry_matches_profile);
+
+    // 7. identity_codec + calling_and_foreign_identity + structural_identity BLAKE3 digest sensitivity
+    let domain: [u8; 4] = [116u8, 111u8, 101u8, 0u8];
+    let shape: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_SYSV_AGGREGATE,
+        class_arg0: |idc|::SYSV_INTEGER,
+        class_arg1: |idc|::SYSV_SSE,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let u64_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let home1: |cfid|::WireScalarHomeReq = |cfid|::WireScalarHomeReq {
+        defining_operation: 7u64,
+        source_value: 1u64,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: u64_int,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        shape: shape
+    };
+    let home2: |cfid|::WireScalarHomeReq = |cfid|::WireScalarHomeReq {
+        defining_operation: 8u64,
+        source_value: 1u64,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: u64_int,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        shape: shape
+    };
+    let d1: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
+    let d2: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
+    let d3: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home2, 1u8, |tvops|::ACCESS_SHARED);
+    require_true(|pubf|::digest32_eq(@d1, @d2));
+    require_true(!|pubf|::digest32_eq(@d1, @d3));
 }
