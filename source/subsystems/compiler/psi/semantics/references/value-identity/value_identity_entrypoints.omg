@@ -1,0 +1,40 @@
+use csr_acyclic.omg as csr;
+use value_identity.omg as vi;
+
+public machine check_csr_acyclic(
+    node_count: u64,
+    expected_visited: u64,
+    entry: u64,
+    indegree: @mutable [u64],
+    edge_offsets: @[u64],
+    edge_targets: @[u64]
+) -> u8
+    requires node_count <= |vi|::MAX_POSITIONS
+    requires indegree.length == |vi|::MAX_POSITIONS
+    requires edge_offsets.length == |csr|::CSR_MAX_OFFSETS
+    requires edge_targets.length <= |vi|::MAX_EDGES
+{
+    |csr|::check_csr_acyclic(node_count, expected_visited, entry, indegree, edge_offsets, edge_targets)
+}
+
+public machine require_acyclic_relevant_csr(
+    node_count: u64,
+    entry: u64,
+    relevant_node_mask: u64,
+    edges: @[|vi|::CutEdge],
+    relevant_edge_mask: u64
+) -> u8 {
+    |csr|::require_acyclic_relevant_csr(node_count, entry, relevant_node_mask, edges, relevant_edge_mask)
+}
+
+public machine is_identity_operation(
+    op_kind: u8
+) -> bool {
+    |vi|::is_identity_operation(op_kind)
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    |vi|::bit_u64(idx)
+}

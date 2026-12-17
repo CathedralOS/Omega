@@ -1,5 +1,6 @@
 use reference_completion.omg as rc;
 use flat_completion_index.omg as fci;
+use completion_entrypoints.omg as entry;
 
 public trait ReferenceCompletionTests {
     machine run()
@@ -435,4 +436,25 @@ public machine test_flat_occurrence_index_and_surviving_child()
     ];
     let b_dup: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@dup_occs[..], @mutable idx_buf[..]);
     require_true(!b_dup.ok);
+}
+
+public machine test_completion_entrypoints_wiring()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    let occs: [|rc|::OccurrenceRow; 1] = [|rc|::OccurrenceRow { identity: 7u64, parent_start: 0u64, parent_len: 0u64, returned: false, in_caller_storage: false, disposed: true }];
+    mutable idx: [|fci|::OccurrenceIndexRow; 2];
+    let built: |fci|::IndexBuildResult = |entry|::build_occurrence_index(@occs[..], @mutable idx[..]);
+    require_true(built.ok);
+    let hit: |fci|::IndexLookupResult = |entry|::lookup_occurrence_indexed(@idx[..], 1u64, 7u64);
+    require_true(hit.found && (hit.position == 0u64));
+
+    let shape: |rc|::ParamShapeRow = |rc|::ParamShapeRow {
+        shape: |rc|::SHAPE_PLAIN,
+        has_access: false,
+        inner_access: 0u64,
+        inner_has_borrowed_storage: false,
+        self_has_borrowed_storage: false
+    };
+    require_true(!|entry|::parameter_accepts_stored_references(|rc|::ACCESS_OWNED, shape));
 }

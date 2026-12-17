@@ -1,5 +1,6 @@
 use dominance.omg as dom;
 use control_graph.omg as cg;
+use control_graph_entrypoints.omg as entry;
 
 public trait ControlGraphTests {
     machine run()
@@ -360,4 +361,22 @@ public machine test_reach_from_frontier_edge_cases()
     let small: [u64; 2] = [|dom|::bit_u64(1u64), |dom|::bit_u64(5u64)];
     let reached: u64 = |cg|::reach_from(@small[..], 2u64, |dom|::bit_u64(0u64) | |dom|::bit_u64(7u64));
     require_true(reached == (|dom|::bit_u64(0u64) | |dom|::bit_u64(1u64) | |dom|::bit_u64(5u64) | |dom|::bit_u64(7u64)));
+}
+
+public machine test_control_graph_entrypoints_wiring()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    let adj: [u64; 2] = [2u64, 0u64];
+    require_true(|entry|::reach_from(@adj[..], 2u64, 1u64) == 3u64);
+
+    let iv: |dom|::DominanceInterval = |entry|::empty_interval();
+    require_true(!|entry|::dominates(iv, iv));
+    let root_iv: |dom|::DominanceInterval = |dom|::DominanceInterval {
+        parent: |dom|::NO_PARENT,
+        traversal_start: 0u32,
+        traversal_end: 2u32,
+        depth: 0u32
+    };
+    require_true(|entry|::dominates(root_iv, root_iv));
 }

@@ -1,4 +1,8 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use place_operations.omg as operations;
 use storage_operations.omg as so;
+use storage_operations_entrypoints.omg as entry;
 
 public trait StorageOperationsTests {
     machine run()
@@ -36,4 +40,18 @@ public machine test_store_opcodes()
     assert_true(|so|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
     assert_true(|so|::select_write_only_primitive_store_opcode(false, 2u32) == 90u8);
     assert_true(|so|::select_write_only_primitive_store_opcode(true, 0u32) == 116u8);
+}
+
+public machine test_storage_operations_entrypoints_wiring()
+    satisfies StorageOperationsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
+    assert_true(|entry|::select_optional_step_opcode(81u8, 92u8, 1u32) == 92u8);
+
+    mutable reader: |wire|::WireReader;
+    let empty_buf: [u8; 1] = [0u8];
+    mutable decoded: |operations|::PlaceOperation;
+    let status: u8 = |entry|::decode_place_operation(@mutable reader, @empty_buf[0u64..0u64], @mutable decoded);
+    assert_true(status == |codec|::CODEC_ERR_UNEXPECTED_END);
 }

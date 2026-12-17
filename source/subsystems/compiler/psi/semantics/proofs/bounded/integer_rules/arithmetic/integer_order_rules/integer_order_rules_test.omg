@@ -1,5 +1,6 @@
 use discreteness_and_power_of_two.omg as dp;
 use transitivity_and_substitution.omg as ts;
+use integer_order_rules_entrypoints.omg as entry;
 
 public trait IntegerOrderRulesTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -195,4 +195,36 @@ public machine test_strict_transitivity_substitution_and_weakening()
         _ -> false
     };
     require_true(weak_ok);
+}
+
+public machine test_integer_order_rules_entrypoints_wiring()
+    satisfies IntegerOrderRulesTests::run
+    crashes? Trap
+{
+    let t1: |dp|::OrderTerm = |dp|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 1i64,
+        sym_id: 0u64
+    };
+    let t2: |dp|::OrderTerm = |dp|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 2i64,
+        sym_id: 0u64
+    };
+    require_true(|entry|::terms_equal(t1, t1) && !|entry|::terms_equal(t1, t2));
+
+    let ok_w: bool = match |entry|::check_order_weakening(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: t1, right: t2 },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: t1, right: t2 }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_w);
 }

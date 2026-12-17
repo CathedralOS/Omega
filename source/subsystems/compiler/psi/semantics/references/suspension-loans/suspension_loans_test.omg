@@ -1,5 +1,6 @@
 use surviving_index.omg as si;
 use suspension_loans.omg as sl;
+use suspension_loans_entrypoints.omg as entry;
 
 public trait SuspensionLoansTests {
     machine run()
@@ -379,4 +380,28 @@ public machine test_flat_surviving_birth_index_and_transport()
     require_true(|si|::is_transported_from_existing(@entries[0..n], 1u64, 99u64, @derivs[..]));
     require_true(!|si|::is_transported_from_existing(@entries[0..n], 1u64, 88u64, @derivs[..]));
     require_true(!|si|::is_transported_from_existing(@entries[0..n], 2u64, 99u64, @derivs[..]));
+}
+
+public machine test_suspension_loans_entrypoints_wiring()
+    satisfies SuspensionLoansTests::run
+    crashes? Trap
+{
+    mutable entries: [|sl|::SurvivingEntry; 2] = [
+        |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 0u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 0u64 }
+    ];
+    let n: u64 = |entry|::finalize_surviving_entries(@mutable entries[..], 2u64);
+    require_true((n == 1u64) && |entry|::has_surviving_birth_at(@entries[0u64..n], 1u64, 10u64));
+
+    let segs: [|sl|::ArgPathSeg; 1] = [|sl|::ArgPathSeg { kind: |sl|::SEG_FIELD, prefix_is_view: false }];
+    let orig: |sl|::ArgOriginOut = |entry|::classify_argument_origin(
+        5u64,
+        |sl|::PLACE_LOCAL,
+        |sl|::ACCESS_OWNED,
+        false,
+        false,
+        |sl|::ACCESS_SHARED,
+        @segs[0u64..0u64]
+    );
+    require_true((orig.kind == |sl|::ORIGIN_DIRECT_OWNER) && (orig.place_id == 5u64));
 }

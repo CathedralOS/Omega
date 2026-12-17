@@ -1,0 +1,31 @@
+use discreteness_and_power_of_two.omg as dp;
+use transitivity_and_substitution.omg as ts;
+
+public machine terms_equal(
+    a: |dp|::OrderTerm,
+    b: |dp|::OrderTerm
+) -> bool {
+    |dp|::terms_equal(a, b)
+}
+
+public machine check_order_discreteness(
+    relation: |dp|::OrderRel,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    |dp|::check_order_discreteness(relation, conclusion)
+}
+
+public machine check_strict_order_transitivity(
+    first: |dp|::OrderRel,
+    second: |dp|::OrderRel,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    |ts|::check_strict_order_transitivity(first, second, conclusion)
+}
+
+public machine check_order_weakening(
+    relation: |dp|::OrderRel,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    |ts|::check_order_weakening(relation, conclusion)
+}

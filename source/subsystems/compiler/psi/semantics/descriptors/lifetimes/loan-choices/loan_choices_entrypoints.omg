@@ -1,0 +1,37 @@
+use flat_loan_choice_nodes.omg as flcn;
+use loan_choices.omg as lc;
+
+public machine compare_loan_choice_keys(
+    a: |flcn|::LoanChoiceKey,
+    b: |flcn|::LoanChoiceKey
+) -> i8 {
+    |flcn|::compare_loan_choice_keys(a, b)
+}
+
+public machine lookup_loan_choice(
+    nodes: @[|flcn|::FlatLoanChoiceEntry],
+    len: u64,
+    target: |flcn|::LoanChoiceKey
+) -> |flcn|::FlatLookupResult
+    requires len <= nodes.length
+{
+    |flcn|::lookup_loan_choice(nodes, len, target)
+}
+
+public machine can_resolve_as_single_authorized_leaf(
+    reaching_source_count: u64,
+    is_live_at_position: bool,
+    is_authorized_at_position: bool
+) -> bool
+    reaches none
+{
+    |lc|::can_resolve_as_single_authorized_leaf(reaching_source_count, is_live_at_position, is_authorized_at_position)
+}
+
+public machine normalize_element_loans(
+    loans: @mutable [u64]
+) -> u64
+    ensures result <= loans.length
+{
+    |lc|::normalize_element_loans(loans)
+}

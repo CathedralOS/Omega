@@ -1,6 +1,7 @@
 use bitwise_and_clamp.omg as bac;
 use ieee_meaning_order.omg as imo;
 use ieee_and_bitwise_laws.omg as ibl;
+use ieee_and_bitwise_arithmetic_entrypoints.omg as entry;
 
 public trait IeeeAndBitwiseLawsTests {
     machine run()
@@ -311,4 +312,17 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     require_true(|ibl|::prove_ieee_mul_comm(f64_fmt, rne, pi_64, euler_64).proved);
     require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f64_fmt, rne, pi_64, euler_64).proved);
     require_true(|ibl|::prove_ieee_fma_zero_addend_eq_mul(f32_fmt, rne, pi_32, euler_32).proved);
+}
+
+public machine test_ieee_and_bitwise_arithmetic_entrypoints_wiring()
+    satisfies IeeeAndBitwiseLawsTests::run
+    crashes? Trap
+{
+    require_true(|entry|::int_clamp_range_i64(-5i64, 5i64, 12i64) == 5i64);
+    require_true(|entry|::pow2_u64(4u32) == 16u64);
+
+    let z: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
+    let one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
+    require_true(|entry|::ieee_lt(z, one) && |entry|::ieee_eq(z, z));
+    require_true(|entry|::prove_ieee_add_comm(|ibl|::IEEE_FMT_BINARY64, |ibl|::IEEE_DIR_RNE, z, one).proved);
 }

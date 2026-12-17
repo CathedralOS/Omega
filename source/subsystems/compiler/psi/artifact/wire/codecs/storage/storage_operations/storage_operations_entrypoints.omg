@@ -1,0 +1,41 @@
+use {psi_declaration_encoding}/wire.omg;
+use place_operations.omg as operations;
+use storage_operations.omg as so;
+
+public machine encode_place_operation(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation: @|operations|::PlaceOperation
+) -> u8 {
+    |operations|::encode_place_operation(writer, bytes, operation)
+}
+
+public machine decode_place_operation(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    operation: @mutable |operations|::PlaceOperation
+) -> u8 {
+    |operations|::decode_place_operation(reader, bytes, operation)
+}
+
+public machine select_optional_step_opcode(
+    unprojected_tag: u8,
+    projected_tag: u8,
+    step_count: u32
+) -> u8 {
+    |so|::select_optional_step_opcode(unprojected_tag, projected_tag, step_count)
+}
+
+public machine select_write_only_primitive_store_opcode(
+    has_range_obligation: bool,
+    step_count: u32
+) -> u8 {
+    |so|::select_write_only_primitive_store_opcode(has_range_obligation, step_count)
+}
+
+public machine select_store_structural_field_opcode(
+    disposition: u8,
+    streaming: bool
+) -> |so|::OpcodeSelection {
+    |so|::select_store_structural_field_opcode(disposition, streaming)
+}
