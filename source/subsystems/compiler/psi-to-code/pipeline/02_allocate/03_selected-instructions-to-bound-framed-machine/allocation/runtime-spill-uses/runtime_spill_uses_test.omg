@@ -1,5 +1,6 @@
 use call_boundary.omg as cb;
 use runtime_spill_uses.omg as u;
+use structural_uses.omg as su;
 use dominance.omg as dom;
 use snapshot_and_case_payload.omg as scp;
 use unit_effects_and_constraints.omg as uec;
@@ -1668,4 +1669,207 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     );
     require_ok(acc_count == 1u64 && accepted[0u64] && !accepted[1u64]);
     require_ok(end_of_block[0u64] && !has_unpinned[3u64] && !has_unpinned[4u64]);
+}
+
+public machine test_derivation_anchors_spans_work_budget_and_store_writes()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. `is_byte_copy`, `encode_definition_anchor`/`decode_definition_anchor`, `RegisterInstSpan`.
+    require_ok(|su|::is_byte_copy(|su|::SU_INST_COPY_BYTES));
+    require_ok(|su|::is_byte_copy(|su|::SU_INST_VECTOR_COPY_BYTES));
+    require_ok(|su|::is_byte_copy(|su|::SU_INST_STREAMING_COPY));
+    require_ok(!|su|::is_byte_copy(|su|::SU_INST_LOAD64));
+
+    let a_none: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(false, 0u64);
+    let a_ok: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(true, 17u64);
+    let a_ovf: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(true, 4294967295u64);
+    require_ok(a_none.status == |su|::SU_OK && !|su|::decode_definition_anchor(a_none.encoded).present);
+    require_ok(a_ok.status == |su|::SU_OK && |su|::decode_definition_anchor(a_ok.encoded).present && |su|::decode_definition_anchor(a_ok.encoded).index == 17u64);
+    require_ok(a_ovf.status == |su|::SU_ERR_IDENTITY_OVERFLOW);
+
+    let sp_ok: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(true, 3u64, 9u64, true);
+    let sp_none: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(false, 0u64, 0u64, false);
+    let sp_ovf: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(true, 4294967295u64, 4294967295u64, false);
+    require_ok(sp_ok.status == |su|::SU_OK && |su|::register_inst_span_is_present(sp_ok.span) && sp_ok.span.start == 3u32 && sp_ok.span.end == 9u32
+        && sp_ok.span.has_interior);
+    require_ok(sp_none.status == |su|::SU_OK && !|su|::register_inst_span_is_present(sp_none.span));
+    require_ok(sp_ovf.status == |su|::SU_ERR_IDENTITY_OVERFLOW);
+
+    // 2. `can_run_call_boundary_split` & `compute_derivation_work_steps`.
+    require_ok(|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, false, false, true, true, false, true, true, true));
+    require_ok(!|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
+    require_ok(!|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, true, false, true, true, false, true, true, true));
+
+    // steps = 10 + 3*4 + 1*4 + 2*2 + 4*2 + 20 + 0 + 5*3 = 73; slot_scan = 2*20 = 40 -> total 113 <= 120 -> reuse_slots = true.
+    let wb_ok: |su|::WorkBudgetOutcome = |su|::compute_derivation_work_steps(
+        10u64,
+        3u64,
+        1u64,
+        2u64,
+        2u64,
+        4u64,
+        20u64,
+        false,
+        5u64,
+        false,
+        false,
+        2u64,
+        120u64
+    );
+    require_ok(wb_ok.status == |su|::SU_OK && wb_ok.steps == 73u64 && wb_ok.reuse_slots);
+    // Packed vector disables slot reuse even within budget.
+    let wb_packed: |su|::WorkBudgetOutcome = |su|::compute_derivation_work_steps(
+        10u64,
+        3u64,
+        1u64,
+        2u64,
+        2u64,
+        4u64,
+        20u64,
+        false,
+        5u64,
+        false,
+        true,
+        2u64,
+        120u64
+    );
+    require_ok(wb_packed.status == |su|::SU_OK && !wb_packed.reuse_slots);
+    // Tight ceiling fails with SU_ERR_WORK_BUDGET.
+    require_ok(|su|::compute_derivation_work_steps(10u64, 3u64, 1u64, 2u64, 2u64, 4u64, 20u64, false, 5u64, false, false, 2u64, 70u64).status == |su|::SU_ERR_WORK_BUDGET);
+
+    // 3. `store_writes_victim_class` (fast 128-bit mask + >=128 fallback + missing class fail-closed).
+    let views: [|su|::ClassViewRow; 2] = [
+        |su|::ClassViewRow {
+            view_id: 0u32,
+            allocatable: true,
+            units_start: 0u64,
+            units_len: 1u64,
+            write_units_start: 0u64,
+            write_units_len: 0u64
+        },
+        |su|::ClassViewRow {
+            view_id: 1u32,
+            allocatable: true,
+            units_start: 1u64,
+            units_len: 1u64,
+            write_units_start: 0u64,
+            write_units_len: 1u64
+        }
+    ];
+    let cviews: [u32; 2] = [0u32, 1u32];
+    let upool: [u32; 2] = [5u32, 200u32];
+    let wpool: [u32; 1] = [70u32];
+    let empty_u: [u32; 0] = [];
+    let clob_70: [u32; 1] = [70u32];
+    let clob_200: [u32; 1] = [200u32];
+    let clob_9: [u32; 1] = [9u32];
+    require_ok(!|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @empty_u[..]));
+    require_ok(!|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @clob_9[..], @empty_u[..], @empty_u[..], @empty_u[..]));
+    require_ok(|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @clob_70[..], @empty_u[..], @empty_u[..], @empty_u[..]));
+    require_ok(|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @clob_200[..]));
+    require_ok(|su|::store_writes_victim_class(false, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @empty_u[..]));
+}
+
+public machine test_structural_use_chunk_load_and_byte_copy_resolution()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. 12-byte transfer starting at source_byte_offset = 4: Load64@4 + Load32@12.
+    let req12: |su|::StructuralUseRequest = |su|::StructuralUseRequest {
+        edge_id: 10u64,
+        slot_id: 2u64,
+        source_byte_offset: 4u32,
+        byte_size: 12u32,
+        block_shared_reload: true,
+        has_last_span_close: false,
+        last_span_close: 0u64
+    };
+    let accs_12: [|su|::EdgeChunkAccessRow; 3] = [
+        |su|::EdgeChunkAccessRow {
+            edge_id: 10u64,
+            slot_id: 2u64,
+            role_matches: true,
+            byte_offset: 4u32,
+            byte_count: 8u32,
+            inst_id: 101u32,
+            in_block: true,
+            inst_pos: 5u64,
+            inst_kind: |su|::SU_INST_LOAD64,
+            inst_byte_offset: 4u32,
+            op0_is_victim: true,
+            op0_is_use: true,
+            op0_fixed_view: false,
+            snapshot_matched: false,
+            snapshot_use_pos: 0u64,
+            snapshot_use_inst_id: 0u32,
+            snapshot_op0_fixed: false
+        },
+        // Duplicate of inst 101 is deduplicated cleanly.
+        |su|::EdgeChunkAccessRow {
+            edge_id: 10u64,
+            slot_id: 2u64,
+            role_matches: true,
+            byte_offset: 4u32,
+            byte_count: 8u32,
+            inst_id: 101u32,
+            in_block: true,
+            inst_pos: 5u64,
+            inst_kind: |su|::SU_INST_LOAD64,
+            inst_byte_offset: 4u32,
+            op0_is_victim: true,
+            op0_is_use: true,
+            op0_fixed_view: false,
+            snapshot_matched: false,
+            snapshot_use_pos: 0u64,
+            snapshot_use_inst_id: 0u32,
+            snapshot_op0_fixed: false
+        },
+        |su|::EdgeChunkAccessRow {
+            edge_id: 10u64,
+            slot_id: 2u64,
+            role_matches: true,
+            byte_offset: 12u32,
+            byte_count: 4u32,
+            inst_id: 102u32,
+            in_block: true,
+            inst_pos: 7u64,
+            inst_kind: |su|::SU_INST_LOAD32,
+            inst_byte_offset: 12u32,
+            op0_is_victim: true,
+            op0_is_use: true,
+            op0_fixed_view: false,
+            snapshot_matched: false,
+            snapshot_use_pos: 0u64,
+            snapshot_use_inst_id: 0u32,
+            snapshot_op0_fixed: false
+        }
+    ];
+    mutable loads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable seen: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let r_ok: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @accs_12[..], @mutable loads[..], @mutable seen[..]);
+    require_ok(r_ok.status == |su|::SU_OK && r_ok.loads_len == 2u64 && loads[0u64] == 101u32 && loads[1u64] == 102u32);
+    require_ok(r_ok.first_pos == 5u64 && !r_ok.dedicated_reload);
+
+    // Span close at pos 6 (>= first_pos 5) forces dedicated_reload + end_of_block.
+    mutable req_close: |su|::StructuralUseRequest = req12;
+    req_close.has_last_span_close = true;
+    req_close.last_span_close = 6u64;
+    let r_close: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req_close, @accs_12[..], @mutable loads[..], @mutable seen[..]);
+    require_ok(r_close.status == |su|::SU_OK && r_close.dedicated_reload && r_close.sets_end_of_block);
+
+    // 2. Zero-byte structural use immediately forces dedicated_reload + end_of_block.
+    mutable req0: |su|::StructuralUseRequest = req12;
+    req0.byte_size = 0u32;
+    let r0: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req0, @accs_12[..], @mutable loads[..], @mutable seen[..]);
+    require_ok(r0.status == |su|::SU_OK && r0.loads_len == 0u64 && r0.dedicated_reload && r0.sets_end_of_block);
+
+    // 3. Snapshot CopyBytes resolves full byte_size in one chunk and records snapshot_use_inst_id.
+    let copy_acc: [|su|::EdgeChunkAccessRow; 1] = [|su|::EdgeChunkAccessRow { edge_id: 10u64, slot_id: 2u64, role_matches: true, byte_offset: 4u32, byte_count: 12u32, inst_id: 200u32, in_block: true, inst_pos: 9u64, inst_kind: |su|::SU_INST_VECTOR_COPY_BYTES, inst_byte_offset: 0u32, op0_is_victim: false, op0_is_use: false, op0_fixed_view: false, snapshot_matched: true, snapshot_use_pos: 8u64, snapshot_use_inst_id: 199u32, snapshot_op0_fixed: false }];
+    let r_cp: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @copy_acc[..], @mutable loads[..], @mutable seen[..]);
+    require_ok(r_cp.status == |su|::SU_OK && r_cp.loads_len == 1u64 && loads[0u64] == 199u32 && r_cp.first_pos == 8u64 && !r_cp.dedicated_reload);
+
+    // 4. Truncated transfer (missing second chunk) fails closed.
+    let r_trunc: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @accs_12[0u64..1u64], @mutable loads[..], @mutable seen[..]);
+    require_ok(r_trunc.status == |su|::SU_ERR_UNSUPPORTED_USE);
 }
