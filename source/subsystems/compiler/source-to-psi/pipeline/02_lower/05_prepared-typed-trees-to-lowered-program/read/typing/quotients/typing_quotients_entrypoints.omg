@@ -1,0 +1,69 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/quotients`.
+// Wires `quotients.omg` and `scripts.omg` behind a single package facade.
+
+use quotients.omg as q;
+use scripts.omg as sc;
+
+// --- quotients.omg ---
+
+public machine lookup_executable_quotient(
+    table: @[|q|::QuotientEntry],
+    is_record: bool,
+    has_domains: bool,
+    has_borrows: bool,
+    record_id: u64
+) -> u64 {
+    |q|::lookup_executable_quotient(table, is_record, has_domains, has_borrows, record_id)
+}
+
+public machine check_custody_free_copy_carrier_arena(
+    nodes: @[|q|::CarrierShapeNode],
+    out_ok: @mutable [bool]
+) -> u64 {
+    |q|::check_custody_free_copy_carrier_arena(nodes, out_ok)
+}
+
+public machine check_quotient_equivalence(
+    input: |q|::EquivalenceInput
+) -> u64 {
+    |q|::check_quotient_equivalence(input)
+}
+
+public machine is_pure_terminating(
+    sig: |q|::MachinePurityMeta
+) -> bool {
+    |q|::is_pure_terminating(sig)
+}
+
+public machine plan_executable_quotient_call(
+    input: |q|::CongruenceCheckInput,
+    arg_is_quotient: @[bool]
+) -> |q|::QuotientCallPlan {
+    |q|::plan_executable_quotient_call(input, arg_is_quotient)
+}
+
+// --- scripts.omg ---
+
+public machine classify_law_script_dispatch(
+    input: |sc|::ScriptDispatchInput
+) -> |sc|::ScriptDispatchPlan {
+    |sc|::classify_law_script_dispatch(input)
+}
+
+public machine plan_split_case_scopes(
+    has_default_arm: bool,
+    already_has_split: bool,
+    case_arities: @[u64],
+    arms: @[|sc|::SplitArmRow],
+    outer_slot_count: u64
+) -> |sc|::SplitPlanOutcome {
+    |sc|::plan_split_case_scopes(has_default_arm, already_has_split, case_arities, arms, outer_slot_count)
+}
+
+public machine check_law_script_applied_head(
+    head_kind: u64,
+    nested: bool,
+    returns: bool
+) -> u64 {
+    |sc|::check_law_script_applied_head(head_kind, nested, returns)
+}

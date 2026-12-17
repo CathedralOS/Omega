@@ -1,5 +1,6 @@
 use carriers.omg as car;
 use record_transport.omg as rt;
+use typing_carriers_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -325,4 +326,63 @@ public machine test_record_transport_rejects_differing_non_index_arg_and_identic
     let ident: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(r_a, r_b, true, @src_subs[..], @src_subs[..], @mutable obs[..]);
     assert_eq_u64(ident.status, |rt|::TRANSPORT_ADMITTED_IDENTICAL);
     assert_eq_u64(ident.obligation_count, 0u64);
+}
+
+public machine test_wired_all_typing_carriers_entrypoints()
+    satisfies Stage05TypingCarriersTests::run
+    crashes? Trap
+{
+    // carriers.omg through facade
+    assert_eq_u64(|ep|::bool_to_tristate(true), |car|::TRISTATE_TRUE);
+    assert_eq_u64(|ep|::bool_to_tristate(false), |car|::TRISTATE_FALSE);
+    let fixed_u: |car|::CarrierFacts = |ep|::carrier_facts_for_family(|car|::FAMILY_FIXED_UNSIGNED);
+    assert_eq_u64(|ep|::carrier_facet(fixed_u, |car|::FACET_INTEGER), |car|::TRISTATE_TRUE);
+    assert_eq_u64(|ep|::carrier_facet(fixed_u, |car|::FACET_SIGNED), |car|::TRISTATE_FALSE);
+    assert_true(|ep|::carrier_assume(fixed_u, |car|::FACET_SIGNED, false).ok);
+    assert_true(!|ep|::carrier_assume(fixed_u, |car|::FACET_SIGNED, true).ok);
+
+    // record_transport.omg through facade
+    let meta_a: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 1u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 1u64,
+        shape_fingerprint: 7u64,
+        region_id: 3u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let meta_same_fam: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 2u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 1u64,
+        shape_fingerprint: 7u64,
+        region_id: 3u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let meta_diff_decl: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 3u64,
+        declaration_id: 20u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 1u64,
+        shape_fingerprint: 7u64,
+        region_id: 3u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let subs: [|rt|::SubArgRow; 1] = [|rt|::SubArgRow { binder_symbol: 1u64, is_const_or_value: true, has_index_identity: true, index_identity: 5u64, can_lower_term: true, lowered_term_id: 5u64 }];
+    mutable out_obs: [|rt|::IndexObligationOut; 1] = [|rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 }];
+    assert_eq_u64(
+        |ep|::admit_same_family_record_transport(meta_a, meta_same_fam, true, @subs[..], @subs[..], @mutable out_obs[..]).status,
+        |rt|::TRANSPORT_ADMITTED_IDENTICAL
+    );
+    assert_eq_u64(
+        |ep|::admit_same_family_record_transport(meta_a, meta_diff_decl, true, @subs[..], @subs[..], @mutable out_obs[..]).status,
+        |rt|::TRANSPORT_REJECTED
+    );
 }

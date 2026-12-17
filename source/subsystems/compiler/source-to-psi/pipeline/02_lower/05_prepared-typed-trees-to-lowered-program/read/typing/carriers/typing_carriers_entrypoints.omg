@@ -1,0 +1,83 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/carriers`.
+// Wires `carriers.omg` and `record_transport.omg` behind a single package facade.
+
+use carriers.omg as car;
+use record_transport.omg as rt;
+
+// --- carriers.omg ---
+
+public machine bool_to_tristate(
+    v: bool
+) -> u64 {
+    |car|::bool_to_tristate(v)
+}
+
+public machine carrier_facts_unknown(
+) -> |car|::CarrierFacts {
+    |car|::carrier_facts_unknown()
+}
+
+public machine carrier_facts_not_integer(
+) -> |car|::CarrierFacts {
+    |car|::carrier_facts_not_integer()
+}
+
+public machine carrier_facts_integer(
+    is_signed: bool,
+    is_fixed_width: bool,
+    qualified_state: u64
+) -> |car|::CarrierFacts {
+    |car|::carrier_facts_integer(is_signed, is_fixed_width, qualified_state)
+}
+
+public machine carrier_facts_for_family(
+    family: u64
+) -> |car|::CarrierFacts {
+    |car|::carrier_facts_for_family(family)
+}
+
+public machine carrier_facet(
+    facts: |car|::CarrierFacts,
+    facet: u64
+) -> u64 {
+    |car|::carrier_facet(facts, facet)
+}
+
+public machine carrier_assume(
+    facts: |car|::CarrierFacts,
+    facet: u64,
+    truth: bool
+) -> |car|::AssumeOutcome {
+    |car|::carrier_assume(facts, facet, truth)
+}
+
+public machine match_carrier_read(
+    row: |car|::QueryExprRow
+) -> |car|::QueryMatchOutcome {
+    |car|::match_carrier_read(row)
+}
+
+public machine match_carrier_width_read(
+    row: |car|::QueryExprRow
+) -> |car|::QueryMatchOutcome {
+    |car|::match_carrier_width_read(row)
+}
+
+public machine match_bounds_endpoint_read(
+    row: |car|::QueryExprRow
+) -> |car|::QueryMatchOutcome {
+    |car|::match_bounds_endpoint_read(row)
+}
+
+// --- record_transport.omg ---
+
+public machine admit_same_family_record_transport(
+    src: |rt|::RecordTransportMeta,
+    dst: |rt|::RecordTransportMeta,
+    regions_unifiable: bool,
+    src_subs: @[|rt|::SubArgRow],
+    dst_subs: @[|rt|::SubArgRow],
+    out_obligations: @mutable [|rt|::IndexObligationOut]
+) -> |rt|::RecordTransportOutcome {
+    |rt|::admit_same_family_record_transport(src, dst, regions_unifiable, src_subs, dst_subs, out_obligations)
+}

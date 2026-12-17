@@ -1,5 +1,6 @@
 use value_types.omg as vt;
 use natural_order.omg as no;
+use typing_values_and_order_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -735,4 +736,20 @@ public machine test_inhabitant_and_within_ranking()
     assert_true(rk_unranked.status == |no|::ORDER_VIOLATION);
     let rk_multi: |no|::RankingCheckResult = |no|::validate_within_ranking(true, 2u64, true, 0u64, 2u64);
     assert_true(rk_multi.status == |no|::ORDER_VIOLATION);
+}
+
+public machine test_wired_all_typing_values_and_order_entrypoints()
+    satisfies Stage05TypingValuesAndOrderTests::run
+    crashes? Trap
+{
+    // natural_order.omg through facade
+    assert_true(|ep|::match_qualified_suffix("foo::bar", "bar"));
+    assert_true(!|ep|::match_qualified_suffix("foo::bar", "baz"));
+    assert_true(|ep|::canonical_pred_fingerprint(1u64, 2u64, 3u64) != 0u64);
+
+    // value_types.omg through facade
+    let empty_doms: |vt|::DomainSet4 = |vt|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    let pushed: |vt|::DomainSet4 = |ep|::domain_set_push(empty_doms, 55u64);
+    assert_true(|ep|::domain_set_contains(pushed, 55u64));
+    assert_true(!|ep|::domain_set_contains(pushed, 99u64));
 }

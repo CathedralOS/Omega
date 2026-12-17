@@ -2,6 +2,7 @@
 // anonymous literal tree classification, landing rules, and static type truth.
 use literals.omg as lit;
 use type_truth.omg as tt;
+use typing_types_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -212,4 +213,21 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
     expect_true(guarded[1u64] == 0u8);
     expect_true(guarded[2u64] == 1u8);
     expect_true(guarded[7u64] == 0u8);
+}
+
+public machine test_wired_all_typing_types_entrypoints()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    // literals.omg through facade
+    expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_OK);
+    expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_BOOLEAN, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_NON_NUMERIC_DEST);
+    expect_true(|ep|::choose_parametric_carrier_width(true, false, true, true, true) == 64u64);
+    expect_true(|ep|::choose_parametric_carrier_width(true, true, true, true, true) == 0u64);
+
+    // type_truth.omg through facade
+    expect_true(|ep|::truth_not(|tt|::TRUTH_KNOWN_TRUE) == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(|ep|::truth_not(|tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(|ep|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(|ep|::truth_or(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
 }

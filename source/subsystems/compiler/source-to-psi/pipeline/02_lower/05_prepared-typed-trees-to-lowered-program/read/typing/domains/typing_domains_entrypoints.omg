@@ -1,0 +1,96 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/domains`.
+// Wires `domains.omg` and `type_parameters.omg` behind a single package facade.
+
+use domains.omg as dom;
+use type_parameters.omg as tp;
+
+// --- domains.omg ---
+
+public machine core_policy_of_vocab(
+    vocab_kind: u64
+) -> u64 {
+    |dom|::core_policy_of_vocab(vocab_kind)
+}
+
+public machine resolve_domain_theory(
+    meta: |dom|::DomainAppMeta,
+    has_scope: bool
+) -> u64 {
+    |dom|::resolve_domain_theory(meta, has_scope)
+}
+
+public machine domain_set_contains(
+    set: |dom|::DomainSet4,
+    domain_id: u64
+) -> bool {
+    |dom|::domain_set_contains(set, domain_id)
+}
+
+public machine domain_set_insert(
+    set: |dom|::DomainSet4,
+    domain_id: u64
+) -> |dom|::RefinementResult {
+    |dom|::domain_set_insert(set, domain_id)
+}
+
+public machine add_refinement_chain(
+    nodes: @[|dom|::DomainTheoryNode],
+    start_idx: u64,
+    initial: |dom|::DomainSet4
+) -> |dom|::RefinementResult {
+    |dom|::add_refinement_chain(nodes, start_idx, initial)
+}
+
+public machine check_scalar_domain_cast(
+    before_carrier: u64,
+    after_carrier: u64,
+    before_domains: |dom|::DomainSet4,
+    after_ids: @[u64],
+    after_is_policy: @[bool]
+) -> u64 {
+    |dom|::check_scalar_domain_cast(before_carrier, after_carrier, before_domains, after_ids, after_is_policy)
+}
+
+// --- type_parameters.omg ---
+
+public machine can_check_implementation_parameter(
+    param_kind: u64,
+    has_default_bounds: bool,
+    const_carrier_supported: bool,
+    is_reflection_callable_info: bool
+) -> bool {
+    |tp|::can_check_implementation_parameter(param_kind, has_default_bounds, const_carrier_supported, is_reflection_callable_info)
+}
+
+public machine allocate_parameter_storage(
+    slots: @mutable [|tp|::ParameterStorageSlot],
+    rigid_count: u64,
+    input: |tp|::ParamAllocInput
+) -> |tp|::ParamAllocResult {
+    |tp|::allocate_parameter_storage(slots, rigid_count, input)
+}
+
+public machine logical_parameter_of(
+    value: |tp|::ValueTypeTag,
+    rigid_count: u64,
+    records: @[|tp|::RecordShapeTag]
+) -> |tp|::LogicalParamLookup {
+    |tp|::logical_parameter_of(value, rigid_count, records)
+}
+
+public machine same_type_arguments(
+    left: @[|tp|::ValueTypeTag],
+    right: @[|tp|::ValueTypeTag],
+    rigid_count: u64,
+    records: @[|tp|::RecordShapeTag]
+) -> bool {
+    |tp|::same_type_arguments(left, right, rigid_count, records)
+}
+
+public machine verify_generic_storage_bindings(
+    slots: @[|tp|::ParameterStorageSlot],
+    rigid_count: u64,
+    records: @[|tp|::RecordShapeTag]
+) -> u64 {
+    |tp|::verify_generic_storage_bindings(slots, rigid_count, records)
+}

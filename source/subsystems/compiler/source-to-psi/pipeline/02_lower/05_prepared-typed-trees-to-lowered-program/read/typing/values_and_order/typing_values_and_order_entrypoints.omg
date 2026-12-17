@@ -1,0 +1,175 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order`.
+// Wires `natural_order.omg` and `value_types.omg` behind a single package facade.
+
+use natural_order.omg as no;
+use value_types.omg as vt;
+
+// --- natural_order.omg ---
+
+public machine natural_terms(
+    entries: @[|no|::SignatureEntryRow],
+    shapes: @[|no|::DataShapeRow],
+    data_entry: u64,
+    order_entry: u64
+) -> |no|::NatTermsResult {
+    |no|::natural_terms(entries, shapes, data_entry, order_entry)
+}
+
+public machine match_qualified_suffix(
+    name: @[u8],
+    target: @[u8]
+) -> bool {
+    |no|::match_qualified_suffix(name, target)
+}
+
+public machine canonical_pred_fingerprint(
+    data_entry: u64,
+    zero_case: u64,
+    succ_case: u64
+) -> u64 {
+    |no|::canonical_pred_fingerprint(data_entry, zero_case, succ_case)
+}
+
+public machine canonical_monus_fingerprint(
+    data_entry: u64,
+    zero_case: u64,
+    succ_case: u64,
+    pred_entry: u64
+) -> u64 {
+    |no|::canonical_monus_fingerprint(data_entry, zero_case, succ_case, pred_entry)
+}
+
+public machine natural_order(
+    entries: @[|no|::SignatureEntryRow],
+    shapes: @[|no|::DataShapeRow],
+    data_entry: u64
+) -> |no|::OrderLookupResult {
+    |no|::natural_order(entries, shapes, data_entry)
+}
+
+public machine validate_within_ranking(
+    has_ranking: bool,
+    measure_count: u64,
+    measure_is_slot: bool,
+    measure_slot: u64,
+    formal_count: u64
+) -> |no|::RankingCheckResult {
+    |no|::validate_within_ranking(has_ranking, measure_count, measure_is_slot, measure_slot, formal_count)
+}
+
+public machine inhabitant_leaf(
+    entries: @[|no|::SignatureEntryRow],
+    shapes: @[|no|::DataShapeRow],
+    terms: @mutable [|no|::TermNode],
+    term_count: u64,
+    entry: u64
+) -> |no|::InhabitantResult
+    requires term_count <= terms.length
+    ensures result.next_term_count <= terms.length
+{
+    |no|::inhabitant_leaf(entries, shapes, terms, term_count, entry)
+}
+
+public machine inhabitant_depth(
+    entries: @[|no|::SignatureEntryRow],
+    shapes: @[|no|::DataShapeRow],
+    field_terms: @[u64],
+    terms: @mutable [|no|::TermNode],
+    term_count: u64,
+    entry: u64,
+    depth: u64
+) -> |no|::InhabitantResult
+    requires term_count <= terms.length
+    ensures result.next_term_count <= terms.length
+{
+    |no|::inhabitant_depth(entries, shapes, field_terms, terms, term_count, entry, depth)
+}
+
+// --- value_types.omg ---
+
+public machine scope_find(
+    scope: @[|vt|::ScopeEntry],
+    symbol: u64
+) -> u64
+    ensures result <= scope.length
+{
+    |vt|::scope_find(scope, symbol)
+}
+
+public machine const_scope_find(
+    const_scope: @[|vt|::ConstScopeEntry],
+    symbol: u64
+) -> u64
+    ensures result <= const_scope.length
+{
+    |vt|::const_scope_find(const_scope, symbol)
+}
+
+public machine source_head_is_readable(
+    refs: @[|vt|::TypeRefRow],
+    symbols: @[|vt|::SymbolRow],
+    scope: @[|vt|::ScopeEntry],
+    handle: u64
+) -> bool {
+    |vt|::source_head_is_readable(refs, symbols, scope, handle)
+}
+
+public machine declared_value_shape(
+    refs: @[|vt|::TypeRefRow],
+    symbols: @[|vt|::SymbolRow],
+    scope: @[|vt|::ScopeEntry],
+    subs: @[|vt|::SubstitutionEntry],
+    reading_schema: bool,
+    handle: u64
+) -> u64 {
+    |vt|::declared_value_shape(refs, symbols, scope, subs, reading_schema, handle)
+}
+
+public machine storage_carrier(
+    refs: @[|vt|::TypeRefRow],
+    purpose: u64,
+    handle: u64
+) -> |vt|::CarrierResult {
+    |vt|::storage_carrier(refs, purpose, handle)
+}
+
+public machine scalar_type(
+    refs: @[|vt|::TypeRefRow],
+    arg_pool: @[u64],
+    symbols: @[|vt|::SymbolRow],
+    const_scope: @[|vt|::ConstScopeEntry],
+    open_widths: @[|vt|::OpenWidthEntry],
+    handle: u64
+) -> |vt|::ScalarResult {
+    |vt|::scalar_type(refs, arg_pool, symbols, const_scope, open_widths, handle)
+}
+
+public machine domain_set_contains(
+    domains: |vt|::DomainSet4,
+    domain_id: u64
+) -> bool {
+    |vt|::domain_set_contains(domains, domain_id)
+}
+
+public machine domain_set_push(
+    domains: |vt|::DomainSet4,
+    domain_id: u64
+) -> |vt|::DomainSet4 {
+    |vt|::domain_set_push(domains, domain_id)
+}
+
+public machine type_qualification(
+    constraints: @[|vt|::ConstraintRow],
+    is_integer_carrier: bool,
+    is_unbounded_integer: bool,
+    initial_policy: u64
+) -> |vt|::QualificationState {
+    |vt|::type_qualification(constraints, is_integer_carrier, is_unbounded_integer, initial_policy)
+}
+
+public machine result_type_is_unit(
+    refs: @[|vt|::TypeRefRow],
+    handle: u64
+) -> bool {
+    |vt|::result_type_is_unit(refs, handle)
+}
