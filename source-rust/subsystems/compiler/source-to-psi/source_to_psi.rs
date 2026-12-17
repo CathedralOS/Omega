@@ -209,6 +209,18 @@ pub fn compile_with_timings(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
+    if let Some(activation) = source.product.policy.activation {
+        let expected = activation.source();
+        let rejoined = source.parsed.files.files().any(|file| {
+            file.continues_capture_of(expected)
+                && file.package_identity == expected.package_identity
+        });
+        if !rejoined {
+            return Err(vec![Diagnostic::error(
+                "retained declaration is absent or changed in the admitted source context",
+            )]);
+        }
+    }
     let mut declaration_usage = declaration_usage;
     if let Some(compiled) = try_portable_product(&source, declaration_usage.as_deref_mut(), timings)
     {

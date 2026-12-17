@@ -908,7 +908,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         prepared: &prepared,
         entry_specialization,
     };
-    let (elaboration, mathematics) = lower_with_mathematics(input).map_err(|refusal| {
+    let (mut elaboration, mathematics) = lower_with_mathematics(input).map_err(|refusal| {
         vec![Diagnostic::error(format!(
             "side-table lowering refused ({:?}) at {:?}: {}",
             refusal.reason, refusal.site, refusal.detail
@@ -949,6 +949,14 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     }
 
     // Explicitly drop all frontend AST and side-table memory at the translation cliff.
+    if let Some(sources) = sources_for_usage.as_deref() {
+        qualify_machine_identities_with_logical_paths(
+            &mut elaboration,
+            &typed_program.ast,
+            sources,
+        );
+    }
+
     drop(prepared);
     drop(typed_program);
 
@@ -1242,12 +1250,12 @@ pub(crate) fn side_table_request_from_stage_source(
 /// Checks an eligible standalone [`crate::StageSource`] directly through Stages
 /// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
 /// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 Psi encoding.
-fn qualify_machine_identities_with_logical_paths(
+pub(crate) fn qualify_machine_identities_with_logical_paths(
     elaboration: &mut Elaboration,
     syntax: &syntax_trees::SyntaxTrees,
     files: &crate::source_inputs::SourceMap,
 ) {
-    let mut machine_paths: Vec<(&str, String)> = Vec::new();
+    let mut machine_paths: Vec<(&str, String, bool)> = Vec::new();
     for item in syntax.root_items() {
         let syntax_trees::item::Item::Machine(machine) = item else {
             continue;
@@ -1257,14 +1265,25 @@ fn qualify_machine_identities_with_logical_paths(
         let Some(file) = files.get(source_id) else {
             continue;
         };
+        let is_user = file.origin == source_admission::SourceOrigin::User;
         let relative = file
             .path
             .strip_prefix(&file.package_root)
             .unwrap_or(&file.path)
             .to_string_lossy()
             .replace('\\', "/");
-        if !relative.is_empty() && !machine_paths.iter().any(|(existing, _)| *existing == name) {
-            machine_paths.push((name, relative));
+        if !relative.is_empty() {
+            if let Some(entry) = machine_paths
+                .iter_mut()
+                .find(|(existing, _, _)| *existing == name)
+            {
+                if is_user && !entry.2 {
+                    entry.1 = relative;
+                    entry.2 = true;
+                }
+            } else {
+                machine_paths.push((name, relative, is_user));
+            }
         }
     }
     if machine_paths.is_empty() {
@@ -1282,8 +1301,9 @@ fn qualify_machine_identities_with_logical_paths(
         else {
             continue;
         };
-        if let Some((_, logical_path)) =
-            machine_paths.iter().find(|(name, _)| *name == current_name)
+        if let Some((_, logical_path, _)) = machine_paths
+            .iter()
+            .find(|(name, _, _)| *name == current_name)
         {
             let qualified = builder.intern(&format!("{logical_path}::{current_name}"));
             declaration.machine = terminal_psi::NominalDeclarationIdentity::new(qualified);
@@ -1304,11 +1324,33 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let started = Instant::now();
     let request =
         side_table_request_from_stage_source(parsed, product, entry_machine_name, timings)?;
+    if let Some(retained) = product.policy.activation {
+        let Some(source_id) = parsed.files.rejoined_source_id(retained.source()) else {
+            return Err(vec![Diagnostic::error(
+                "retained declaration is absent or changed in the admitted source context",
+            )]);
+        };
+        let target_span = retained.span();
+        let found = request.resolution.syntax.root_items().any(|item| {
+            let syntax_trees::item::Item::Machine(machine) = item else {
+                return false;
+            };
+            let span = machine.name.source_span();
+            span.source_id == source_id
+                && span.span.start == target_span.start
+                && span.span.end == target_span.end
+        });
+        if !found {
+            return Err(vec![Diagnostic::error(
+                "retained declaration is absent or changed in the admitted source context",
+            )]);
+        }
+    }
     let optimization = request.optimization.clone();
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let (mut elaboration, mathematics, declaration_forms) =
+    let (elaboration, mathematics, declaration_forms) =
         timings.record_scope(stages::RESOLVE_SOURCE, |_| {
             lower_syntax_to_psi_via_side_tables_inner(
                 request,
@@ -1317,11 +1359,6 @@ pub(crate) fn check_standalone_stage_via_side_tables(
                 None,
             )
         })?;
-    qualify_machine_identities_with_logical_paths(
-        &mut elaboration,
-        &parsed.syntax.trees,
-        &parsed.files,
-    );
     let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
         elaboration,
         mathematics,

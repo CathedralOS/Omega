@@ -363,8 +363,8 @@ struct SideTableTyper<'input> {
     data_names: Vec<(u32, String)>,
     data_sources: Vec<(u32, SourceId)>,
     use_alias_sources: Vec<(SourceId, String, SourceId)>,
-    machine_satisfies: Vec<(String, String, String)>,
-    const_param_callable_requirements: Vec<(u32, u32, String, String)>,
+    machine_satisfies: Vec<(String, String, String, Vec<TypeId>)>,
+    const_param_callable_requirements: Vec<(u32, u32, String, String, Vec<TypeId>)>,
     data_fields: Vec<DataFieldEntry>,
     data_variants: Vec<DataVariantEntry>,
     generic_params: Vec<GenericParamEntry>,
@@ -2723,6 +2723,10 @@ impl<'input> SideTableTyper<'input> {
                         if !self.conformance_member_requires_compatible(
                             expected_method.signature_handle,
                             machine,
+                        ) || !self.conformance_member_domains_compatible(
+                            expected_method.signature_handle,
+                            machine,
+                            &trait_bindings,
                         ) {
                             self.record_refusal(
                                 TypeRefusalKind::ContractMismatch,
@@ -2868,6 +2872,9 @@ impl<'input> SideTableTyper<'input> {
             .unwrap_or(self.active_generic_params.len());
         let generic_owner = symbol.map_or(0, SymbolId::raw);
         let machine_name_str = machine.name.as_str(self.ast).to_owned();
+        let machine_type = self.lower_machine_signature(machine, generic_owner);
+        let saved_req_generics = self.push_existing_owner_generic_params(generic_owner);
+        let saved_req_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
         for clause in self.ast.items.satisfies_clauses(machine.satisfies) {
             let raw_trait = clause.trait_name.as_str(self.ast);
             let trait_leaf = raw_trait
@@ -2880,8 +2887,21 @@ impl<'input> SideTableTyper<'input> {
                 .as_ref()
                 .map(|r| r.as_str(self.ast).to_owned())
                 .unwrap_or_default();
-            self.machine_satisfies
-                .push((machine_name_str.clone(), trait_leaf, req_name));
+            let refusals_before = self.typed.refusals().len();
+            let trait_args: Vec<TypeId> = self
+                .ast
+                .type_references
+                .type_reference_handles(clause.arguments)
+                .iter()
+                .filter_map(|&arg| self.lower_type_reference(arg, clause.trait_name.source_span()))
+                .collect();
+            self.typed.type_refusals.truncate(refusals_before);
+            self.machine_satisfies.push((
+                machine_name_str.clone(),
+                trait_leaf,
+                req_name,
+                trait_args,
+            ));
         }
         for (index, param) in self
             .ast
@@ -2892,24 +2912,61 @@ impl<'input> SideTableTyper<'input> {
         {
             if let TypeParameterKind::Const { type_reference } = param.kind
                 && type_reference.is_valid()
-                && let TypeReferenceNode::Named(ident) =
-                    self.ast.type_references.type_reference(type_reference)
             {
-                let spelling = ident.as_str(self.ast);
-                if let Some((owner_raw, member_name)) = spelling.rsplit_once("::") {
-                    let owner_leaf = owner_raw.rsplit("::").next().unwrap_or(owner_raw);
-                    if self.lookup_trait_method(owner_leaf, member_name).is_some() {
-                        self.const_param_callable_requirements.push((
-                            generic_owner,
-                            index as u32,
-                            owner_leaf.to_owned(),
-                            member_name.to_owned(),
-                        ));
+                match self.ast.type_references.type_reference(type_reference) {
+                    TypeReferenceNode::Named(ident) => {
+                        let spelling = ident.as_str(self.ast);
+                        if let Some((owner_raw, member_name)) = spelling.rsplit_once("::") {
+                            let owner_leaf = owner_raw.rsplit("::").next().unwrap_or(owner_raw);
+                            if self.lookup_trait_method(owner_leaf, member_name).is_some() {
+                                self.const_param_callable_requirements.push((
+                                    generic_owner,
+                                    index as u32,
+                                    owner_leaf.to_owned(),
+                                    member_name.to_owned(),
+                                    Vec::new(),
+                                ));
+                            }
+                        }
                     }
+                    TypeReferenceNode::StaticSelection(static_arg) => {
+                        let members: Vec<&str> = static_arg
+                            .selected_members(self.ast)
+                            .map(|ident| ident.as_str(self.ast))
+                            .collect();
+                        if members.len() >= 2 {
+                            let owner_leaf = members[members.len() - 2];
+                            let member_name = members[members.len() - 1];
+                            if self.lookup_trait_method(owner_leaf, member_name).is_some() {
+                                let refusals_before = self.typed.refusals().len();
+                                let mut req_args = Vec::new();
+                                if let Some(application) = &static_arg.application {
+                                    for arg in &application.arguments {
+                                        if let Some(ty) = self.lower_static_machine_argument(
+                                            arg,
+                                            machine.name.source_span(),
+                                        ) {
+                                            req_args.push(ty);
+                                        }
+                                    }
+                                }
+                                self.typed.type_refusals.truncate(refusals_before);
+                                self.const_param_callable_requirements.push((
+                                    generic_owner,
+                                    index as u32,
+                                    owner_leaf.to_owned(),
+                                    member_name.to_owned(),
+                                    req_args,
+                                ));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
-        let machine_type = self.lower_machine_signature(machine, generic_owner);
+        self.active_lifetimes.truncate(saved_req_lifetimes);
+        self.active_generic_params.truncate(saved_req_generics);
         self.active_generic_params.truncate(saved_owner_generics);
 
         if let Some(machine_symbol) = symbol {
@@ -3040,6 +3097,21 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Boolean(_) | ExpressionNode::Float(_) | ExpressionNode::String(_) => {
                 true
             }
+            ExpressionNode::Call(call) => {
+                let target_name = call.target.as_str(self.ast);
+                let target_src = call.target.source_span().source_id;
+                self.top_level_machines
+                    .iter()
+                    .rev()
+                    .find(|(src_id, mname, _, _)| *src_id == target_src && mname == target_name)
+                    .and_then(|(_, _, _, machine_ty)| {
+                        let row = self.typed.type_pool.row(*machine_ty)?;
+                        (row.kind == TypeKind::Machine)
+                            .then(|| TypeId::new(row.data_third))
+                            .flatten()
+                    })
+                    .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty))
+            }
             ExpressionNode::Integer(literal) => literal
                 .landing()
                 .is_some_and(|landing| landing.landed_type.is_signed()),
@@ -3086,6 +3158,35 @@ impl<'input> SideTableTyper<'input> {
         self.unwrap_array_const_elements(expr).is_some()
     }
 
+    fn eval_closed_const_i128(&self, expr: ExpressionHandle, depth: u8) -> Option<i128> {
+        if depth > 16 || !expr.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Integer(literal) => literal.value_u64().map(i128::from),
+            ExpressionNode::Binary(binary) => {
+                let left = self.eval_closed_const_i128(binary.left, depth + 1)?;
+                let right = self.eval_closed_const_i128(binary.right, depth + 1)?;
+                match binary.operator {
+                    BinaryOperator::Add => left.checked_add(right),
+                    BinaryOperator::Subtract => left.checked_sub(right),
+                    BinaryOperator::Multiply => left.checked_mul(right),
+                    _ => None,
+                }
+            }
+            ExpressionNode::Block(block)
+                if self
+                    .ast
+                    .statements
+                    .block_statements(block.statements)
+                    .is_empty() =>
+            {
+                self.eval_closed_const_i128(block.tail, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
     fn const_array_element_is_valid(
         &mut self,
         expr: ExpressionHandle,
@@ -3127,11 +3228,49 @@ impl<'input> SideTableTyper<'input> {
                 self.const_array_element_is_valid(unary.operand, elem_ty, depth + 1)
             }
             ExpressionNode::Binary(binary) => {
-                !matches!(
+                if matches!(
                     binary.operator,
                     BinaryOperator::Divide | BinaryOperator::Modulo
-                ) && self.const_array_element_is_valid(binary.left, elem_ty, depth + 1)
-                    && self.const_array_element_is_valid(binary.right, elem_ty, depth + 1)
+                ) {
+                    return false;
+                }
+                if !self.const_array_element_is_valid(binary.left, elem_ty, depth + 1)
+                    || !self.const_array_element_is_valid(binary.right, elem_ty, depth + 1)
+                {
+                    return false;
+                }
+                if let Some(value) = self.eval_closed_const_i128(expr, 0)
+                    && let Some(elem_row) = self.typed.type_pool.row(elem_ty)
+                    && elem_row.kind == TypeKind::Int
+                {
+                    let signed = elem_row.data_first == 1;
+                    let width = elem_row.data_second;
+                    if signed {
+                        let min = if width >= 128 {
+                            i128::MIN
+                        } else {
+                            -(1i128 << (width - 1))
+                        };
+                        let max = if width >= 128 {
+                            i128::MAX
+                        } else {
+                            (1i128 << (width - 1)) - 1
+                        };
+                        if value < min || value > max {
+                            return false;
+                        }
+                    } else {
+                        let max = if width >= 127 {
+                            i128::MAX
+                        } else {
+                            (1i128 << width) - 1
+                        };
+                        if value < 0 || value > max {
+                            return false;
+                        }
+                    }
+                }
+                true
             }
             ExpressionNode::Block(block) => {
                 self.ast
@@ -3182,16 +3321,17 @@ impl<'input> SideTableTyper<'input> {
             );
             return None;
         };
-        if let FixedArrayExtent::Literal(expected_len) = self.typed.type_pool.array_extent(expected)
-            && elements.len() as u64 != expected_len
-        {
-            self.record_refusal(
-                TypeRefusalKind::ContractMismatch,
-                span,
-                Some(expected),
-                None,
-            );
-            return None;
+        match self.typed.type_pool.array_extent(expected) {
+            FixedArrayExtent::Literal(expected_len) if elements.len() as u64 == expected_len => {}
+            _ => {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
         }
         let refusals_before = self.typed.refusals().len();
         for elem in elements {
@@ -3616,6 +3756,49 @@ impl<'input> SideTableTyper<'input> {
                     | FixedArrayLength::ConstCall(ident) => {
                         let ident_text = ident.as_str(self.ast);
                         let leaf_text = ident_text.rsplit("::").next().unwrap_or(ident_text);
+                        if matches!(length, FixedArrayLength::ConstCall(_))
+                            && let Some(ret_ty) = self
+                                .top_level_machines
+                                .iter()
+                                .rev()
+                                .find(|(src_id, mname, _, _)| {
+                                    *src_id == ident.source_span().source_id
+                                        && (mname == ident_text || mname == leaf_text)
+                                })
+                                .and_then(|(_, _, _, machine_ty)| {
+                                    let row = self.typed.type_pool.row(*machine_ty)?;
+                                    (row.kind == TypeKind::Machine)
+                                        .then(|| TypeId::new(row.data_third))
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    let ret_ref = self.ast.root_items().find_map(|item| {
+                                        let Item::Machine(m) = item else {
+                                            return None;
+                                        };
+                                        let mname = m.name.as_str(self.ast);
+                                        if m.name.source_span().source_id
+                                            != ident.source_span().source_id
+                                            || (mname != ident_text && mname != leaf_text)
+                                        {
+                                            return None;
+                                        }
+                                        let &first =
+                                            self.ast.items.state_handles(m.states).first()?;
+                                        Some(self.ast.items.state(first).return_type)
+                                    })?;
+                                    self.lower_type_reference(ret_ref, ident.source_span())
+                                })
+                            && !self.is_unsigned_integer_type(ret_ty)
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidArrayExtent,
+                                ident.source_span(),
+                                None,
+                                Some(ret_ty),
+                            );
+                            return None;
+                        }
                         let resolved_sym = self.resolved.type_symbol(self.dense_index, handle);
                         let matched_const = resolved_sym
                             .and_then(|sym| {
@@ -3672,6 +3855,48 @@ impl<'input> SideTableTyper<'input> {
                             FixedArrayExtent::ConstParameter {
                                 symbol_slot: sym_slot,
                             }
+                        } else if matches!(length, FixedArrayLength::ConstCall(_))
+                            && let Some(ret_ty) = self
+                                .top_level_machines
+                                .iter()
+                                .rev()
+                                .find(|(src_id, mname, _, _)| {
+                                    *src_id == ident.source_span().source_id
+                                        && (mname == ident_text || mname == leaf_text)
+                                })
+                                .and_then(|(_, _, _, machine_ty)| {
+                                    let row = self.typed.type_pool.row(*machine_ty)?;
+                                    (row.kind == TypeKind::Machine)
+                                        .then(|| TypeId::new(row.data_third))
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    let ret_ref = self.ast.root_items().find_map(|item| {
+                                        let Item::Machine(m) = item else {
+                                            return None;
+                                        };
+                                        let mname = m.name.as_str(self.ast);
+                                        if m.name.source_span().source_id
+                                            != ident.source_span().source_id
+                                            || (mname != ident_text && mname != leaf_text)
+                                        {
+                                            return None;
+                                        }
+                                        let &first =
+                                            self.ast.items.state_handles(m.states).first()?;
+                                        Some(self.ast.items.state(first).return_type)
+                                    })?;
+                                    self.lower_type_reference(ret_ref, ident.source_span())
+                                })
+                            && !self.is_unsigned_integer_type(ret_ty)
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidArrayExtent,
+                                ident.source_span(),
+                                None,
+                                Some(ret_ty),
+                            );
+                            return None;
                         } else if let Some(sym) =
                             self.resolved.type_symbol(self.dense_index, handle)
                         {
@@ -3728,6 +3953,23 @@ impl<'input> SideTableTyper<'input> {
                                 module_slot: 0,
                                 type_reference_slot,
                             }
+                        } else if let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(*expression_ref)
+                        {
+                            let expr_ty = self.type_expression(*expr, None);
+                            if let Some(ty) = expr_ty
+                                && !self.is_unsigned_integer_type(ty)
+                                && ty != TypeId::UNTYPED_INT
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    fallback_span,
+                                    None,
+                                    Some(ty),
+                                );
+                                return None;
+                            }
+                            FixedArrayExtent::Missing
                         } else {
                             FixedArrayExtent::Missing
                         }
@@ -4674,6 +4916,190 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         out
+    }
+
+    fn conformance_member_domains_compatible(
+        &mut self,
+        trait_sig_handle: syntax_trees::item::StateSignatureHandle,
+        member_machine: &Machine,
+        trait_bindings: &[(u32, TypeId)],
+    ) -> bool {
+        let trait_sig = self.ast.items.state_signature(trait_sig_handle);
+        let Some(&first_state_handle) = self.ast.items.state_handles(member_machine.states).first()
+        else {
+            return true;
+        };
+        let first_state = self.ast.items.state(first_state_handle);
+        let exp_params = self.ast.items.state_parameters(trait_sig.parameters);
+        let act_params = self.ast.items.state_parameters(first_state.parameters);
+        if exp_params.len() != act_params.len() {
+            return true;
+        }
+        let span = member_machine.name.source_span();
+        for (&exp_param, &act_param) in exp_params.iter().zip(act_params.iter()) {
+            let exp_ref = self.ast.items.state_parameter(exp_param).type_reference;
+            let act_ref = self.ast.items.state_parameter(act_param).type_reference;
+            if !self.type_ref_domains_compatible(exp_ref, act_ref, trait_bindings, span, 0) {
+                return false;
+            }
+        }
+        self.type_ref_domains_compatible(
+            trait_sig.return_type,
+            first_state.return_type,
+            trait_bindings,
+            span,
+            0,
+        )
+    }
+
+    fn type_ref_domains_compatible(
+        &mut self,
+        expected_ref: TypeReferenceHandle,
+        actual_ref: TypeReferenceHandle,
+        trait_bindings: &[(u32, TypeId)],
+        fallback_span: SourceSpan,
+        depth: u8,
+    ) -> bool {
+        if depth > 12 || !expected_ref.is_valid() || !actual_ref.is_valid() {
+            return true;
+        }
+        match (
+            self.ast.type_references.type_reference(expected_ref),
+            self.ast.type_references.type_reference(actual_ref),
+        ) {
+            (
+                TypeReferenceNode::Constrained {
+                    base_type: exp_base,
+                    constraints: exp_constraints,
+                },
+                TypeReferenceNode::Constrained {
+                    base_type: act_base,
+                    constraints: act_constraints,
+                },
+            ) => {
+                let exp_list = self.ast.type_references.constraints(*exp_constraints);
+                let act_list = self.ast.type_references.constraints(*act_constraints);
+                if exp_list.len() != act_list.len() {
+                    return false;
+                }
+                for (exp_c, act_c) in exp_list.iter().zip(act_list.iter()) {
+                    let exp_name = exp_c
+                        .name
+                        .as_str(self.ast)
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or("");
+                    let act_name = act_c
+                        .name
+                        .as_str(self.ast)
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or("");
+                    if exp_name != act_name {
+                        return false;
+                    }
+                    let exp_args: Vec<TypeReferenceHandle> = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(exp_c.arguments)
+                        .to_vec();
+                    let act_args: Vec<TypeReferenceHandle> = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(act_c.arguments)
+                        .to_vec();
+                    if exp_args.len() != act_args.len() {
+                        return false;
+                    }
+                    for (ea, aa) in exp_args.into_iter().zip(act_args) {
+                        let exp_ty = self.lower_type_reference(ea, fallback_span).map(|ty| {
+                            substitute_type(&mut self.typed.type_pool, ty, trait_bindings)
+                        });
+                        let act_ty = self.lower_type_reference(aa, fallback_span);
+                        if let (Some(e), Some(a)) = (exp_ty, act_ty)
+                            && !self.types_compatible_for_conformance(e, a, 0)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                self.type_ref_domains_compatible(
+                    *exp_base,
+                    *act_base,
+                    trait_bindings,
+                    fallback_span,
+                    depth + 1,
+                )
+            }
+            (TypeReferenceNode::Constrained { .. }, _)
+            | (_, TypeReferenceNode::Constrained { .. }) => false,
+            (
+                TypeReferenceNode::Generic {
+                    arguments: exp_args,
+                    ..
+                },
+                TypeReferenceNode::Generic {
+                    arguments: act_args,
+                    ..
+                },
+            ) => {
+                let exp_vec: Vec<TypeReferenceHandle> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(*exp_args)
+                    .to_vec();
+                let act_vec: Vec<TypeReferenceHandle> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(*act_args)
+                    .to_vec();
+                if exp_vec.len() != act_vec.len() {
+                    return true;
+                }
+                exp_vec.into_iter().zip(act_vec).all(|(e, a)| {
+                    self.type_ref_domains_compatible(e, a, trait_bindings, fallback_span, depth + 1)
+                })
+            }
+            (
+                TypeReferenceNode::Reference {
+                    referee: exp_inner, ..
+                },
+                TypeReferenceNode::Reference {
+                    referee: act_inner, ..
+                },
+            ) => self.type_ref_domains_compatible(
+                *exp_inner,
+                *act_inner,
+                trait_bindings,
+                fallback_span,
+                depth + 1,
+            ),
+            (
+                TypeReferenceNode::Slice {
+                    element_type: exp_inner,
+                },
+                TypeReferenceNode::Slice {
+                    element_type: act_inner,
+                },
+            )
+            | (
+                TypeReferenceNode::FixedArray {
+                    element_type: exp_inner,
+                    ..
+                },
+                TypeReferenceNode::FixedArray {
+                    element_type: act_inner,
+                    ..
+                },
+            ) => self.type_ref_domains_compatible(
+                *exp_inner,
+                *act_inner,
+                trait_bindings,
+                fallback_span,
+                depth + 1,
+            ),
+            _ => true,
+        }
     }
 
     fn conformance_member_requires_compatible(
@@ -7889,13 +8315,19 @@ impl<'input> SideTableTyper<'input> {
                 &[]
             };
             if !static_args.is_empty() {
-                let callable_reqs: Vec<(u32, String, String)> = self
+                let call_bindings =
+                    generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
+                let callable_reqs: Vec<(u32, String, String, Vec<TypeId>)> = self
                     .const_param_callable_requirements
                     .iter()
-                    .filter(|(o, _, _, _)| *o == owner)
-                    .map(|(_, idx, tr, mem)| (*idx, tr.clone(), mem.clone()))
+                    .filter(|(o, _, _, _, _)| *o == owner)
+                    .map(|(_, idx, tr, mem, args)| (*idx, tr.clone(), mem.clone(), args.clone()))
                     .collect();
-                for (param_idx, req_trait, req_member) in callable_reqs {
+                for (param_idx, req_trait, req_member, req_args) in callable_reqs {
+                    let subst_req_args: Vec<TypeId> = req_args
+                        .iter()
+                        .map(|&arg| substitute_type(&mut self.typed.type_pool, arg, &call_bindings))
+                        .collect();
                     if let Some(static_arg) = static_args.get(param_idx as usize)
                         && static_arg.path.len() == 1
                         && let Some(ident) = static_arg.path.first()
@@ -7911,11 +8343,23 @@ impl<'input> SideTableTyper<'input> {
                             .any(|(_, mname, _, _)| mname == arg_name);
                         if !is_active_const && is_top_machine {
                             let satisfies_req =
-                                self.machine_satisfies.iter().any(|(mname, tr, mem)| {
-                                    mname == arg_name
-                                        && self.trait_inherits_or_equals(tr, &req_trait, 0)
-                                        && (mem.is_empty() || mem == &req_member)
-                                });
+                                self.machine_satisfies
+                                    .iter()
+                                    .any(|(mname, tr, mem, sat_args)| {
+                                        let args_match = subst_req_args.is_empty()
+                                            || (sat_args.len() == subst_req_args.len()
+                                                && sat_args.iter().zip(subst_req_args.iter()).all(
+                                                    |(&sat, &req)| {
+                                                        self.types_compatible_for_conformance(
+                                                            req, sat, 0,
+                                                        )
+                                                    },
+                                                ));
+                                        mname == arg_name
+                                            && self.trait_inherits_or_equals(tr, &req_trait, 0)
+                                            && (mem.is_empty() || mem == &req_member)
+                                            && args_match
+                                    });
                             if !satisfies_req {
                                 self.record_refusal(
                                     TypeRefusalKind::ContractMismatch,

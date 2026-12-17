@@ -890,7 +890,7 @@ impl<'a> SideTableContext<'a> {
         None
     }
 
-    fn resolve_static_callback_param(
+    pub(super) fn resolve_static_callback_param(
         &self,
         current_source: MachineSource,
         active_spec: Option<SpecId>,

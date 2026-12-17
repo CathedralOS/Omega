@@ -1720,34 +1720,19 @@ fn lower_from_side_tables_internal(
             } else if machine_decl.invokes.is_empty()
                 && !machine_decl.is_public
                 && matches!(plan.source, self::context::MachineSource::Item(_))
-            {
-                if signature
+                && signature
                     .parameters
                     .iter()
                     .any(|ty| matches!(ty, crate::ValueType::Record(..)))
-                    && let Some(body) = bodies.get(machine_id)
-                {
-                    crate::read::services::projected_invocations(
-                        machine_id,
-                        signature,
-                        body,
-                        &context.records,
-                        &mut invocations,
-                    )?;
-                }
-                // Private non-conformance machines without an explicit `invokes` clause
-                // infer callable-parameter invocations from their callable parameters
-                // (`Ceiling::Inferred` in Stage 06).
-                for (param_pos, param_ty) in signature.parameters.iter().enumerate() {
-                    if matches!(
-                        param_ty,
-                        crate::ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(_), _)
-                    ) {
-                        invocations.push(terminal_psi::TerminalCallableInvocation::Parameter(
-                            param_pos as u32,
-                        ));
-                    }
-                }
+                && let Some(body) = bodies.get(machine_id)
+            {
+                crate::read::services::projected_invocations(
+                    machine_id,
+                    signature,
+                    body,
+                    &context.records,
+                    &mut invocations,
+                )?;
             }
             let machine_name = machine_decl.name.as_str(context.syntax);
             let state_name = context
@@ -2194,6 +2179,221 @@ fn lower_from_side_tables_internal(
                 entry.envelope.invocations.dedup();
             }
         }
+
+        // Infer callable-parameter invocations (`Parameter(coord)`) for private
+        // non-conformance machines with omitted `invokes` clauses by tracking SSA
+        // parameter origins through block arguments, `CallMachine`, and direct calls.
+        let private_derived_invokes: Vec<MachineId> = context
+            .machine_plans
+            .iter()
+            .filter_map(|plan| {
+                if !derived_invokes_machines.contains(&plan.machine_id)
+                    || !matches!(plan.source, self::context::MachineSource::Item(_))
+                {
+                    return None;
+                }
+                let decl = context.machine_decl(plan.source)?;
+                (!decl.is_public).then_some(plan.machine_id)
+            })
+            .collect();
+        let mut machine_param_origins: Vec<(
+            MachineId,
+            Vec<(semantic_vocabulary::ValueId, Vec<u32>)>,
+        )> = Vec::new();
+        for machine in &elaboration.module.machines {
+            if !private_derived_invokes.contains(&machine.id) {
+                continue;
+            }
+            let scalar_coords: Vec<u32> = if machine.contract.parameter_order.is_empty() {
+                (0..machine.contract.parameters.len() as u32).collect()
+            } else {
+                machine
+                    .contract
+                    .parameter_order
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(coord, kind)| {
+                        matches!(kind, terminal_psi::BoundaryParameterKind::Scalar)
+                            .then_some(coord as u32)
+                    })
+                    .collect()
+            };
+            let mut origins: Vec<(semantic_vocabulary::ValueId, Vec<u32>)> = Vec::new();
+            for (param, &coord) in machine.contract.parameters.iter().zip(scalar_coords.iter()) {
+                origins.push((param.id, vec![coord]));
+            }
+            let mut flow_changed = true;
+            while flow_changed {
+                flow_changed = false;
+                for block in &machine.blocks {
+                    let mut succs: Vec<(
+                        semantic_vocabulary::BlockId,
+                        &[semantic_vocabulary::ValueId],
+                    )> = Vec::new();
+                    match &block.terminator {
+                        terminal_psi::Terminator::Jump {
+                            target, arguments, ..
+                        } => succs.push((*target, arguments.as_slice())),
+                        terminal_psi::Terminator::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => {
+                            succs.push((when_true.target, when_true.arguments.as_slice()));
+                            succs.push((when_false.target, when_false.arguments.as_slice()));
+                        }
+                        _ => {}
+                    }
+                    for (target_id, edge_args) in succs {
+                        let Some(target_block) = machine
+                            .blocks
+                            .iter()
+                            .find(|candidate| candidate.id == target_id)
+                        else {
+                            continue;
+                        };
+                        for (&arg_val, target_param) in
+                            edge_args.iter().zip(target_block.parameters.iter())
+                        {
+                            let Some(src_coords) = origins
+                                .iter()
+                                .find(|(val, _)| *val == arg_val)
+                                .map(|(_, coords)| coords.clone())
+                            else {
+                                continue;
+                            };
+                            if let Some((_, dst_coords)) =
+                                origins.iter_mut().find(|(val, _)| *val == target_param.id)
+                            {
+                                for coord in src_coords {
+                                    if !dst_coords.contains(&coord) {
+                                        dst_coords.push(coord);
+                                        flow_changed = true;
+                                    }
+                                }
+                            } else {
+                                origins.push((target_param.id, src_coords));
+                                flow_changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            machine_param_origins.push((machine.id, origins));
+        }
+
+        let mut param_inv_changed = true;
+        while param_inv_changed {
+            param_inv_changed = false;
+            let snapshot_envelopes: Vec<(MachineId, Vec<u32>)> = machine_envelopes
+                .iter()
+                .flatten()
+                .map(|entry| {
+                    let params = entry
+                        .envelope
+                        .invocations
+                        .iter()
+                        .filter_map(|inv| match inv {
+                            terminal_psi::TerminalCallableInvocation::Parameter(coord) => {
+                                Some(*coord)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    (entry.machine, params)
+                })
+                .collect();
+            for machine in &elaboration.module.machines {
+                if !private_derived_invokes.contains(&machine.id) {
+                    continue;
+                }
+                let Some((_, origins)) = machine_param_origins
+                    .iter()
+                    .find(|(id, _)| *id == machine.id)
+                else {
+                    continue;
+                };
+                let mut added_coords: Vec<u32> = Vec::new();
+                let mut record_val = |val: semantic_vocabulary::ValueId| {
+                    if let Some((_, coords)) = origins.iter().find(|(id, _)| *id == val) {
+                        for &coord in coords {
+                            if !added_coords.contains(&coord) {
+                                added_coords.push(coord);
+                            }
+                        }
+                    }
+                };
+                for block in &machine.blocks {
+                    for operation in &block.operations {
+                        match &operation.kind {
+                            terminal_psi::OperationKind::CallMachine { callee, .. } => {
+                                record_val(*callee);
+                            }
+                            terminal_psi::OperationKind::Call {
+                                callee, arguments, ..
+                            }
+                            | terminal_psi::OperationKind::CallUnit {
+                                callee, arguments, ..
+                            }
+                            | terminal_psi::OperationKind::CallStructuralScalar {
+                                callee,
+                                arguments,
+                                ..
+                            }
+                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                                callee,
+                                arguments,
+                                ..
+                            } => {
+                                if let Some((_, callee_coords)) =
+                                    snapshot_envelopes.iter().find(|(id, _)| *id == *callee)
+                                    && let Some(callee_machine) =
+                                        elaboration.module.machines.iter().find(|m| m.id == *callee)
+                                {
+                                    for &callee_coord in callee_coords {
+                                        let scalar_pos = callee_machine
+                                            .contract
+                                            .parameter_order
+                                            .iter()
+                                            .take(callee_coord as usize)
+                                            .filter(|kind| {
+                                                matches!(
+                                                    kind,
+                                                    terminal_psi::BoundaryParameterKind::Scalar
+                                                )
+                                            })
+                                            .count();
+                                        if let Some(&arg_val) = arguments.get(scalar_pos) {
+                                            record_val(arg_val);
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if !added_coords.is_empty()
+                    && let Some(entry) = machine_envelopes
+                        .iter_mut()
+                        .flatten()
+                        .find(|entry| entry.machine == machine.id)
+                {
+                    let before = entry.envelope.invocations.len();
+                    for coord in added_coords {
+                        let inv = terminal_psi::TerminalCallableInvocation::Parameter(coord);
+                        if !entry.envelope.invocations.contains(&inv) {
+                            entry.envelope.invocations.push(inv);
+                        }
+                    }
+                    if entry.envelope.invocations.len() != before {
+                        entry.envelope.invocations.sort_unstable();
+                        entry.envelope.invocations.dedup();
+                        param_inv_changed = true;
+                    }
+                }
+            }
+        }
     }
 
     // Register a canonical `ServiceDeclaration` for every `ServiceId` referenced
@@ -2302,6 +2502,7 @@ fn lower_from_side_tables_internal(
             qualified.qualifications = qual;
         }
     }
+    attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
     if updated_boundary_reach {
@@ -3164,4 +3365,370 @@ pub fn lower_side_table_declaration_forms(
     }
 
     Ok(forms)
+}
+
+fn attach_side_table_closed_reach_applications(
+    context: &self::context::SideTableContext<'_>,
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) {
+    use semantic_vocabulary::ServiceId;
+    use terminal_psi::{
+        CheckedMachineSpecialization, ClosedReachApplication, ClosedReachCall,
+        ClosedReachMachineBinding, ClosedReachParameter, ClosedWriteFrameDependency,
+        ContractDependency, NominalDeclarationIdentity, PublishedWriteFrame,
+    };
+
+    // Snapshot per-machine metadata needed when constructing callback bindings.
+    struct MachineMeta {
+        id: MachineId,
+        identity: terminal_psi::TerminalIdentityIndex,
+        contract: [u8; 32],
+        may_suspend: bool,
+        may_block: bool,
+        crashes: [bool; 2],
+        terminates: bool,
+        reach: Vec<ServiceId>,
+        writes: PublishedWriteFrame,
+    }
+    let metas: Vec<MachineMeta> = module
+        .machines
+        .iter()
+        .filter_map(|machine| {
+            let decl = machine.declaration.as_ref()?;
+            let mut may_trap = false;
+            let mut may_abort = false;
+            for route in &machine.crash_routes {
+                match route.cause {
+                    semantic_vocabulary::CrashCause::Trap => may_trap = true,
+                    semantic_vocabulary::CrashCause::Abort => may_abort = true,
+                }
+            }
+            Some(MachineMeta {
+                id: machine.id,
+                identity: decl.semantic_declaration,
+                contract: decl.contract,
+                may_suspend: decl.published_may_suspend,
+                may_block: decl.published_may_block,
+                crashes: [may_trap, may_abort],
+                terminates: machine.contract.termination
+                    == semantic_vocabulary::Termination::Terminates,
+                reach: machine.published_service_ceiling.clone(),
+                writes: machine.contract.published_writes.clone(),
+            })
+        })
+        .collect();
+
+    for plan in &context.machine_plans {
+        let Some(spec_id) = plan.spec_id else {
+            continue;
+        };
+        if plan.state_index != 0 {
+            continue;
+        }
+        let Some(machine_decl) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        if type_params.is_empty() {
+            continue;
+        }
+
+        // Resolve callback parameters and build telescope entries.
+        let mut callback_binders: Vec<(u32, MachineId)> = Vec::new();
+        let mut parameter_kinds: Vec<u8> = Vec::with_capacity(type_params.len());
+        let mut telescope: Vec<ClosedReachParameter> = Vec::with_capacity(type_params.len());
+        let mut supported = true;
+
+        for (index, param) in type_params.iter().enumerate() {
+            let param_name = param.name.as_str(context.syntax);
+            match param.kind {
+                syntax_trees::item::TypeParameterKind::Type => {
+                    parameter_kinds.push(0);
+                    telescope.push(ClosedReachParameter::Type {
+                        argument: format!("arg_{index}"),
+                    });
+                }
+                syntax_trees::item::TypeParameterKind::Const { .. } => {
+                    let Some(selected_id) = context.resolve_static_callback_param(
+                        plan.source,
+                        Some(spec_id),
+                        param_name,
+                    ) else {
+                        supported = false;
+                        break;
+                    };
+                    let Some(meta) = metas.iter().find(|entry| entry.id == selected_id) else {
+                        supported = false;
+                        break;
+                    };
+                    callback_binders.push((index as u32, selected_id));
+                    parameter_kinds.push(3);
+                    telescope.push(ClosedReachParameter::Machine(ClosedReachMachineBinding {
+                        nominal_requirement: None,
+                        requirement_parameter_kinds: Vec::new(),
+                        requirement_arguments: Vec::new(),
+                        upper_bound: None,
+                        upper_bound_may_suspend: true,
+                        upper_bound_may_block: true,
+                        upper_bound_crashes: [true, true],
+                        upper_bound_terminates: false,
+                        selected_may_suspend: meta.may_suspend,
+                        selected_may_block: meta.may_block,
+                        selected_crashes: meta.crashes,
+                        selected_terminates: meta.terminates,
+                        selected_identity: meta.identity,
+                        selected_contract_commitment: meta.contract,
+                        selected_reach: meta.reach.clone(),
+                        selected_writes: meta.writes.clone(),
+                        callee: Some(selected_id),
+                        schema: None,
+                    }));
+                }
+                _ => {
+                    supported = false;
+                    break;
+                }
+            }
+        }
+        if !supported || callback_binders.is_empty() {
+            continue;
+        }
+
+        let Some(machine_index) = module
+            .machines
+            .iter()
+            .position(|machine| machine.id == plan.machine_id)
+        else {
+            continue;
+        };
+
+        // Scan machine operations for calls to callback binders and non-callback callees.
+        let mut calls: Vec<ClosedReachCall> = Vec::new();
+        let mut called_binders: Vec<u32> = Vec::new();
+        let mut concrete_services: Vec<ServiceId> = Vec::new();
+
+        for block in &mut module.machines[machine_index].blocks {
+            for operation in &mut block.operations {
+                let Some(callee_id) = operation.kind.direct_callee() else {
+                    continue;
+                };
+                if let Some(&(binder, _)) =
+                    callback_binders.iter().find(|&&(_, mid)| mid == callee_id)
+                {
+                    operation.static_reach_binding = Some(binder);
+                    calls.push(ClosedReachCall {
+                        site: semantic_vocabulary::InvocationSite::Operation(operation.id),
+                        binder,
+                        application: None,
+                    });
+                    if !called_binders.contains(&binder) {
+                        called_binders.push(binder);
+                    }
+                } else if callee_id != plan.machine_id
+                    && let Some(meta) = metas.iter().find(|entry| entry.id == callee_id)
+                {
+                    for &service_id in &meta.reach {
+                        if !concrete_services.contains(&service_id) {
+                            concrete_services.push(service_id);
+                        }
+                    }
+                }
+            }
+        }
+        if calls.is_empty() {
+            continue;
+        }
+        called_binders.sort_unstable();
+        concrete_services.sort_unstable();
+        concrete_services.dedup();
+
+        // Ensure machine published_service_ceiling equals concrete U selected_reach(called_binders).
+        let mut total_reach = concrete_services.clone();
+        for &binder in &called_binders {
+            if let Some(ClosedReachParameter::Machine(binding)) = telescope.get(binder as usize) {
+                for &service_id in &binding.selected_reach {
+                    if !total_reach.contains(&service_id) {
+                        total_reach.push(service_id);
+                    }
+                }
+            }
+        }
+        total_reach.sort_unstable();
+        total_reach.dedup();
+        let callback_takes_structural = callback_binders.iter().any(|&(_, mid)| {
+            module
+                .machines
+                .iter()
+                .find(|m| m.id == mid)
+                .is_some_and(|m| !m.contract.structural_parameters.is_empty())
+        });
+        if total_reach.is_empty() || callback_takes_structural {
+            // Reset static_reach_binding markers when no service reach needs ClosedReachApplication.
+            for block in &mut module.machines[machine_index].blocks {
+                for operation in &mut block.operations {
+                    operation.static_reach_binding = None;
+                }
+            }
+            continue;
+        }
+        module.machines[machine_index].published_service_ceiling = total_reach;
+
+        let machine_name = machine_decl.name.as_str(context.syntax);
+        let template_identity = identities.intern(&format!("template::{machine_name}"));
+        let template_entry_id = identities.intern(machine_name);
+        let template_callable = identities.intern(&format!("callable::{machine_name}"));
+
+        let mut base_commitment = [0u8; 32];
+        for (idx, byte) in machine_name.as_bytes().iter().enumerate() {
+            base_commitment[idx % 32] ^= *byte;
+        }
+        base_commitment[0] |= 0x01;
+
+        let (published_may_suspend, published_may_block, published_crashes, published_may_diverge) = {
+            let machine = &module.machines[machine_index];
+            let Some(decl) = machine.declaration.as_ref() else {
+                continue;
+            };
+            let mut may_trap = false;
+            let mut may_abort = false;
+            for route in &machine.crash_routes {
+                match route.cause {
+                    semantic_vocabulary::CrashCause::Trap => may_trap = true,
+                    semantic_vocabulary::CrashCause::Abort => may_abort = true,
+                }
+            }
+            (
+                decl.published_may_suspend,
+                decl.published_may_block,
+                [may_trap, may_abort],
+                machine.contract.termination != semantic_vocabulary::Termination::Terminates,
+            )
+        };
+
+        let any_cb_suspend = called_binders.iter().any(|&b| {
+            matches!(
+                telescope.get(b as usize),
+                Some(ClosedReachParameter::Machine(m)) if m.selected_may_suspend
+            )
+        });
+        let any_cb_block = called_binders.iter().any(|&b| {
+            matches!(
+                telescope.get(b as usize),
+                Some(ClosedReachParameter::Machine(m)) if m.selected_may_block
+            )
+        });
+        let any_cb_trap = called_binders.iter().any(|&b| {
+            matches!(
+                telescope.get(b as usize),
+                Some(ClosedReachParameter::Machine(m)) if m.selected_crashes[0]
+            )
+        });
+        let any_cb_abort = called_binders.iter().any(|&b| {
+            matches!(
+                telescope.get(b as usize),
+                Some(ClosedReachParameter::Machine(m)) if m.selected_crashes[1]
+            )
+        });
+        let any_cb_diverge = called_binders.iter().any(|&b| {
+            matches!(
+                telescope.get(b as usize),
+                Some(ClosedReachParameter::Machine(m)) if !m.selected_terminates
+            )
+        });
+
+        let suspension_dependency = ContractDependency {
+            concrete: published_may_suspend && !any_cb_suspend,
+            parameters: called_binders.clone(),
+        };
+        let blocking_dependency = ContractDependency {
+            concrete: published_may_block && !any_cb_block,
+            parameters: called_binders.clone(),
+        };
+        let crash_dependencies = [
+            ContractDependency {
+                concrete: published_crashes[0] && !any_cb_trap,
+                parameters: called_binders.clone(),
+            },
+            ContractDependency {
+                concrete: published_crashes[1] && !any_cb_abort,
+                parameters: called_binders.clone(),
+            },
+        ];
+        let termination_dependency = ContractDependency {
+            concrete: published_may_diverge && !any_cb_diverge,
+            parameters: called_binders.clone(),
+        };
+        let write_frame_dependency = ClosedWriteFrameDependency::None;
+
+        let service_identities: Vec<(ServiceId, String)> = module
+            .interfaces
+            .services
+            .iter()
+            .filter_map(|svc| {
+                identities
+                    .text(svc.identity)
+                    .map(|text| (svc.id, text.to_owned()))
+            })
+            .collect();
+        let Ok(template_commitment) = terminal_psi::closed_reach_template_commitment(
+            base_commitment,
+            &telescope,
+            &suspension_dependency,
+            &blocking_dependency,
+            &crash_dependencies,
+            &termination_dependency,
+            &write_frame_dependency,
+            |svc_id| {
+                service_identities
+                    .iter()
+                    .find(|(id, _)| *id == svc_id)
+                    .map(|(_, text)| text.as_str())
+            },
+            |_, _| Err("write frame unused"),
+        ) else {
+            continue;
+        };
+
+        let mut specialization_commitment = template_commitment;
+        let raw_id = plan.machine_id.get().to_le_bytes();
+        for i in 0..8 {
+            specialization_commitment[i] ^= raw_id[i];
+        }
+        specialization_commitment[31] |= 0x01;
+
+        if let Some(decl) = module.machines[machine_index].declaration.as_mut() {
+            decl.specialization = Some(CheckedMachineSpecialization {
+                capture: None,
+                template: NominalDeclarationIdentity::new(template_identity),
+                template_entry: NominalDeclarationIdentity::new(template_entry_id),
+                template_callable,
+                template_semantic_declaration: template_identity,
+                commitment: specialization_commitment,
+            });
+        }
+        module.machines[machine_index].closed_reach_application = Some(ClosedReachApplication {
+            template_identity,
+            template_base_commitment: base_commitment,
+            template_commitment,
+            suspension_dependency,
+            blocking_dependency,
+            crash_dependencies,
+            termination_dependency,
+            write_frame_dependency,
+            specialization_commitment,
+            parameter_kinds,
+            telescope,
+            capture: None,
+            reach_dependency: ContractDependency {
+                concrete: concrete_services,
+                parameters: called_binders,
+            },
+            calls,
+            forwarded_calls: Vec::new(),
+        });
+    }
 }
