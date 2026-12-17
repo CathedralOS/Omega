@@ -525,3 +525,107 @@ public machine classify_scalar_application_lowering(
         }
     }
 }
+
+// Call operation kinds (`operations/machine/operation/calls.rs`).
+public const CALL_KIND_MACHINE: u8 = 1u8;
+public const CALL_KIND_UNIT: u8 = 2u8;
+public const CALL_KIND_STRUCTURAL_SCALAR: u8 = 3u8;
+public const CALL_KIND_STRUCTURAL: u8 = 4u8;
+public const CALL_KIND_STRUCTURAL_WITH_SCALAR_ARGS: u8 = 5u8;
+public const CALL_KIND_BOUNDARY: u8 = 6u8;
+public const CALL_KIND_SCALAR: u8 = 7u8;
+
+// CallMachine opened-package invocation verdicts (`calls.rs::lower`).
+public const CALL_OPENING_NONE: u8 = 0u8;
+public const CALL_OPENING_ADMITTED: u8 = 1u8;
+public const CALL_OPENING_ERR_UNSUPPORTED_DISPATCH: u8 = 2u8;
+
+// Mirrors `operations/machine/operation/calls.rs::lower` for `SelectMachine`.
+public machine admit_select_machine(
+    has_scalar_result: bool,
+    result_is_callable: bool
+) -> bool {
+    has_scalar_result && result_is_callable
+}
+
+// Mirrors `operations/machine/operation/calls.rs::lower` for `CallMachine` opened package contracts.
+public machine admit_call_machine_opening(
+    has_invocation_contract: bool,
+    has_admitted_contracts: bool
+) -> u8 {
+    match has_invocation_contract {
+        false -> CALL_OPENING_NONE,
+        true -> {
+            match has_admitted_contracts {
+                true -> CALL_OPENING_ADMITTED,
+                false -> CALL_OPENING_ERR_UNSUPPORTED_DISPATCH
+            }
+        }
+    }
+}
+
+// Mirrors `operations/machine/operation/calls.rs::lower` result-kind checks across all call forms.
+public machine admit_call_operation_result(
+    call_kind: u8,
+    result_kind: u8
+) -> bool {
+    let valid_result: bool = result_kind == MACHINE_RESULT_UNIT || result_kind == MACHINE_RESULT_SCALAR || result_kind == MACHINE_RESULT_STRUCTURAL;
+    match valid_result {
+        false -> false,
+        true -> {
+            match call_kind {
+                1u8 -> true,
+                2u8 -> result_kind == MACHINE_RESULT_UNIT,
+                3u8 -> result_kind == MACHINE_RESULT_SCALAR,
+                4u8 -> result_kind == MACHINE_RESULT_STRUCTURAL,
+                5u8 -> result_kind == MACHINE_RESULT_STRUCTURAL,
+                6u8 -> true,
+                7u8 -> result_kind == MACHINE_RESULT_SCALAR,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `operations/machine/operation/routing.rs` unsigned scalar result checks.
+public machine admit_byte_sequence_read_result(
+    is_unsigned_integer: bool,
+    is_address: bool,
+    bits: u32
+) -> bool {
+    is_unsigned_integer && !is_address && (bits == 8u32 || bits == 32u32 || bits == 64u32)
+}
+
+public machine admit_byte_sequence_field_read_result(
+    is_unsigned_integer: bool,
+    is_address: bool,
+    bits: u32
+) -> bool {
+    is_unsigned_integer && !is_address && bits == 8u32
+}
+
+public machine admit_length_query_result(
+    is_unsigned_integer: bool,
+    is_address: bool,
+    bits: u32
+) -> bool {
+    is_unsigned_integer && !is_address && bits == 64u32
+}
+
+// Mirrors `operations/machine/operation/routing.rs` `EstablishElementView` destination check.
+public machine admit_element_view_establishment(
+    has_structural_result: bool,
+    result_place_id: u64,
+    destination_place_id: u64
+) -> bool {
+    has_structural_result && result_place_id == destination_place_id
+}
+
+// Mirrors `operations/machine/operation/routing.rs` boolean predicate result checks
+// (`StructuralCaseMembership`, `ByteSequencePredicate`, `ByteSequenceEqual`).
+public machine admit_boolean_predicate_result(
+    has_scalar_result: bool,
+    result_is_boolean: bool
+) -> bool {
+    has_scalar_result && result_is_boolean
+}
