@@ -26,20 +26,15 @@ public machine bind(
         true -> {
             let count: u64 = (end - first) as u64;
             let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.statements.generated_names, "__destructure", |spans|::SyntaxSourceSpan { .. });
-            transition count <= 4294967295u64 - (first as u64) {
-                false -> false,
-                true -> {
-                    let marker: |flow|::TableLocalData = |flow|::TableLocalData {
-                        role: |semantics|::ROLE_RECORD_PATTERN,
-                        name: name,
-                        type_reference: head,
-                        initial_value: subject,
-                        pattern_fields: |values|::appended_span(first, generation, count),
-                        ..
-                    };
-                    local(@mutable table.statements, marker) && projections(table, subject, first as u64, end as u64)
-                }
-            }
+            let marker: |flow|::TableLocalData = |flow|::TableLocalData {
+                role: |semantics|::ROLE_RECORD_PATTERN,
+                name: name,
+                type_reference: head,
+                initial_value: subject,
+                pattern_fields: |values|::appended_span(first, generation, count),
+                ..
+            };
+            local(@mutable table.statements, marker) && projections(table, subject, first as u64, end as u64)
         }
     }
 }

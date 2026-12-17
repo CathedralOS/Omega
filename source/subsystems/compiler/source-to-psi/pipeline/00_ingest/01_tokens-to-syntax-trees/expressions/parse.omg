@@ -22,7 +22,6 @@ use {source_parser_token_input}/literals.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
-use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg;
