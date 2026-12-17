@@ -1,0 +1,97 @@
+// Canonical entrypoint facade for `target_operations_target_vocabulary`,
+// wiring all 12 direct modules (`arithmetic`, `boundary`, `calling`,
+// `calling_and_foreign_identity`, `execution_facts`, `fixed_activation`,
+// `identity_codec`, `operations`, `provenance`, `publication`,
+// `structural_identity`, and `values`).
+
+use {wire}/hashes/digest_encoder.omg as de;
+use arithmetic.omg as tv_arith;
+use boundary.omg as tv_bnd;
+use calling.omg as tv_call;
+use calling_and_foreign_identity.omg as tv_cfi;
+use execution_facts.omg as tv_ef;
+use fixed_activation.omg as tv_fa;
+use identity_codec.omg as tv_idc;
+use operations.omg as tv_ops;
+use provenance.omg as tv_prov;
+use publication.omg as tv_pub;
+use structural_identity.omg as tv_sid;
+use values.omg as tv_vals;
+
+public machine tv_is_fixed_integer_word(
+    desc: |tv_arith|::ClosedIntegerDesc
+) -> bool {
+    |tv_arith|::is_fixed_integer_word(desc)
+}
+
+public machine tv_digest32_is_zero(
+    d: @[u8; 32]
+) -> bool {
+    |tv_bnd|::digest32_is_zero(d)
+}
+
+public machine tv_is_pow2_u16(
+    v: u16
+) -> bool {
+    |tv_call|::is_pow2_u16(v)
+}
+
+public machine tv_encode_option_u32(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    value: u32
+) {
+    |tv_cfi|::encode_option_u32(enc, some, value);
+}
+
+public machine tv_is_strictly_ordered_u64(
+    rows: @[u64]
+) -> bool {
+    |tv_ef|::is_strictly_ordered_u64(rows)
+}
+
+public machine tv_action_prepares_split(
+    action: |tv_fa|::FixedActivationAction
+) -> bool {
+    |tv_fa|::action_prepares_split(action)
+}
+
+public machine tv_encode_len(
+    enc: @mutable |de|::DomainDigestEncoder,
+    len: u64
+) {
+    |tv_idc|::encode_len(enc, len);
+}
+
+public machine tv_atomic_ordering_is_legal(
+    event_kind: u8,
+    ordering: u8
+) -> bool {
+    |tv_ops|::atomic_ordering_is_legal(event_kind, ordering)
+}
+
+public machine tv_owner_operation(
+    op_id: u64
+) -> |tv_prov|::CallSiteOwner {
+    |tv_prov|::owner_operation(op_id)
+}
+
+public machine tv_same_entry(
+    a: |tv_pub|::AdmittedEntry,
+    b: |tv_pub|::AdmittedEntry
+) -> bool {
+    |tv_pub|::same_entry(a, b)
+}
+
+public machine tv_encode_multiplicity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    mult: u8
+) {
+    |tv_sid|::encode_multiplicity(enc, mult);
+}
+
+public machine tv_case_pointer_slot_index_count(
+    slot: |tv_vals|::TargetCasePointerSlot
+) -> u32 {
+    |tv_vals|::case_pointer_slot_index_count(slot)
+}

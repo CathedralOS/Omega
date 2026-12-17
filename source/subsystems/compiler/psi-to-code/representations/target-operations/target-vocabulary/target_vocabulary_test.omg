@@ -13,6 +13,7 @@ use values.omg as vals;
 use identity_codec.omg as idc;
 use calling_and_foreign_identity.omg as cfi;
 use structural_identity.omg as sid;
+use target_vocabulary_entrypoints.omg as tv_ep;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -2226,4 +2227,85 @@ public machine test_sum_layout_runtime_indices_and_access_bindings_codecs()
     require_true(!|sid|::encode_content_algebra(@mutable enc2, 99u8, @alg_param[..]));
     require_true(!|sid|::encode_cleanup_action_simple(@mutable enc2, 99u8, 5u64, 0u64, @empty_steps[..]));
     require_true(!|sid|::encode_ownership_ids_event(@mutable enc2, |sid|::OWN_CLEANUP, @claims[..]));
+}
+
+public machine test_wired_all_target_vocabulary_entrypoints()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    // 1. arithmetic + boundary + calling + execution_facts
+    let bad_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 255u8, sign: 0u8, bits: 64u16 };
+    require_true(!|tv_ep|::tv_is_fixed_integer_word(bad_int));
+    let zeros: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let nonzeros: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    require_true(|tv_ep|::tv_digest32_is_zero(@zeros));
+    require_true(!|tv_ep|::tv_digest32_is_zero(@nonzeros));
+    require_true(|tv_ep|::tv_is_pow2_u16(16u16));
+    require_true(!|tv_ep|::tv_is_pow2_u16(12u16));
+    let ord_ok: [u64; 3] = [1u64, 4u64, 9u64];
+    let ord_bad: [u64; 2] = [5u64, 5u64];
+    require_true(|tv_ep|::tv_is_strictly_ordered_u64(@ord_ok[..]));
+    require_true(!|tv_ep|::tv_is_strictly_ordered_u64(@ord_bad[..]));
+
+    // 2. calling_and_foreign_identity + identity_codec + structural_identity
+    mutable enc: |de|::DomainDigestEncoder;
+    let dom: [u8; 4] = "tvoc";
+    |de|::dde_init(@mutable enc, @dom[..]);
+    |tv_ep|::tv_encode_option_u32(@mutable enc, true, 7u32);
+    |tv_ep|::tv_encode_len(@mutable enc, 3u64);
+    |tv_ep|::tv_encode_multiplicity(@mutable enc, 0u8);
+    let dig: [u8; 32] = |de|::dde_finish(@enc);
+    require_true(!|tv_ep|::tv_digest32_is_zero(@dig));
+
+    // 3. fixed_activation + operations + provenance + publication + values
+    mutable fa: |fact|::FixedActivationAction;
+    fa.kind = 255u8;
+    require_true(!|tv_ep|::tv_action_prepares_split(fa));
+    require_true(!|tv_ep|::tv_atomic_ordering_is_legal(255u8, 255u8));
+    let own: |prov|::CallSiteOwner = |tv_ep|::tv_owner_operation(99u64);
+    require_true(own.id == 99u64);
+    mutable decl_ent: |pubf|::DeclaredEntry;
+    decl_ent.application = 5u64;
+    let ent: |pubf|::AdmittedEntry = |pubf|::AdmittedEntry::Declared { entry: decl_ent };
+    require_true(|tv_ep|::tv_same_entry(ent, ent));
+    let slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
+        byte_offset: 0u32,
+        index_start: 2u32,
+        index_end: 7u32,
+        scalar_descriptor: false
+    };
+    require_true(|tv_ep|::tv_case_pointer_slot_index_count(slot) == 5u32);
 }

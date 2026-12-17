@@ -1,0 +1,75 @@
+// Canonical entrypoint facade for `target_operations_legalized_operations`,
+// wiring all 8 direct modules (`interrupt_geometry`, `legalized_plan`,
+// `native_geometry`, `reference_geometry`, `scalar_graph`,
+// `structural_inputs`, `structural_step_walker`, and `validation`).
+
+use interrupt_geometry.omg as lo_ig;
+use legalized_plan.omg as lo_lp;
+use native_geometry.omg as lo_ng;
+use reference_geometry.omg as lo_rg;
+use scalar_graph.omg as lo_sg;
+use structural_inputs.omg as lo_si;
+use structural_step_walker.omg as lo_ssw;
+use validation.omg as lo_val;
+
+public machine lo_derive_installed_interrupt_layout(
+    inp: |lo_ig|::InstalledInterruptInputs
+) -> |lo_ig|::InstalledInterruptOperandLayout {
+    |lo_ig|::derive_installed_interrupt_layout(inp)
+}
+
+public machine lo_plan_find_function_abi(
+    abis: @[|lo_lp|::FunctionAbiRow],
+    machine_id: u64
+) -> |lo_lp|::IndexLookup {
+    |lo_lp|::plan_find_function_abi(abis, machine_id)
+}
+
+public machine lo_catalog_key_eq(
+    a: |lo_ng|::CatalogSliceKey,
+    b: |lo_ng|::CatalogSliceKey
+) -> bool {
+    |lo_ng|::catalog_key_eq(a, b)
+}
+
+public machine lo_borrow_crossing_admissible(
+    granted_access: u8,
+    requested_access: u8,
+    has_more_referents: bool
+) -> bool {
+    |lo_rg|::borrow_crossing_admissible(granted_access, requested_access, has_more_referents)
+}
+
+public machine lo_find_scalar_block_index(
+    blocks: @[|lo_sg|::ScalarBlockHeader],
+    target_block_id: u64
+) -> |lo_sg|::ScalarBlockLookup {
+    |lo_sg|::find_scalar_block_index(blocks, target_block_id)
+}
+
+public machine lo_align_u32(
+    value: u32,
+    alignment: u16
+) -> |lo_si|::OptU32 {
+    |lo_si|::align_u32(value, alignment)
+}
+
+public machine lo_walk_storage_steps(
+    root_type_id: u64,
+    steps: @[|lo_ssw|::StepSegment],
+    start: u64,
+    end: u64,
+    types: @[|lo_ssw|::TypeEntry],
+    fields: @[|lo_ssw|::FieldEntry],
+    cases: @[|lo_ssw|::CaseEntry],
+    out_elements: @mutable [|lo_si|::RuntimeElement]
+) -> |lo_ssw|::StorageWalkResult {
+    |lo_ssw|::walk_storage_steps(root_type_id, steps, start, end, types, fields, cases, out_elements)
+}
+
+public machine lo_find_block_index(
+    blocks: @[|lo_val|::LegalizedBlockRow],
+    block_id: u64
+) -> |lo_lp|::IndexLookup {
+    |lo_val|::find_block_index(blocks, block_id)
+}
