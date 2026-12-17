@@ -1177,7 +1177,7 @@ machine resolve_imports(
                 false -> named,
                 true -> {
                     // Retain file identity for both standalone and package
-                    // Products. Only standalone imports can target the entry.
+                    // Products. A local import can refer back to either entry.
                     let product_entry: bool = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
                         && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT
                         && (!entry_file.has_package_identity || |provenance|::package_key_is_valid(entry_file.package_identity));
@@ -1606,7 +1606,7 @@ machine resolve_imports(
                 let at: u64 = locate(pages, row.importer_source_id, 0);
                 let back: bool = row.declaration_source_id == entry_file.source_id.index;
                 transition {
-                    back && (!product_entry || entry_file.has_package_identity) -> ModuleResult::InvalidPage { index: target },
+                    back && !product_entry -> ModuleResult::InvalidPage { index: target },
                     !back && (target >= pages.length || bindings[target].module_scope <= |rside|::ROOT_SYMBOL) -> ModuleResult::InvalidPage { index: target },
                     _ -> {
                         let name: u32 = match {
@@ -1636,11 +1636,12 @@ machine resolve_imports(
                                 let access: |file_inputs|::FileVisibility = |file_inputs|::file_visibility(importer, declaration, bytes);
                                 // Two anonymous captures with empty roots compare equal. A
                                 // dependency alias still crosses a package boundary.
-                                let anonymous_dependency: bool = !importer.has_package_identity && importer.package_root.len == 0 && match at < pages.length {
+                                let rooted: bool = match at < pages.length {
                                     true -> rooted_import(@pages[at].parsed.roots, row.import_ordinal),
                                     false -> rooted_import(roots, row.import_ordinal)
                                 };
-                                transition back && (!access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
+                                let anonymous_dependency: bool = rooted && !importer.has_package_identity && importer.package_root.len == 0;
+                                transition back && (rooted || !access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
                                     true -> ModuleResult::InvalidPage { index: at },
                                     false -> {
                                         resolved.file_aliases[i] = |rside|::FileAlias {

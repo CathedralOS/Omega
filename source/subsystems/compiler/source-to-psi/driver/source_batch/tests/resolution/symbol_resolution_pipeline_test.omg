@@ -309,7 +309,7 @@ public machine test_scoped_fields_stay_with_the_selected_owner()
     expect_refused("data Header { stamp: u64; } machine inspect() { stamp }", |side|::REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
 }
 
-public machine test_local_aliases_reuse_the_standalone_entry_declarations()
+public machine test_local_aliases_reuse_the_product_entry_declarations()
     satisfies SymbolResolutionTests::run
     crashes? Trap
 {
@@ -348,6 +348,25 @@ public machine test_local_aliases_reuse_the_standalone_entry_declarations()
     require_ok(contains (@bindings[0].type_syms[..], cell, pages[1].parsed.roots.tables.type_references.count));
     require_ok(resolve(entry, bytes, @pages[..], @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
     pages[1].file.has_package_identity = true;
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    // A packaged Product can have the same local cycle. Both aliases
+    // must still refer to the original declaration on the entry page.
+    pages[0].file.has_package_identity = true;
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    pages[0].file.package_identity.digest[0] = 17;
+    pages[1].file.package_identity = pages[0].file.package_identity;
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    require_ok(symbols.file_alias_count == 3 && symbols.file_aliases[2].same_instance && symbols.file_aliases[2].scope == first.module_scope);
+    let packaged: u32 = child(@symbols, |side|::ROOT_SYMBOL, "Cell", |side|::KIND_DATA);
+    require_ok(contains (@bindings[0].type_syms[..], packaged, pages[1].parsed.roots.tables.type_references.count));
+    pages[1].file.package_identity.digest[0] = 18;
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    pages[1].file.package_identity = pages[0].file.package_identity;
+    pages[1].file.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    // Even with matching keys a dependency-rooted alias is not local.
+    pages[1].file.resolution_stratum = |custody|::STRATUM_BASE;
+    pages[1].parsed.roots.imports[0].root = pages[1].parsed.roots.imports[0].alias;
     require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 
     machine resolve(
