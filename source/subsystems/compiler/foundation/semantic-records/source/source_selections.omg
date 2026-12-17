@@ -40,7 +40,6 @@ public const WIRE_FACT_NONE: u8 = 255u8;
 public const SEL_PURPOSE_BUILD: u8 = 0u8;
 public const SEL_PURPOSE_PRODUCT: u8 = 1u8;
 
-const TARGET_NAME_POOL_LEN: u64 = 217u64;
 const TARGET_NAME_POOL: [u8; 217] = "linux_arm64linux_x86_64macos_arm64macos_x86_64windows_x86_64uefi_x86_64cross_platform_clilocal_uncheckedalpha_bootstrapwindows_arm64interpreterwasm32_wasiwasm32_freestandingwasm32_wasi_p2wasm64_wasiwasm64_freestanding";
 const TARGET_NAME_START: [u64; 16] = [
     0u64,
@@ -79,7 +78,6 @@ const TARGET_NAME_LEN: [u64; 16] = [
     19u64
 ];
 
-const TARGET_CASE_POOL_LEN: u64 = 200u64;
 const TARGET_CASE_POOL: [u8; 200] = "LinuxArm64LinuxX86_64MacosArm64MacosX86_64WindowsX86_64UefiX86_64CrossPlatformCliLocalUncheckedAlphaBootstrapWindowsArm64InterpreterWasm32WasiWasm32FreestandingWasm32WasiP2Wasm64WasiWasm64Freestanding";
 const TARGET_CASE_START: [u64; 16] = [
     0u64,
@@ -233,10 +231,7 @@ public machine product_target_write_canonical_name(
     {
         let start: u64 = TARGET_NAME_START[target_index];
         let len: u64 = TARGET_NAME_LEN[target_index];
-        match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
-            true -> |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)]),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
+        |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)])
     }
 }
 
@@ -262,10 +257,7 @@ public machine product_target_write_source_case(
     {
         let start: u64 = TARGET_CASE_START[target_index];
         let len: u64 = TARGET_CASE_LEN[target_index];
-        match start <= TARGET_CASE_POOL_LEN && len <= TARGET_CASE_POOL_LEN - start {
-            true -> |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)]),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
+        |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)])
     }
 }
 

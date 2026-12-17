@@ -822,7 +822,6 @@ public machine same_entries(
         transition {
             left.length != right.length -> false,
             index == left.length -> true,
-            index >= right.length -> false,
             _ -> {
                 let a: PackageBuildEntryRow = left[index];
                 let b: PackageBuildEntryRow = right[index];
