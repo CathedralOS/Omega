@@ -90,8 +90,10 @@ pub(crate) fn resolve_all_bodies(
                         if conformance.alias.is_some()
                             && !sink.side_table.bind_static_descriptor(
                                 conformance.trait_name.source_span(),
-                                conf_symbol,
-                                Some(symbol),
+                                StaticDescriptor::Conformance {
+                                    symbol: conf_symbol,
+                                    implemented_trait: Some(symbol),
+                                },
                             )
                         {
                             SideTableSymbolIndex::record_refusal(
