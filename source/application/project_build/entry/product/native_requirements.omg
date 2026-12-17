@@ -564,10 +564,13 @@ public machine capture(
     work: @mutable Storage
 ) -> Evidence {
     let size: u64 = file.source.len;
+    let declaration: |checked|::Requirement = match file.source.start == 0 && size <= source_pool.length {
+        true -> |checked|::requirement(file, @source_pool[..size], generation, product, typed, root, owner, selected, definition, signatures, members, true),
+        false -> |checked|::Requirement::Invalid
+    };
     transition {
-        file.source.start != 0 || size > source_pool.length -> Evidence::Invalid,
-        !|checked|::requirement(file, @source_pool[..size], generation, product, typed, root, owner, selected, definition, signatures, members, true) ->
-            Evidence::Invalid,
+        declaration in |checked|::Requirement::Invalid -> Evidence::Invalid,
+        declaration in |checked|::Requirement::Generic -> Evidence::Unsupported,
         !prepare(file, source_pool, product, typed, tables, definition, signatures, parameters, members, owner, selected, output, @mutable work.schema) ->
             Evidence::Unsupported,
         _ -> {

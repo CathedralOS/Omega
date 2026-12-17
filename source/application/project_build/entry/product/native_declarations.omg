@@ -72,7 +72,7 @@ public machine select(
             let source: @[u8] = @product_pool[start..start + size];
             transition {
                 alias.length == 0 || path.length == 0 -> Selection::Refused,
-                !|requirements|::requirement(file, source, text.sources[0].generation, product, typed, root, owner, symbol, definition, signatures, names, true) ->
+                !(|requirements|::requirement(file, source, text.sources[0].generation, product, typed, root, owner, symbol, definition, signatures, names, true) in |requirements|::Requirement::Closed) ->
                     Selection::Refused,
                 _ -> Selection::Requirement { owner: owner, symbol: symbol }
             }

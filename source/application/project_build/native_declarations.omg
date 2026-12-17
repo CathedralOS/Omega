@@ -185,7 +185,6 @@ machine locate(
                 |typing|::lookup_root(resolved, @binding.root_syms[..], root, |symbols|::KIND_TRAIT) != owner -> missing,
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
                 resolved.symbol_name[slot] != leaf || resolved.machine_overloads[slot].group != 0 || resolved.symbol_parent[slot] != owner -> missing,
-                resolved.type_parameters[slot].count != 0 || resolved.generic_binders[slot].lifetimes != 0 -> missing,
                 |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE -> missing,
                 _ -> {
                     let item: |parser|::Root = roots.items[root];
