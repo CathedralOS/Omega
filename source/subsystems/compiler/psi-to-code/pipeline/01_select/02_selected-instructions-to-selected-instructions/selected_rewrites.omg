@@ -6,6 +6,8 @@
 // if-convert, LICM, load-forwarding, packed/pair/scalar/vec256/vector
 // promotions, pressure-order, slot-analysis, strength-reduce, structural).
 
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {rewrite_selected_pipeline}/rewrite_pipeline.omg as s2_pipe;
 use {selected_address_cse}/large_offset_split.omg as s2_acse;
 use {selected_address_fold_and_state}/address_fold.omg as s2_afs;
 use {address_mode_fold}/address_mode_fold.omg as s2_amf;
@@ -270,4 +272,16 @@ public machine validate_stage02_rewrite_envelope(
             }
         }
     }
+}
+
+public machine stage02_rewrite_selected_instructions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    |s2_pipe|::rewrite_selected_instructions(program)
+}
+
+public machine stage02_eliminate_dead_pure_instructions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    |s2_pipe|::eliminate_dead_pure_instructions(program)
 }
