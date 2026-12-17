@@ -597,12 +597,12 @@ public machine test_offset_isolation_projection_and_progress()
     let offset_root: u64 = isolated.offset_term;
     let next_count: u64 = isolated.next_node_count;
     match offset_root < next_count && next_count <= 32u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let offset_value: |bounds_prover|::ExactIntegerResult = |bounds_prover|::evaluate_closed_term(@nodes[..], next_count, offset_root);
             assert_condition(offset_value.valid && |bounds_prover|::exact_equals(offset_value.value, |bounds_prover|::exact_from_u64(14u64)));
+        },
+        false -> {
+            crash Trap;
         }
     };
 

@@ -460,34 +460,34 @@ public machine test_family_record_binary_search_and_term_rewrites()
     let r_ev: |fam|::LowerResult = |fam|::try_to_evidence(@dst, @mutable ev, r_map.root);
     assert_true((r_ev.status == 0u64) && (r_ev.root < 16u64));
     match r_ev.root < 16u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let root_node: |fam|::EvidenceTermNode = ev.nodes[r_ev.root];
             assert_true((root_node.kind == 2u64) && (root_node.op == 0u64));
             match (root_node.left < 16u64) && (root_node.right < 16u64) {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let left_mul: |fam|::EvidenceTermNode = ev.nodes[root_node.left];
                     let right_sub: |fam|::EvidenceTermNode = ev.nodes[root_node.right];
                     assert_true((left_mul.kind == 2u64) && (left_mul.op == 2u64));
                     assert_true((right_sub.kind == 2u64) && (right_sub.op == 1u64));
                     match (left_mul.right < 16u64) && (right_sub.left < 16u64) {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             let l_rhs: |fam|::EvidenceTermNode = ev.nodes[left_mul.right];
                             let r_lhs: |fam|::EvidenceTermNode = ev.nodes[right_sub.left];
                             assert_true((l_rhs.kind == 0u64) && (l_rhs.payload == 1u64));
                             assert_true((r_lhs.kind == 0u64) && (r_lhs.payload == 103u64));
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
+                },
+                false -> {
+                    crash Trap;
                 }
             };
+        },
+        false -> {
+            crash Trap;
         }
     };
 }
