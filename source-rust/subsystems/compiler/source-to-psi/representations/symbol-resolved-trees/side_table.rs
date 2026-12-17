@@ -335,6 +335,8 @@ pub enum CoreObservation {
     Bytes(semantic_vocabulary::ByteSequencePredicate),
     LoadLittleEndian(u16),
     StoreLittleEndian(u16),
+    StoreStreamU8x16,
+    StoreStreamF32x8,
     TrailingZeros(u16),
     LeadingZeros(u16),
     SwapBytes(u16),

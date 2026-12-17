@@ -1,12 +1,16 @@
 //! Registered packages must execute the selected adapter and use only
 //! compiler-supplied operations whose source identity was admitted.
-use project_build::TestExecution;
+use platform_custody::temporary_directory::TemporaryDirectory;
+use project_build::{PlannedProduct, TestExecution};
 use target::TargetProfile;
 
 const BUILD: &str = include_str!("fixtures/registered_entries/run/observations/build.omg");
 const PRODUCT: &str = include_str!("fixtures/registered_entries/run/observations/main.omg");
 const WORD_BUILD: &str = include_str!("fixtures/registered_entries/run/byte_words/build.omg");
 const WORD_PRODUCT: &str = include_str!("fixtures/registered_entries/run/byte_words/main.omg");
+const STORE_BUILD: &str = include_str!("fixtures/registered_entries/run/streaming_store/build.omg");
+const STORE_PRODUCT: &str =
+    include_str!("fixtures/registered_entries/run/streaming_store/main.omg");
 const FLOAT_BUILD: &str =
     include_str!("fixtures/registered_entries/run/float_conversions/build.omg");
 const FLOAT_PRODUCT: &str =
@@ -110,16 +114,89 @@ fn an_untrusted_word_load_still_requires_provider_admission() {
     );
 }
 
-fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "registered_entries",
-        false,
-    )
-    .unwrap();
+#[test]
+fn streaming_stores_replace_whole_arrays_and_borrowed_windows() {
+    let rows = interpret(STORE_BUILD, STORE_PRODUCT).unwrap();
+    assert!(
+        rows.iter().any(|row| row.contains("check_streaming_stores")
+            && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn both_streaming_stores_publish_checked_replacements() {
+    let target = TargetProfile::host();
+    let (_directory, product) = fixture(STORE_BUILD, STORE_PRODUCT, target);
+    let profiles = [target];
+    let stage = product.product_stage(&profiles).unwrap();
+    let mut timings = source_compiler::CompileTimings::default();
+    let compiled =
+        compiler::compile_product_via_side_tables(&stage.source(), None, None, &mut timings)
+            .unwrap();
+    let stores = compiled
+        .psi
+        .view()
+        .module()
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .filter(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::StoreStructuralField {
+                    streaming: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(stores, 2);
+}
+
+#[test]
+fn streaming_stores_accept_forwarded_array_loans() {
+    let source = format!(
+        "{}\nmachine forward(destination: @mutable [u8; 16], value: @[u8; 16]) {{\n    |hints|::store_stream_u8x16(destination, value);\n}}\n",
+        STORE_PRODUCT.replace("|hints|::store_stream_u8x16", "forward")
+    );
+    interpret(STORE_BUILD, &source).unwrap();
+}
+
+#[test]
+fn streaming_stores_require_the_declared_loans_and_shape() {
+    for source in [
+        STORE_PRODUCT.replace("@mutable output,", "@output,"),
+        STORE_PRODUCT.replace("output: [u8; 16]", "output: [u8; 17]"),
+        STORE_PRODUCT.replace("store_stream_u8x16", "store_stream_f32x8"),
+    ] {
+        let error = interpret(STORE_BUILD, &source).unwrap_err();
+        assert!(error.contains("TypeMismatch"), "{error}");
+    }
+}
+
+#[test]
+fn a_same_named_streaming_store_still_requires_a_provider() {
+    let source = format!(
+        "{}\npublic boundary machine store_stream_u8x16(destination: @mutable [u8; 16], value: @[u8; 16]) reaches none;\n",
+        STORE_PRODUCT.replace("|hints|::store_stream_u8x16", "store_stream_u8x16")
+    );
+    let error = interpret(STORE_BUILD, &source).unwrap_err();
+    assert!(
+        error.contains("boundary requirement `store_stream_u8x16` has no provider"),
+        "{error}"
+    );
+}
+
+fn fixture(
+    build: &str,
+    source: &str,
+    target: TargetProfile,
+) -> (TemporaryDirectory, std::rc::Rc<PlannedProduct>) {
+    let directory = TemporaryDirectory::create("registered_entries", false).unwrap();
     let path = directory.path().join("build.omg");
     std::fs::write(&path, build).unwrap();
     std::fs::write(directory.path().join("main.omg"), source).unwrap();
-    let target = TargetProfile::host();
     let product = package_manager::project::open_product(
         &path,
         target,
@@ -128,6 +205,12 @@ fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
         None,
     )
     .unwrap();
+    (directory, product)
+}
+
+fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
+    let target = TargetProfile::host();
+    let (_directory, product) = fixture(build, source, target);
     let profiles = [target];
     let stage = product.product_stage(&profiles).unwrap();
     stage

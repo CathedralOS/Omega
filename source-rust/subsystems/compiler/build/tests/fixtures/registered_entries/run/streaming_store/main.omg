@@ -1,0 +1,59 @@
+use {omega}/language/core/hardware/cache_memory.omg as hints;
+
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+machine write_samples(
+    samples: @mutable [f32]
+)
+    requires samples.length >= 9u64
+{
+    let values: [f32; 8] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32];
+    let destination: @mutable [f32; 8] = @mutable samples[1u64..9u64] as @mutable [f32; 8];
+    |hints|::store_stream_f32x8(destination, @values);
+}
+
+public machine check_streaming_stores()
+    satisfies Checks::run
+    crashes? Trap
+{
+    let values: [u8; 16] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        255u8
+    ];
+    mutable output: [u8; 16];
+    |hints|::store_stream_u8x16(@mutable output, @values);
+    mutable buffer: [f32; 10];
+    buffer[0] = 10.0f32;
+    buffer[9] = 11.0f32;
+    write_samples(@mutable buffer[..]);
+    match output[0] == 0u8 && output[7] == 7u8 && output[15] == 255u8 && buffer[0] == 10.0f32 && buffer[1] == 1.0f32 && buffer[2] == 2.0f32 && buffer[3] == 3.0f32
+            && buffer[4] == 4.0f32 && buffer[5] == 5.0f32 && buffer[6] == 6.0f32 && buffer[7] == 7.0f32 && buffer[8] == 8.0f32 && buffer[9] == 11.0f32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check_streaming_stores();
+}

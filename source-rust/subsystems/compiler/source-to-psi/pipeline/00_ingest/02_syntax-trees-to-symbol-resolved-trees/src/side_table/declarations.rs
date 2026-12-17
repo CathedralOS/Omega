@@ -735,8 +735,8 @@ fn core_observation(
     name: &str,
 ) -> Option<symbol_resolved_trees::side_table::CoreObservation> {
     use language_core::sealed_intrinsics::{
-        ByteWordAccessPrimitive, CompilerPrimitive, ScalarBitPrimitive, SealedIntrinsic,
-        SealedIntrinsicCatalog,
+        ByteWordAccessPrimitive, CompilerPrimitive, CpuHintPrimitive, ScalarBitPrimitive,
+        SealedIntrinsic, SealedIntrinsicCatalog,
     };
     use symbol_resolved_trees::side_table::CoreObservation;
 
@@ -747,6 +747,12 @@ fn core_observation(
     };
     Some(match primitive {
         CompilerPrimitive::ByteObservation(predicate) => CoreObservation::Bytes(predicate),
+        CompilerPrimitive::CpuHint(CpuHintPrimitive::StoreStreamU8x16) => {
+            CoreObservation::StoreStreamU8x16
+        }
+        CompilerPrimitive::CpuHint(CpuHintPrimitive::StoreStreamF32x8) => {
+            CoreObservation::StoreStreamF32x8
+        }
         CompilerPrimitive::ByteWordAccess(operation) => match operation {
             ByteWordAccessPrimitive::LoadU32Le => CoreObservation::LoadLittleEndian(32),
             ByteWordAccessPrimitive::LoadU64Le => CoreObservation::LoadLittleEndian(64),
