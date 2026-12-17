@@ -136,7 +136,11 @@ machine resolve_members(
         true -> {
             match |inline_members|::read(roots, provider, offset) {
                 |inline_members|::Member::Invalid -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                |inline_members|::Member::Selection -> {},
+                |inline_members|::Member::Selection { slot, requirement } ->
+                    match phase in MemberPass::Index {
+                        true -> |stage02_resolve|::index_requirement_selection(source, @roots.tables, owner, requirement, slot, resolved),
+                        false -> {}
+                    },
                 |inline_members|::Member::Body { slot, declaration } -> {
                     match phase {
                         MemberPass::Index { deferred } -> {

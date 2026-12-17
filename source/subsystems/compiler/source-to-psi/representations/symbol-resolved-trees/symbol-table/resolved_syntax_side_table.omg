@@ -61,6 +61,8 @@ public const KIND_PROPOSITION_MACHINE_PARAMETER: u8 = 23u8;
 public const KIND_BUILTIN_FUNCTION: u8 = 24u8;
 public const KIND_CONFORMANCE: u8 = 25u8;
 public const KIND_MEASURE: u8 = 26u8;
+// A selection names a requirement under its provider without declaring a value.
+public const KIND_REQUIREMENT_SELECTION: u8 = 27u8;
 
 // Lookup namespace masks.
 public const NS_BUILTIN_FUNCTION: u32 = 16u32;
@@ -199,6 +201,7 @@ public machine body_deferred(
 // Only ordinary free machines from the same file can share this group.
 // The first parameter slot belongs to that file's parameter page.
 public data MachineOverload [copy] {
+    has_body: bool;
     free: bool;
     group: u32;
     parameters: u32;

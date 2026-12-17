@@ -1549,6 +1549,49 @@ public machine index_conformance(
     }
 }
 
+// Keep the written selection on the provider's declaration page. Its
+// requirement is visible by name, while the selected target keeps its identity.
+public machine index_requirement_selection(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    owner: u32,
+    requirement: |ids|::Identifier,
+    slot: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let name: u32 = intern_identifier(source, @tables.expressions.path_text, requirement, resolved);
+    let span: |rel|::SyntaxSpan = requirement.source_span.span;
+    match name != 0 && is_ok(resolved) {
+        true -> {
+            _ = insert_symbol_raw(resolved, |rside|::KIND_REQUIREMENT_SELECTION, owner, name, false, slot, span.start, span.end);
+        },
+        false -> {}
+    }
+}
+
+// A qualified call or value can use a requirement through a concrete
+// provider only when it has a default or the provider selected a target.
+// Inline machines are direct children and take precedence at each use.
+machine supplied_requirement(
+    resolved: @ResolvedSyntaxSideTable,
+    provider: u32,
+    name: u32
+) -> u32 {
+    let owner: u32 = |implementations|::trait_symbol(resolved, provider);
+    transition owner == SYMBOL_NONE {
+        true -> SYMBOL_NONE,
+        false -> {
+            let row: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE);
+            transition {
+                row == SYMBOL_NONE || (row as u64) > resolved.machine_overloads.length -> SYMBOL_NONE,
+                resolved.machine_overloads[(row - 1) as u64].has_body -> row,
+                |rside|::find_child_by_name_and_kind(resolved, provider, name, |rside|::KIND_REQUIREMENT_SELECTION) != SYMBOL_NONE -> row,
+                _ -> SYMBOL_NONE
+            }
+        }
+    }
+}
+
 public machine index_trait_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1871,6 +1914,7 @@ machine index_single_machine(
                             resolved.machine_name_spans[(machine_sym - 1u32) as u64] = name.source_span;
                             resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
                                 free: free,
+                                has_body: !declaration.bodyless,
                                 group: prior,
                                 parameters: declaration.parameters.start.arena_index,
                                 parameter_count: declaration.parameters.count
@@ -2712,23 +2756,7 @@ machine resolve_requirement_call(
                                     let direct: u32 = |rside|::find_child_by_name_and_kind(resolved, selected.symbol, leaf, |rside|::KIND_MACHINE);
                                     match direct != SYMBOL_NONE {
                                         true -> direct,
-                                        false -> {
-                                            let trait_name: u32 = resolved.implementation_heads[owner - 1].name;
-                                            let trait_sym: u32 = match trait_name != 0 {
-                                                true -> lookup_lexical(resolved, scope, trait_name, NS_TYPE),
-                                                false -> SYMBOL_NONE
-                                            };
-                                            match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(trait_sym - 1) as u64] == |rside|::KIND_TRAIT {
-                                                true -> {
-                                                    let req: u32 = |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_STATE);
-                                                    match req != SYMBOL_NONE {
-                                                        true -> req,
-                                                        false -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_MACHINE)
-                                                    }
-                                                },
-                                                false -> SYMBOL_NONE
-                                            }
-                                        }
+                                        false -> supplied_requirement(resolved, selected.symbol, leaf)
                                     }
                                 }
                             };
@@ -3224,23 +3252,7 @@ machine resolve_name_expression(
                                         let member_const: u32 = |rside|::find_child_by_name_and_kind(resolved, conformance, leaf, KIND_CONSTANT);
                                         match member_const != SYMBOL_NONE {
                                             true -> member_const,
-                                            false -> {
-                                                let trait_name: u32 = resolved.implementation_heads[(conformance - 1) as u64].name;
-                                                let trait_sym: u32 = match trait_name != 0 {
-                                                    true -> lookup_lexical(resolved, scope, trait_name, NS_TYPE),
-                                                    false -> SYMBOL_NONE
-                                                };
-                                                match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(trait_sym - 1) as u64] == |rside|::KIND_TRAIT {
-                                                    true -> {
-                                                        let req: u32 = |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_STATE);
-                                                        match req != SYMBOL_NONE {
-                                                            true -> req,
-                                                            false -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_MACHINE)
-                                                        }
-                                                    },
-                                                    false -> SYMBOL_NONE
-                                                }
-                                            }
+                                            false -> supplied_requirement(resolved, conformance, leaf)
                                         }
                                     }
                                 }
@@ -3338,24 +3350,8 @@ machine resolve_name_expression(
                         let child_sym: u32 = match {
                             direct_child != SYMBOL_NONE -> direct_child,
                             current_symbol == 0 || (current_symbol as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
-                            resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_CONFORMANCE -> {
-                                let trait_name: u32 = resolved.implementation_heads[(current_symbol - 1) as u64].name;
-                                let conf_parent: u32 = resolved.symbol_parent[(current_symbol - 1) as u64];
-                                let trait_sym: u32 = match trait_name != 0 && conf_parent != 0 {
-                                    true -> lookup_lexical(resolved, conf_parent, trait_name, NS_TYPE),
-                                    false -> SYMBOL_NONE
-                                };
-                                match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(trait_sym - 1) as u64] == |rside|::KIND_TRAIT {
-                                    true -> {
-                                        let req: u32 = |rside|::find_child_by_name_and_kind(resolved, trait_sym, member_name, |rside|::KIND_STATE);
-                                        match req != SYMBOL_NONE {
-                                            true -> req,
-                                            false -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, member_name, |rside|::KIND_MACHINE)
-                                        }
-                                    },
-                                    false -> SYMBOL_NONE
-                                }
-                            },
+                            resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_CONFORMANCE ->
+                                supplied_requirement(resolved, current_symbol, member_name),
                             resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_DATA || resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE ->
                                 follow_attached_domain(resolved, resolved.symbol_name[(current_symbol - 1) as u64], member_name, resolved.domain_count),
                             _ -> SYMBOL_NONE

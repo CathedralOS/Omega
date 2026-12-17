@@ -1,5 +1,6 @@
 // Conformance members stay on their parsed page. Each machine belongs to
 // the alias scope. A selection points to an existing machine and has no body.
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -7,7 +8,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public data Member [copy] {
     case Invalid;
-    case Selection;
+    case Selection(slot: u32, requirement: |ids|::Identifier);
     case Body(slot: u32, declaration: |machines|::Machine);
 }
 
@@ -36,7 +37,11 @@ machine member_at(
         slot >= roots.conformances.items.length || slot >= (roots.conformances.used as u64) -> Member::Invalid,
         _ ->
             match roots.conformances.items[slot] {
-                |machines|::ConformanceMember::Selection { .. } -> Member::Selection,
+                |machines|::ConformanceMember::Selection { requirement,.. } ->
+                    match requirement.source_gen == generation {
+                        true -> Member::Selection { slot: slot as u32, requirement: requirement },
+                        false -> Member::Invalid
+                    },
                 |machines|::ConformanceMember::Machine { declaration, entry } ->
                     match entry.source_gen == generation {
                         true -> Member::Body { slot: slot as u32, declaration: declaration },
