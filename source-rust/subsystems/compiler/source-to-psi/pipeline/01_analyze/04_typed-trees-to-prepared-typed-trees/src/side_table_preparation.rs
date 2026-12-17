@@ -871,8 +871,12 @@ impl DeclarationIndex {
                         | ConformanceMember::Synthesized(machine) => machine,
                         ConformanceMember::Selection { .. } => continue,
                     };
-                    let method_symbol_id =
-                        synthesized_conformance_method_symbol(symbol_id, member_index);
+                    let method_symbol_id = resolved
+                        .conformance_member_symbol(symbol_id, member_index)
+                        .map_or_else(
+                            || synthesized_conformance_method_symbol(symbol_id, member_index),
+                            |member| member.raw(),
+                        );
                     let method_params = syntax.items.type_parameters(machine.type_parameters);
                     let method_param_count = method_params.len();
                     self.machines.push(MachineTemplateRecord {

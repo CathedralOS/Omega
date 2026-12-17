@@ -1048,6 +1048,12 @@ fn index_item_tree(
                         conformance_item: item_handle,
                         member_index,
                     };
+                    let member_symbol = context
+                        .resolved
+                        .conformance_member_symbol(symbol_id, member_index);
+                    if let Some(member) = member_symbol {
+                        context.bind_conformance_member(member.raw(), item_handle, member_index);
+                    }
                     if symbol_id != 0 && member_count == 1 {
                         context.bind_conformance_member(symbol_id, item_handle, member_index);
                     }
@@ -1068,7 +1074,10 @@ fn index_item_tree(
                             nested_in_conformance,
                         );
                     }
-                    machine_sources.push((0, member_source));
+                    machine_sources.push((
+                        member_symbol.map_or(0, |member| member.raw()),
+                        member_source,
+                    ));
                 }
             }
         }

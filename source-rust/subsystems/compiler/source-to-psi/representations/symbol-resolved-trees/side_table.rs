@@ -322,6 +322,9 @@ pub struct ResolvedSideTable {
     constraint_domains: Vec<ConstraintDomain>,
     /// File-qualified static data arguments lack the type handle used by ordinary type names.
     static_data_arguments: Vec<(SourceSpan, SymbolId)>,
+    /// Embedded machines have no item handle. Preserve their declaration symbols
+    /// by the enclosing conformance and the ordinal in its frozen member list.
+    conformance_members: Vec<(u64, SymbolId)>,
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     /// Boundary members in the installed Build prelude, in declaration order.
@@ -333,6 +336,8 @@ pub struct ResolvedSideTable {
     constraint_domain_index: SparseKeyIndex,
     #[record(skip)]
     static_data_argument_index: SparseKeyIndex,
+    #[record(skip)]
+    conformance_member_index: SparseKeyIndex,
     #[record(skip)]
     file_alias_index: SparseKeyIndex,
     #[record(skip)]
@@ -348,6 +353,7 @@ impl PartialEq for ResolvedSideTable {
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
             && self.static_data_arguments == other.static_data_arguments
+            && self.conformance_members == other.conformance_members
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
             && self.build_prelude_members == other.build_prelude_members
@@ -368,6 +374,7 @@ impl ResolvedSideTable {
             call_routes: Vec::new(),
             constraint_domains: Vec::new(),
             static_data_arguments: Vec::new(),
+            conformance_members: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
             build_prelude_members: Vec::new(),
@@ -375,6 +382,7 @@ impl ResolvedSideTable {
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
             static_data_argument_index: SparseKeyIndex::default(),
+            conformance_member_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
         }
@@ -466,6 +474,28 @@ impl ResolvedSideTable {
             hash_argument_span,
         )?;
         Some(self.static_data_arguments[position].1)
+    }
+
+    pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {
+        let ordinal = u32::try_from(ordinal).expect("member belongs to a u32 syntax span");
+        let key = u64::from(owner.raw()) << 32 | u64::from(ordinal);
+        self.conformance_member_index.upsert(
+            &mut self.conformance_members,
+            (key, member),
+            |entry| entry.0,
+            |key| mix_u64(key) as usize,
+        );
+    }
+
+    pub fn conformance_member_symbol(&self, owner: u32, ordinal: usize) -> Option<SymbolId> {
+        let key = u64::from(owner) << 32 | u64::from(u32::try_from(ordinal).ok()?);
+        let position = self.conformance_member_index.find(
+            &self.conformance_members,
+            key,
+            |entry| entry.0,
+            |key| mix_u64(key) as usize,
+        )?;
+        Some(self.conformance_members[position].1)
     }
 
     /// Record a resolved domain by its zero-based position in the frozen constraint list.
