@@ -391,7 +391,9 @@ impl FunctionFlow {
         for i in 0..num_blocks {
             pred_offsets[i + 1] = pred_offsets[i] + pred_counts[i];
         }
-        let mut pred_cursors = pred_offsets[..num_blocks].to_vec();
+        // Reuse `pred_counts` in place as write cursors to avoid an extra allocation.
+        pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
+        let mut pred_cursors = pred_counts;
         let mut pred_entries = vec![0u32; total_edges];
         for block_index in 0..num_blocks {
             let e_start = edge_offsets[block_index] as usize;
@@ -403,9 +405,9 @@ impl FunctionFlow {
                 pred_cursors[target] = (pos + 1) as u32;
             }
         }
-        let mut fallback_use_offsets: Vec<usize> = Vec::new();
+        let mut fallback_use_offsets: Vec<u32> = Vec::new();
         let mut fallback_uses: Vec<RegisterUnitId> = Vec::new();
-        let mut fallback_kill_offsets: Vec<usize> = Vec::new();
+        let mut fallback_kill_offsets: Vec<u32> = Vec::new();
         let mut fallback_kills: Vec<RegisterUnitId> = Vec::new();
         if !can_use_unit_masks {
             fallback_use_offsets.reserve(num_blocks + 1);
@@ -469,8 +471,12 @@ impl FunctionFlow {
                         fallback_kills.truncate(kill_start + write_slot);
                     }
                 }
-                fallback_use_offsets.push(fallback_uses.len());
-                fallback_kill_offsets.push(fallback_kills.len());
+                fallback_use_offsets.push(
+                    u32::try_from(fallback_uses.len()).expect("fallback unit uses fit in u32"),
+                );
+                fallback_kill_offsets.push(
+                    u32::try_from(fallback_kills.len()).expect("fallback unit kills fit in u32"),
+                );
             }
         }
         let mut valid_register_bits = Vec::new();
@@ -542,18 +548,19 @@ impl FunctionFlow {
         let mut scratch_unit_exit: Vec<RegisterUnitId> = Vec::new();
         let mut scratch_unit_entry: Vec<RegisterUnitId> = Vec::new();
         let mut pending = vec![true; num_blocks];
-        let mut work = (0..num_blocks).rev().collect::<VecDeque<_>>();
-        while let Some(block_index) = work.pop_front() {
+        let mut work: VecDeque<u32> = (0..num_blocks as u32).rev().collect();
+        while let Some(block_raw) = work.pop_front() {
+            let block_index = block_raw as usize;
             pending[block_index] = false;
             let mut schedule_predecessors = |entry_changed: bool| {
                 if entry_changed {
                     let p_start = pred_offsets[block_index] as usize;
                     let p_end = pred_offsets[block_index + 1] as usize;
-                    for &pred in &pred_entries[p_start..p_end] {
-                        let pred = pred as usize;
+                    for &pred_raw in &pred_entries[p_start..p_end] {
+                        let pred = pred_raw as usize;
                         if !pending[pred] {
                             pending[pred] = true;
-                            work.push_back(pred);
+                            work.push_back(pred_raw);
                         }
                     }
                 }
@@ -739,10 +746,10 @@ impl FunctionFlow {
                 } else {
                     sorted_unit_union_diff(
                         &scratch_unit_exit,
-                        &fallback_kills[fallback_kill_offsets[block_index]
-                            ..fallback_kill_offsets[block_index + 1]],
-                        &fallback_uses[fallback_use_offsets[block_index]
-                            ..fallback_use_offsets[block_index + 1]],
+                        &fallback_kills[fallback_kill_offsets[block_index] as usize
+                            ..fallback_kill_offsets[block_index + 1] as usize],
+                        &fallback_uses[fallback_use_offsets[block_index] as usize
+                            ..fallback_use_offsets[block_index + 1] as usize],
                         &mut scratch_unit_entry,
                     );
                     let unit_changed = unit_entry_sets[block_index] != scratch_unit_entry;
@@ -777,10 +784,10 @@ impl FunctionFlow {
                 }
                 sorted_unit_union_diff(
                     &scratch_unit_exit,
-                    &fallback_kills[fallback_kill_offsets[block_index]
-                        ..fallback_kill_offsets[block_index + 1]],
-                    &fallback_uses
-                        [fallback_use_offsets[block_index]..fallback_use_offsets[block_index + 1]],
+                    &fallback_kills[fallback_kill_offsets[block_index] as usize
+                        ..fallback_kill_offsets[block_index + 1] as usize],
+                    &fallback_uses[fallback_use_offsets[block_index] as usize
+                        ..fallback_use_offsets[block_index + 1] as usize],
                     &mut scratch_unit_entry,
                 );
                 let entry_changed = unit_entry_sets[block_index] != scratch_unit_entry;
