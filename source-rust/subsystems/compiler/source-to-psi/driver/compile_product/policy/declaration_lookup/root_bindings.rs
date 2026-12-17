@@ -53,6 +53,13 @@ pub fn collect_root_bindings_from_side_tables(
                     continue;
                 }
                 let expected_name = described.machine_name.as_str();
+                let declaration = &described.declaration;
+                let selected_file = crate::compile_product::retained_application::receiving_file(
+                    sources,
+                    declaration.source(),
+                    source_provenance::DependencyScope::Product,
+                )
+                .map(|file| file.source_id);
                 let mut matching_symbols =
                     syntax
                         .root_item_handles()
@@ -63,10 +70,11 @@ pub fn collect_root_bindings_from_side_tables(
                                 return None;
                             };
                             let span = machine.name.source_span();
-                            if !sources.source_is_selected(span.source_id) {
-                                return None;
-                            }
-                            if machine.name.as_str(syntax) != expected_name {
+                            if declaration.kind() != symbols::SymbolKind::Machine
+                                || Some(span.source_id) != selected_file
+                                || span.span != declaration.span()
+                                || machine.name.as_str(syntax) != expected_name
+                            {
                                 return None;
                             }
                             resolved.item_symbol(dense_index, handle)

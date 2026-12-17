@@ -8,7 +8,9 @@ use super::{
 use source_compiler::registered_tests::{
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestInvocationInputs,
 };
-use source_declarations::declaration_selection::{ProductEntryBinding, RootBindingSelection};
+use source_declarations::declaration_selection::{
+    DescribedProductEntry, ProductEntryBinding, RootBindingSelection,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,7 +44,7 @@ pub(super) struct PlannedTestAdapter {
 pub(super) struct PlannedTestRoot {
     pub(super) group: String,
     pub(super) name: String,
-    pub(super) source_span: source_text::SourceSpan,
+    pub(super) declaration: source_admission::RetainedDeclaration,
     pub(super) adapter: Option<PlannedTestAdapter>,
     pub(super) inputs: TestInvocationInputs,
     pub(super) expected: TestExpectations,
@@ -103,6 +105,8 @@ fn compile_side_table_single_test(
     let target_name = target.target_name();
     let target_slice = [target_name];
     let mut side_table_timings = source_compiler::CompileTimings::default();
+    let test_span =
+        source_text::SourceSpan::new(root.declaration.source().source_id, root.declaration.span());
     if let Some(adapter) = root.adapter.as_ref() {
         let adapter_binding = [ProductEntryBinding {
             source_span: adapter.source_span,
@@ -116,7 +120,7 @@ fn compile_side_table_single_test(
             &source,
             &source_compiler::registered_tests::SideTableAdaptedTestRequest {
                 test_name: &root.name,
-                test_span: root.source_span,
+                test_span,
                 adapter_path: &adapter.path,
                 adapter_span: adapter.source_span,
                 target_name,
@@ -129,10 +133,16 @@ fn compile_side_table_single_test(
             has_target_entry_contract: compiled.has_target_entry_contract,
         });
     }
+    // Discovery selected a declaration, so no Build path remains to resolve.
+    let slot = format!("{target_name}::ProgramEntry");
     let test_binding = [ProductEntryBinding {
-        source_span: root.source_span,
-        slot: format!("{target_name}::ProgramEntry"),
-        implementation: RootBindingSelection::AuthoredPath(root.name.clone()),
+        source_span: test_span,
+        implementation: RootBindingSelection::Described(DescribedProductEntry {
+            declaration: root.declaration.clone(),
+            machine_name: root.name.clone(),
+            slot: slot.clone(),
+        }),
+        slot,
     }];
     source.product.calling_targets = &target_slice;
     source.product.realization_targets = &target_slice;
