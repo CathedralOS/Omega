@@ -51,7 +51,8 @@ pub fn resolve<Item: Ord + Clone>(
     }
 
     let count = rows.len();
-    let mut parent_offsets = vec![0usize; count + 1];
+    assert!(u32::try_from(count).is_ok(), "reach row count exceeds u32");
+    let mut parent_offsets = vec![0u32; count + 1];
     // Slot zero stays zero. Each following slot holds a degree, then a
     // write cursor that advances from the row's start to its exclusive end.
     let parent_cursors = &mut parent_offsets[1..];
@@ -90,32 +91,39 @@ pub fn resolve<Item: Ord + Clone>(
                     dependency,
                 });
             };
-            *degree += 1;
+            *degree = degree
+                .checked_add(1)
+                .expect("reach parent edge degree exceeds u32");
         }
-        remaining.push(row.dependencies.len());
-        if row.dependencies.is_empty() {
-            ready.push(position);
+        let dep_count =
+            u32::try_from(row.dependencies.len()).expect("reach row dependency count exceeds u32");
+        remaining.push(dep_count);
+        if dep_count == 0 {
+            ready.push(position as u32);
         }
     }
 
-    let mut total_edges = 0usize;
+    let mut total_edges = 0u32;
     for cursor in parent_cursors.iter_mut() {
         let degree = *cursor;
         *cursor = total_edges;
-        total_edges += degree;
+        total_edges = total_edges
+            .checked_add(degree)
+            .expect("reach parent edge count exceeds u32");
     }
-    let mut parent_edges = vec![0usize; total_edges];
+    let mut parent_edges = vec![0u32; total_edges as usize];
     for (position, row) in rows.iter().enumerate() {
+        let position_u32 = position as u32;
         for dependency in row.dependencies.iter().flatten().copied() {
             let cursor = &mut parent_cursors[dependency];
-            parent_edges[*cursor] = position;
+            parent_edges[*cursor as usize] = position_u32;
             *cursor += 1;
         }
     }
 
     let mut head = 0usize;
     while head < ready.len() {
-        let position = ready[head];
+        let position = ready[head] as usize;
         head += 1;
         // A pass-through row inherits its child's canonical order.
         if rows[position].fixed.is_empty() && rows[position].dependencies.len() == 1 {
@@ -140,11 +148,12 @@ pub fn resolve<Item: Ord + Clone>(
             canonicalize(&mut resolved);
             rows[position].fixed = resolved;
         }
-        let edge_start = parent_offsets[position];
-        let edge_end = parent_offsets[position + 1];
+        let edge_start = parent_offsets[position] as usize;
+        let edge_end = parent_offsets[position + 1] as usize;
         for &parent in &parent_edges[edge_start..edge_end] {
-            remaining[parent] -= 1;
-            if remaining[parent] == 0 {
+            let parent_idx = parent as usize;
+            remaining[parent_idx] -= 1;
+            if remaining[parent_idx] == 0 {
                 ready.push(parent);
             }
         }
@@ -155,7 +164,7 @@ pub fn resolve<Item: Ord + Clone>(
                 .iter()
                 .enumerate()
                 .filter_map(|(position, &remaining)| {
-                    (remaining != 0).then_some((position, remaining))
+                    (remaining != 0).then_some((position, remaining as usize))
                 })
                 .collect(),
         ));
@@ -245,5 +254,32 @@ mod tests {
                 dependency: 1
             })
         );
+    }
+
+    #[test]
+    fn eighty_row_chain_with_pass_through_and_diamond_resolves_canonically() {
+        let mut rows = Vec::with_capacity(80);
+        // Row 0 joins row 1 and row 78 with duplicate dependency on row 1.
+        rows.push(row(&[900], &[Some(1), Some(78), Some(1)]));
+        // Rows 1..78 form a pass-through chain down to row 78, with row 40 adding item 400.
+        for idx in 1..78 {
+            if idx == 40 {
+                rows.push(row(&[400], &[Some(idx + 1)]));
+            } else {
+                rows.push(row(&[], &[Some(idx + 1)]));
+            }
+        }
+        // Row 78 depends on leaf row 79 and adds item 780.
+        rows.push(row(&[780], &[Some(79)]));
+        // Leaf row 79 has unsorted duplicate items.
+        rows.push(row(&[30, 10, 30, 20], &[]));
+
+        let result = resolve(rows).expect("80-row DAG resolves");
+        assert_eq!(result[79], [10, 20, 30]);
+        assert_eq!(result[78], [10, 20, 30, 780]);
+        assert_eq!(result[41], [10, 20, 30, 780]);
+        assert_eq!(result[40], [10, 20, 30, 400, 780]);
+        assert_eq!(result[1], [10, 20, 30, 400, 780]);
+        assert_eq!(result[0], [10, 20, 30, 400, 780, 900]);
     }
 }
