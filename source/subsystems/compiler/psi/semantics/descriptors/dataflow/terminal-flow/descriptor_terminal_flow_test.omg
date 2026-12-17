@@ -226,6 +226,38 @@ public machine test_captured_storage_source_and_native_address_borrows()
 
     let non_ref_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(false, 42u32, @exact_sources[..], true, 0u64, false);
     require_true(!non_ref_decision.valid);
+
+    // 5. 0ea03a3dee2: indexed loan of a FixedArray holding descriptors captures StorageAddress
+    //    under CAPTURE_PURPOSE_LOAN (`classify_borrowed_source_projection`), while native address /
+    //    reference establishment (`CAPTURE_PURPOSE_ADDRESS`) still rejects non-plain-owned arrays.
+    let descriptor_array_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: true,
+        is_byte_sequence: false,
+        is_plain_owned: false,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    let indexed_elem_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_RUNTIME_INDEX];
+    require_true(!|borrows|::classify_captured_storage_source(@indexed_elem_path[..], descriptor_array_facts).valid);
+    let loan_elem: |borrows|::CaptureClassification = |borrows|::classify_borrowed_source_projection(@indexed_elem_path[..], descriptor_array_facts);
+    require_true(loan_elem.valid && loan_elem.has_projection && loan_elem.prefix_length == 1u64 && loan_elem.backing == |borrows|::BACKING_STORAGE_ADDRESS);
+
+    // FixedRange recast on a non-plain-owned array and non-array non-plain-owned shapes still fail closed even for Loan.
+    require_true(!|borrows|::classify_borrowed_source_projection(@range_path[..], descriptor_array_facts).valid);
+    let non_array_non_plain: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: false,
+        is_byte_sequence: false,
+        is_plain_owned: false,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    require_true(!|borrows|::classify_borrowed_source_projection(@indexed_elem_path[..], non_array_non_plain).valid);
+    // Invalid purpose tag fails closed.
+    require_true(!|borrows|::classify_captured_storage_source_for_purpose(@indexed_elem_path[..], descriptor_array_facts, 99u32).valid);
 }
 
 public machine test_storage_and_writes_consumption_escape_and_invalidations()
