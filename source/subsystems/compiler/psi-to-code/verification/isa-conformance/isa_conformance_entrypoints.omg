@@ -1,0 +1,47 @@
+// Canonical facade entrypoints for the psi-to-native ISA conformance package.
+// Wires all 4 sibling modules (float_result_policy, isa_conformance, narrow_load, system_call).
+
+use float_result_policy.omg as float_policy;
+use isa_conformance.omg as harness;
+use narrow_load.omg as narrow;
+use system_call.omg as syscall;
+
+public machine isa_conformance_float_form_by_index(
+    form_index: u64
+) -> |float_policy|::FloatResultPolicyForm
+    reaches none
+{
+    |float_policy|::form_by_index(form_index)
+}
+
+public machine isa_conformance_float_form_is_binary32(
+    form: |float_policy|::FloatResultPolicyForm
+) -> bool
+    reaches none
+{
+    |float_policy|::form_is_binary32(form)
+}
+
+public machine isa_conformance_target_architecture(
+    target_profile: u8
+) -> u8
+    reaches none
+{
+    |harness|::target_architecture(target_profile)
+}
+
+public machine isa_conformance_narrow_load_family_for_width(
+    width: u16
+) -> u8
+    reaches none
+{
+    |narrow|::family_for_width(width)
+}
+
+public machine isa_conformance_representative_syscall_number(
+    case_index: u64
+) -> i64
+    reaches none
+{
+    |syscall|::representative_syscall_number(case_index)
+}

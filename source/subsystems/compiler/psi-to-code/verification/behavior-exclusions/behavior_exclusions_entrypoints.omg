@@ -1,0 +1,43 @@
+// Canonical facade entrypoints for the backend behavior-exclusions verification package.
+// Wires all 4 sibling modules (closure, exclusions, physical, receipt).
+
+use closure.omg as clo;
+use exclusions.omg as ex;
+use physical.omg as phys;
+use receipt.omg as rcpt;
+
+public machine behavior_exclusions_closure_verdict(
+    report: |clo|::ClosureReport
+) -> u8 {
+    |clo|::closure_verdict(report)
+}
+
+public machine behavior_exclusions_empty(
+) -> |ex|::BehaviorExclusions {
+    |ex|::exclusions_empty()
+}
+
+public machine behavior_exclusions_is_empty(
+    exclusions: |ex|::BehaviorExclusions
+) -> bool {
+    |ex|::exclusions_is_empty(exclusions)
+}
+
+public machine behavior_exclusions_validate_physical_authority_closure(
+    exclusions: |ex|::BehaviorExclusions,
+    leaves: @[|phys|::AuthorityClosureLeaf]
+) -> |phys|::PhysicalClosureResult {
+    |phys|::validate_physical_authority_closure(exclusions, leaves)
+}
+
+public machine behavior_exclusions_zero_digest32(
+) -> [u8; 32] {
+    |rcpt|::zero_digest32()
+}
+
+public machine behavior_exclusions_digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |rcpt|::digest32_eq(a, b)
+}
