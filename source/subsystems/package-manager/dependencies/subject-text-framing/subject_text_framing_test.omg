@@ -1087,3 +1087,326 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         }
     }
 }
+
+public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
+    mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
+
+    let app_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "app");
+    let prov_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "catalog_provider");
+    let member_dir: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "member_a");
+    let succ_path: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "stage2/build.omg");
+    let bundled_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "core");
+    let svc_a: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
+    let svc_b: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
+    let empty: |scw|::WireSpan = |scw|::empty_span();
+
+    let ws_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_WORKSPACE,
+        digest: make_digest(11u8),
+        field_a: empty,
+        field_b: empty,
+        field_c: empty,
+        has_port: false,
+        port: 0u16
+    };
+    let ws_res: |scw|::WireResolution = |scw|::WireResolution {
+        kind: |scw|::RES_WORKSPACE,
+        commit_hex: empty,
+        tree_hex: empty,
+        content: make_digest(22u8)
+    };
+    let app_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: |scw|::WirePackageKey { name: app_name, lineage: ws_lineage },
+        resolution: ws_res
+    };
+
+    let bun_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_BUNDLED,
+        digest: make_digest(33u8),
+        field_a: empty,
+        field_b: empty,
+        field_c: empty,
+        has_port: false,
+        port: 0u16
+    };
+    let bun_res: |scw|::WireResolution = |scw|::WireResolution {
+        kind: |scw|::RES_BUNDLED,
+        commit_hex: empty,
+        tree_hex: empty,
+        content: make_digest(44u8)
+    };
+    let prov_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: |scw|::WirePackageKey { name: prov_name, lineage: bun_lineage },
+        resolution: bun_res
+    };
+
+    let packages: [|scw|::WirePackageEntry; 2] = [
+        |scw|::WirePackageEntry {
+            source: app_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        },
+        |scw|::WirePackageEntry {
+            source: prov_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        }
+    ];
+    let authored: [|scw|::WireAuthoredUse; 0] = [];
+    let services: [|scw|::WireSpan; 2] = [svc_a, svc_b];
+    let edges: [|scw|::WireEdgeEntry; 0] = [];
+
+    let cat_req: |scw|::WireDepRequest = |scw|::WireDepRequest {
+        kind: |scw|::DEP_REQ_BUNDLED,
+        field_a: bundled_name,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        has_alias: false,
+        alias: empty
+    };
+    let prov_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
+        role: |scw|::ROLE_PACKAGE,
+        request_kind: |scw|::ROOT_REQ_BUNDLED,
+        field_a: bundled_name,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        workspace_lineage: ws_lineage,
+        source_context: zero_value::<[u8; 32]>(),
+        selected: prov_src
+    };
+    let prov_hdr_linux: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_LINUX_X86_64,
+        root: prov_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+    let prov_hdr_win: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_WINDOWS_X86_64,
+        root: prov_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+
+    let catalogs_linux: [|scw|::WireCatalogDependency; 2] = [
+        |scw|::WireCatalogDependency {
+            observer_kind: |scw|::CATALOG_OBSERVER_MEMBER,
+            observer_source: app_src,
+            observer_nav_kind: |scw|::NAV_MEMBER,
+            observer_nav_member: member_dir,
+            has_preparation: true,
+            preparation_stage: 2u64,
+            preparation_successor: succ_path,
+            ordinal: 0u64,
+            purpose: |scw|::PURPOSE_BUILD,
+            request: cat_req,
+            service_offset: 0u64,
+            service_count: 2u64,
+            provider_header: prov_hdr_linux,
+            provider_package_offset: 1u64,
+            provider_edge_offset: 0u64
+        },
+        |scw|::WireCatalogDependency {
+            observer_kind: |scw|::CATALOG_OBSERVER_WORKSPACE,
+            observer_source: app_src,
+            observer_nav_kind: |scw|::NAV_ROOT,
+            observer_nav_member: empty,
+            has_preparation: false,
+            preparation_stage: 0u64,
+            preparation_successor: empty,
+            ordinal: 1u64,
+            purpose: |scw|::PURPOSE_PRODUCT,
+            request: cat_req,
+            service_offset: 0u64,
+            service_count: 1u64,
+            provider_header: prov_hdr_linux,
+            provider_package_offset: 1u64,
+            provider_edge_offset: 0u64
+        }
+    ];
+    let catalogs_win: [|scw|::WireCatalogDependency; 2] = [
+        |scw|::WireCatalogDependency {
+            observer_kind: |scw|::CATALOG_OBSERVER_MEMBER,
+            observer_source: app_src,
+            observer_nav_kind: |scw|::NAV_MEMBER,
+            observer_nav_member: member_dir,
+            has_preparation: true,
+            preparation_stage: 2u64,
+            preparation_successor: succ_path,
+            ordinal: 0u64,
+            purpose: |scw|::PURPOSE_BUILD,
+            request: cat_req,
+            service_offset: 0u64,
+            service_count: 2u64,
+            provider_header: prov_hdr_win,
+            provider_package_offset: 1u64,
+            provider_edge_offset: 0u64
+        },
+        |scw|::WireCatalogDependency {
+            observer_kind: |scw|::CATALOG_OBSERVER_WORKSPACE,
+            observer_source: app_src,
+            observer_nav_kind: |scw|::NAV_ROOT,
+            observer_nav_member: empty,
+            has_preparation: false,
+            preparation_stage: 0u64,
+            preparation_successor: empty,
+            ordinal: 1u64,
+            purpose: |scw|::PURPOSE_PRODUCT,
+            request: cat_req,
+            service_offset: 0u64,
+            service_count: 1u64,
+            provider_header: prov_hdr_win,
+            provider_package_offset: 1u64,
+            provider_edge_offset: 0u64
+        }
+    ];
+
+    let top_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
+        role: |scw|::ROLE_WORKSPACE,
+        request_kind: |scw|::ROOT_REQ_WORKSPACE_MEMBER,
+        field_a: member_dir,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        workspace_lineage: ws_lineage,
+        source_context: make_digest(55u8),
+        selected: app_src
+    };
+    let top_hdr_linux: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_LINUX_X86_64,
+        root: top_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+    let top_hdr_win: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_WINDOWS_X86_64,
+        root: top_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+
+    mutable wire_linux: [u8; 8192] = zero_value::<[u8; 8192]>();
+    let enc_linux: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+        @top_hdr_linux,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs_linux[..],
+        2u64,
+        @pool[..],
+        8192u64,
+        @mutable wire_linux[..]
+    );
+    assert_true(enc_linux.status == |scw|::SCW_OK && enc_linux.written > 0u64);
+
+    mutable wire_win: [u8; 8192] = zero_value::<[u8; 8192]>();
+    let enc_win: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+        @top_hdr_win,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs_win[..],
+        2u64,
+        @pool[..],
+        8192u64,
+        @mutable wire_win[..]
+    );
+    assert_true(enc_win.status == |scw|::SCW_OK && enc_win.written > 0u64);
+
+    // 1. Recover + byte-exact verify the 2-catalog-dependency closure (member+prep + workspace+no-prep).
+    let limits: |scw|::WireLimits = |scw|::WireLimits {
+        maximum_record_bytes: 8192u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 32u64,
+        maximum_identity_bytes: 256u64,
+        maximum_request_bytes: 256u64
+    };
+    mutable rec_pkgs: [|scw|::WirePackageEntry; 8] = zero_value::<[|scw|::WirePackageEntry; 8]>();
+    mutable rec_auth: [|scw|::WireAuthoredUse; 8] = zero_value::<[|scw|::WireAuthoredUse; 8]>();
+    mutable rec_svcs: [|scw|::WireSpan; 8] = zero_value::<[|scw|::WireSpan; 8]>();
+    mutable rec_edges: [|scw|::WireEdgeEntry; 8] = zero_value::<[|scw|::WireEdgeEntry; 8]>();
+    mutable rec_cats: [|scw|::WireCatalogDependency; 4] = zero_value::<[|scw|::WireCatalogDependency; 4]>();
+    mutable rec_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
+
+    let rec: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+        @wire_linux[0u64..enc_linux.written],
+        limits,
+        @mutable rec_pkgs[..],
+        @mutable rec_auth[..],
+        @mutable rec_svcs[..],
+        @mutable rec_edges[..],
+        @mutable rec_cats[..],
+        @mutable rec_pool[..]
+    );
+    assert_true(rec.status == |scw|::SCW_OK);
+    assert_true(rec.catalog_count == 2u64);
+    assert_true(rec.total_packages == 3u64);
+    assert_true(rec.total_services == 3u64);
+    assert_true(rec_cats[0u64].observer_kind == |scw|::CATALOG_OBSERVER_MEMBER && rec_cats[0u64].has_preparation && rec_cats[0u64].preparation_stage == 2u64);
+    assert_true(span_matches(@rec_pool[0u64..rec.pool_used], rec_cats[0u64].preparation_successor, "stage2/build.omg"));
+    assert_true(rec_cats[1u64].observer_kind == |scw|::CATALOG_OBSERVER_WORKSPACE && !rec_cats[1u64].has_preparation && rec_cats[1u64].purpose == |scw|::PURPOSE_PRODUCT);
+    assert_true(rec_cats[0u64].provider_header.package_count == 1u64 && rec_cats[0u64].provider_package_offset == 1u64);
+    assert_true(rec_cats[1u64].provider_header.package_count == 1u64 && rec_cats[1u64].provider_package_offset == 2u64);
+
+    // 2. Positive same_source_graph across Linux & Windows targets (including nested providers!).
+    assert_true(|scw|::canonical_same_source_graph(@wire_linux[0u64..enc_linux.written], @wire_win[0u64..enc_win.written]));
+
+    // 3. Negative same_source_graph: changing catalog dependency purpose or max-reach breaks equality.
+    mutable diff_cats: [|scw|::WireCatalogDependency; 2] = catalogs_win;
+    diff_cats[0u64].service_count = 1u64;
+    mutable wire_diff: [u8; 8192] = zero_value::<[u8; 8192]>();
+    let enc_diff: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+        @top_hdr_win,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @diff_cats[..],
+        2u64,
+        @pool[..],
+        8192u64,
+        @mutable wire_diff[..]
+    );
+    assert_true(enc_diff.status == |scw|::SCW_OK);
+    assert_true(!|scw|::canonical_same_source_graph(@wire_linux[0u64..enc_linux.written], @wire_diff[0u64..enc_diff.written]));
+
+    // 4. Negative twin: nested catalog-dependencies inside a provider (depth > 1) fails closed with SCW_ERR_COUNT_LIMIT.
+    let nested_pos: u64 = find_pattern(@wire_linux[0u64..enc_linux.written], "catalog-dependencies 0");
+    assert_true(nested_pos < enc_linux.written);
+    mutable nested_bad: [u8; 8192] = wire_linux;
+    mutate_byte_at(@mutable nested_bad[..], nested_pos + 21u64, 49u8);
+    let rec_nested: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+        @nested_bad[0u64..enc_linux.written],
+        limits,
+        @mutable rec_pkgs[..],
+        @mutable rec_auth[..],
+        @mutable rec_svcs[..],
+        @mutable rec_edges[..],
+        @mutable rec_cats[..],
+        @mutable rec_pool[..]
+    );
+    assert_true(rec_nested.status == |scw|::SCW_ERR_COUNT_LIMIT);
+}

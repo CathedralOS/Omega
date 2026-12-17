@@ -191,6 +191,27 @@ public data WireSubjectHeader [copy] {
     edge_count: u64;
 }
 
+public const CATALOG_OBSERVER_MEMBER: u64 = 1u64;
+public const CATALOG_OBSERVER_WORKSPACE: u64 = 2u64;
+
+public data WireCatalogDependency [copy] {
+    observer_kind: u64;
+    observer_source: WireResolvedSource;
+    observer_nav_kind: u64;
+    observer_nav_member: WireSpan;
+    has_preparation: bool;
+    preparation_stage: u64;
+    preparation_successor: WireSpan;
+    ordinal: u64;
+    purpose: u64;
+    request: WireDepRequest;
+    service_offset: u64;
+    service_count: u64;
+    provider_header: WireSubjectHeader;
+    provider_package_offset: u64;
+    provider_edge_offset: u64;
+}
+
 public data SourceClosureEncodeResult [copy] {
     status: u64;
     written: u64;
@@ -200,6 +221,46 @@ public data SourceClosureRecoveryResult [copy] {
     status: u64;
     header: WireSubjectHeader;
     pool_used: u64;
+}
+
+public data SourceClosureCatalogRecoveryResult [copy] {
+    status: u64;
+    header: WireSubjectHeader;
+    catalog_count: u64;
+    total_packages: u64;
+    total_authored: u64;
+    total_services: u64;
+    total_edges: u64;
+    pool_used: u64;
+}
+
+data NavRead [copy] {
+    cursor: ReadCursor;
+    nav_kind: u64;
+    nav_member: WireSpan;
+}
+
+data PurposeRead [copy] {
+    status: u64;
+    purpose: u64;
+    next_pos: u64;
+}
+
+data SubjectCoreRead [copy] {
+    cursor: ReadCursor;
+    header: WireSubjectHeader;
+    pkg_used: u64;
+    authored_used: u64;
+    service_used: u64;
+    edge_used: u64;
+}
+
+data CatalogLoopRead [copy] {
+    cursor: ReadCursor;
+    pkg_used: u64;
+    authored_used: u64;
+    service_used: u64;
+    edge_used: u64;
 }
 
 data WriteState [copy] {
@@ -1079,6 +1140,34 @@ machine write_authored_scope_loop(
     }
 }
 
+machine write_navigation(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    pool: @[u8],
+    nav_kind: u64,
+    nav_member: WireSpan
+) -> WriteState {
+    match {
+        nav_kind == NAV_ROOT -> writer_row0(st, output, expected, "navigation root"),
+        nav_kind == NAV_MEMBER -> writer_row1_span(st, output, expected, "navigation member", pool, nav_member),
+        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+    }
+}
+
+machine write_purpose(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    purpose: u64
+) -> WriteState {
+    match {
+        purpose == PURPOSE_PRODUCT -> writer_row1_bytes(st, output, expected, "purpose", "product"),
+        purpose == PURPOSE_BUILD -> writer_row1_bytes(st, output, expected, "purpose", "build"),
+        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+    }
+}
+
 machine write_packages_loop(
     st: WriteState,
     output: @mutable [u8],
@@ -1087,24 +1176,22 @@ machine write_packages_loop(
     packages: @[WirePackageEntry],
     authored: @[WireAuthoredUse],
     services: @[WireSpan],
-    pkg_index: u64,
+    base_offset: u64,
+    rel_index: u64,
     pkg_count: u64
 ) -> WriteState
-    requires pkg_count <= packages.length
-    requires pkg_index <= pkg_count
-    terminates by pkg_count - pkg_index
+    requires base_offset <= packages.length
+    requires pkg_count <= packages.length - base_offset
+    requires rel_index <= pkg_count
+    terminates by pkg_count - rel_index
 {
-    transition pkg_index < pkg_count && st.status == SCW_OK {
+    transition rel_index < pkg_count && st.status == SCW_OK {
         false -> st,
         true -> {
-            let pkg: WirePackageEntry = packages[pkg_index];
+            let pkg: WirePackageEntry = packages[base_offset + rel_index];
             let s1: WriteState = writer_row0(st, output, expected, "package");
             let s2: WriteState = write_source(s1, output, expected, pool, @pkg.source);
-            let s3: WriteState = match {
-                pkg.nav_kind == NAV_ROOT -> writer_row0(s2, output, expected, "navigation root"),
-                pkg.nav_kind == NAV_MEMBER -> writer_row1_span(s2, output, expected, "navigation member", pool, pkg.nav_member),
-                _ -> write_fail(s2, SCW_ERR_INVALID_FRAMING)
-            };
+            let s3: WriteState = write_navigation(s2, output, expected, pool, pkg.nav_kind, pkg.nav_member);
             let prod_off: u64 = pkg.product_offset;
             let prod_cnt: u64 = pkg.product_count;
             let bld_off: u64 = pkg.build_offset;
@@ -1116,7 +1203,7 @@ machine write_packages_loop(
                     let s5: WriteState = write_authored_scope_loop(s4, output, expected, pool, authored, services, prod_off, 0u64, prod_cnt);
                     let s6: WriteState = writer_number_row(s5, output, expected, "authored-build", bld_cnt);
                     let s7: WriteState = write_authored_scope_loop(s6, output, expected, pool, authored, services, bld_off, 0u64, bld_cnt);
-                    write_packages_loop(s7, output, expected, pool, packages, authored, services, pkg_index + 1u64, pkg_count)
+                    write_packages_loop(s7, output, expected, pool, packages, authored, services, base_offset, rel_index + 1u64, pkg_count)
                 }
             }
         }
@@ -1129,40 +1216,40 @@ machine write_edges_loop(
     expected: @[u8],
     pool: @[u8],
     edges: @[WireEdgeEntry],
-    edge_index: u64,
+    base_offset: u64,
+    rel_index: u64,
     edge_count: u64
 ) -> WriteState
-    requires edge_count <= edges.length
-    requires edge_index <= edge_count
-    terminates by edge_count - edge_index
+    requires base_offset <= edges.length
+    requires edge_count <= edges.length - base_offset
+    requires rel_index <= edge_count
+    terminates by edge_count - rel_index
 {
-    transition edge_index < edge_count && st.status == SCW_OK {
+    transition rel_index < edge_count && st.status == SCW_OK {
         false -> st,
         true -> {
-            let e: WireEdgeEntry = edges[edge_index];
+            let e: WireEdgeEntry = edges[base_offset + rel_index];
             let s1: WriteState = writer_row0(st, output, expected, "edge");
             let s2: WriteState = writer_row0(s1, output, expected, "requester");
             let s3: WriteState = write_key(s2, output, expected, pool, @e.requester);
-            let s4: WriteState = match {
-                e.purpose == PURPOSE_PRODUCT -> writer_row1_bytes(s3, output, expected, "purpose", "product"),
-                e.purpose == PURPOSE_BUILD -> writer_row1_bytes(s3, output, expected, "purpose", "build"),
-                _ -> write_fail(s3, SCW_ERR_INVALID_FRAMING)
-            };
+            let s4: WriteState = write_purpose(s3, output, expected, e.purpose);
             let s5: WriteState = writer_number_row(s4, output, expected, "ordinal", e.ordinal);
             let s6: WriteState = write_dep_request(s5, output, expected, pool, @e.request);
             let s7: WriteState = writer_row1_span(s6, output, expected, "resolved-alias", pool, e.resolved_alias);
             let s8: WriteState = writer_row0(s7, output, expected, "selected");
             let s9: WriteState = write_source(s8, output, expected, pool, @e.selected);
-            write_edges_loop(s9, output, expected, pool, edges, edge_index + 1u64, edge_count)
+            write_edges_loop(s9, output, expected, pool, edges, base_offset, rel_index + 1u64, edge_count)
         }
     }
 }
 
-machine write_subject_v8(
+machine write_subject_core_v8(
     st: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     header: @WireSubjectHeader,
+    pkg_offset: u64,
+    edge_offset: u64,
     packages: @[WirePackageEntry],
     authored: @[WireAuthoredUse],
     services: @[WireSpan],
@@ -1172,21 +1259,200 @@ machine write_subject_v8(
     transition header.target_id < TARGET_ALPHA_BOOTSTRAP || header.target_id > MAX_TARGET_ID {
         true -> write_fail(st, SCW_ERR_UNKNOWN_TARGET),
         false -> {
-            transition header.package_count > packages.length || header.edge_count > edges.length {
-                true -> write_fail(st, SCW_ERR_COUNT_LIMIT),
-                false -> {
+            let pkg_cnt: u64 = header.package_count;
+            let edge_cnt: u64 = header.edge_count;
+            transition pkg_offset <= packages.length && pkg_cnt <= packages.length - pkg_offset && edge_offset <= edges.length && edge_cnt <= edges.length - edge_offset {
+                false -> write_fail(st, SCW_ERR_COUNT_LIMIT),
+                true -> {
                     let s1: WriteState = writer_number_row(st, output, expected, "omega-source-closure", SOURCE_CLOSURE_TEXT_VERSION);
                     let s2: WriteState = writer_row1_bytes(s1, output, expected, "target", target_profile_identity(header.target_id));
                     let s3: WriteState = write_root(s2, output, expected, pool, @header.root);
-                    let s4: WriteState = writer_number_row(s3, output, expected, "packages", header.package_count);
-                    let s5: WriteState = write_packages_loop(s4, output, expected, pool, packages, authored, services, 0u64, header.package_count);
-                    let s6: WriteState = writer_number_row(s5, output, expected, "edges", header.edge_count);
-                    let s7: WriteState = write_edges_loop(s6, output, expected, pool, edges, 0u64, header.edge_count);
-                    let s8: WriteState = writer_number_row(s7, output, expected, "catalog-dependencies", 0u64);
-                    writer_row0(s8, output, expected, "end")
+                    let s4: WriteState = writer_number_row(s3, output, expected, "packages", pkg_cnt);
+                    let s5: WriteState = write_packages_loop(s4, output, expected, pool, packages, authored, services, pkg_offset, 0u64, pkg_cnt);
+                    let s6: WriteState = writer_number_row(s5, output, expected, "edges", edge_cnt);
+                    write_edges_loop(s6, output, expected, pool, edges, edge_offset, 0u64, edge_cnt)
                 }
             }
         }
+    }
+}
+
+machine write_subject_no_catalog_v8(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    header: @WireSubjectHeader,
+    pkg_offset: u64,
+    edge_offset: u64,
+    packages: @[WirePackageEntry],
+    authored: @[WireAuthoredUse],
+    services: @[WireSpan],
+    edges: @[WireEdgeEntry],
+    pool: @[u8]
+) -> WriteState {
+    let s1: WriteState = write_subject_core_v8(st, output, expected, header, pkg_offset, edge_offset, packages, authored, services, edges, pool);
+    let s2: WriteState = writer_number_row(s1, output, expected, "catalog-dependencies", 0u64);
+    writer_row0(s2, output, expected, "end")
+}
+
+machine write_catalog_observer(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    pool: @[u8],
+    dep: @WireCatalogDependency
+) -> WriteState {
+    match {
+        dep.observer_kind == CATALOG_OBSERVER_MEMBER -> {
+            let s1: WriteState = writer_row0(st, output, expected, "observer member");
+            let s2: WriteState = write_source(s1, output, expected, pool, @dep.observer_source);
+            write_navigation(s2, output, expected, pool, dep.observer_nav_kind, dep.observer_nav_member)
+        },
+        dep.observer_kind == CATALOG_OBSERVER_WORKSPACE -> {
+            transition !lineage_matches_resolution(dep.observer_source.key.lineage.kind, dep.observer_source.resolution.kind) {
+                true -> write_fail(st, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
+                false -> {
+                    let s1: WriteState = writer_row0(st, output, expected, "observer workspace");
+                    let s2: WriteState = write_lineage(s1, output, expected, pool, @dep.observer_source.key.lineage);
+                    write_resolution(s2, output, expected, pool, @dep.observer_source.resolution)
+                }
+            }
+        },
+        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+    }
+}
+
+machine write_catalog_dependencies_loop(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    pool: @[u8],
+    packages: @[WirePackageEntry],
+    authored: @[WireAuthoredUse],
+    services: @[WireSpan],
+    edges: @[WireEdgeEntry],
+    catalogs: @[WireCatalogDependency],
+    cat_index: u64,
+    cat_count: u64
+) -> WriteState
+    requires cat_count <= catalogs.length
+    requires cat_index <= cat_count
+    terminates by cat_count - cat_index
+{
+    transition cat_index < cat_count && st.status == SCW_OK {
+        false -> st,
+        true -> {
+            let dep: WireCatalogDependency = catalogs[cat_index];
+            let s1: WriteState = writer_row0(st, output, expected, "catalog-dependency");
+            let s2: WriteState = write_catalog_observer(s1, output, expected, pool, @dep);
+            let s3: WriteState = match dep.has_preparation {
+                false -> writer_number_row(s2, output, expected, "preparing", 0u64),
+                true -> {
+                    let p1: WriteState = writer_number_row(s2, output, expected, "preparing", 1u64);
+                    let p2: WriteState = writer_number_row(p1, output, expected, "stage", dep.preparation_stage);
+                    writer_row1_span(p2, output, expected, "successor", pool, dep.preparation_successor)
+                }
+            };
+            let s4: WriteState = writer_number_row(s3, output, expected, "ordinal", dep.ordinal);
+            let s5: WriteState = write_purpose(s4, output, expected, dep.purpose);
+            let s6: WriteState = write_dep_request(s5, output, expected, pool, @dep.request);
+            let s7: WriteState = writer_number_row(s6, output, expected, "max-reach", dep.service_count);
+            let srv_off: u64 = dep.service_offset;
+            let srv_cnt: u64 = dep.service_count;
+            transition srv_off <= services.length && srv_cnt <= services.length - srv_off {
+                false -> write_fail(s7, SCW_ERR_INVALID_FRAMING),
+                true -> {
+                    let s8: WriteState = write_services_loop(s7, output, expected, pool, services, srv_off, 0u64, srv_cnt);
+                    let s9: WriteState = write_subject_no_catalog_v8(
+                        s8,
+                        output,
+                        expected,
+                        @dep.provider_header,
+                        dep.provider_package_offset,
+                        dep.provider_edge_offset,
+                        packages,
+                        authored,
+                        services,
+                        edges,
+                        pool
+                    );
+                    write_catalog_dependencies_loop(s9, output, expected, pool, packages, authored, services, edges, catalogs, cat_index + 1u64, cat_count)
+                }
+            }
+        }
+    }
+}
+
+machine write_subject_with_catalog_v8(
+    st: WriteState,
+    output: @mutable [u8],
+    expected: @[u8],
+    header: @WireSubjectHeader,
+    packages: @[WirePackageEntry],
+    authored: @[WireAuthoredUse],
+    services: @[WireSpan],
+    edges: @[WireEdgeEntry],
+    catalogs: @[WireCatalogDependency],
+    catalog_count: u64,
+    pool: @[u8]
+) -> WriteState {
+    transition catalog_count > catalogs.length {
+        true -> write_fail(st, SCW_ERR_COUNT_LIMIT),
+        false -> {
+            let s1: WriteState = write_subject_core_v8(st, output, expected, header, 0u64, 0u64, packages, authored, services, edges, pool);
+            let s2: WriteState = writer_number_row(s1, output, expected, "catalog-dependencies", catalog_count);
+            let s3: WriteState = write_catalog_dependencies_loop(s2, output, expected, pool, packages, authored, services, edges, catalogs, 0u64, catalog_count);
+            writer_row0(s3, output, expected, "end")
+        }
+    }
+}
+
+// Encodes canonical `omega-source-closure 8` bytes including 0..=N catalog
+// dependencies and their 1-level provider subjects into `output`.
+public machine encode_source_closure_v8_with_catalog(
+    header: @WireSubjectHeader,
+    packages: @[WirePackageEntry],
+    authored: @[WireAuthoredUse],
+    services: @[WireSpan],
+    edges: @[WireEdgeEntry],
+    catalogs: @[WireCatalogDependency],
+    catalog_count: u64,
+    pool: @[u8],
+    maximum_record_bytes: u64,
+    output: @mutable [u8]
+) -> SourceClosureEncodeResult
+    ensures result.written <= output.length
+{
+    let empty_exp: [u8; 0] = [];
+    let st0: WriteState = WriteState {
+        status: SCW_OK,
+        pos: 0u64,
+        verifying: false,
+        maximum: maximum_record_bytes
+    };
+    let done: WriteState = write_subject_with_catalog_v8(
+        st0,
+        output,
+        @empty_exp[..],
+        header,
+        packages,
+        authored,
+        services,
+        edges,
+        catalogs,
+        catalog_count,
+        pool
+    );
+    transition done.status == SCW_OK && done.pos <= output.length {
+        true -> SourceClosureEncodeResult { status: SCW_OK, written: done.pos },
+        false ->
+            SourceClosureEncodeResult {
+                status: match done.status == SCW_OK {
+                    true -> SCW_ERR_RECORD_LIMIT,
+                    false -> done.status
+                },
+                written: 0u64
+            }
     }
 }
 
@@ -1204,25 +1470,8 @@ public machine encode_source_closure_v8(
 ) -> SourceClosureEncodeResult
     ensures result.written <= output.length
 {
-    let empty_exp: [u8; 0] = [];
-    let st0: WriteState = WriteState {
-        status: SCW_OK,
-        pos: 0u64,
-        verifying: false,
-        maximum: maximum_record_bytes
-    };
-    let done: WriteState = write_subject_v8(st0, output, @empty_exp[..], header, packages, authored, services, edges, pool);
-    transition done.status == SCW_OK && done.pos <= output.length {
-        true -> SourceClosureEncodeResult { status: SCW_OK, written: done.pos },
-        false ->
-            SourceClosureEncodeResult {
-                status: match done.status == SCW_OK {
-                    true -> SCW_ERR_RECORD_LIMIT,
-                    false -> done.status
-                },
-                written: 0u64
-            }
-    }
+    let empty_catalogs: [WireCatalogDependency; 0] = [];
+    encode_source_closure_v8_with_catalog(header, packages, authored, services, edges, @empty_catalogs[..], 0u64, pool, maximum_record_bytes, output)
 }
 
 // =========================================================================
@@ -2959,10 +3208,115 @@ machine read_authored_scope(
     }
 }
 
+machine read_navigation(
+    text: @[u8],
+    cur: ReadCursor,
+    limits: WireLimits,
+    pool_out: @mutable [u8]
+) -> NavRead
+    requires cur.pos <= text.length
+    requires cur.pool_used <= pool_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length
+{
+    let nh: AtomRead = expect_atom(text, cur.pos, "navigation");
+    transition nh.status != SCW_OK {
+        true -> NavRead {
+                cursor: cursor_err(cur, nh.status),
+                nav_kind: 0u64,
+                nav_member: empty_span()
+            },
+        false -> {
+            let nt: AtomRead = read_atom(text, nh.next_pos);
+            transition nt.status != SCW_OK {
+                true -> NavRead {
+                        cursor: cursor_err(cur, nt.status),
+                        nav_kind: 0u64,
+                        nav_member: empty_span()
+                    },
+                false -> {
+                    let nb: @[u8] = slice_span(text, nt.start, nt.length);
+                    let is_root_nav: bool = bytes_equal(nb, "root");
+                    transition !is_root_nav && !bytes_equal(nb, "member") {
+                        true -> NavRead {
+                                cursor: cursor_err(cur, SCW_ERR_INVALID_FRAMING),
+                                nav_kind: 0u64,
+                                nav_member: empty_span()
+                            },
+                        false -> {
+                            transition is_root_nav {
+                                true ->
+                                    NavRead {
+                                        cursor: ReadCursor { status: SCW_OK, pos: nt.next_pos, pool_used: cur.pool_used },
+                                        nav_kind: NAV_ROOT,
+                                        nav_member: empty_span()
+                                    },
+                                false -> {
+                                    let qm: QuotedRead = read_quoted_into_pool(text, nt.next_pos, limits.maximum_request_bytes, pool_out, cur.pool_used);
+                                    transition qm.status != SCW_OK {
+                                        true -> NavRead {
+                                                cursor: cursor_err(cur, qm.status),
+                                                nav_kind: 0u64,
+                                                nav_member: empty_span()
+                                            },
+                                        false ->
+                                            NavRead {
+                                                cursor: ReadCursor { status: SCW_OK, pos: qm.next_pos, pool_used: qm.pool_used },
+                                                nav_kind: NAV_MEMBER,
+                                                nav_member: qm.span
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_purpose(
+    text: @[u8],
+    pos: u64
+) -> PurposeRead
+    requires pos <= text.length
+    ensures result.next_pos <= text.length
+{
+    let ph: AtomRead = expect_atom(text, pos, "purpose");
+    transition ph.status != SCW_OK {
+        true -> PurposeRead { status: ph.status, purpose: 0u64, next_pos: pos },
+        false -> {
+            mutable purp_buf: [u8; 16] = zero_value::<[u8; 16]>();
+            let qp: QuotedRead = read_quoted_into_pool(text, ph.next_pos, 16u64, @mutable purp_buf[..], 0u64);
+            transition qp.status != SCW_OK {
+                true -> PurposeRead { status: qp.status, purpose: 0u64, next_pos: pos },
+                false -> {
+                    let pslice: @[u8] = @purp_buf[0u64..qp.span.length];
+                    let purpose: u64 = match {
+                        bytes_equal(pslice, "product") -> PURPOSE_PRODUCT,
+                        bytes_equal(pslice, "build") -> PURPOSE_BUILD,
+                        _ -> 255u64
+                    };
+                    transition purpose > PURPOSE_BUILD {
+                        true -> PurposeRead {
+                                status: SCW_ERR_INVALID_FRAMING,
+                                purpose: 0u64,
+                                next_pos: pos
+                            },
+                        false -> PurposeRead { status: SCW_OK, purpose: purpose, next_pos: qp.next_pos }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine read_packages_loop(
     text: @[u8],
     cur: ReadCursor,
-    pkg_index: u64,
+    base_offset: u64,
+    rel_index: u64,
     pkg_count: u64,
     authored_used: u64,
     service_used: u64,
@@ -2974,17 +3328,18 @@ machine read_packages_loop(
 ) -> PackagesLoopRead
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
-    requires pkg_count <= packages_out.length
-    requires pkg_index <= pkg_count
+    requires base_offset <= packages_out.length
+    requires pkg_count <= packages_out.length - base_offset
+    requires rel_index <= pkg_count
     requires authored_used <= authored_out.length
     requires service_used <= services_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
-    terminates by pkg_count - pkg_index
+    terminates by pkg_count - rel_index
 {
-    transition pkg_index < pkg_count {
+    transition rel_index < pkg_count {
         false -> PackagesLoopRead {
                 cursor: cur,
                 authored_used: authored_used,
@@ -3007,122 +3362,201 @@ machine read_packages_loop(
                                 service_used: service_used
                             },
                         false -> {
-                            let nh: AtomRead = expect_atom(text, sr.cursor.pos, "navigation");
-                            transition nh.status != SCW_OK {
+                            let nav: NavRead = read_navigation(text, sr.cursor, limits, pool_out);
+                            transition nav.cursor.status != SCW_OK {
                                 true -> PackagesLoopRead {
-                                        cursor: cursor_err(sr.cursor, nh.status),
+                                        cursor: nav.cursor,
                                         authored_used: authored_used,
                                         service_used: service_used
                                     },
                                 false -> {
-                                    let nt: AtomRead = read_atom(text, nh.next_pos);
-                                    transition nt.status != SCW_OK {
-                                        true ->
-                                            PackagesLoopRead {
-                                                cursor: cursor_err(sr.cursor, nt.status),
+                                    let prod_res: AuthoredScopeRead = read_authored_scope(
+                                        text,
+                                        nav.cursor,
+                                        "authored",
+                                        authored_used,
+                                        service_used,
+                                        limits,
+                                        pool_out,
+                                        authored_out,
+                                        services_out
+                                    );
+                                    transition prod_res.cursor.status != SCW_OK {
+                                        true -> PackagesLoopRead {
+                                                cursor: prod_res.cursor,
                                                 authored_used: authored_used,
                                                 service_used: service_used
                                             },
                                         false -> {
-                                            let nb: @[u8] = slice_span(text, nt.start, nt.length);
-                                            let is_root_nav: bool = bytes_equal(nb, "root");
-                                            transition !is_root_nav && !bytes_equal(nb, "member") {
-                                                true ->
-                                                    PackagesLoopRead {
-                                                        cursor: cursor_err(sr.cursor, SCW_ERR_INVALID_FRAMING),
+                                            let bld_res: AuthoredScopeRead = read_authored_scope(
+                                                text,
+                                                prod_res.cursor,
+                                                "authored-build",
+                                                prod_res.authored_used,
+                                                prod_res.service_used,
+                                                limits,
+                                                pool_out,
+                                                authored_out,
+                                                services_out
+                                            );
+                                            transition bld_res.cursor.status != SCW_OK {
+                                                true -> PackagesLoopRead {
+                                                        cursor: bld_res.cursor,
                                                         authored_used: authored_used,
                                                         service_used: service_used
                                                     },
                                                 false -> {
-                                                    let qm: QuotedRead = match is_root_nav {
-                                                        true ->
-                                                            QuotedRead {
-                                                                status: SCW_OK,
-                                                                span: empty_span(),
-                                                                next_pos: nt.next_pos,
-                                                                pool_used: sr.cursor.pool_used
-                                                            },
-                                                        false ->
-                                                            read_quoted_into_pool(
-                                                                text,
-                                                                nt.next_pos,
-                                                                limits.maximum_request_bytes,
-                                                                pool_out,
-                                                                sr.cursor.pool_used
-                                                            )
+                                                    packages_out[base_offset + rel_index] = WirePackageEntry {
+                                                        source: sr.source,
+                                                        nav_kind: nav.nav_kind,
+                                                        nav_member: nav.nav_member,
+                                                        product_offset: authored_used,
+                                                        product_count: prod_res.scope_count,
+                                                        build_offset: prod_res.authored_used,
+                                                        build_count: bld_res.scope_count
                                                     };
-                                                    transition qm.status != SCW_OK {
-                                                        true ->
-                                                            PackagesLoopRead {
-                                                                cursor: cursor_err(sr.cursor, qm.status),
-                                                                authored_used: authored_used,
-                                                                service_used: service_used
-                                                            },
+                                                    read_packages_loop(
+                                                        text,
+                                                        bld_res.cursor,
+                                                        base_offset,
+                                                        rel_index + 1u64,
+                                                        pkg_count,
+                                                        bld_res.authored_used,
+                                                        bld_res.service_used,
+                                                        limits,
+                                                        pool_out,
+                                                        packages_out,
+                                                        authored_out,
+                                                        services_out
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_edges_loop(
+    text: @[u8],
+    cur: ReadCursor,
+    base_offset: u64,
+    rel_index: u64,
+    edge_count: u64,
+    limits: WireLimits,
+    pool_out: @mutable [u8],
+    edges_out: @mutable [WireEdgeEntry]
+) -> ReadCursor
+    requires cur.pos <= text.length
+    requires cur.pool_used <= pool_out.length
+    requires base_offset <= edges_out.length
+    requires edge_count <= edges_out.length - base_offset
+    requires rel_index <= edge_count
+    ensures result.pos <= text.length
+    ensures result.pool_used <= pool_out.length
+    terminates by edge_count - rel_index
+{
+    transition rel_index < edge_count {
+        false -> cur,
+        true -> {
+            let eh: AtomRead = expect_atom(text, cur.pos, "edge");
+            transition eh.status != SCW_OK {
+                true -> cursor_err(cur, eh.status),
+                false -> {
+                    let rh: AtomRead = expect_atom(text, eh.next_pos, "requester");
+                    transition rh.status != SCW_OK {
+                        true -> cursor_err(cur, rh.status),
+                        false -> {
+                            let kr: KeyRead = read_key(text, ReadCursor { status: SCW_OK, pos: rh.next_pos, pool_used: cur.pool_used }, limits, pool_out);
+                            transition kr.cursor.status != SCW_OK {
+                                true -> kr.cursor,
+                                false -> {
+                                    let pr: PurposeRead = read_purpose(text, kr.cursor.pos);
+                                    transition pr.status != SCW_OK {
+                                        true -> cursor_err(kr.cursor, pr.status),
+                                        false -> {
+                                            let oh: AtomRead = expect_atom(text, pr.next_pos, "ordinal");
+                                            transition oh.status != SCW_OK {
+                                                true -> cursor_err(kr.cursor, oh.status),
+                                                false -> {
+                                                    let ord: U64Read = read_number(text, oh.next_pos, 4294967295u64);
+                                                    transition ord.status != SCW_OK {
+                                                        true -> cursor_err(kr.cursor, ord.status),
                                                         false -> {
-                                                            let prod_res: AuthoredScopeRead = read_authored_scope(
+                                                            let dr: DepReqRead = read_dep_request(
                                                                 text,
-                                                                ReadCursor { status: SCW_OK, pos: qm.next_pos, pool_used: qm.pool_used },
-                                                                "authored",
-                                                                authored_used,
-                                                                service_used,
+                                                                ReadCursor {
+                                                                    status: SCW_OK,
+                                                                    pos: ord.next_pos,
+                                                                    pool_used: kr.cursor.pool_used
+                                                                },
                                                                 limits,
-                                                                pool_out,
-                                                                authored_out,
-                                                                services_out
+                                                                pool_out
                                                             );
-                                                            transition prod_res.cursor.status != SCW_OK {
-                                                                true ->
-                                                                    PackagesLoopRead {
-                                                                        cursor: prod_res.cursor,
-                                                                        authored_used: authored_used,
-                                                                        service_used: service_used
-                                                                    },
+                                                            transition dr.cursor.status != SCW_OK {
+                                                                true -> dr.cursor,
                                                                 false -> {
-                                                                    let bld_res: AuthoredScopeRead = read_authored_scope(
-                                                                        text,
-                                                                        prod_res.cursor,
-                                                                        "authored-build",
-                                                                        prod_res.authored_used,
-                                                                        prod_res.service_used,
-                                                                        limits,
-                                                                        pool_out,
-                                                                        authored_out,
-                                                                        services_out
-                                                                    );
-                                                                    transition bld_res.cursor.status != SCW_OK {
-                                                                        true ->
-                                                                            PackagesLoopRead {
-                                                                                cursor: bld_res.cursor,
-                                                                                authored_used: authored_used,
-                                                                                service_used: service_used
-                                                                            },
+                                                                    let ah: AtomRead = expect_atom(text, dr.cursor.pos, "resolved-alias");
+                                                                    transition ah.status != SCW_OK {
+                                                                        true -> cursor_err(dr.cursor, ah.status),
                                                                         false -> {
-                                                                            let nav_kind: u64 = match is_root_nav {
-                                                                                true -> NAV_ROOT,
-                                                                                false -> NAV_MEMBER
-                                                                            };
-                                                                            packages_out[pkg_index] = WirePackageEntry {
-                                                                                source: sr.source,
-                                                                                nav_kind: nav_kind,
-                                                                                nav_member: qm.span,
-                                                                                product_offset: authored_used,
-                                                                                product_count: prod_res.scope_count,
-                                                                                build_offset: prod_res.authored_used,
-                                                                                build_count: bld_res.scope_count
-                                                                            };
-                                                                            read_packages_loop(
+                                                                            let qa: QuotedRead = read_quoted_into_pool(
                                                                                 text,
-                                                                                bld_res.cursor,
-                                                                                pkg_index + 1u64,
-                                                                                pkg_count,
-                                                                                bld_res.authored_used,
-                                                                                bld_res.service_used,
-                                                                                limits,
+                                                                                ah.next_pos,
+                                                                                limits.maximum_identity_bytes,
                                                                                 pool_out,
-                                                                                packages_out,
-                                                                                authored_out,
-                                                                                services_out
-                                                                            )
+                                                                                dr.cursor.pool_used
+                                                                            );
+                                                                            transition qa.status != SCW_OK {
+                                                                                true -> cursor_err(dr.cursor, qa.status),
+                                                                                false -> {
+                                                                                    let sh: AtomRead = expect_atom(text, qa.next_pos, "selected");
+                                                                                    transition sh.status != SCW_OK {
+                                                                                        true -> cursor_err(dr.cursor, sh.status),
+                                                                                        false -> {
+                                                                                            let sr: SourceRead = read_source(
+                                                                                                text,
+                                                                                                ReadCursor {
+                                                                                                    status: SCW_OK,
+                                                                                                    pos: sh.next_pos,
+                                                                                                    pool_used: qa.pool_used
+                                                                                                },
+                                                                                                limits,
+                                                                                                pool_out
+                                                                                            );
+                                                                                            transition sr.cursor.status != SCW_OK {
+                                                                                                true -> sr.cursor,
+                                                                                                false -> {
+                                                                                                    edges_out[base_offset + rel_index] = WireEdgeEntry {
+                                                                                                        requester: kr.key,
+                                                                                                        purpose: pr.purpose,
+                                                                                                        ordinal: ord.value,
+                                                                                                        request: dr.request,
+                                                                                                        resolved_alias: qa.span,
+                                                                                                        selected: sr.source
+                                                                                                    };
+                                                                                                    read_edges_loop(
+                                                                                                        text,
+                                                                                                        sr.cursor,
+                                                                                                        base_offset,
+                                                                                                        rel_index + 1u64,
+                                                                                                        edge_count,
+                                                                                                        limits,
+                                                                                                        pool_out,
+                                                                                                        edges_out
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -3143,129 +3577,789 @@ machine read_packages_loop(
     }
 }
 
-machine read_edges_loop(
+machine subject_core_err(
+    cur: ReadCursor,
+    status: u64,
+    pkg_used: u64,
+    authored_used: u64,
+    service_used: u64,
+    edge_used: u64
+) -> SubjectCoreRead
+    ensures result.cursor.pos == cur.pos
+    ensures result.cursor.pool_used == cur.pool_used
+    ensures result.pkg_used == pkg_used
+    ensures result.authored_used == authored_used
+    ensures result.service_used == service_used
+    ensures result.edge_used == edge_used
+{
+    SubjectCoreRead {
+        cursor: cursor_err(cur, status),
+        header: zero_value::<WireSubjectHeader>(),
+        pkg_used: pkg_used,
+        authored_used: authored_used,
+        service_used: service_used,
+        edge_used: edge_used
+    }
+}
+
+machine read_subject_core_v8(
     text: @[u8],
     cur: ReadCursor,
-    edge_index: u64,
-    edge_count: u64,
+    pkg_used: u64,
+    authored_used: u64,
+    service_used: u64,
+    edge_used: u64,
     limits: WireLimits,
     pool_out: @mutable [u8],
+    packages_out: @mutable [WirePackageEntry],
+    authored_out: @mutable [WireAuthoredUse],
+    services_out: @mutable [WireSpan],
     edges_out: @mutable [WireEdgeEntry]
-) -> ReadCursor
+) -> SubjectCoreRead
     requires cur.pos <= text.length
     requires cur.pool_used <= pool_out.length
-    requires edge_count <= edges_out.length
-    requires edge_index <= edge_count
-    ensures result.pos <= text.length
-    ensures result.pool_used <= pool_out.length
-    terminates by edge_count - edge_index
+    requires pkg_used <= packages_out.length
+    requires authored_used <= authored_out.length
+    requires service_used <= services_out.length
+    requires edge_used <= edges_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length
+    ensures result.pkg_used <= packages_out.length
+    ensures result.authored_used <= authored_out.length
+    ensures result.service_used <= services_out.length
+    ensures result.edge_used <= edges_out.length
 {
-    transition edge_index < edge_count {
-        false -> cur,
-        true -> {
-            let eh: AtomRead = expect_atom(text, cur.pos, "edge");
-            transition eh.status != SCW_OK {
-                true -> cursor_err(cur, eh.status),
+    let h1: AtomRead = expect_atom(text, cur.pos, "omega-source-closure");
+    transition h1.status != SCW_OK {
+        true -> subject_core_err(cur, h1.status, pkg_used, authored_used, service_used, edge_used),
+        false -> {
+            let ver: U64Read = read_number(text, h1.next_pos, 18446744073709551615u64);
+            transition ver.status != SCW_OK || ver.value != SOURCE_CLOSURE_TEXT_VERSION {
+                true -> subject_core_err(cur, SCW_ERR_UNSUPPORTED_VERSION, pkg_used, authored_used, service_used, edge_used),
                 false -> {
-                    let rh: AtomRead = expect_atom(text, eh.next_pos, "requester");
-                    transition rh.status != SCW_OK {
-                        true -> cursor_err(cur, rh.status),
+                    let th: AtomRead = expect_atom(text, ver.next_pos, "target");
+                    transition th.status != SCW_OK {
+                        true -> subject_core_err(cur, th.status, pkg_used, authored_used, service_used, edge_used),
                         false -> {
-                            let kr: KeyRead = read_key(text, ReadCursor { status: SCW_OK, pos: rh.next_pos, pool_used: cur.pool_used }, limits, pool_out);
-                            transition kr.cursor.status != SCW_OK {
-                                true -> kr.cursor,
+                            mutable tgt_buf: [u8; 64] = zero_value::<[u8; 64]>();
+                            let qt: QuotedRead = read_quoted_into_pool(text, th.next_pos, 64u64, @mutable tgt_buf[..], 0u64);
+                            transition qt.status != SCW_OK {
+                                true -> subject_core_err(cur, qt.status, pkg_used, authored_used, service_used, edge_used),
                                 false -> {
-                                    let ph: AtomRead = expect_atom(text, kr.cursor.pos, "purpose");
-                                    transition ph.status != SCW_OK {
-                                        true -> cursor_err(kr.cursor, ph.status),
+                                    let tgt_id: u64 = parse_target_profile_identity(@tgt_buf[0u64..qt.span.length]);
+                                    transition tgt_id == TARGET_NONE {
+                                        true -> subject_core_err(cur, SCW_ERR_UNKNOWN_TARGET, pkg_used, authored_used, service_used, edge_used),
                                         false -> {
-                                            mutable purp_buf: [u8; 16] = zero_value::<[u8; 16]>();
-                                            let qp: QuotedRead = read_quoted_into_pool(text, ph.next_pos, 16u64, @mutable purp_buf[..], 0u64);
-                                            transition qp.status != SCW_OK {
-                                                true -> cursor_err(kr.cursor, qp.status),
+                                            let rr: RootRead = read_root(
+                                                text,
+                                                ReadCursor { status: SCW_OK, pos: qt.next_pos, pool_used: cur.pool_used },
+                                                limits,
+                                                pool_out
+                                            );
+                                            transition rr.cursor.status != SCW_OK {
+                                                true -> subject_core_err(cur, rr.cursor.status, pkg_used, authored_used, service_used, edge_used),
                                                 false -> {
-                                                    let pslice: @[u8] = @purp_buf[0u64..qp.span.length];
-                                                    let purpose: u64 = match {
-                                                        bytes_equal(pslice, "product") -> PURPOSE_PRODUCT,
-                                                        bytes_equal(pslice, "build") -> PURPOSE_BUILD,
-                                                        _ -> 255u64
-                                                    };
-                                                    transition purpose > PURPOSE_BUILD {
-                                                        true -> cursor_err(kr.cursor, SCW_ERR_INVALID_FRAMING),
+                                                    let ph: AtomRead = expect_atom(text, rr.cursor.pos, "packages");
+                                                    transition ph.status != SCW_OK {
+                                                        true -> subject_core_err(cur, ph.status, pkg_used, authored_used, service_used, edge_used),
                                                         false -> {
-                                                            let oh: AtomRead = expect_atom(text, qp.next_pos, "ordinal");
-                                                            transition oh.status != SCW_OK {
-                                                                true -> cursor_err(kr.cursor, oh.status),
+                                                            let pcnt: U64Read = read_count(text, ph.next_pos, limits.maximum_packages);
+                                                            transition pcnt.status != SCW_OK {
+                                                                true -> subject_core_err(cur, pcnt.status, pkg_used, authored_used, service_used, edge_used),
                                                                 false -> {
-                                                                    let ord: U64Read = read_number(text, oh.next_pos, 4294967295u64);
-                                                                    transition ord.status != SCW_OK {
-                                                                        true -> cursor_err(kr.cursor, ord.status),
+                                                                    transition pcnt.value > packages_out.length - pkg_used {
+                                                                        true ->
+                                                                            subject_core_err(
+                                                                                cur,
+                                                                                SCW_ERR_COUNT_LIMIT,
+                                                                                pkg_used,
+                                                                                authored_used,
+                                                                                service_used,
+                                                                                edge_used
+                                                                            ),
                                                                         false -> {
-                                                                            let dr: DepReqRead = read_dep_request(
+                                                                            let ploop: PackagesLoopRead = read_packages_loop(
                                                                                 text,
                                                                                 ReadCursor {
                                                                                     status: SCW_OK,
-                                                                                    pos: ord.next_pos,
-                                                                                    pool_used: kr.cursor.pool_used
+                                                                                    pos: pcnt.next_pos,
+                                                                                    pool_used: rr.cursor.pool_used
                                                                                 },
+                                                                                pkg_used,
+                                                                                0u64,
+                                                                                pcnt.value,
+                                                                                authored_used,
+                                                                                service_used,
                                                                                 limits,
-                                                                                pool_out
+                                                                                pool_out,
+                                                                                packages_out,
+                                                                                authored_out,
+                                                                                services_out
                                                                             );
-                                                                            transition dr.cursor.status != SCW_OK {
-                                                                                true -> dr.cursor,
+                                                                            transition ploop.cursor.status != SCW_OK {
+                                                                                true ->
+                                                                                    subject_core_err(
+                                                                                        cur,
+                                                                                        ploop.cursor.status,
+                                                                                        pkg_used,
+                                                                                        authored_used,
+                                                                                        service_used,
+                                                                                        edge_used
+                                                                                    ),
                                                                                 false -> {
-                                                                                    let ah: AtomRead = expect_atom(text, dr.cursor.pos, "resolved-alias");
-                                                                                    transition ah.status != SCW_OK {
-                                                                                        true -> cursor_err(dr.cursor, ah.status),
+                                                                                    let eh: AtomRead = expect_atom(text, ploop.cursor.pos, "edges");
+                                                                                    transition eh.status != SCW_OK {
+                                                                                        true ->
+                                                                                            subject_core_err(
+                                                                                                cur,
+                                                                                                eh.status,
+                                                                                                pkg_used,
+                                                                                                authored_used,
+                                                                                                service_used,
+                                                                                                edge_used
+                                                                                            ),
                                                                                         false -> {
-                                                                                            let qa: QuotedRead = read_quoted_into_pool(
+                                                                                            let ecnt: U64Read = read_count(
                                                                                                 text,
-                                                                                                ah.next_pos,
-                                                                                                limits.maximum_identity_bytes,
-                                                                                                pool_out,
-                                                                                                dr.cursor.pool_used
+                                                                                                eh.next_pos,
+                                                                                                limits.maximum_dependency_requests
                                                                                             );
-                                                                                            transition qa.status != SCW_OK {
-                                                                                                true -> cursor_err(dr.cursor, qa.status),
+                                                                                            transition ecnt.status != SCW_OK {
+                                                                                                true ->
+                                                                                                    subject_core_err(
+                                                                                                        cur,
+                                                                                                        ecnt.status,
+                                                                                                        pkg_used,
+                                                                                                        authored_used,
+                                                                                                        service_used,
+                                                                                                        edge_used
+                                                                                                    ),
                                                                                                 false -> {
-                                                                                                    let sh: AtomRead = expect_atom(
-                                                                                                        text,
-                                                                                                        qa.next_pos,
-                                                                                                        "selected"
-                                                                                                    );
-                                                                                                    transition sh.status != SCW_OK {
-                                                                                                        true -> cursor_err(dr.cursor, sh.status),
+                                                                                                    transition ecnt.value > edges_out.length - edge_used {
+                                                                                                        true ->
+                                                                                                            subject_core_err(
+                                                                                                                cur,
+                                                                                                                SCW_ERR_COUNT_LIMIT,
+                                                                                                                pkg_used,
+                                                                                                                authored_used,
+                                                                                                                service_used,
+                                                                                                                edge_used
+                                                                                                            ),
                                                                                                         false -> {
-                                                                                                            let sr: SourceRead = read_source(
+                                                                                                            let eloop: ReadCursor = read_edges_loop(
                                                                                                                 text,
                                                                                                                 ReadCursor {
                                                                                                                     status: SCW_OK,
-                                                                                                                    pos: sh.next_pos,
-                                                                                                                    pool_used: qa.pool_used
+                                                                                                                    pos: ecnt.next_pos,
+                                                                                                                    pool_used: ploop.cursor.pool_used
                                                                                                                 },
+                                                                                                                edge_used,
+                                                                                                                0u64,
+                                                                                                                ecnt.value,
                                                                                                                 limits,
-                                                                                                                pool_out
+                                                                                                                pool_out,
+                                                                                                                edges_out
                                                                                                             );
-                                                                                                            transition sr.cursor.status != SCW_OK {
-                                                                                                                true -> sr.cursor,
+                                                                                                            transition eloop.status != SCW_OK {
+                                                                                                                true ->
+                                                                                                                    subject_core_err(
+                                                                                                                        cur,
+                                                                                                                        eloop.status,
+                                                                                                                        pkg_used,
+                                                                                                                        authored_used,
+                                                                                                                        service_used,
+                                                                                                                        edge_used
+                                                                                                                    ),
                                                                                                                 false -> {
-                                                                                                                    edges_out[edge_index] = WireEdgeEntry {
-                                                                                                                        requester: kr.key,
-                                                                                                                        purpose: purpose,
-                                                                                                                        ordinal: ord.value,
-                                                                                                                        request: dr.request,
-                                                                                                                        resolved_alias: qa.span,
-                                                                                                                        selected: sr.source
+                                                                                                                    let hdr: WireSubjectHeader = WireSubjectHeader {
+                                                                                                                        target_id: tgt_id,
+                                                                                                                        root: rr.root,
+                                                                                                                        package_count: pcnt.value,
+                                                                                                                        authored_count: ploop.authored_used,
+                                                                                                                        service_count: ploop.service_used,
+                                                                                                                        edge_count: ecnt.value
                                                                                                                     };
-                                                                                                                    read_edges_loop(
+                                                                                                                    SubjectCoreRead {
+                                                                                                                        cursor: eloop,
+                                                                                                                        header: hdr,
+                                                                                                                        pkg_used: pkg_used + pcnt.value,
+                                                                                                                        authored_used: ploop.authored_used,
+                                                                                                                        service_used: ploop.service_used,
+                                                                                                                        edge_used: edge_used + ecnt.value
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CatalogObserverRead [copy] {
+    cursor: ReadCursor;
+    observer_kind: u64;
+    observer_source: WireResolvedSource;
+    observer_nav_kind: u64;
+    observer_nav_member: WireSpan;
+}
+
+machine read_catalog_observer(
+    text: @[u8],
+    cur: ReadCursor,
+    limits: WireLimits,
+    pool_out: @mutable [u8]
+) -> CatalogObserverRead
+    requires cur.pos <= text.length
+    requires cur.pool_used <= pool_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length
+{
+    let empty_src: WireResolvedSource = zero_value::<WireResolvedSource>();
+    let oh: AtomRead = expect_atom(text, cur.pos, "observer");
+    transition oh.status != SCW_OK {
+        true ->
+            CatalogObserverRead {
+                cursor: cursor_err(cur, oh.status),
+                observer_kind: 0u64,
+                observer_source: empty_src,
+                observer_nav_kind: 0u64,
+                observer_nav_member: empty_span()
+            },
+        false -> {
+            let role_tok: AtomRead = read_atom(text, oh.next_pos);
+            transition role_tok.status != SCW_OK {
+                true ->
+                    CatalogObserverRead {
+                        cursor: cursor_err(cur, role_tok.status),
+                        observer_kind: 0u64,
+                        observer_source: empty_src,
+                        observer_nav_kind: 0u64,
+                        observer_nav_member: empty_span()
+                    },
+                false -> {
+                    let rb: @[u8] = slice_span(text, role_tok.start, role_tok.length);
+                    transition bytes_equal(rb, "member") {
+                        true -> {
+                            let sr: SourceRead = read_source(
+                                text,
+                                ReadCursor {
+                                    status: SCW_OK,
+                                    pos: role_tok.next_pos,
+                                    pool_used: cur.pool_used
+                                },
+                                limits,
+                                pool_out
+                            );
+                            transition sr.cursor.status != SCW_OK {
+                                true ->
+                                    CatalogObserverRead {
+                                        cursor: sr.cursor,
+                                        observer_kind: 0u64,
+                                        observer_source: empty_src,
+                                        observer_nav_kind: 0u64,
+                                        observer_nav_member: empty_span()
+                                    },
+                                false -> {
+                                    let nav: NavRead = read_navigation(text, sr.cursor, limits, pool_out);
+                                    transition nav.cursor.status != SCW_OK {
+                                        true ->
+                                            CatalogObserverRead {
+                                                cursor: nav.cursor,
+                                                observer_kind: 0u64,
+                                                observer_source: empty_src,
+                                                observer_nav_kind: 0u64,
+                                                observer_nav_member: empty_span()
+                                            },
+                                        false ->
+                                            CatalogObserverRead {
+                                                cursor: nav.cursor,
+                                                observer_kind: CATALOG_OBSERVER_MEMBER,
+                                                observer_source: sr.source,
+                                                observer_nav_kind: nav.nav_kind,
+                                                observer_nav_member: nav.nav_member
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition bytes_equal(rb, "workspace") {
+                                false ->
+                                    CatalogObserverRead {
+                                        cursor: cursor_err(cur, SCW_ERR_INVALID_FRAMING),
+                                        observer_kind: 0u64,
+                                        observer_source: empty_src,
+                                        observer_nav_kind: 0u64,
+                                        observer_nav_member: empty_span()
+                                    },
+                                true -> {
+                                    let lr: LineageRead = read_lineage(
+                                        text,
+                                        ReadCursor {
+                                            status: SCW_OK,
+                                            pos: role_tok.next_pos,
+                                            pool_used: cur.pool_used
+                                        },
+                                        limits,
+                                        pool_out
+                                    );
+                                    transition lr.cursor.status != SCW_OK {
+                                        true ->
+                                            CatalogObserverRead {
+                                                cursor: lr.cursor,
+                                                observer_kind: 0u64,
+                                                observer_source: empty_src,
+                                                observer_nav_kind: 0u64,
+                                                observer_nav_member: empty_span()
+                                            },
+                                        false -> {
+                                            let rr: ResolutionRead = read_resolution(text, lr.cursor, pool_out);
+                                            transition rr.cursor.status != SCW_OK {
+                                                true ->
+                                                    CatalogObserverRead {
+                                                        cursor: rr.cursor,
+                                                        observer_kind: 0u64,
+                                                        observer_source: empty_src,
+                                                        observer_nav_kind: 0u64,
+                                                        observer_nav_member: empty_span()
+                                                    },
+                                                false -> {
+                                                    transition !lineage_matches_resolution(lr.lineage.kind, rr.resolution.kind) {
+                                                        true ->
+                                                            CatalogObserverRead {
+                                                                cursor: cursor_err(cur, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
+                                                                observer_kind: 0u64,
+                                                                observer_source: empty_src,
+                                                                observer_nav_kind: 0u64,
+                                                                observer_nav_member: empty_span()
+                                                            },
+                                                        false ->
+                                                            CatalogObserverRead {
+                                                                cursor: rr.cursor,
+                                                                observer_kind: CATALOG_OBSERVER_WORKSPACE,
+                                                                observer_source: WireResolvedSource {
+                                                                    key: WirePackageKey { name: empty_span(), lineage: lr.lineage },
+                                                                    resolution: rr.resolution
+                                                                },
+                                                                observer_nav_kind: NAV_ROOT,
+                                                                observer_nav_member: empty_span()
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PrepRead [copy] {
+    cursor: ReadCursor;
+    has_preparation: bool;
+    stage: u64;
+    successor: WireSpan;
+}
+
+machine read_catalog_preparation(
+    text: @[u8],
+    cur: ReadCursor,
+    limits: WireLimits,
+    pool_out: @mutable [u8]
+) -> PrepRead
+    requires cur.pos <= text.length
+    requires cur.pool_used <= pool_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length
+{
+    let ph: AtomRead = expect_atom(text, cur.pos, "preparing");
+    transition ph.status != SCW_OK {
+        true -> PrepRead {
+                cursor: cursor_err(cur, ph.status),
+                has_preparation: false,
+                stage: 0u64,
+                successor: empty_span()
+            },
+        false -> {
+            let pflag: U64Read = read_number(text, ph.next_pos, 1u64);
+            transition pflag.status != SCW_OK {
+                true -> PrepRead {
+                        cursor: cursor_err(cur, pflag.status),
+                        has_preparation: false,
+                        stage: 0u64,
+                        successor: empty_span()
+                    },
+                false -> {
+                    transition pflag.value == 0u64 {
+                        true ->
+                            PrepRead {
+                                cursor: ReadCursor {
+                                    status: SCW_OK,
+                                    pos: pflag.next_pos,
+                                    pool_used: cur.pool_used
+                                },
+                                has_preparation: false,
+                                stage: 0u64,
+                                successor: empty_span()
+                            },
+                        false -> {
+                            let sh: AtomRead = expect_atom(text, pflag.next_pos, "stage");
+                            transition sh.status != SCW_OK {
+                                true -> PrepRead {
+                                        cursor: cursor_err(cur, sh.status),
+                                        has_preparation: false,
+                                        stage: 0u64,
+                                        successor: empty_span()
+                                    },
+                                false -> {
+                                    let stg: U64Read = read_number(text, sh.next_pos, 4294967295u64);
+                                    transition stg.status != SCW_OK {
+                                        true -> PrepRead {
+                                                cursor: cursor_err(cur, stg.status),
+                                                has_preparation: false,
+                                                stage: 0u64,
+                                                successor: empty_span()
+                                            },
+                                        false -> {
+                                            let such: AtomRead = expect_atom(text, stg.next_pos, "successor");
+                                            transition such.status != SCW_OK {
+                                                true ->
+                                                    PrepRead {
+                                                        cursor: cursor_err(cur, such.status),
+                                                        has_preparation: false,
+                                                        stage: 0u64,
+                                                        successor: empty_span()
+                                                    },
+                                                false -> {
+                                                    let qs: QuotedRead = read_quoted_into_pool(
+                                                        text,
+                                                        such.next_pos,
+                                                        limits.maximum_request_bytes,
+                                                        pool_out,
+                                                        cur.pool_used
+                                                    );
+                                                    transition qs.status != SCW_OK {
+                                                        true ->
+                                                            PrepRead {
+                                                                cursor: cursor_err(cur, qs.status),
+                                                                has_preparation: false,
+                                                                stage: 0u64,
+                                                                successor: empty_span()
+                                                            },
+                                                        false ->
+                                                            PrepRead {
+                                                                cursor: ReadCursor { status: SCW_OK, pos: qs.next_pos, pool_used: qs.pool_used },
+                                                                has_preparation: true,
+                                                                stage: stg.value,
+                                                                successor: qs.span
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine catalog_loop_err(
+    cur: ReadCursor,
+    status: u64,
+    pkg_used: u64,
+    authored_used: u64,
+    service_used: u64,
+    edge_used: u64
+) -> CatalogLoopRead
+    ensures result.cursor.pos == cur.pos
+    ensures result.cursor.pool_used == cur.pool_used
+    ensures result.pkg_used == pkg_used
+    ensures result.authored_used == authored_used
+    ensures result.service_used == service_used
+    ensures result.edge_used == edge_used
+{
+    CatalogLoopRead {
+        cursor: cursor_err(cur, status),
+        pkg_used: pkg_used,
+        authored_used: authored_used,
+        service_used: service_used,
+        edge_used: edge_used
+    }
+}
+
+machine read_catalog_dependencies_loop(
+    text: @[u8],
+    cur: ReadCursor,
+    cat_index: u64,
+    cat_count: u64,
+    pkg_used: u64,
+    authored_used: u64,
+    service_used: u64,
+    edge_used: u64,
+    limits: WireLimits,
+    pool_out: @mutable [u8],
+    packages_out: @mutable [WirePackageEntry],
+    authored_out: @mutable [WireAuthoredUse],
+    services_out: @mutable [WireSpan],
+    edges_out: @mutable [WireEdgeEntry],
+    catalogs_out: @mutable [WireCatalogDependency]
+) -> CatalogLoopRead
+    requires cur.pos <= text.length
+    requires cur.pool_used <= pool_out.length
+    requires cat_count <= catalogs_out.length
+    requires cat_index <= cat_count
+    requires pkg_used <= packages_out.length
+    requires authored_used <= authored_out.length
+    requires service_used <= services_out.length
+    requires edge_used <= edges_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length
+    ensures result.pkg_used <= packages_out.length
+    ensures result.authored_used <= authored_out.length
+    ensures result.service_used <= services_out.length
+    ensures result.edge_used <= edges_out.length
+    terminates by cat_count - cat_index
+{
+    transition cat_index < cat_count {
+        false -> CatalogLoopRead {
+                cursor: cur,
+                pkg_used: pkg_used,
+                authored_used: authored_used,
+                service_used: service_used,
+                edge_used: edge_used
+            },
+        true -> {
+            let cdh: AtomRead = expect_atom(text, cur.pos, "catalog-dependency");
+            transition cdh.status != SCW_OK {
+                true -> catalog_loop_err(cur, cdh.status, pkg_used, authored_used, service_used, edge_used),
+                false -> {
+                    let obs: CatalogObserverRead = read_catalog_observer(
+                        text,
+                        ReadCursor { status: SCW_OK, pos: cdh.next_pos, pool_used: cur.pool_used },
+                        limits,
+                        pool_out
+                    );
+                    transition obs.cursor.status != SCW_OK {
+                        true -> catalog_loop_err(cur, obs.cursor.status, pkg_used, authored_used, service_used, edge_used),
+                        false -> {
+                            let prep: PrepRead = read_catalog_preparation(text, obs.cursor, limits, pool_out);
+                            transition prep.cursor.status != SCW_OK {
+                                true -> catalog_loop_err(cur, prep.cursor.status, pkg_used, authored_used, service_used, edge_used),
+                                false -> {
+                                    let oh: AtomRead = expect_atom(text, prep.cursor.pos, "ordinal");
+                                    transition oh.status != SCW_OK {
+                                        true -> catalog_loop_err(cur, oh.status, pkg_used, authored_used, service_used, edge_used),
+                                        false -> {
+                                            let ord: U64Read = read_number(text, oh.next_pos, 4294967295u64);
+                                            transition ord.status != SCW_OK {
+                                                true -> catalog_loop_err(cur, ord.status, pkg_used, authored_used, service_used, edge_used),
+                                                false -> {
+                                                    let pr: PurposeRead = read_purpose(text, ord.next_pos);
+                                                    transition pr.status != SCW_OK {
+                                                        true -> catalog_loop_err(cur, pr.status, pkg_used, authored_used, service_used, edge_used),
+                                                        false -> {
+                                                            let dr: DepReqRead = read_dep_request(
+                                                                text,
+                                                                ReadCursor {
+                                                                    status: SCW_OK,
+                                                                    pos: pr.next_pos,
+                                                                    pool_used: prep.cursor.pool_used
+                                                                },
+                                                                limits,
+                                                                pool_out
+                                                            );
+                                                            transition dr.cursor.status != SCW_OK {
+                                                                true ->
+                                                                    catalog_loop_err(cur, dr.cursor.status, pkg_used, authored_used, service_used, edge_used),
+                                                                false -> {
+                                                                    let mr: AtomRead = expect_atom(text, dr.cursor.pos, "max-reach");
+                                                                    transition mr.status != SCW_OK {
+                                                                        true ->
+                                                                            catalog_loop_err(cur, mr.status, pkg_used, authored_used, service_used, edge_used),
+                                                                        false -> {
+                                                                            let sc: U64Read = read_count(text, mr.next_pos, limits.maximum_record_bytes);
+                                                                            transition sc.status != SCW_OK {
+                                                                                true ->
+                                                                                    catalog_loop_err(
+                                                                                        cur,
+                                                                                        sc.status,
+                                                                                        pkg_used,
+                                                                                        authored_used,
+                                                                                        service_used,
+                                                                                        edge_used
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let sloop: ServiceLoopRead = read_services_loop(
+                                                                                        text,
+                                                                                        ReadCursor {
+                                                                                            status: SCW_OK,
+                                                                                            pos: sc.next_pos,
+                                                                                            pool_used: dr.cursor.pool_used
+                                                                                        },
+                                                                                        0u64,
+                                                                                        sc.value,
+                                                                                        service_used,
+                                                                                        limits,
+                                                                                        pool_out,
+                                                                                        services_out
+                                                                                    );
+                                                                                    transition sloop.cursor.status != SCW_OK {
+                                                                                        true ->
+                                                                                            catalog_loop_err(
+                                                                                                cur,
+                                                                                                sloop.cursor.status,
+                                                                                                pkg_used,
+                                                                                                authored_used,
+                                                                                                service_used,
+                                                                                                edge_used
+                                                                                            ),
+                                                                                        false -> {
+                                                                                            let prov: SubjectCoreRead = read_subject_core_v8(
+                                                                                                text,
+                                                                                                sloop.cursor,
+                                                                                                pkg_used,
+                                                                                                authored_used,
+                                                                                                sloop.service_used,
+                                                                                                edge_used,
+                                                                                                limits,
+                                                                                                pool_out,
+                                                                                                packages_out,
+                                                                                                authored_out,
+                                                                                                services_out,
+                                                                                                edges_out
+                                                                                            );
+                                                                                            transition prov.cursor.status != SCW_OK {
+                                                                                                true ->
+                                                                                                    catalog_loop_err(
+                                                                                                        cur,
+                                                                                                        prov.cursor.status,
+                                                                                                        pkg_used,
+                                                                                                        authored_used,
+                                                                                                        service_used,
+                                                                                                        edge_used
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    // Nested providers must have `catalog-dependencies 0` (1-level nesting only).
+                                                                                                    let pch: AtomRead = expect_atom(
+                                                                                                        text,
+                                                                                                        prov.cursor.pos,
+                                                                                                        "catalog-dependencies"
+                                                                                                    );
+                                                                                                    transition pch.status != SCW_OK {
+                                                                                                        true ->
+                                                                                                            catalog_loop_err(
+                                                                                                                cur,
+                                                                                                                pch.status,
+                                                                                                                pkg_used,
+                                                                                                                authored_used,
+                                                                                                                service_used,
+                                                                                                                edge_used
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            let pccnt: U64Read = read_count(
+                                                                                                                text,
+                                                                                                                pch.next_pos,
+                                                                                                                0u64
+                                                                                                            );
+                                                                                                            transition pccnt.status != SCW_OK {
+                                                                                                                true ->
+                                                                                                                    catalog_loop_err(
+                                                                                                                        cur,
+                                                                                                                        pccnt.status,
+                                                                                                                        pkg_used,
+                                                                                                                        authored_used,
+                                                                                                                        service_used,
+                                                                                                                        edge_used
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let pend: AtomRead = expect_atom(
                                                                                                                         text,
-                                                                                                                        sr.cursor,
-                                                                                                                        edge_index + 1u64,
-                                                                                                                        edge_count,
-                                                                                                                        limits,
-                                                                                                                        pool_out,
-                                                                                                                        edges_out
-                                                                                                                    )
+                                                                                                                        pccnt.next_pos,
+                                                                                                                        "end"
+                                                                                                                    );
+                                                                                                                    transition pend.status != SCW_OK {
+                                                                                                                        true ->
+                                                                                                                            catalog_loop_err(
+                                                                                                                                cur,
+                                                                                                                                pend.status,
+                                                                                                                                pkg_used,
+                                                                                                                                authored_used,
+                                                                                                                                service_used,
+                                                                                                                                edge_used
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            catalogs_out[cat_index] = WireCatalogDependency {
+                                                                                                                                observer_kind: obs.observer_kind,
+                                                                                                                                observer_source: obs.observer_source,
+                                                                                                                                observer_nav_kind: obs.observer_nav_kind,
+                                                                                                                                observer_nav_member: obs.observer_nav_member,
+                                                                                                                                has_preparation: prep.has_preparation,
+                                                                                                                                preparation_stage: prep.stage,
+                                                                                                                                preparation_successor: prep.successor,
+                                                                                                                                ordinal: ord.value,
+                                                                                                                                purpose: pr.purpose,
+                                                                                                                                request: dr.request,
+                                                                                                                                service_offset: service_used,
+                                                                                                                                service_count: sc.value,
+                                                                                                                                provider_header: prov.header,
+                                                                                                                                provider_package_offset: pkg_used,
+                                                                                                                                provider_edge_offset: edge_used
+                                                                                                                            };
+                                                                                                                            read_catalog_dependencies_loop(
+                                                                                                                                text,
+                                                                                                                                ReadCursor {
+                                                                                                                                    status: SCW_OK,
+                                                                                                                                    pos: pend.next_pos,
+                                                                                                                                    pool_used: prov.cursor.pool_used
+                                                                                                                                },
+                                                                                                                                cat_index + 1u64,
+                                                                                                                                cat_count,
+                                                                                                                                prov.pkg_used,
+                                                                                                                                prov.authored_used,
+                                                                                                                                prov.service_used,
+                                                                                                                                prov.edge_used,
+                                                                                                                                limits,
+                                                                                                                                pool_out,
+                                                                                                                                packages_out,
+                                                                                                                                authored_out,
+                                                                                                                                services_out,
+                                                                                                                                edges_out,
+                                                                                                                                catalogs_out
+                                                                                                                            )
+                                                                                                                        }
+                                                                                                                    }
                                                                                                                 }
                                                                                                             }
                                                                                                         }
@@ -3308,208 +4402,135 @@ machine recovery_err(
     }
 }
 
-// Parses canonical `omega-source-closure 8` text into caller-owned arrays and
-// immediately runs byte-exact verifying re-emission (`Writer::verifying`) to
-// refuse any non-canonical spacing, escape sequences, or leading zeros.
-public machine recover_and_verify_source_closure_v8(
+machine catalog_recovery_err(
+    status: u64
+) -> SourceClosureCatalogRecoveryResult
+    ensures result.pool_used == 0u64
+{
+    SourceClosureCatalogRecoveryResult {
+        status: status,
+        header: zero_value::<WireSubjectHeader>(),
+        catalog_count: 0u64,
+        total_packages: 0u64,
+        total_authored: 0u64,
+        total_services: 0u64,
+        total_edges: 0u64,
+        pool_used: 0u64
+    }
+}
+
+// Parses canonical `omega-source-closure 8` text including 0..=N catalog
+// dependencies (and their 1-level provider subjects) into caller-owned arrays,
+// then runs byte-for-byte verifying re-emission (`Writer::verifying`) to prove
+// canonicality.
+public machine recover_and_verify_source_closure_v8_with_catalog(
     text: @[u8],
     limits: WireLimits,
     packages_out: @mutable [WirePackageEntry],
     authored_out: @mutable [WireAuthoredUse],
     services_out: @mutable [WireSpan],
     edges_out: @mutable [WireEdgeEntry],
+    catalogs_out: @mutable [WireCatalogDependency],
     pool_out: @mutable [u8]
-) -> SourceClosureRecoveryResult
+) -> SourceClosureCatalogRecoveryResult
     ensures result.pool_used <= pool_out.length
 {
     transition text.length > limits.maximum_record_bytes {
-        true -> recovery_err(SCW_ERR_RECORD_LIMIT),
+        true -> catalog_recovery_err(SCW_ERR_RECORD_LIMIT),
         false -> {
-            let h1: AtomRead = expect_atom(text, 0u64, "omega-source-closure");
-            transition h1.status != SCW_OK {
-                true -> recovery_err(h1.status),
+            let core: SubjectCoreRead = read_subject_core_v8(
+                text,
+                ReadCursor { status: SCW_OK, pos: 0u64, pool_used: 0u64 },
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                limits,
+                pool_out,
+                packages_out,
+                authored_out,
+                services_out,
+                edges_out
+            );
+            transition core.cursor.status != SCW_OK {
+                true -> catalog_recovery_err(core.cursor.status),
                 false -> {
-                    let ver: U64Read = read_number(text, h1.next_pos, 18446744073709551615u64);
-                    transition ver.status != SCW_OK || ver.value != SOURCE_CLOSURE_TEXT_VERSION {
-                        true -> recovery_err(SCW_ERR_UNSUPPORTED_VERSION),
+                    let ch: AtomRead = expect_atom(text, core.cursor.pos, "catalog-dependencies");
+                    transition ch.status != SCW_OK {
+                        true -> catalog_recovery_err(ch.status),
                         false -> {
-                            let th: AtomRead = expect_atom(text, ver.next_pos, "target");
-                            transition th.status != SCW_OK {
-                                true -> recovery_err(th.status),
+                            let ccnt: U64Read = read_count(text, ch.next_pos, limits.maximum_dependency_requests);
+                            transition ccnt.status != SCW_OK {
+                                true -> catalog_recovery_err(ccnt.status),
                                 false -> {
-                                    mutable tgt_buf: [u8; 64] = zero_value::<[u8; 64]>();
-                                    let qt: QuotedRead = read_quoted_into_pool(text, th.next_pos, 64u64, @mutable tgt_buf[..], 0u64);
-                                    transition qt.status != SCW_OK {
-                                        true -> recovery_err(qt.status),
+                                    transition ccnt.value > catalogs_out.length {
+                                        true -> catalog_recovery_err(SCW_ERR_COUNT_LIMIT),
                                         false -> {
-                                            let tgt_id: u64 = parse_target_profile_identity(@tgt_buf[0u64..qt.span.length]);
-                                            transition tgt_id == TARGET_NONE {
-                                                true -> recovery_err(SCW_ERR_UNKNOWN_TARGET),
+                                            let cloop: CatalogLoopRead = read_catalog_dependencies_loop(
+                                                text,
+                                                ReadCursor {
+                                                    status: SCW_OK,
+                                                    pos: ccnt.next_pos,
+                                                    pool_used: core.cursor.pool_used
+                                                },
+                                                0u64,
+                                                ccnt.value,
+                                                core.pkg_used,
+                                                core.authored_used,
+                                                core.service_used,
+                                                core.edge_used,
+                                                limits,
+                                                pool_out,
+                                                packages_out,
+                                                authored_out,
+                                                services_out,
+                                                edges_out,
+                                                catalogs_out
+                                            );
+                                            transition cloop.cursor.status != SCW_OK {
+                                                true -> catalog_recovery_err(cloop.cursor.status),
                                                 false -> {
-                                                    let rr: RootRead = read_root(
-                                                        text,
-                                                        ReadCursor { status: SCW_OK, pos: qt.next_pos, pool_used: 0u64 },
-                                                        limits,
-                                                        pool_out
-                                                    );
-                                                    transition rr.cursor.status != SCW_OK {
-                                                        true -> recovery_err(rr.cursor.status),
+                                                    let end_h: AtomRead = expect_atom(text, cloop.cursor.pos, "end");
+                                                    transition end_h.status != SCW_OK {
+                                                        true -> catalog_recovery_err(end_h.status),
                                                         false -> {
-                                                            let ph: AtomRead = expect_atom(text, rr.cursor.pos, "packages");
-                                                            transition ph.status != SCW_OK {
-                                                                true -> recovery_err(ph.status),
+                                                            let trailing_pos: u64 = skip_ws_loop(text, end_h.next_pos);
+                                                            transition trailing_pos != text.length {
+                                                                true -> catalog_recovery_err(SCW_ERR_INVALID_FRAMING),
                                                                 false -> {
-                                                                    let pcnt: U64Read = read_count(text, ph.next_pos, limits.maximum_packages);
-                                                                    transition pcnt.status != SCW_OK {
-                                                                        true -> recovery_err(pcnt.status),
-                                                                        false -> {
-                                                                            transition pcnt.value > packages_out.length {
-                                                                                true -> recovery_err(SCW_ERR_COUNT_LIMIT),
-                                                                                false -> {
-                                                                                    let ploop: PackagesLoopRead = read_packages_loop(
-                                                                                        text,
-                                                                                        ReadCursor {
-                                                                                            status: SCW_OK,
-                                                                                            pos: pcnt.next_pos,
-                                                                                            pool_used: rr.cursor.pool_used
-                                                                                        },
-                                                                                        0u64,
-                                                                                        pcnt.value,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        limits,
-                                                                                        pool_out,
-                                                                                        packages_out,
-                                                                                        authored_out,
-                                                                                        services_out
-                                                                                    );
-                                                                                    transition ploop.cursor.status != SCW_OK {
-                                                                                        true -> recovery_err(ploop.cursor.status),
-                                                                                        false -> {
-                                                                                            let eh: AtomRead = expect_atom(text, ploop.cursor.pos, "edges");
-                                                                                            transition eh.status != SCW_OK {
-                                                                                                true -> recovery_err(eh.status),
-                                                                                                false -> {
-                                                                                                    let ecnt: U64Read = read_count(
-                                                                                                        text,
-                                                                                                        eh.next_pos,
-                                                                                                        limits.maximum_dependency_requests
-                                                                                                    );
-                                                                                                    transition ecnt.status != SCW_OK {
-                                                                                                        true -> recovery_err(ecnt.status),
-                                                                                                        false -> {
-                                                                                                            transition ecnt.value > edges_out.length {
-                                                                                                                true -> recovery_err(SCW_ERR_COUNT_LIMIT),
-                                                                                                                false -> {
-                                                                                                                    let eloop: ReadCursor = read_edges_loop(
-                                                                                                                        text,
-                                                                                                                        ReadCursor {
-                                                                                                                            status: SCW_OK,
-                                                                                                                            pos: ecnt.next_pos,
-                                                                                                                            pool_used: ploop.cursor.pool_used
-                                                                                                                        },
-                                                                                                                        0u64,
-                                                                                                                        ecnt.value,
-                                                                                                                        limits,
-                                                                                                                        pool_out,
-                                                                                                                        edges_out
-                                                                                                                    );
-                                                                                                                    transition eloop.status != SCW_OK {
-                                                                                                                        true -> recovery_err(eloop.status),
-                                                                                                                        false -> {
-                                                                                                                            let ch: AtomRead = expect_atom(
-                                                                                                                                text,
-                                                                                                                                eloop.pos,
-                                                                                                                                "catalog-dependencies"
-                                                                                                                            );
-                                                                                                                            transition ch.status != SCW_OK {
-                                                                                                                                true -> recovery_err(ch.status),
-                                                                                                                                false -> {
-                                                                                                                                    let ccnt: U64Read = read_count(
-                                                                                                                                        text,
-                                                                                                                                        ch.next_pos,
-                                                                                                                                        0u64
-                                                                                                                                    );
-                                                                                                                                    transition ccnt.status != SCW_OK {
-                                                                                                                                        true ->
-                                                                                                                                            recovery_err(ccnt.status),
-                                                                                                                                        false -> {
-                                                                                                                                            let end_h: AtomRead = expect_atom(
-                                                                                                                                                text,
-                                                                                                                                                ccnt.next_pos,
-                                                                                                                                                "end"
-                                                                                                                                            );
-                                                                                                                                            transition end_h.status != SCW_OK {
-                                                                                                                                                true ->
-                                                                                                                                                    recovery_err(end_h.status),
-                                                                                                                                                false -> {
-                                                                                                                                                    let trailing_pos: u64 = skip_ws_loop(
-                                                                                                                                                        text,
-                                                                                                                                                        end_h.next_pos
-                                                                                                                                                    );
-                                                                                                                                                    transition trailing_pos != text.length {
-                                                                                                                                                        true ->
-                                                                                                                                                            recovery_err(SCW_ERR_INVALID_FRAMING),
-                                                                                                                                                        false -> {
-                                                                                                                                                            let header: WireSubjectHeader = WireSubjectHeader {
-                                                                                                                                                                target_id: tgt_id,
-                                                                                                                                                                root: rr.root,
-                                                                                                                                                                package_count: pcnt.value,
-                                                                                                                                                                authored_count: ploop.authored_used,
-                                                                                                                                                                service_count: ploop.service_used,
-                                                                                                                                                                edge_count: ecnt.value
-                                                                                                                                                            };
-                                                                                                                                                            // Verify byte-for-byte canonical re-emission against `text`.
-                                                                                                                                                            mutable dummy_out: [u8; 0] = [];
-                                                                                                                                                            let v0: WriteState = WriteState {
-                                                                                                                                                                status: SCW_OK,
-                                                                                                                                                                pos: 0u64,
-                                                                                                                                                                verifying: true,
-                                                                                                                                                                maximum: limits.maximum_record_bytes
-                                                                                                                                                            };
-                                                                                                                                                            let verified: WriteState = write_subject_v8(
-                                                                                                                                                                v0,
-                                                                                                                                                                @mutable dummy_out[..],
-                                                                                                                                                                text,
-                                                                                                                                                                @header,
-                                                                                                                                                                packages_out,
-                                                                                                                                                                authored_out,
-                                                                                                                                                                services_out,
-                                                                                                                                                                edges_out,
-                                                                                                                                                                pool_out
-                                                                                                                                                            );
-                                                                                                                                                            transition verified.status != SCW_OK
-                                                                                                                                                                    || verified.pos != text.length {
-                                                                                                                                                                true ->
-                                                                                                                                                                    recovery_err(SCW_ERR_NOT_CANONICAL),
-                                                                                                                                                                false ->
-                                                                                                                                                                    SourceClosureRecoveryResult {
-                                                                                                                                                                        status: SCW_OK,
-                                                                                                                                                                        header: header,
-                                                                                                                                                                        pool_used: eloop.pool_used
-                                                                                                                                                                    }
-                                                                                                                                                            }
-                                                                                                                                                        }
-                                                                                                                                                    }
-                                                                                                                                                }
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
+                                                                    mutable dummy_out: [u8; 0] = [];
+                                                                    let v0: WriteState = WriteState {
+                                                                        status: SCW_OK,
+                                                                        pos: 0u64,
+                                                                        verifying: true,
+                                                                        maximum: limits.maximum_record_bytes
+                                                                    };
+                                                                    let verified: WriteState = write_subject_with_catalog_v8(
+                                                                        v0,
+                                                                        @mutable dummy_out[..],
+                                                                        text,
+                                                                        @core.header,
+                                                                        packages_out,
+                                                                        authored_out,
+                                                                        services_out,
+                                                                        edges_out,
+                                                                        catalogs_out,
+                                                                        ccnt.value,
+                                                                        pool_out
+                                                                    );
+                                                                    transition verified.status != SCW_OK || verified.pos != text.length {
+                                                                        true -> catalog_recovery_err(SCW_ERR_NOT_CANONICAL),
+                                                                        false ->
+                                                                            SourceClosureCatalogRecoveryResult {
+                                                                                status: SCW_OK,
+                                                                                header: core.header,
+                                                                                catalog_count: ccnt.value,
+                                                                                total_packages: cloop.pkg_used,
+                                                                                total_authored: cloop.authored_used,
+                                                                                total_services: cloop.service_used,
+                                                                                total_edges: cloop.edge_used,
+                                                                                pool_used: cloop.cursor.pool_used
                                                                             }
-                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -3526,5 +4547,133 @@ public machine recover_and_verify_source_closure_v8(
                 }
             }
         }
+    }
+}
+
+// Parses canonical `omega-source-closure 8` text with `catalog-dependencies 0`
+// into caller-owned arrays and runs byte-exact verifying re-emission.
+public machine recover_and_verify_source_closure_v8(
+    text: @[u8],
+    limits: WireLimits,
+    packages_out: @mutable [WirePackageEntry],
+    authored_out: @mutable [WireAuthoredUse],
+    services_out: @mutable [WireSpan],
+    edges_out: @mutable [WireEdgeEntry],
+    pool_out: @mutable [u8]
+) -> SourceClosureRecoveryResult
+    ensures result.pool_used <= pool_out.length
+{
+    mutable no_catalogs: [WireCatalogDependency; 0] = [];
+    let res: SourceClosureCatalogRecoveryResult = recover_and_verify_source_closure_v8_with_catalog(
+        text,
+        limits,
+        packages_out,
+        authored_out,
+        services_out,
+        edges_out,
+        @mutable no_catalogs[..],
+        pool_out
+    );
+    transition res.status != SCW_OK {
+        true -> recovery_err(res.status),
+        false -> SourceClosureRecoveryResult { status: SCW_OK, header: res.header, pool_used: res.pool_used }
+    }
+}
+
+// =========================================================================
+// O(N) zero-allocation `same_source_graph` over canonical wire bytes
+// =========================================================================
+
+machine find_lf_loop(
+    text: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= text.length
+    ensures result >= pos
+    ensures result <= text.length
+    terminates by text.length - pos
+{
+    transition pos < text.length {
+        false -> pos,
+        true -> {
+            transition text[pos] == 10u8 {
+                true -> pos,
+                false -> find_lf_loop(text, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine is_quoted_target_line(
+    line: @[u8]
+) -> bool {
+    transition line.length >= 9u64 {
+        false -> false,
+        true -> bytes_equal(@line[0u64..8u64], "target \"") && line[line.length - 1u64] == ASCII_QUOTE
+    }
+}
+
+machine same_source_graph_lines_loop(
+    left: @[u8],
+    l_pos: u64,
+    right: @[u8],
+    r_pos: u64,
+    expect_target_line: bool,
+    max_lines: u64
+) -> bool
+    requires l_pos <= left.length
+    requires r_pos <= right.length
+    terminates by max_lines
+{
+    transition l_pos == left.length {
+        true -> r_pos == right.length && !expect_target_line,
+        false -> {
+            transition r_pos == right.length || max_lines == 0u64 {
+                true -> false,
+                false -> {
+                    let l_end: u64 = find_lf_loop(left, l_pos);
+                    let r_end: u64 = find_lf_loop(right, r_pos);
+                    transition l_end < left.length && r_end < right.length {
+                        false -> false,
+                        true -> {
+                            let l_line: @[u8] = @left[l_pos..l_end];
+                            let r_line: @[u8] = @right[r_pos..r_end];
+                            transition expect_target_line {
+                                true -> {
+                                    transition is_quoted_target_line(l_line) && is_quoted_target_line(r_line) {
+                                        false -> false,
+                                        true -> same_source_graph_lines_loop(left, l_end + 1u64, right, r_end + 1u64, false, max_lines - 1u64)
+                                    }
+                                },
+                                false -> {
+                                    transition bytes_equal(l_line, r_line) {
+                                        false -> false,
+                                        true -> {
+                                            let next_expect_target: bool = bytes_equal(l_line, "omega-source-closure 8");
+                                            same_source_graph_lines_loop(left, l_end + 1u64, right, r_end + 1u64, next_expect_target, max_lines - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compares two canonical `omega-source-closure 8` byte buffers for source-graph
+// equality (`CanonicalSourceClosureSubject::same_source_graph` parity): every
+// line must match byte-for-byte except each `target "<profile>"` line
+// immediately following an `omega-source-closure 8` header (covering both the
+// top-level subject and any 1-level catalog-dependency provider subjects).
+public machine canonical_same_source_graph(
+    left_canonical: @[u8],
+    right_canonical: @[u8]
+) -> bool {
+    transition left_canonical.length == 0u64 || right_canonical.length == 0u64 {
+        true -> false,
+        false -> same_source_graph_lines_loop(left_canonical, 0u64, right_canonical, 0u64, false, left_canonical.length)
     }
 }
