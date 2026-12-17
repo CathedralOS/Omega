@@ -1,0 +1,43 @@
+// Canonical facade entrypoints for the stage02_namespace_resolution package.
+// Wires all 3 sibling modules (binder_roles_and_lexical_lookup,
+// declaration_and_trait_scopes, path_and_constructor_lookup).
+
+use binder_roles_and_lexical_lookup.omg as brl;
+use declaration_and_trait_scopes.omg as dts;
+use path_and_constructor_lookup.omg as pcl;
+
+public machine namespace_resolution_validate_owned_conformance_realization(
+    owns_realization: bool,
+    has_provisional: bool,
+    provisional_in_bounds: bool,
+    provisional_sym: u32,
+    retained_sym: u32,
+    selected_is_unique_machine: bool
+) -> |brl|::RealizationCheckResult {
+    |brl|::validate_owned_conformance_realization(
+        owns_realization,
+        has_provisional,
+        provisional_in_bounds,
+        provisional_sym,
+        retained_sym,
+        selected_is_unique_machine
+    )
+}
+
+public machine namespace_resolution_select_first_visible_attached_call_target(
+    candidates: @[|dts|::AttachedMachineCandidate],
+    owner_data_symbol: u32,
+    target_name_hash: u64
+) -> u32 {
+    |dts|::select_first_visible_attached_call_target(candidates, owner_data_symbol, target_name_hash)
+}
+
+public machine namespace_resolution_combine_membership_selection(
+    domain_result: |pcl|::DomainMembershipResult,
+    case_status: u32,
+    case_owner_symbol: u32,
+    case_first_symbol: u32,
+    case_second_symbol: u32
+) -> |pcl|::MembershipSelectionResult {
+    |pcl|::combine_membership_selection(domain_result, case_status, case_owner_symbol, case_first_symbol, case_second_symbol)
+}

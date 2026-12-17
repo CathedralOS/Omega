@@ -1,0 +1,35 @@
+// Canonical facade entrypoints for the compiler_driver_entry_targets_and_contracts package.
+// Wires all 3 sibling modules (entry_contracts, entry_shapes, source_targets).
+
+use entry_contracts.omg as contracts;
+use entry_shapes.omg as shapes;
+use source_targets.omg as targets;
+
+public machine entry_targets_select_entry_slot(
+    bindings: @[|contracts|::RootSlotBindingInput],
+    selected_profile: |targets|::SourceTargetProfile,
+    all_targets: @[|targets|::SourceTargetProfile]
+) -> |contracts|::EntrySlotSelectionResult
+    reaches none
+{
+    |contracts|::select_entry_slot(bindings, selected_profile, all_targets)
+}
+
+public machine entry_targets_project_bound_entry_shape(
+    binding: |shapes|::BoundEntryShapeInput,
+    all_targets: @[|targets|::SourceTargetProfile],
+    requirements: @[|shapes|::ArrivalRequirementDescriptor],
+    output: @mutable |shapes|::ProjectedEntryShape
+) -> u8
+    reaches none
+{
+    |shapes|::project_bound_entry_shape(binding, all_targets, requirements, output)
+}
+
+public machine entry_targets_schema_uses_target_arrival(
+    schema_kind: u8
+) -> bool
+    reaches none
+{
+    |targets|::entry_schema_uses_target_arrival(schema_kind)
+}

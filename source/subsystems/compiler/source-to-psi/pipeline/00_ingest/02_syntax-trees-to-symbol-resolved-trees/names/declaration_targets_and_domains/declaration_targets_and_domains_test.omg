@@ -1,6 +1,7 @@
 use call_and_transition_targets.omg;
 use domain_homes_and_static_namespaces.omg;
 use static_argument_and_build_routing.omg as sabr;
+use declaration_targets_and_domains_entrypoints.omg as entry;
 
 public trait Stage02DeclarationTargetsAndDomainsTests {
     machine run()
@@ -403,4 +404,26 @@ public machine test_generic_substitution_open_table_promotion()
         },
         0u32
     );
+}
+
+public machine test_wired_all_declaration_targets_and_domains_entrypoints()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+{
+    assert_equal_u32(|entry|::decl_targets_normalize_terminal_call_target(10u32, true, 5u32, true), 5u32);
+
+    mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
+    |entry|::decl_targets_generic_substitution_init(@mutable table);
+    assert_equal_u32(
+        match |entry|::decl_targets_generic_substitution_contains(@table, 1u64) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
+
+    mutable inp: |sabr|::StaticArgResolutionInputs;
+    inp.role = |sabr|::ROLE_TYPE;
+    inp.top_builtin_or_data = 42u32;
+    assert_equal_u32(|entry|::decl_targets_resolve_static_machine_argument(inp), 42u32);
 }

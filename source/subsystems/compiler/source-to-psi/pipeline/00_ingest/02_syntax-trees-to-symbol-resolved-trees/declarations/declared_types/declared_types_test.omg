@@ -1,6 +1,7 @@
 use bound_stack_and_trait_rewrite.omg as bound_names;
 use declared_types.omg;
 use static_operands_fast_paths.omg as static_operands;
+use declared_types_entrypoints.omg as entry;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -437,4 +438,17 @@ public machine test_static_operands_predicate_alias_gate()
     assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 2u64, true, true));
     assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 2u64, false, false));
     assert_true(|static_operands|::predicate_alias_needs_expansion(true, 2u64, false, true));
+}
+
+public machine test_wired_all_declared_types_entrypoints()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    let stack: [u32; 2] = [10u32, 20u32];
+    assert_true(|entry|::declared_types_bound_stack_contains(@stack[..], 2u64, 20u32));
+    assert_true(!|entry|::declared_types_bound_stack_contains(@stack[..], 2u64, 30u32));
+
+    let vals: [u64; 2] = [5u64, 9u64];
+    assert_true(|entry|::declared_types_contains_u64(@vals[..], 9u64));
+    assert_true(|entry|::declared_types_predicate_alias_needs_expansion(true, 1u64, false, true));
 }
