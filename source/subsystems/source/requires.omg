@@ -1,0 +1,385 @@
+// Shared extraction of literal unsigned scalar upper bounds from published
+// `requires` clauses. Strictly advisory and outside the compiler TCB.
+// 1:1 Omega port of `source-rust/subsystems/source/requires.rs`.
+
+public const PROP_OTHER: u8 = 0u8;
+public const PROP_CONJUNCTION: u8 = 1u8;
+public const PROP_LESS_OR_EQUAL: u8 = 2u8;
+public const PROP_EQUAL_LEFT: u8 = 3u8;
+public const PROP_EQUAL_RIGHT: u8 = 4u8;
+public const PROP_LESS_THAN: u8 = 5u8;
+public const PROP_DISJUNCTION: u8 = 6u8;
+public const PROP_IMPLICATION: u8 = 7u8;
+
+public const REQUIRES_OK: u8 = 0u8;
+public const REQUIRES_BUDGET_EXHAUSTED: u8 = 1u8;
+public const REQUIRES_INVALID_SPAN: u8 = 2u8;
+
+public const PENDING_SPAN_CAP: u64 = 64u64;
+public const DEFAULT_MAX_VISIT_GROUPS: u64 = 1024u64;
+
+public data RequiresProposition [copy] {
+    kind: u8;
+    subject_id: u64;
+    upper_literal: u64;
+    has_unsigned_u64_literal: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data ClauseSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data UpperBoundOutcome [copy] {
+    status: u8;
+    found: bool;
+    upper_bound: u64;
+    remaining_steps: u64;
+}
+
+data GroupScanState [copy] {
+    status: u8;
+    sp: u64;
+    found: bool;
+    upper_bound: u64;
+}
+
+public machine prop_other(
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_OTHER,
+        subject_id: 0u64,
+        upper_literal: 0u64,
+        has_unsigned_u64_literal: false,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine prop_conjunction(
+    child_start: u64,
+    child_len: u64
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_CONJUNCTION,
+        subject_id: 0u64,
+        upper_literal: 0u64,
+        has_unsigned_u64_literal: false,
+        child_start: child_start,
+        child_len: child_len
+    }
+}
+
+public machine prop_less_or_equal(
+    subject_id: u64,
+    upper_literal: u64,
+    has_unsigned_u64_literal: bool
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_LESS_OR_EQUAL,
+        subject_id: subject_id,
+        upper_literal: upper_literal,
+        has_unsigned_u64_literal: has_unsigned_u64_literal,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine prop_equal_left(
+    subject_id: u64,
+    upper_literal: u64,
+    has_unsigned_u64_literal: bool
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_EQUAL_LEFT,
+        subject_id: subject_id,
+        upper_literal: upper_literal,
+        has_unsigned_u64_literal: has_unsigned_u64_literal,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine prop_equal_right(
+    subject_id: u64,
+    upper_literal: u64,
+    has_unsigned_u64_literal: bool
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_EQUAL_RIGHT,
+        subject_id: subject_id,
+        upper_literal: upper_literal,
+        has_unsigned_u64_literal: has_unsigned_u64_literal,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine prop_less_than(
+    subject_id: u64,
+    upper_literal: u64,
+    has_unsigned_u64_literal: bool
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_LESS_THAN,
+        subject_id: subject_id,
+        upper_literal: upper_literal,
+        has_unsigned_u64_literal: has_unsigned_u64_literal,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+public machine prop_disjunction(
+    child_start: u64,
+    child_len: u64
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_DISJUNCTION,
+        subject_id: 0u64,
+        upper_literal: 0u64,
+        has_unsigned_u64_literal: false,
+        child_start: child_start,
+        child_len: child_len
+    }
+}
+
+public machine prop_implication(
+    child_start: u64,
+    child_len: u64
+) -> RequiresProposition {
+    RequiresProposition {
+        kind: PROP_IMPLICATION,
+        subject_id: 0u64,
+        upper_literal: 0u64,
+        has_unsigned_u64_literal: false,
+        child_start: child_start,
+        child_len: child_len
+    }
+}
+
+machine min_bound(
+    has_current: bool,
+    current: u64,
+    candidate: u64
+) -> u64 {
+    match !has_current || candidate < current {
+        true -> candidate,
+        false -> current
+    }
+}
+
+machine scan_group_clauses(
+    clauses: @[RequiresProposition],
+    group_start: u64,
+    group_len: u64,
+    offset: u64,
+    subject_id: u64,
+    pending: @mutable [ClauseSpan; 64],
+    sp: u64,
+    found: bool,
+    upper_bound: u64
+) -> GroupScanState
+    requires group_start <= clauses.length
+    requires group_len <= clauses.length - group_start
+    requires offset <= group_len
+    requires sp <= PENDING_SPAN_CAP
+    terminates by group_len - offset
+{
+    match offset == group_len {
+        true -> GroupScanState {
+                status: REQUIRES_OK,
+                sp: sp,
+                found: found,
+                upper_bound: upper_bound
+            },
+        false -> {
+            let clause: RequiresProposition = clauses[group_start + offset];
+            match clause.kind == PROP_CONJUNCTION {
+                true ->
+                    match clause.child_start <= clauses.length {
+                        false -> GroupScanState {
+                                status: REQUIRES_INVALID_SPAN,
+                                sp: sp,
+                                found: false,
+                                upper_bound: 0u64
+                            },
+                        true ->
+                            match clause.child_len <= clauses.length - clause.child_start && sp < PENDING_SPAN_CAP {
+                                false -> GroupScanState {
+                                        status: REQUIRES_INVALID_SPAN,
+                                        sp: sp,
+                                        found: false,
+                                        upper_bound: 0u64
+                                    },
+                                true -> {
+                                    pending[sp] = ClauseSpan { start: clause.child_start, len: clause.child_len };
+                                    scan_group_clauses(clauses, group_start, group_len, offset + 1u64, subject_id, pending, sp + 1u64, found, upper_bound)
+                                }
+                            }
+                    },
+                false -> {
+                    let is_le_or_eq: bool = clause.kind == PROP_LESS_OR_EQUAL || clause.kind == PROP_EQUAL_LEFT || clause.kind == PROP_EQUAL_RIGHT;
+                    match is_le_or_eq && clause.subject_id == subject_id && clause.has_unsigned_u64_literal {
+                        true -> {
+                            let next_bound: u64 = min_bound(found, upper_bound, clause.upper_literal);
+                            scan_group_clauses(clauses, group_start, group_len, offset + 1u64, subject_id, pending, sp, true, next_bound)
+                        },
+                        false ->
+                            match clause.kind == PROP_LESS_THAN && clause.subject_id == subject_id && clause.has_unsigned_u64_literal && clause.upper_literal > 0u64 {
+                                true -> {
+                                    let next_bound: u64 = min_bound(found, upper_bound, clause.upper_literal - 1u64);
+                                    scan_group_clauses(clauses, group_start, group_len, offset + 1u64, subject_id, pending, sp, true, next_bound)
+                                },
+                                false -> scan_group_clauses(clauses, group_start, group_len, offset + 1u64, subject_id, pending, sp, found, upper_bound)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_pending_groups(
+    clauses: @[RequiresProposition],
+    subject_id: u64,
+    pending: @mutable [ClauseSpan; 64],
+    sp: u64,
+    found: bool,
+    upper_bound: u64,
+    remaining_steps: u64,
+    remaining_groups: u64
+) -> UpperBoundOutcome
+    requires sp <= PENDING_SPAN_CAP
+    terminates by remaining_groups
+{
+    match sp == 0u64 {
+        true -> UpperBoundOutcome {
+                status: REQUIRES_OK,
+                found: found,
+                upper_bound: upper_bound,
+                remaining_steps: remaining_steps
+            },
+        false ->
+            match remaining_groups == 0u64 {
+                true -> UpperBoundOutcome {
+                        status: REQUIRES_BUDGET_EXHAUSTED,
+                        found: false,
+                        upper_bound: 0u64,
+                        remaining_steps: remaining_steps
+                    },
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let group: ClauseSpan = pending[top_idx];
+                    match group.len > remaining_steps {
+                        true -> UpperBoundOutcome {
+                                status: REQUIRES_BUDGET_EXHAUSTED,
+                                found: false,
+                                upper_bound: 0u64,
+                                remaining_steps: remaining_steps
+                            },
+                        false -> {
+                            let next_steps: u64 = remaining_steps - group.len;
+                            match group.start <= clauses.length {
+                                false -> UpperBoundOutcome {
+                                        status: REQUIRES_INVALID_SPAN,
+                                        found: false,
+                                        upper_bound: 0u64,
+                                        remaining_steps: next_steps
+                                    },
+                                true ->
+                                    match group.len <= clauses.length - group.start {
+                                        false ->
+                                            UpperBoundOutcome {
+                                                status: REQUIRES_INVALID_SPAN,
+                                                found: false,
+                                                upper_bound: 0u64,
+                                                remaining_steps: next_steps
+                                            },
+                                        true -> {
+                                            let scanned: GroupScanState = scan_group_clauses(
+                                                clauses,
+                                                group.start,
+                                                group.len,
+                                                0u64,
+                                                subject_id,
+                                                pending,
+                                                top_idx,
+                                                found,
+                                                upper_bound
+                                            );
+                                            match scanned.status != REQUIRES_OK || scanned.sp > PENDING_SPAN_CAP {
+                                                true ->
+                                                    UpperBoundOutcome {
+                                                        status: scanned.status,
+                                                        found: false,
+                                                        upper_bound: 0u64,
+                                                        remaining_steps: next_steps
+                                                    },
+                                                false ->
+                                                    walk_pending_groups(
+                                                        clauses,
+                                                        subject_id,
+                                                        pending,
+                                                        scanned.sp,
+                                                        scanned.found,
+                                                        scanned.upper_bound,
+                                                        next_steps,
+                                                        remaining_groups - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Read only unconditional conjuncts. An implication or one disjunct is
+// never evidence for a maximum.
+// Mirrors `requires.rs::literal_scalar_upper_bound_with`.
+public machine literal_scalar_upper_bound_with(
+    clauses: @[RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64
+) -> UpperBoundOutcome {
+    match root_start <= clauses.length {
+        false -> UpperBoundOutcome {
+                status: REQUIRES_INVALID_SPAN,
+                found: false,
+                upper_bound: 0u64,
+                remaining_steps: step_budget
+            },
+        true ->
+            match root_len <= clauses.length - root_start {
+                false -> UpperBoundOutcome {
+                        status: REQUIRES_INVALID_SPAN,
+                        found: false,
+                        upper_bound: 0u64,
+                        remaining_steps: step_budget
+                    },
+                true -> {
+                    mutable pending: [ClauseSpan; 64];
+                    pending[0u64] = ClauseSpan { start: root_start, len: root_len };
+                    walk_pending_groups(clauses, subject_id, @mutable pending, 1u64, false, 0u64, step_budget, DEFAULT_MAX_VISIT_GROUPS)
+                }
+            }
+    }
+}
+
+// Mirrors `requires.rs::literal_scalar_upper_bound`.
+public machine literal_scalar_upper_bound(
+    clauses: @[RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64
+) -> UpperBoundOutcome {
+    literal_scalar_upper_bound_with(clauses, root_start, root_len, subject_id, 18446744073709551615u64)
+}
