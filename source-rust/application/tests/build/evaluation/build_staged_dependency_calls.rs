@@ -1509,6 +1509,29 @@ machine build(builder: @mutable BuildPlan) suspends? {
 }
 
 #[test]
+fn build_compares_bytes_and_payload_free_cases_for_inequality() {
+    let build = r#"data Status { case Ready; case Empty; }
+machine build(builder: @mutable BuildPlan) crashes? Trap {
+    builder.product = BuildProduct::Package { name: "comparison" };
+    let current: Status = Status::Ready;
+    transition "alpha" != "beta" && "alpha" == "alpha" && ("alpha" != "alpha") == false
+        && current != Status::Empty && current == Status::Ready && (current != Status::Ready) == false {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}"#;
+    let (ok, report) = check_project(
+        "structural-inequality",
+        build,
+        7,
+        "",
+        &["--check", "build.omg"],
+    );
+    assert!(ok, "{report}");
+}
+
+#[test]
 fn reflection_can_describe_a_product_file_without_a_host_import() {
     let build = r#"use {kit}/main.omg as api;
 use {omega}/language/core/types/reflect.omg as describe;
