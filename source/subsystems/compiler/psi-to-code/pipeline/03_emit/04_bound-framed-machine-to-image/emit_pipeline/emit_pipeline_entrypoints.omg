@@ -1,0 +1,38 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline`.
+
+use emit_pipeline.omg as emitter;
+use x86_flags.omg as flags;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+
+public machine emit_batch(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |emitter|::EmitScratch,
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> |emitter|::EmittedNativeImage {
+    |emitter|::emit_batch(text_store, bound, selected_profile, workspace, image_output, first, total)
+}
+
+public machine x86_flag_events(
+    rows: @[|bound_ir|::BoundInstructionEntry],
+    out: @mutable [u8],
+    index: u64
+)
+    requires rows.length == out.length && index <= rows.length
+    terminates by rows.length - index
+{
+    |flags|::events(rows, out, index);
+}
+
+public machine x86_flags_dead_after(
+    program: @|bound_ir|::BoundFramedMachineProgram,
+    first: u64,
+    count: u64,
+    slot: u64
+) -> bool {
+    |flags|::dead_after(program, first, count, slot)
+}
