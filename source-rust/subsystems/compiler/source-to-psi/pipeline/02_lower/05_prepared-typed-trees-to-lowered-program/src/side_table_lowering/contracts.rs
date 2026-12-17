@@ -3908,97 +3908,50 @@ fn lower_scalar_term(
             ))
         }
         ExpressionNode::Binary(bin) => {
+            if matches!(bin.operator, BinaryOperator::And | BinaryOperator::Or) {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("logical operator in scalar contract term"),
+                ));
+            }
+            let operation = super::bodies::lower_binary_operator(bin.operator);
+            let is_shift = crate::policy::shifts(operation);
+            // A shift count keeps its own carrier and cannot select the value's policy.
             let hint = expected_scalar
                 .or_else(|| infer_operand_scalar_hint(context, scope, bin.left))
-                .or_else(|| infer_operand_scalar_hint(context, scope, bin.right));
-            let (left, left_ty) = lower_scalar_term(context, scope, bin.left, hint)?;
-            let (right, _) = lower_scalar_term(context, scope, bin.right, Some(left_ty))?;
-            let ScalarType::Integer(int_ty) = left_ty else {
+                .or_else(|| {
+                    if is_shift {
+                        None
+                    } else {
+                        infer_operand_scalar_hint(context, scope, bin.right)
+                    }
+                });
+            let (left, left_type) = lower_scalar_term(context, scope, bin.left, hint)?;
+            let right_hint = (!is_shift).then_some(left_type);
+            let (right, _) = lower_scalar_term(context, scope, bin.right, right_hint)?;
+            let ScalarType::Integer(carrier) = left_type else {
                 return Err(refuse(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("non-integer binary term in contract clause"),
                 ));
             };
-            let policy = match bin.policy {
-                numerics::arithmetic::ArithmeticDomain::Wrapping => {
-                    Some(crate::body::Policy::Wrapping)
-                }
-                numerics::arithmetic::ArithmeticDomain::Saturating => {
-                    Some(crate::body::Policy::Saturating)
-                }
-                _ => infer_operand_arithmetic_policy(context, scope, bin.left)
-                    .or_else(|| infer_operand_arithmetic_policy(context, scope, bin.right)),
+            let policy = match bin.operator {
+                BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor => None,
+                _ => binary_arithmetic_policy(context, scope, &bin),
             };
-            let term = match (bin.operator, policy) {
-                (BinaryOperator::Add, Some(crate::body::Policy::Wrapping)) => {
-                    ScalarTerm::wrapping_integer_add(int_ty, left, right)
-                }
-                (BinaryOperator::Add, Some(crate::body::Policy::Saturating)) => {
-                    ScalarTerm::saturating_integer_add(int_ty, left, right)
-                }
-                (BinaryOperator::Add, _) => ScalarTerm::exact_integer_add(int_ty, left, right),
-                (BinaryOperator::Subtract, Some(crate::body::Policy::Wrapping)) => {
-                    ScalarTerm::wrapping_integer_subtract(int_ty, left, right)
-                }
-                (BinaryOperator::Subtract, Some(crate::body::Policy::Saturating)) => {
-                    ScalarTerm::saturating_integer_subtract(int_ty, left, right)
-                }
-                (BinaryOperator::Subtract, _) => {
-                    ScalarTerm::exact_integer_subtract(int_ty, left, right)
-                }
-                (BinaryOperator::Multiply, Some(crate::body::Policy::Wrapping)) => {
-                    ScalarTerm::wrapping_integer_multiply(int_ty, left, right)
-                }
-                (BinaryOperator::Multiply, Some(crate::body::Policy::Saturating)) => {
-                    ScalarTerm::saturating_integer_multiply(int_ty, left, right)
-                }
-                (BinaryOperator::Multiply, _) => {
-                    ScalarTerm::exact_integer_multiply(int_ty, left, right)
-                }
-                (BinaryOperator::Divide, Some(crate::body::Policy::Wrapping)) => {
-                    ScalarTerm::wrapping_integer_divide(int_ty, left, right)
-                }
-                (BinaryOperator::Divide, Some(crate::body::Policy::Saturating)) => {
-                    ScalarTerm::saturating_integer_divide(int_ty, left, right)
-                }
-                (BinaryOperator::Divide, _) => {
-                    ScalarTerm::exact_integer_divide(int_ty, left, right)
-                }
-                (BinaryOperator::Modulo, Some(crate::body::Policy::Wrapping)) => {
-                    ScalarTerm::wrapping_integer_remainder(int_ty, left, right)
-                }
-                (BinaryOperator::Modulo, Some(crate::body::Policy::Saturating)) => {
-                    ScalarTerm::saturating_integer_remainder(int_ty, left, right)
-                }
-                (BinaryOperator::Modulo, _) => {
-                    ScalarTerm::exact_integer_remainder(int_ty, left, right)
-                }
-                (BinaryOperator::BitwiseAnd, _) => {
-                    ScalarTerm::integer_bitwise_and(int_ty, left, right)
-                }
-                (BinaryOperator::BitwiseOr, _) => {
-                    ScalarTerm::integer_bitwise_or(int_ty, left, right)
-                }
-                (BinaryOperator::BitwiseXor, _) => {
-                    ScalarTerm::integer_bitwise_xor(int_ty, left, right)
-                }
-                _ => {
-                    return Err(refuse(
+            let term =
+                crate::policy::term(operation, policy, carrier, left, right).ok_or_else(|| {
+                    refuse(
                         scope.machine_id,
                         Construct::Machine,
-                        Unserved::Expression("unsupported binary arithmetic in contract clause"),
-                    ));
-                }
-            }
-            .map_err(|_| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid integer arithmetic in contract clause"),
-                )
-            })?;
-            Ok((term, left_ty))
+                        Unserved::Expression("invalid integer arithmetic in contract clause"),
+                    )
+                })?;
+            Ok((term, left_type))
         }
         ExpressionNode::Cast(cast) => {
             let (operand, operand_ty) = lower_scalar_term(context, scope, cast.value, None)?;
@@ -4072,6 +4025,19 @@ fn lower_scalar_term(
     }
 }
 
+fn binary_arithmetic_policy(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    binary: &syntax_trees::expression::TableBinaryExpression,
+) -> Option<crate::body::Policy> {
+    crate::body::Policy::of_domain(binary.policy)
+        .or_else(|| infer_operand_arithmetic_policy(context, scope, binary.left))
+        .or_else(|| match binary.operator {
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => None,
+            _ => infer_operand_arithmetic_policy(context, scope, binary.right),
+        })
+}
+
 fn infer_operand_arithmetic_policy(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -4132,14 +4098,7 @@ fn infer_operand_arithmetic_policy(
                 _ => None,
             }
         }
-        ExpressionNode::Binary(bin) => match bin.policy {
-            numerics::arithmetic::ArithmeticDomain::Wrapping => Some(crate::body::Policy::Wrapping),
-            numerics::arithmetic::ArithmeticDomain::Saturating => {
-                Some(crate::body::Policy::Saturating)
-            }
-            _ => infer_operand_arithmetic_policy(context, scope, bin.left)
-                .or_else(|| infer_operand_arithmetic_policy(context, scope, bin.right)),
-        },
+        ExpressionNode::Binary(bin) => binary_arithmetic_policy(context, scope, bin),
         ExpressionNode::Unary(unary) => {
             infer_operand_arithmetic_policy(context, scope, unary.operand)
         }

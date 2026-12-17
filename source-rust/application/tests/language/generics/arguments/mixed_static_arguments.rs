@@ -10,6 +10,18 @@ fn fixture_path(tier: &str, sample: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn boolean_static_arguments_do_not_capture_unrelated_cases() {
+    let source = include_str!("../../../fixtures/calls/run/const_case_collision/main.omg");
+    program::assert_silent_return(source);
+    let invalid = source.replace("true ->", "1u64 ->");
+    let (output, report) = program::invoke(&invalid, &["--check"]);
+    assert!(
+        !output.status.success() && report.contains("TypeMismatch"),
+        "{report}"
+    );
+}
+
+#[test]
 fn boolean_static_arguments_keep_their_values_through_forwarding() {
     let source = r#"
         machine choose<const Enabled: bool>() -> u8 {

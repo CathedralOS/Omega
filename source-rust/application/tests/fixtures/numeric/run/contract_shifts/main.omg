@@ -1,0 +1,6 @@
+machine check_window(offset: u64, width: u64)
+requires offset <= 341u64 && width <= 1024u64 && offset + (width >> 2u64) <= 341u64 {}
+
+machine main() {
+    check_window(85u64, 1024u64);
+}

@@ -1,0 +1,10 @@
+data Mode { case Enabled; case Disabled; }
+
+machine choose<const Enabled: bool>() -> Mode {
+    match Enabled { true -> Mode::Enabled, false -> Mode::Disabled }
+}
+
+machine main() crashes? Trap {
+    match choose::<true>() { Mode::Enabled -> {}, Mode::Disabled -> { crash Trap; } };
+    match choose::<false>() { Mode::Disabled -> {}, Mode::Enabled -> { crash Trap; } };
+}

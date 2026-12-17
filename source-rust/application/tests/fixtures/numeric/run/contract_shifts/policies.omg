@@ -1,0 +1,7 @@
+machine check_signed(value: i32) requires (value >> 1u64) == -2i32 {}
+machine check_wrapped(value: u8) requires (value <<% 257u64) == 6u8 {}
+
+machine main() {
+    check_signed(-3i32);
+    check_wrapped(3u8);
+}

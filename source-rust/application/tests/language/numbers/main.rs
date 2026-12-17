@@ -14,6 +14,8 @@ mod order_case_splits;
 #[path = "order/out_of_reach_bound_search.rs"]
 mod out_of_reach_bound_search;
 
+#[path = "words/contract_shifts.rs"]
+mod contract_shifts;
 #[path = "words/fixed_word_arithmetic.rs"]
 mod fixed_word_arithmetic;
 #[path = "words/right_shift_tokens.rs"]
