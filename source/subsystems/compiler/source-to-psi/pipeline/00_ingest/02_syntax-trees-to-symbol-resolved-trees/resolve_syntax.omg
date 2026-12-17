@@ -673,14 +673,15 @@ machine index_field(
                 false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE),
                 true -> {
                     let symbol: u32 = insert_symbol_raw(resolved, KIND_FIELD, scope.parent, name, true, slot, span.start, span.end);
-                    match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length && |stored_view|::uses_binder(
-                            source,
-                            @tables.type_references,
-                            value,
-                            scope.binder
-                        ) {
+                    match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length {
                         true -> {
-                            resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
+                            resolved.erased_field[(symbol - 1) as u64] = value.is_erased;
+                            match |stored_view|::uses_binder(source, @tables.type_references, value, scope.binder) {
+                                true -> {
+                                    resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };

@@ -1276,6 +1276,39 @@ public machine test_module_constants_use_resolved_layout_queries()
     };
 }
 
+public machine test_fixed_record_queries_follow_storage_order()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "const HEADER: u64 = size_of::<Header>(); data Header { tag: u8; code: u24; flags: u8; } data Page { values: [u24; 3]; tail: u8; } data Row { tag: u8; proof [erased]: u64; flags: u8; } const PAGE: u64 = size_of::<Page>(); const ALIGNMENT: u64 = align_of::<Header>(); const ROW: u64 = size_of::<Row>();";
+    require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    expect(@workspace, "HEADER", 8);
+    expect(@workspace, "ALIGNMENT", 4);
+    expect(@workspace, "PAGE", 16);
+    expect(@workspace, "ROW", 2);
+
+    let wide: @[u8] = "data Single { value: u128; tail: u8; } data Buffer { values: [u128; 1]; tail: u8; } data Tall { values: [u192; 2]; tail: u8; } const SINGLE: u64 = align_of::<Single>(); const BUFFER: u64 = align_of::<Buffer>(); const PAIR: u64 = size_of::<Tall>();";
+    require_ok(|envelope|::parse_through_prepare_text(wide, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    expect(@workspace, "SINGLE", 16);
+    expect(@workspace, "BUFFER", 8);
+    expect(@workspace, "PAIR", 56);
+
+    let variant: @[u8] = "data Event { case Count(n: u64); case Empty; } const WIDTH: u64 = size_of::<Event>();";
+    require_ok(|envelope|::parse_through_prepare_text(variant, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+
+    machine expect(
+        workspace: @|envelope|::Stage04Workspace,
+        name: @[u8],
+        expected: u64
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(workspace, name);
+        require_ok(result.kind == |envelope|::STAGE04_CONST_UINT && result.u64_val == expected);
+    }
+}
+
 public machine test_parse_through_prepare_const_eval_and_specs()
     satisfies ResolvePipelineTests::run
     crashes? Trap

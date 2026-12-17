@@ -39,6 +39,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/substitution.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use layout_queries.omg;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
 use {stage04_call_sites}/call_sites.omg;
@@ -3611,30 +3612,6 @@ machine all_record_fields_const(
     }
 }
 
-// A required constant has no runtime operation to publish. Read the
-// checked operand from the same call target that lowering consumes.
-machine layout_constant(
-    typed: @|tside|::TypedSyntaxSideTable,
-    target: |pside|::CallTarget
-) -> |pside|::ConstValue {
-    transition target {
-        |pside|::CallTarget::Layout { type_argument, alignment } -> {
-            let index: u64 = type_argument as u64;
-            transition index > 0 && index <= typed.static_types.length {
-                false -> |pside|::const_none(),
-                true -> {
-                    let layout: |tside|::LayoutQueryResult = |tside|::primitive_layout_query(@typed.pool, typed.static_types[index - 1], alignment);
-                    transition layout.known {
-                        true -> |pside|::const_uint(layout.bytes),
-                        false -> |pside|::const_none()
-                    }
-                }
-            }
-        },
-        _ -> |pside|::const_none()
-    }
-}
-
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -3900,15 +3877,16 @@ machine finish_prep_expr(
                                     )
                             };
                             match {
-                                !|pside|::is_ok(prepared) || !require_const -> |pside|::const_none(),
+                                !|pside|::is_ok(prepared) -> |pside|::const_none(),
                                 prepared.calls[expr_slot].target in |pside|::CallTarget::Layout -> {
-                                    let folded: |pside|::ConstValue = layout_constant(typed, prepared.calls[expr_slot].target);
-                                    match folded.kind == |pside|::CONST_NONE {
+                                    let folded: |pside|::ConstValue = |layout_queries|::fold(resolved, typed, prepared.calls[expr_slot].target, require_const);
+                                    match require_const && folded.kind == |pside|::CONST_NONE {
                                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
                                         false -> {}
                                     };
                                     folded
                                 },
+                                !require_const -> |pside|::const_none(),
                                 _ -> {
                                     let target: u32 = match prepared.calls[expr_slot].target {
                                         |pside|::CallTarget::Machine { spec } ->

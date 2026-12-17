@@ -791,6 +791,29 @@ public machine primitive_layout_query(
     subject: u32,
     alignment: bool
 ) -> LayoutQueryResult {
+    match primitive_geometry(pool, subject, false) {
+        PrimitiveGeometry::Known { size, align } ->
+            LayoutQueryResult {
+                known: true,
+                bytes: match alignment {
+                    true -> align,
+                    false -> size
+                }
+            },
+        _ -> LayoutQueryResult { .. }
+    }
+}
+
+public data PrimitiveGeometry [copy] {
+    case Unknown;
+    case Known(size: u64, align: u64);
+}
+
+public machine primitive_geometry(
+    pool: @TypePool,
+    subject: u32,
+    field: bool
+) -> PrimitiveGeometry {
     let wrapper: u8 = type_kind(pool, subject);
     let wrapped: bool = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
     let carrier: u32 = match wrapped {
@@ -801,19 +824,24 @@ public machine primitive_layout_query(
     let bits: u32 = type_data_b(pool, carrier);
     transition {
         kind == TY_KIND_INT && bits <= (|integers|::MAX_INTEGER_BITS as u32) -> {
-            let layout: |integers|::OptionalGeometry = |integers|::standalone_integer_geometry(bits as u16);
-            let bytes: u64 = match alignment {
-                true -> layout.geometry.byte_alignment,
-                false -> layout.geometry.byte_size
+            let layout: |integers|::OptionalGeometry = match field {
+                true -> |integers|::field_integer_geometry(bits as u16),
+                false -> |integers|::standalone_integer_geometry(bits as u16)
             };
-            LayoutQueryResult { known: layout.present, bytes: bytes }
+            match layout.present {
+                true -> PrimitiveGeometry::Known {
+                        size: layout.geometry.byte_size,
+                        align: layout.geometry.byte_alignment
+                    },
+                false -> PrimitiveGeometry::Unknown
+            }
         },
-        wrapped -> LayoutQueryResult { .. },
-        kind == TY_KIND_UNIT && !alignment -> LayoutQueryResult { known: true, bytes: 0 },
-        kind == TY_KIND_UNIT || kind == TY_KIND_BOOL -> LayoutQueryResult { known: true, bytes: 1 },
-        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> LayoutQueryResult { known: true, bytes: 4 },
-        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> LayoutQueryResult { known: true, bytes: 8 },
-        _ -> LayoutQueryResult { .. }
+        wrapped -> PrimitiveGeometry::Unknown,
+        kind == TY_KIND_UNIT -> PrimitiveGeometry::Known { size: 0, align: 1 },
+        kind == TY_KIND_BOOL -> PrimitiveGeometry::Known { size: 1, align: 1 },
+        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> PrimitiveGeometry::Known { size: 4, align: 4 },
+        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> PrimitiveGeometry::Known { size: 8, align: 8 },
+        _ -> PrimitiveGeometry::Unknown
     }
 }
 
