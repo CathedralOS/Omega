@@ -624,6 +624,9 @@ pub struct PreparedSideTable {
     pub closed_calls: Vec<ClosedCallEntry>,
     /// Open-addressed hash index over [`Self::closed_calls`] for O(1) lookup and update.
     closed_call_index: SparseEntryIndex,
+    /// Direct initializer calls have no caller specialization. Key their
+    /// exact targets by frozen expression slot, sorted during preparation.
+    pub initializer_calls: Vec<(u32, SpecId)>,
     /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
     pub provider_bindings: Vec<ProviderBindingEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
@@ -646,6 +649,7 @@ impl PartialEq for PreparedSideTable {
             && self.spec_expr_coercions == other.spec_expr_coercions
             && self.spec_expr_consts == other.spec_expr_consts
             && self.closed_calls == other.closed_calls
+            && self.initializer_calls == other.initializer_calls
             && self.provider_bindings == other.provider_bindings
             && self.prepare_refusals == other.prepare_refusals
             && self.metrics == other.metrics
@@ -1227,6 +1231,14 @@ impl PreparedSideTable {
             return &[];
         };
         &self.spec_type_args[entry.type_args.as_usize_range()]
+    }
+
+    pub fn initializer_target(&self, expression_slot: u32) -> Option<SpecId> {
+        let index = self
+            .initializer_calls
+            .binary_search_by_key(&expression_slot, |&(slot, _)| slot)
+            .ok()?;
+        Some(self.initializer_calls[index].1)
     }
 
     /// Translates a frozen AST global expression slot into a template-local

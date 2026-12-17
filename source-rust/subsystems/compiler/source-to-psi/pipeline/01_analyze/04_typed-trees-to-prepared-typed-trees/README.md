@@ -8,6 +8,10 @@ their exact declarations before freezing them. Stage 05 depends only on this
 representation crate, not on stage 04 code, and its readers still refuse missing
 specializations, unresolved fields and unsupported shapes.
 
+Generic calls that initialize a constant have no enclosing machine. Stage 04
+records each such call's specialization by expression slot so that every use
+of the constant selects the same application, even across imports.
+
 Specialization reports invalid static arguments at the call site. Any request it
 cannot handle stays on the owning declaration for lowering to report if the
 program actually uses it. Subsequent passes attach domain theories and field

@@ -1,0 +1,5 @@
+use tables.omg as tables;
+
+machine main() -> bool {
+    |tables|::check()
+}

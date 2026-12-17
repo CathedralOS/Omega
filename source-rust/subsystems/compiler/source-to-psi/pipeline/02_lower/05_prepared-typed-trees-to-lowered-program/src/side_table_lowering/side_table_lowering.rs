@@ -1063,7 +1063,7 @@ pub fn lower_from_side_tables_with_extra_roots(
         &[],
         terminal_codec::TerminalPublication::Portable,
         None,
-        true,
+        EntryScope::PrimaryFile,
     )?;
     Ok((elaboration, extra_roots))
 }
@@ -1090,7 +1090,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
         provider_conformance_symbols,
         terminal_codec::TerminalPublication::Portable,
         None,
-        true,
+        EntryScope::PrimaryFile,
     )?;
     Ok((elaboration, extra_roots, conformance_members))
 }
@@ -1108,6 +1108,25 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 pub fn lower_from_side_tables_entry_only(
     input: SideTableLoweringInput<'_>,
 ) -> Checked<Elaboration> {
+    lower_invocation(input, EntryScope::Specialization)
+}
+
+/// Check the initializer as a caller. Entering the helper directly would
+/// assume its preconditions instead of proving them for the authored arguments.
+pub fn lower_from_side_tables_initializer(
+    input: SideTableLoweringInput<'_>,
+    item: syntax_trees::item::ItemHandle,
+) -> Checked<Elaboration> {
+    lower_invocation(input, EntryScope::Initializer(item))
+}
+
+enum EntryScope {
+    PrimaryFile,
+    Specialization,
+    Initializer(syntax_trees::item::ItemHandle),
+}
+
+fn lower_invocation(input: SideTableLoweringInput<'_>, scope: EntryScope) -> Checked<Elaboration> {
     let (elaboration, _, _, _, _) = lower_from_side_tables_internal(
         input,
         None,
@@ -1116,7 +1135,7 @@ pub fn lower_from_side_tables_entry_only(
         &[],
         terminal_codec::TerminalPublication::Portable,
         None,
-        false,
+        scope,
     )?;
     Ok(elaboration)
 }
@@ -1162,7 +1181,11 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
-    let seed_primary_file = input.entry_specialization.is_none();
+    let scope = if input.entry_specialization.is_none() {
+        EntryScope::PrimaryFile
+    } else {
+        EntryScope::Specialization
+    };
     let (elaboration, calls, stats, _, _) = lower_from_side_tables_internal(
         input,
         None,
@@ -1171,7 +1194,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         &[],
         publication,
         None,
-        seed_primary_file,
+        scope,
     )?;
     Ok((elaboration, calls, stats))
 }
@@ -1197,7 +1220,7 @@ pub fn lower_with_mathematics_and_sources(
         &[],
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
-        true,
+        EntryScope::PrimaryFile,
     )?;
     Ok((elaboration, mathematics))
 }
@@ -1363,7 +1386,7 @@ fn lower_from_side_tables_internal(
     provider_conformance_symbols: &[(u32, bool)],
     publication: terminal_codec::TerminalPublication,
     mathematics: Option<&mut MathematicalSignature>,
-    seed_primary_file: bool,
+    scope: EntryScope,
 ) -> Checked<(
     Elaboration,
     Vec<SideTableCallSite>,
@@ -1414,7 +1437,7 @@ fn lower_from_side_tables_internal(
         input.entry_specialization,
         extra_root_symbols,
         provider_conformance_symbols,
-        seed_primary_file,
+        matches!(scope, EntryScope::PrimaryFile),
     )?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
     if context.machine_plans.is_empty() {
@@ -1460,12 +1483,57 @@ fn lower_from_side_tables_internal(
 
     let mut collected_calls = Vec::new();
     let mut names = terminal_check_tables::CheckingRows::default();
-    let (bodies, scratch_stats) = lower_machine_bodies(
+    let (mut bodies, scratch_stats) = lower_machine_bodies(
         &mut context,
         &mut signatures,
         &mut collected_calls,
         &mut names,
     )?;
+
+    let (entry, initializer_name) = if let EntryScope::Initializer(item) = scope {
+        use crate::body::{Ceiling, CrashCeiling, Signature, Termination};
+        let syntax_trees::item::Item::Const(constant) = input.syntax.items.item(item) else {
+            return Err(refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Machine("expected a constant initializer"),
+            ));
+        };
+        let Some(result) = signatures.get(entry).and_then(|signature| signature.result) else {
+            return Err(refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Machine("constant helper has no result"),
+            ));
+        };
+        let mut signature = Signature::unread();
+        signature.result = Some(result);
+        signature.crashes = CrashCeiling::DeclaredNone;
+        signature.reaches = Ceiling::Authored(Vec::new());
+        signature.invokes = Ceiling::Authored(Vec::new());
+        signature.operational.suspension = Some(false);
+        signature.operational.blocking = Some(false);
+        signature.termination = Termination::Promised;
+        let caller = signatures.push(signature);
+        let body = bodies::lower_const_initializer_body(
+            &mut context,
+            &signatures,
+            caller,
+            item,
+            constant.value(),
+            result,
+        )?;
+        bodies.push(body);
+        let name = constant.name.as_str(input.syntax);
+        names.push(crate::MachineNames {
+            machine: name.to_owned(),
+            declared: Some(constant.name.source_span()),
+            ..Default::default()
+        });
+        (caller, Some(name))
+    } else {
+        (entry, None)
+    };
 
     if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
         let output = mathematics.ok_or_else(|| {
@@ -1643,7 +1711,7 @@ fn lower_from_side_tables_internal(
         };
         let mut invocations = Vec::new();
         let mut pending_service_invocations: Vec<String> = Vec::new();
-        if let Some(plan) = context
+        let declaration = if let Some(plan) = context
             .machine_plans
             .iter()
             .find(|plan| plan.machine_id == machine_id)
@@ -1811,6 +1879,13 @@ fn lower_from_side_tables_internal(
                 .machine_state(plan.source, plan.state_index)
                 .map(|state| state.name.as_str(context.syntax))
                 .unwrap_or("entry");
+            Some((machine_name, state_name))
+        } else {
+            initializer_name
+                .filter(|_| machine_id == entry)
+                .map(|name| (name, "initializer"))
+        };
+        if let Some((machine_name, state_name)) = declaration {
             let machine_identity = identities.intern(machine_name);
             let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
             // The proof roster names a concrete callable. Distinct methods,

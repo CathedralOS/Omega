@@ -1,0 +1,9 @@
+use tables.omg as tables;
+machine main() crashes? Trap {
+    transition |tables|::check() {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

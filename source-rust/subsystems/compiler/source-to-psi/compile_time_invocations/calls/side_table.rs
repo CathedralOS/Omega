@@ -16,7 +16,7 @@ use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::{PreparedCallTarget, SpecId};
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, lower_from_side_tables_entry_only,
+    SideTableLoweringInput, lower_from_side_tables_entry_only, lower_from_side_tables_initializer,
 };
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
@@ -101,6 +101,14 @@ pub fn lower_side_table_invocation(
     context: &SideTableContext<'_>,
     entry_specialization: SpecId,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
+    lower_invocation(context, entry_specialization, None)
+}
+
+fn lower_invocation(
+    context: &SideTableContext<'_>,
+    entry_specialization: SpecId,
+    initializer: Option<syntax_trees::item::ItemHandle>,
+) -> Result<Elaboration, Vec<Diagnostic>> {
     if !context.prepared.is_ok() {
         return Err(context
             .prepared
@@ -115,14 +123,18 @@ pub fn lower_side_table_invocation(
             })
             .collect());
     }
-    lower_from_side_tables_entry_only(SideTableLoweringInput {
+    let input = SideTableLoweringInput {
         syntax: context.syntax,
         dense_index: context.dense_index,
         resolved: context.resolved,
         typed: context.typed,
         prepared: context.prepared,
         entry_specialization: Some(entry_specialization),
-    })
+    };
+    match initializer {
+        Some(item) => lower_from_side_tables_initializer(input, item),
+        None => lower_from_side_tables_entry_only(input),
+    }
     .map_err(|refusal| {
         vec![
             Diagnostic::error(format!(
@@ -144,6 +156,24 @@ pub fn execute_side_table_invocation(
     scalar_arguments: &[TerminalScalarValue],
     structural_inputs: &[BuildTimeValue],
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+    let elaboration = lower_side_table_invocation(context, entry_specialization)?;
+    execute_lowered(elaboration, scalar_arguments, structural_inputs)
+}
+
+pub(crate) fn execute_initializer(
+    context: &SideTableContext<'_>,
+    entry_specialization: SpecId,
+    item: syntax_trees::item::ItemHandle,
+) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+    let elaboration = lower_invocation(context, entry_specialization, Some(item))?;
+    execute_lowered(elaboration, &[], &[])
+}
+
+fn execute_lowered(
+    elaboration: Elaboration,
+    scalar_arguments: &[TerminalScalarValue],
+    structural_inputs: &[BuildTimeValue],
+) -> Result<BuildTimeValue, Vec<Diagnostic>> {
     let invocation_err = |reason: String| {
         vec![
             Diagnostic::error(reason)
@@ -151,7 +181,6 @@ pub fn execute_side_table_invocation(
         ]
     };
 
-    let elaboration = lower_side_table_invocation(context, entry_specialization)?;
     let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
     let (checked, _advisories) = judge_publication(
         compilation,

@@ -10,6 +10,8 @@ use crate::test_support::frontend_fixture::Lexer;
 use optimization::PsiOptimizationSelections;
 use terminal_codec::CanonicalTerminalArtifact;
 
+mod constants;
+
 fn parse_fixture_raw(
     source_text: &str,
 ) -> (syntax_trees::SyntaxTrees, crate::source_inputs::SourceMap) {

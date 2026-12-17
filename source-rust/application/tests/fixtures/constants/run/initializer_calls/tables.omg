@@ -1,0 +1,13 @@
+const SHORT: [u64; 2] = values::<2u64>(7u64);
+const LONG: [u64; 4] = values::<4u64>(7u64);
+
+machine values<const Count: u64>(base: u64) -> [u64; Count]
+requires Count >= 1u64 && Count <= 4u64 {
+    mutable output: [u64; Count];
+    output[0u64] = base +% Count;
+    output
+}
+
+public machine check() -> bool {
+    SHORT[0u64] == 9u64 && LONG[0u64] == 11u64
+}

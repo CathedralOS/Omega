@@ -13,7 +13,6 @@ use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-use terminal_interpreter::TerminalScalarValue;
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 use crate::compile_time_invocations::BuildTimeValue;
@@ -98,8 +97,8 @@ pub fn evaluate_constants_from_side_tables(
 }
 
 /// Settles any unevaluated `Item::Const` declarations whose initializers are
-/// direct calls to prepared pure compile-time helper machines (with constant
-/// scalar arguments), installs their evaluated results into `prepared`, and
+/// direct calls to prepared pure compile-time helper machines, installs
+/// their evaluated results into `prepared`, and
 /// returns the complete validated [`SideTableEvaluatedConstant`] roster.
 pub fn prepare_constants_from_side_tables(
     syntax: &SyntaxTrees,
@@ -124,119 +123,20 @@ pub fn prepare_constants_from_side_tables(
         if !initializer.is_valid() {
             continue;
         }
-        let ExpressionNode::Call(call) = syntax.expressions.expression(initializer) else {
+        let ExpressionNode::Call(_) = syntax.expressions.expression(initializer) else {
             continue;
         };
-        let callee_symbol = resolved
-            .expression_symbol(dense_index, initializer)
-            .or_else(|| {
-                call.callee
-                    .is_valid()
-                    .then(|| resolved.expression_symbol(dense_index, call.callee))
-                    .flatten()
-            })
-            .map(|sym| sym.raw());
-        let Some(callee_symbol_id) = callee_symbol else {
+        let Some(entry_specialization) = dense_index
+            .expression_slot(initializer)
+            .and_then(|slot| prepared.initializer_target(slot))
+        else {
             continue;
         };
-        let entry_specialization =
-            prepared
-                .find_specialization(callee_symbol_id, &[])
-                .or_else(|| {
-                    let explicit_static_args = if !call.machine_arguments.is_empty() {
-                        &call.machine_arguments[..]
-                    } else if call.callee.is_valid()
-                        && let ExpressionNode::Name {
-                            application: Some(application),
-                            ..
-                        } = syntax.expressions.expression(call.callee)
-                    {
-                        &application.arguments[..]
-                    } else {
-                        &[]
-                    };
-                    if explicit_static_args.is_empty() {
-                        return None;
-                    }
-                    let mut matched = None;
-                    for raw_index in 0..prepared.specialization_count() {
-                        let spec_id =
-                            prepared_source::side_table::SpecId::from_zero_based(raw_index);
-                        let Some(header) = prepared.specialization(spec_id) else {
-                            continue;
-                        };
-                        if header.declaration_symbol_id == callee_symbol_id
-                            && prepared.specialization_type_args(spec_id).len()
-                                == explicit_static_args.len()
-                        {
-                            if matched.is_some() {
-                                return None;
-                            }
-                            matched = Some(spec_id);
-                        }
-                    }
-                    matched
-                });
-        let Some(entry_specialization) = entry_specialization else {
-            continue;
-        };
-        let mut scalar_arguments = Vec::new();
-        let mut all_scalar_args_const = true;
-        for &arg_expr in syntax.expressions.expression_handles(call.arguments) {
-            let Some(arg_slot) = dense_index.expression_slot(arg_expr) else {
-                all_scalar_args_const = false;
-                break;
-            };
-            let Some(const_val) = prepared.expression_const_value(arg_slot) else {
-                all_scalar_args_const = false;
-                break;
-            };
-            match const_val {
-                PreparedConstValue::Int(v) => {
-                    let Some(scalar) = semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Signed,
-                        64,
-                    )
-                    .ok()
-                    .and_then(|ty| {
-                        TerminalScalarValue::from_integer_big(ty, bignum::BigInt::from(v))
-                    }) else {
-                        all_scalar_args_const = false;
-                        break;
-                    };
-                    scalar_arguments.push(scalar);
-                }
-                PreparedConstValue::Uint(v) => {
-                    let Some(scalar) = semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        64,
-                    )
-                    .ok()
-                    .and_then(|ty| {
-                        TerminalScalarValue::from_integer_big(ty, bignum::BigInt::from(v))
-                    }) else {
-                        all_scalar_args_const = false;
-                        break;
-                    };
-                    scalar_arguments.push(scalar);
-                }
-                PreparedConstValue::Bool(v) => {
-                    scalar_arguments.push(TerminalScalarValue::Boolean(v));
-                }
-                _ => {
-                    all_scalar_args_const = false;
-                    break;
-                }
-            }
-        }
-        if all_scalar_args_const {
-            requests.push(SideTableExecutionRequest::Constant {
-                symbol_id,
-                entry_specialization,
-                scalar_arguments,
-                prerequisites: Vec::new(),
-            });
-        }
+        requests.push(SideTableExecutionRequest::Initializer {
+            symbol_id,
+            item_handle,
+            entry_specialization,
+        });
     }
 
     if !requests.is_empty() {
