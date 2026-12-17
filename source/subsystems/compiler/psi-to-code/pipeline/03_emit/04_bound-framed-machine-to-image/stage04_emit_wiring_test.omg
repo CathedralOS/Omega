@@ -2,6 +2,7 @@
 // packages (`emit_pipeline`, `encoding-and-layout`, `image`, `image-emission`,
 // and `native-artifact`) through `stage04_emit_entrypoints.omg`.
 
+use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -13,6 +14,15 @@ use {native_image}/placed_region_inventories.omg as img_inv;
 use {native_image}/relocations.omg as img_reloc;
 use {native_image}/symbol_digest_and_builder.omg as img_sym;
 use {native_image}/unwind_and_line_tables.omg as img_unwind;
+use {image_pe}/shared_component.omg as pe_sc;
+use {image_pe}/unwind.omg as pe_uw;
+use {image_pe}/unwind_records.omg as pe_uwr;
+use {image_pe}/windows_provider.omg as pe_wp;
+use {native_image_elf}/dynamic_tables.omg as elf_dt;
+use {native_image_elf}/shared_component.omg as elf_sc;
+use {image_macho}/exports.omg as macho_exp;
+use {image_macho}/imports.omg as macho_imp;
+use {image_macho}/shared_component.omg as macho_sc;
 use {backend_native_artifact}/artifact_identity_v20.omg as na_aid;
 use {backend_native_artifact}/fragment_and_receipt_publication.omg as na_frp;
 use {backend_native_artifact}/hosted_builtins_and_settlement_identity.omg as na_hbsi;
@@ -724,4 +734,168 @@ public machine test_wired_stage04_native_image_modules(
     require_ok(lm_hit.found && lm_hit.index == 0u64);
     |s04_ep|::stage04_line_map_reset(@mutable lm_state, @mutable lm_entries[..]);
     require_ok(lm_state.count == 0u64);
+}
+
+public machine test_wired_stage04_pe_elf_macho_container_modules(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // 1. PE (`image_pe`): export ordinals, directory layout, x64 unwind encode/decode roundtrip, Windows provider
+    let exp_ords: [u16; 2] = [0u16, 3u16];
+    let named_ord: [u64; 2] = [0u64, 1u64];
+    mutable assigned_ords: [u16; 2];
+    let ord_res: |pe_sc|::OrdinalAssignResult = |s04_ep|::stage04_pe_assign_export_ordinals(@exp_ords[..], @named_ord[..], @mutable assigned_ords[..]);
+    require_ok(ord_res.ok && ord_res.function_slots >= 2u64);
+    let dir_lay: |pe_sc|::ExportDirectoryLayout = |s04_ep|::stage04_pe_plan_export_directory_layout(ord_res.function_slots, 2u64, 0x2000u32);
+    require_ok(dir_lay.ok && dir_lay.functions_rva == 0x2000u32 + 40u32);
+
+    let sorted_ranges: [|pe_uw|::FunctionRangeSpan; 2] = [
+        |pe_uw|::FunctionRangeSpan { begin: 0u32, end: 16u32 },
+        |pe_uw|::FunctionRangeSpan { begin: 16u32, end: 32u32 }
+    ];
+    let overlap_ranges: [|pe_uw|::FunctionRangeSpan; 2] = [
+        |pe_uw|::FunctionRangeSpan { begin: 0u32, end: 24u32 },
+        |pe_uw|::FunctionRangeSpan { begin: 16u32, end: 32u32 }
+    ];
+    require_ok(|s04_ep|::stage04_pe_ranges_sorted_non_overlapping(@sorted_ranges[..]));
+    require_ok(!|s04_ep|::stage04_pe_ranges_sorted_non_overlapping(@overlap_ranges[..]));
+    require_ok(|s04_ep|::stage04_pe_x64_gpr_is_valid(|pe_uw|::REG_X86_GPR, 3u8));
+    require_ok(!|s04_ep|::stage04_pe_x64_gpr_is_valid(|pe_uw|::REG_X86_GPR, 99u8));
+
+    let uw_steps: [|pe_uw|::FrameProtocolStep; 2] = [
+        |pe_uw|::FrameProtocolStep {
+            end_offset: 1u32,
+            effect_kind: |pe_uw|::EFFECT_PUSH_POP_REGISTER,
+            bytes_or_offset: 0u32,
+            reg_class: |pe_uw|::REG_X86_GPR,
+            reg_num: 3u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        },
+        |pe_uw|::FrameProtocolStep {
+            end_offset: 5u32,
+            effect_kind: |pe_uw|::EFFECT_ADJUST_STACK,
+            bytes_or_offset: 32u32,
+            reg_class: 0u8,
+            reg_num: 0u8,
+            reg2_class: 0u8,
+            reg2_num: 0u8
+        }
+    ];
+    mutable uw_buf: [u8; 64];
+    let uw_emit: |pe_uw|::UnwindEmitResult = |s04_ep|::stage04_pe_x64_append_unwind_info(
+        @uw_steps[..],
+        0u32,
+        16u32,
+        false,
+        0u32,
+        0u32,
+        0u32,
+        @mutable uw_buf[..],
+        0u64
+    );
+    require_ok(uw_emit.ok && uw_emit.written >= 4u64);
+    let uw_written: u64 = uw_emit.written;
+    mutable saved_regs: [|pe_uwr|::X64SavedRegister; 8];
+    match uw_written <= uw_buf.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let uw_dec: |pe_uwr|::X64DecodeResult = |s04_ep|::stage04_pe_decode_x64_unwind_info_into(@uw_buf[0u64..uw_written], 0u64, @mutable saved_regs[..]);
+            require_ok(uw_dec.ok && uw_dec.frame_bytes == 40u64 && uw_dec.saved_count == 1u64);
+        }
+    };
+    let empty_u8: [u8; 0] = [];
+    let uw_dec_bad: |pe_uwr|::X64DecodeResult = |s04_ep|::stage04_pe_decode_x64_unwind_info_into(@empty_u8[..], 0u64, @mutable saved_regs[..]);
+    require_ok(!uw_dec_bad.ok);
+
+    let make_b: [u8; 4] = [109u8, 97u8, 107u8, 101u8];
+    let host_b: [u8; 4] = [104u8, 111u8, 115u8, 116u8];
+    let wp_res: |pe_wp|::ProviderEmitResult = |s04_ep|::stage04_pe_emit_windows_internet_provider(@make_b[..], @host_b[..], @mutable bufs.image_output[..]);
+    require_ok(wp_res.ok && wp_res.bytes_written >= 64u64);
+    require_ok(bufs.image_output[0u64] == 0x4du8 && bufs.image_output[1u64] == 0x5au8);
+
+    // 2. ELF (`native_image_elf`): hashes, $ORIGIN path formatting, SONAME & version-name validation
+    let sym_main: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
+    let sym_exit: [u8; 4] = [101u8, 120u8, 105u8, 116u8];
+    require_ok(|s04_ep|::stage04_elf_hash(@sym_main[..]) != |s04_ep|::stage04_elf_hash(@sym_exit[..]));
+    require_ok(|s04_ep|::stage04_elf_gnu_hash(@sym_main[..]) != |s04_ep|::stage04_elf_gnu_hash(@sym_exit[..]));
+
+    let lib_foo: [u8; 9] = [108u8, 105u8, 98u8, 102u8, 111u8, 111u8, 46u8, 115u8, 111u8];
+    let bad_soname: [u8; 5] = [97u8, 0u8, 98u8, 46u8, 115u8];
+    mutable origin_buf: [u8; 32];
+    mutable tiny_buf: [u8; 4];
+    let orig_ok: |cb|::WriteResult = |s04_ep|::stage04_elf_format_origin_component_path(@lib_foo[..], @mutable origin_buf[..]);
+    require_ok(orig_ok.ok && orig_ok.next_pos == 17u64 && origin_buf[0u64] == 36u8);
+    let orig_bad: |cb|::WriteResult = |s04_ep|::stage04_elf_format_origin_component_path(@lib_foo[..], @mutable tiny_buf[..]);
+    require_ok(!orig_bad.ok);
+    require_ok(|s04_ep|::stage04_elf_validate_foreign_soname(@lib_foo[..]) == |elf_sc|::SHARED_OK);
+    require_ok(|s04_ep|::stage04_elf_validate_foreign_soname(@bad_soname[..]) == |elf_sc|::SHARED_ERR_INVALID);
+    require_ok(|s04_ep|::stage04_elf_validate_foreign_soname(@empty_u8[..]) == |elf_sc|::SHARED_ERR_INVALID);
+
+    let ver_str: [u8; 12] = [
+        0u8,
+        71u8,
+        76u8,
+        73u8,
+        66u8,
+        67u8,
+        95u8,
+        50u8,
+        46u8,
+        49u8,
+        55u8,
+        0u8
+    ];
+    require_ok(|s04_ep|::stage04_elf_valid_version_name(@ver_str[..], |elf_dt|::NameSpan { start: 1u64, len: 10u64 }));
+    require_ok(!|s04_ep|::stage04_elf_valid_version_name(@ver_str[..], |elf_dt|::NameSpan { start: 0u64, len: 10u64 }));
+    require_ok(!|s04_ep|::stage04_elf_valid_version_name(@ver_str[..], |elf_dt|::NameSpan { start: 1u64, len: 0u64 }));
+
+    // 3. Mach-O (`image_macho`): ULEB128 write/read roundtrip, non-canonical rejection, dylib roster & exports
+    require_ok(|s04_ep|::stage04_macho_uleb128_encoded_len(300u64) == 2u64);
+    mutable uleb_buf: [u8; 8];
+    let uleb_end: u64 = |s04_ep|::stage04_macho_write_uleb128(@mutable uleb_buf[..], 0u64, 300u64);
+    require_ok(uleb_end == 2u64);
+    let uleb_rd: |macho_exp|::UlebReadResult = |s04_ep|::stage04_macho_read_canonical_uleb128(@uleb_buf[0u64..uleb_end], 0u64);
+    require_ok(uleb_rd.ok && uleb_rd.value == 300u64 && uleb_rd.next_cursor == 2u64);
+    let non_canon: [u8; 2] = [0x80u8, 0x00u8];
+    let uleb_bad: |macho_exp|::UlebReadResult = |s04_ep|::stage04_macho_read_canonical_uleb128(@non_canon[..], 0u64);
+    require_ok(!uleb_bad.ok);
+
+    let dylib_pool: [u8; 19] = [
+        47u8,
+        117u8,
+        115u8,
+        114u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        102u8,
+        111u8,
+        111u8,
+        46u8
+    ];
+    let libsys_sp: |macho_imp|::TextSpan = |macho_imp|::TextSpan { start: 0u64, len: 15u64 };
+    let imp_libs: [|macho_imp|::TextSpan; 1] = [|macho_imp|::TextSpan { start: 15u64, len: 4u64 }];
+    mutable out_dylibs: [|macho_imp|::TextSpan; 16];
+    let dplan: |macho_imp|::DylibPlanResult = |s04_ep|::stage04_macho_plan_dylib_roster(@dylib_pool[..], libsys_sp, @imp_libs[..], @mutable out_dylibs[..]);
+    require_ok(dplan.status == |macho_imp|::IMPORT_OK && dplan.dylib_count == 2u64);
+
+    mutable commit32: [u8; 32];
+    commit32[0u64] = 9u8;
+    let m_exp_ok: [|macho_sc|::MachoComponentExportInput; 1] = [|macho_sc|::MachoComponentExportInput { name: |macho_imp|::TextSpan { start: 15u64, len: 3u64 }, section: 1u8, is_function: true, symbol_offset: 0u64, symbol_size: 4u64, slot_commitment: commit32 }];
+    let m_exp_oob: [|macho_sc|::MachoComponentExportInput; 1] = [|macho_sc|::MachoComponentExportInput { name: |macho_imp|::TextSpan { start: 15u64, len: 3u64 }, section: 1u8, is_function: true, symbol_offset: 100u64, symbol_size: 4u64, slot_commitment: commit32 }];
+    require_ok(|s04_ep|::stage04_macho_validate_component_exports(@dylib_pool[..], @m_exp_ok[..], 16u64) == |macho_sc|::SC_OK);
+    require_ok(|s04_ep|::stage04_macho_validate_component_exports(@dylib_pool[..], @m_exp_oob[..], 16u64) != |macho_sc|::SC_OK);
 }

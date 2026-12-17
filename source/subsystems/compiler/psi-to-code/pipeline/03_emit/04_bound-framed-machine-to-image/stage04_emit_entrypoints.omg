@@ -1,6 +1,7 @@
 // Parent facade wiring `emit_pipeline`, `encoding-and-layout`, `image`,
 // `image-emission`, and `native-artifact` into `bound_framed_machine_to_image`.
 
+use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
@@ -13,6 +14,20 @@ use {native_image}/region_extent.omg as img_extent;
 use {native_image}/relocations.omg as img_reloc;
 use {native_image}/symbol_digest_and_builder.omg as img_sym;
 use {native_image}/unwind_and_line_tables.omg as img_unwind;
+use {image_pe}/shared_component.omg as pe_sc;
+use {image_pe}/unwind.omg as pe_uw;
+use {image_pe}/unwind_records.omg as pe_uwr;
+use {image_pe}/windows_provider.omg as pe_wp;
+use {native_image_elf}/dynamic_tables.omg as elf_dt;
+use {native_image_elf}/imports.omg as elf_imp;
+use {native_image_elf}/shared_component.omg as elf_sc;
+use {native_image_elf}/version_requirements.omg as elf_vr;
+use {image_macho}/exports.omg as macho_exp;
+use {image_macho}/imports.omg as macho_imp;
+use {image_macho}/loader_fixups.omg as macho_lf;
+use {image_macho}/loader_mapping.omg as macho_lm;
+use {image_macho}/rebases.omg as macho_reb;
+use {image_macho}/shared_component.omg as macho_sc;
 use {backend_image_emission}/callback_stack.omg as img_emit_cb;
 use {backend_image_emission}/final_image_targets.omg as img_fit;
 use {backend_image_emission}/terminal_image_validation.omg as img_tiv;
@@ -906,4 +921,239 @@ public machine stage04_emit_verify_and_publish_executable(
                 }
             }
     }
+}
+
+// ---------------------------------------------------------------------------
+// PE container exports, unwind, and Windows provider entrypoints (`image_pe`)
+// ---------------------------------------------------------------------------
+
+public machine stage04_pe_assign_export_ordinals(
+    explicit_ordinals: @[u16],
+    named_order: @[u64],
+    out_ordinals: @mutable [u16]
+) -> |pe_sc|::OrdinalAssignResult
+    requires explicit_ordinals.length == out_ordinals.length
+{
+    |pe_sc|::assign_export_ordinals(explicit_ordinals, named_order, out_ordinals)
+}
+
+public machine stage04_pe_plan_export_directory_layout(
+    function_slots: u64,
+    named_count: u64,
+    directory_rva: u32
+) -> |pe_sc|::ExportDirectoryLayout {
+    |pe_sc|::plan_export_directory_layout(function_slots, named_count, directory_rva)
+}
+
+public machine stage04_pe_ranges_sorted_non_overlapping(
+    ranges: @[|pe_uw|::FunctionRangeSpan]
+) -> bool {
+    |pe_uw|::ranges_sorted_non_overlapping(ranges)
+}
+
+public machine stage04_pe_x64_gpr_is_valid(
+    reg_class: u8,
+    reg_num: u8
+) -> bool {
+    |pe_uw|::x64_gpr_is_valid(reg_class, reg_num)
+}
+
+public machine stage04_pe_x64_append_unwind_info(
+    steps: @[|pe_uw|::FrameProtocolStep],
+    region_start: u32,
+    region_end: u32,
+    has_parent: bool,
+    parent_begin: u32,
+    parent_end: u32,
+    parent_info: u32,
+    out: @mutable [u8],
+    pos: u64
+) -> |pe_uw|::UnwindEmitResult {
+    |pe_uw|::x64_append_unwind_info(steps, region_start, region_end, has_parent, parent_begin, parent_end, parent_info, out, pos)
+}
+
+public machine stage04_pe_decode_x64_unwind_info_into(
+    buf: @[u8],
+    pos: u64,
+    saved_out: @mutable [|pe_uwr|::X64SavedRegister]
+) -> |pe_uwr|::X64DecodeResult {
+    |pe_uwr|::decode_x64_unwind_info_into(buf, pos, saved_out)
+}
+
+public machine stage04_pe_decode_arm64_codes(
+    codes: @[u8],
+    start: u64
+) -> |pe_uwr|::Arm64DecodeResult
+    requires start <= codes.length
+{
+    |pe_uwr|::decode_arm64_codes(codes, start)
+}
+
+public machine stage04_pe_emit_windows_internet_provider(
+    make_bytes: @[u8],
+    host_bytes: @[u8],
+    out: @mutable [u8]
+) -> |pe_wp|::ProviderEmitResult
+    ensures result.bytes_written <= out.length
+{
+    |pe_wp|::emit_windows_internet_provider(make_bytes, host_bytes, out)
+}
+
+// ---------------------------------------------------------------------------
+// ELF container dynamic-table, import, version & shared-component entrypoints
+// ---------------------------------------------------------------------------
+
+public machine stage04_elf_hash(
+    bytes: @[u8]
+) -> u32 {
+    |elf_dt|::elf_hash(bytes)
+}
+
+public machine stage04_elf_gnu_hash(
+    bytes: @[u8]
+) -> u32 {
+    |elf_dt|::gnu_hash(bytes)
+}
+
+public machine stage04_elf_format_origin_component_path(
+    filename: @[u8],
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    ensures result.next_pos <= out.length
+{
+    |elf_imp|::format_origin_component_path(filename, out)
+}
+
+public machine stage04_elf_validate_foreign_soname(
+    soname: @[u8]
+) -> u8 {
+    |elf_sc|::validate_foreign_soname(soname)
+}
+
+public machine stage04_elf_validate_component_exports_custody(
+    exports: @[|elf_sc|::ComponentExportCheck],
+    name_bytes: @[u8],
+    text_length: u64
+) -> u8 {
+    |elf_sc|::validate_component_exports_custody(exports, name_bytes, text_length)
+}
+
+public machine stage04_elf_valid_version_name(
+    strings: @[u8],
+    span: |elf_dt|::NameSpan
+) -> bool {
+    |elf_vr|::valid_name(strings, span)
+}
+
+public machine stage04_elf_plan_version_needs(
+    strings: @[u8],
+    requests: @[|elf_imp|::ElfImportRequest],
+    pairs: @mutable [|elf_vr|::VersionPair],
+    versions: @mutable [u16],
+    needs: @mutable [|elf_dt|::ElfVersionNeed],
+    auxiliaries: @mutable [|elf_dt|::ElfVersionNeedAuxiliary]
+) -> |elf_vr|::VersionPlan {
+    |elf_vr|::plan_version_needs(strings, requests, pairs, versions, needs, auxiliaries)
+}
+
+// ---------------------------------------------------------------------------
+// Mach-O container exports, imports, rebases & loader-validation entrypoints
+// ---------------------------------------------------------------------------
+
+public machine stage04_macho_uleb128_encoded_len(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 10u64
+{
+    |macho_exp|::uleb128_encoded_len(value)
+}
+
+public machine stage04_macho_read_canonical_uleb128(
+    bytes: @[u8],
+    cursor: u64
+) -> |macho_exp|::UlebReadResult
+    requires cursor <= bytes.length
+    ensures result.next_cursor <= bytes.length
+{
+    |macho_exp|::read_canonical_uleb128(bytes, cursor)
+}
+
+public machine stage04_macho_validate_export_trie_structure(
+    bytes: @[u8],
+    scratch: @mutable |macho_exp|::ExportValidateScratch
+) -> |macho_exp|::ExportValidateResult {
+    |macho_exp|::validate_export_trie_structure(bytes, scratch)
+}
+
+public machine stage04_macho_plan_dylib_roster(
+    pool: @[u8],
+    libsystem_span: |macho_imp|::TextSpan,
+    import_libraries: @[|macho_imp|::TextSpan],
+    out_dylibs: @mutable [|macho_imp|::TextSpan]
+) -> |macho_imp|::DylibPlanResult
+    requires out_dylibs.length >= 15u64
+    ensures result.dylib_count <= 15u64
+{
+    |macho_imp|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
+}
+
+public machine stage04_macho_validate_loader_fixups_for_segment(
+    bytes: @[u8],
+    final_data: @[u8],
+    pool: @[u8],
+    rebases: @[|macho_lf|::MachoRebasePointer],
+    imports: @[|macho_lf|::MachoImportPointer],
+    expected_data_segment: u8,
+    scratch: @mutable |macho_lf|::FixupValidateScratch
+) -> u8 {
+    |macho_lf|::validate_macho_loader_fixups_for_segment(bytes, final_data, pool, rebases, imports, expected_data_segment, scratch)
+}
+
+public machine stage04_macho_validate_executable_mapping(
+    bytes: @[u8],
+    layout: |macho_lm|::FinalImageLayout,
+    final_text: @[u8],
+    final_data: @[u8],
+    bss_bytes: u64,
+    isa: u8
+) -> u8 {
+    |macho_lm|::validate_macho_executable_mapping(bytes, layout, final_text, final_data, bss_bytes, isa)
+}
+
+public machine stage04_macho_write_uleb128(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    |macho_reb|::write_uleb128(out, pos, value)
+}
+
+public machine stage04_macho_build_rebase_info(
+    relocs: @[|macho_reb|::RelocationInput],
+    data_len: u64,
+    data_segment: u8,
+    sites_out: @mutable [|macho_reb|::MachoRebaseSite],
+    bytes_out: @mutable [u8]
+) -> |macho_reb|::MachoRebaseResult
+    ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
+{
+    |macho_reb|::build_macho_rebase_info(relocs, data_len, data_segment, sites_out, bytes_out)
+}
+
+public machine stage04_macho_validate_component_exports(
+    pool: @[u8],
+    exports: @[|macho_sc|::MachoComponentExportInput],
+    text_len: u64
+) -> u8 {
+    |macho_sc|::validate_component_exports(pool, exports, text_len)
+}
+
+public machine stage04_macho_validate_export_trie_interval(
+    bytes: @[u8],
+    val_scratch: @mutable |macho_exp|::ExportValidateScratch
+) -> |macho_sc|::ExportIntervalResult {
+    |macho_sc|::validate_macho_export_trie_interval(bytes, val_scratch)
 }
