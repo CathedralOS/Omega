@@ -1,9 +1,12 @@
 //! Deterministic parallel wave scheduler (`PackageJobQueue`) for package DAGs.
 //!
-//! Uses an inline `u64` `dep_mask` fast path for up to 64 packages (single-word
-//! readiness tests with zero per-package heap allocations) and transparently
-//! spills to growable `Vec<u64>` bitsets for >64 packages (zero hard caps,
-//! zero `HashMap`/`BTreeMap`).
+//! Uses a single contiguous flat `dep_words: Vec<u64>` matrix (`package_count * dep_row_words`,
+//! matching `package_job_queue.omg`):
+//! - For `<= 64` packages (`dep_row_words == 1`): single-word `(dep_mask & !completed_mask) == 0`
+//!   readiness tests with zero enum dispatch.
+//! - For `> 64` packages: transparently repacks the flat `dep_words` matrix across 64-package
+//!   word boundaries and uses flat intrusive `u32` reverse-dependent lists + remaining in-degree
+//!   counters with zero per-package heap allocations, zero hard caps, and zero `HashMap`/`BTreeMap`.
 
 const INLINE_CAPACITY: usize = 64;
 
@@ -26,95 +29,21 @@ pub enum WaveScheduleError {
     DependencyCycle { remaining_packages: Vec<PackageId> },
 }
 
-#[derive(Debug, Clone)]
-enum DependencyBits {
-    Inline(u64),
-    Spilled(Vec<u64>),
-}
-
-impl DependencyBits {
-    #[inline]
-    fn empty(word_count: usize) -> Self {
-        if word_count <= 1 {
-            Self::Inline(0)
-        } else {
-            Self::Spilled(vec![0u64; word_count])
-        }
-    }
-
-    /// Sets `bit_index` and returns `true` if the bit was newly set.
-    #[inline]
-    fn insert(&mut self, bit_index: usize) -> bool {
-        let word_index = bit_index / 64;
-        let bit_mask = 1u64 << (bit_index % 64);
-        match self {
-            Self::Inline(bits) => {
-                if word_index == 0 {
-                    let newly_added = (*bits & bit_mask) == 0;
-                    *bits |= bit_mask;
-                    newly_added
-                } else {
-                    let mut words = vec![0u64; word_index + 1];
-                    words[0] = *bits;
-                    words[word_index] = bit_mask;
-                    *self = Self::Spilled(words);
-                    true
-                }
-            }
-            Self::Spilled(words) => {
-                if word_index >= words.len() {
-                    words.resize(word_index + 1, 0);
-                }
-                let newly_added = (words[word_index] & bit_mask) == 0;
-                words[word_index] |= bit_mask;
-                newly_added
-            }
-        }
-    }
-
-    #[inline]
-    fn contains(&self, bit_index: usize) -> bool {
-        let word_index = bit_index / 64;
-        let bit_mask = 1u64 << (bit_index % 64);
-        match self {
-            Self::Inline(bits) => word_index == 0 && (*bits & bit_mask) != 0,
-            Self::Spilled(words) => words
-                .get(word_index)
-                .is_some_and(|word| (*word & bit_mask) != 0),
-        }
-    }
-
-    #[inline]
-    fn count_ones(&self) -> u32 {
-        match self {
-            Self::Inline(bits) => bits.count_ones(),
-            Self::Spilled(words) => words.iter().map(|word| word.count_ones()).sum(),
-        }
-    }
-
-    #[inline]
-    fn inline_mask(&self) -> u64 {
-        match self {
-            Self::Inline(bits) => *bits,
-            Self::Spilled(words) => words.first().copied().unwrap_or(0),
-        }
-    }
-}
-
 const EMPTY_DEPENDENT: u32 = u32::MAX;
 
 /// Deterministic topological wave scheduler for package compilation jobs.
 ///
-/// - For `package_count <= 64`: tracks dependencies, completion, and scheduled
-///   state in single `u64` masks (`(dep_mask & !completed_mask) == 0`).
-/// - For `package_count > 64`: transparently spills dependency bitsets to
-///   growable `Vec<u64>` and uses flat intrusive `u32` reverse-dependent lists +
-///   remaining in-degree counters so wave extraction remains O(V + E) with zero
-///   per-package heap allocations or hard caps.
+/// - For `package_count <= 64`: tracks dependencies in flat `dep_words[pkg]`
+///   (`dep_row_words == 1`) and completion/scheduling in single `u64` masks.
+/// - For `package_count > 64`: stores dependencies in a single contiguous
+///   `dep_words[pkg * dep_row_words + w]` matrix and uses flat intrusive `u32`
+///   reverse-dependent lists + remaining in-degree counters so wave extraction
+///   remains O(V + E) with zero per-package heap allocations or hard caps.
 #[derive(Debug, Clone)]
 pub struct PackageJobQueue {
     package_count: usize,
-    dependencies: Vec<DependencyBits>,
+    dep_row_words: usize,
+    dep_words: Vec<u64>,
     dependent_head: Vec<u32>,
     dependent_nodes: Vec<(u32, u32)>,
     initial_indegree: Vec<u32>,
@@ -137,13 +66,12 @@ impl PackageJobQueue {
     /// Creates a new queue pre-sized for `package_count` packages (`PackageId(0)`
     /// through `PackageId(package_count - 1)`).
     pub fn new(package_count: usize) -> Self {
-        let word_count = bitset_word_count(package_count);
+        let dep_row_words = bitset_word_count(package_count);
         let is_spilled = package_count > INLINE_CAPACITY;
         Self {
             package_count,
-            dependencies: (0..package_count)
-                .map(|_| DependencyBits::empty(word_count))
-                .collect(),
+            dep_row_words,
+            dep_words: vec![0u64; package_count * dep_row_words],
             dependent_head: if is_spilled {
                 vec![EMPTY_DEPENDENT; package_count]
             } else {
@@ -155,12 +83,12 @@ impl PackageJobQueue {
             completed_inline: 0,
             scheduled_inline: 0,
             completed_spilled: if is_spilled {
-                vec![0; word_count]
+                vec![0; dep_row_words]
             } else {
                 Vec::new()
             },
             scheduled_spilled: if is_spilled {
-                vec![0; word_count]
+                vec![0; dep_row_words]
             } else {
                 Vec::new()
             },
@@ -202,25 +130,42 @@ impl PackageJobQueue {
         self.completed_count == self.package_count
     }
 
-    /// Appends a new package to the DAG, transparently migrating from the inline
-    /// `u64` fast path to growable `Vec<u64>` bitsets if crossing 64 packages.
+    /// Appends a new package to the DAG, transparently repacking the flat
+    /// `dep_words` matrix across 64-package word boundaries and migrating from
+    /// the inline fast path when crossing 64 packages.
     pub fn add_package(&mut self) -> PackageId {
         let new_id = PackageId(u32::try_from(self.package_count).expect("package id overflow"));
         let was_inline = self.is_inline_fast_path();
+        let old_count = self.package_count;
         self.package_count += 1;
-        let word_count = bitset_word_count(self.package_count);
+        let new_row_words = bitset_word_count(self.package_count);
 
-        self.dependencies.push(DependencyBits::empty(word_count));
+        if new_row_words > self.dep_row_words {
+            let old_row_words = self.dep_row_words;
+            let mut repacked = vec![0u64; self.package_count * new_row_words];
+            for pkg in 0..old_count {
+                let src = pkg * old_row_words;
+                let dst = pkg * new_row_words;
+                repacked[dst..dst + old_row_words]
+                    .copy_from_slice(&self.dep_words[src..src + old_row_words]);
+            }
+            self.dep_words = repacked;
+            self.dep_row_words = new_row_words;
+        } else {
+            self.dep_words
+                .resize(self.package_count * self.dep_row_words, 0);
+        }
+
         self.initial_indegree.push(0);
         self.remaining_indegree.push(0);
 
         if was_inline && !self.is_inline_fast_path() {
-            self.migrate_to_spilled(word_count);
+            self.migrate_to_spilled(new_row_words);
         } else if !self.is_inline_fast_path() {
             self.dependent_head.push(EMPTY_DEPENDENT);
-            if self.completed_spilled.len() < word_count {
-                self.completed_spilled.resize(word_count, 0);
-                self.scheduled_spilled.resize(word_count, 0);
+            if self.completed_spilled.len() < new_row_words {
+                self.completed_spilled.resize(new_row_words, 0);
+                self.scheduled_spilled.resize(new_row_words, 0);
             }
         }
         new_id
@@ -245,7 +190,10 @@ impl PackageJobQueue {
             return Err(WaveScheduleError::SelfDependency(dependent));
         }
 
-        if self.dependencies[dependent_index].insert(dependency_index) {
+        let cell = dependent_index * self.dep_row_words + (dependency_index >> 6);
+        let bit = 1u64 << (dependency_index & 63);
+        if (self.dep_words[cell] & bit) == 0 {
+            self.dep_words[cell] |= bit;
             self.initial_indegree[dependent_index] += 1;
             if !self.is_completed(dependency) {
                 self.remaining_indegree[dependent_index] += 1;
@@ -260,9 +208,13 @@ impl PackageJobQueue {
     /// Returns whether `dependent` directly depends on `dependency`.
     #[inline]
     pub fn has_dependency(&self, dependent: PackageId, dependency: PackageId) -> bool {
-        self.dependencies
-            .get(dependent.index())
-            .is_some_and(|bits| bits.contains(dependency.index()))
+        let dependent_index = dependent.index();
+        let dependency_index = dependency.index();
+        if dependent_index >= self.package_count || dependency_index >= self.package_count {
+            return false;
+        }
+        let cell = dependent_index * self.dep_row_words + (dependency_index >> 6);
+        (self.dep_words[cell] & (1u64 << (dependency_index & 63))) != 0
     }
 
     /// Returns whether `package` has been marked completed.
@@ -275,8 +227,8 @@ impl PackageJobQueue {
         if self.is_inline_fast_path() {
             (self.completed_inline & (1u64 << index)) != 0
         } else {
-            let word = index / 64;
-            let mask = 1u64 << (index % 64);
+            let word = index >> 6;
+            let mask = 1u64 << (index & 63);
             (self.completed_spilled[word] & mask) != 0
         }
     }
@@ -291,8 +243,8 @@ impl PackageJobQueue {
         if self.is_inline_fast_path() {
             (self.scheduled_inline & (1u64 << index)) != 0
         } else {
-            let word = index / 64;
-            let mask = 1u64 << (index % 64);
+            let word = index >> 6;
+            let mask = 1u64 << (index & 63);
             (self.scheduled_spilled[word] & mask) != 0
         }
     }
@@ -317,29 +269,45 @@ impl PackageJobQueue {
 
         if self.is_inline_fast_path() {
             let uncompleted_mask = !self.completed_inline;
-            for index in 0..self.package_count {
+            let valid_mask = if self.package_count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << self.package_count) - 1
+            };
+            let mut unscheduled = valid_mask & !self.scheduled_inline;
+            while unscheduled != 0 {
+                let index = unscheduled.trailing_zeros() as usize;
                 let bit = 1u64 << index;
-                if (self.scheduled_inline & bit) != 0 {
-                    continue;
-                }
-                let dep_mask = self.dependencies[index].inline_mask();
-                if (dep_mask & uncompleted_mask) == 0 {
+                unscheduled &= unscheduled - 1;
+                if (self.dep_words[index] & uncompleted_mask) == 0 {
                     self.scheduled_inline |= bit;
                     self.scheduled_count += 1;
                     wave_out.push(PackageId(index as u32));
                 }
             }
         } else {
-            for index in 0..self.package_count {
-                let word = index / 64;
-                let bit = 1u64 << (index % 64);
-                if (self.scheduled_spilled[word] & bit) != 0 {
-                    continue;
+            for word in 0..self.scheduled_spilled.len() {
+                let base = word << 6;
+                if base >= self.package_count {
+                    break;
                 }
-                if self.remaining_indegree[index] == 0 {
-                    self.scheduled_spilled[word] |= bit;
-                    self.scheduled_count += 1;
-                    wave_out.push(PackageId(index as u32));
+                let rem = self.package_count - base;
+                let valid_mask = if rem >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << rem) - 1
+                };
+                let mut unscheduled = valid_mask & !self.scheduled_spilled[word];
+                while unscheduled != 0 {
+                    let bit_index = unscheduled.trailing_zeros() as usize;
+                    let bit = 1u64 << bit_index;
+                    unscheduled &= unscheduled - 1;
+                    let index = base + bit_index;
+                    if self.remaining_indegree[index] == 0 {
+                        self.scheduled_spilled[word] |= bit;
+                        self.scheduled_count += 1;
+                        wave_out.push(PackageId(index as u32));
+                    }
                 }
             }
         }
@@ -377,8 +345,8 @@ impl PackageJobQueue {
             self.completed_inline |= bit;
             self.scheduled_inline |= bit;
         } else {
-            let word = index / 64;
-            let bit = 1u64 << (index % 64);
+            let word = index >> 6;
+            let bit = 1u64 << (index & 63);
             self.completed_spilled[word] |= bit;
             self.scheduled_spilled[word] |= bit;
             let mut node = self.dependent_head[index];
@@ -433,19 +401,13 @@ impl PackageJobQueue {
         self.dependent_head = vec![EMPTY_DEPENDENT; self.package_count];
         self.dependent_nodes.clear();
         for dependent_index in 0..self.package_count {
-            let mut mask = self.dependencies[dependent_index].inline_mask();
-            let mut spilled = vec![0u64; word_count];
-            spilled[0] = mask;
-            self.dependencies[dependent_index] = DependencyBits::Spilled(spilled);
+            let mut mask = self.dep_words[dependent_index * self.dep_row_words];
+            debug_assert_eq!(mask.count_ones(), self.initial_indegree[dependent_index]);
             while mask != 0 {
                 let dep_index = mask.trailing_zeros() as usize;
                 self.push_dependent(dep_index, dependent_index as u32);
                 mask &= mask - 1;
             }
-            debug_assert_eq!(
-                self.dependencies[dependent_index].count_ones(),
-                self.initial_indegree[dependent_index]
-            );
         }
     }
 }
@@ -628,5 +590,43 @@ mod tests {
             large_elapsed.as_micros() as f64 / f64::from(large_iters),
             large_elapsed.as_micros(),
         );
+    }
+
+    #[test]
+    fn dynamic_add_package_repacks_flat_dep_words_across_128_boundary() {
+        let mut queue = PackageJobQueue::new(0);
+        for index in 0..140u32 {
+            assert_eq!(queue.add_package(), PackageId(index));
+            if index > 0 {
+                queue
+                    .add_dependency(PackageId(index), PackageId(index - 1))
+                    .unwrap();
+            }
+            if index >= 65 {
+                // Cross-word edge from word 1/2 back to word 0.
+                queue
+                    .add_dependency(PackageId(index), PackageId(index - 65))
+                    .unwrap();
+            }
+        }
+        assert!(!queue.is_inline_fast_path());
+        assert_eq!(queue.dep_row_words, 3);
+        assert_eq!(queue.dep_words.len(), 140 * 3);
+        assert!(queue.has_dependency(PackageId(139), PackageId(138)));
+        assert!(queue.has_dependency(PackageId(139), PackageId(74)));
+        assert!(queue.has_dependency(PackageId(65), PackageId(0)));
+        assert!(!queue.has_dependency(PackageId(0), PackageId(139)));
+
+        let waves = queue.extract_all_waves().expect("140-package chain");
+        assert_eq!(waves.len(), 140);
+        for (step, wave) in waves.iter().enumerate() {
+            assert_eq!(wave, &[PackageId(step as u32)]);
+        }
+
+        queue.reset_progress();
+        let waves_again = queue
+            .extract_all_waves()
+            .expect("re-scheduled 140-package chain");
+        assert_eq!(waves, waves_again);
     }
 }
