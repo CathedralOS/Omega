@@ -4,6 +4,8 @@
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use view_cells.omg as vc;
 use alignment_and_arrivals.omg as aa;
+use backing_and_writes.omg as bw;
+use views_entrypoints.omg as entry;
 
 public trait StorageViewsAndStructureTests {
     machine run()
@@ -555,4 +557,26 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
         @mutable seen[..],
         @mutable big_wl[..]
     ));
+}
+
+public machine test_wired_all_views_entrypoints()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::views_is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, false));
+
+    let no_segs: [|bw|::BackingSegment; 0] = [];
+    assert_true(|entry|::views_enclosing_allocation_prefix_count(@no_segs[..], 0u64, 0u64) == 0u64);
+
+    assert_true(|entry|::views_is_plain_byte_carrier(true, true, false, 8u64));
+
+    let elem: |vc|::ElementTypeSpec = |vc|::ElementTypeSpec {
+        requires_empty: true,
+        has_scalar_restriction: false,
+        is_primitive_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        bits: 8u64
+    };
+    assert_true(|entry|::views_is_plain_byte_element(elem));
 }

@@ -1,0 +1,40 @@
+// Canonical facade entrypoints for Stage 06 storage place views.
+// Wires all 4 sibling modules (alignment_and_arrivals, backing_and_writes,
+// byte_views_and_predicates, view_cells).
+
+use alignment_and_arrivals.omg as aa;
+use backing_and_writes.omg as bw;
+use byte_views_and_predicates.omg as bvp;
+use view_cells.omg as vc;
+
+public machine views_is_borrowed_arrival_param(
+    is_block_param: bool,
+    param_place_matches: bool,
+    param_access: u64,
+    param_type_is_descriptor: bool
+) -> bool {
+    |aa|::is_borrowed_arrival_param(is_block_param, param_place_matches, param_access, param_type_is_descriptor)
+}
+
+public machine views_enclosing_allocation_prefix_count(
+    segment_pool: @[|bw|::BackingSegment],
+    segment_offset: u64,
+    segment_count: u64
+) -> u64 {
+    |bw|::enclosing_allocation_prefix_count(segment_pool, segment_offset, segment_count)
+}
+
+public machine views_is_plain_byte_carrier(
+    is_integer: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> bool {
+    |bvp|::is_plain_byte_carrier(is_integer, is_unsigned, is_address, bits)
+}
+
+public machine views_is_plain_byte_element(
+    elem: |vc|::ElementTypeSpec
+) -> bool {
+    |vc|::is_plain_byte_element(elem)
+}

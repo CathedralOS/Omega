@@ -3,6 +3,9 @@
 
 use widths.omg as wd;
 use ranges.omg as rg;
+use linear.omg as lin;
+use bounds_and_images.omg as bi;
+use arithmetic_entrypoints.omg as entry;
 
 public trait ArithmeticTests {
     machine run()
@@ -246,4 +249,15 @@ public machine test_widths_fail_closed_on_unknown_tags()
     let binders: [u64; 1] = [10u64];
     assert_true(|wd|::mentions_parameter_width(@nodes[..], 3u64, 0u64, @binders[..]));
     assert_true(!|wd|::mentions_parameter_width(@nodes[..], 3u64, 2u64, @binders[..]));
+}
+
+public machine test_wired_all_arithmetic_entrypoints()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+{
+    let zero: |bi|::ExactInteger = |entry|::arithmetic_exact_zero();
+    assert_true(|entry|::arithmetic_exact_is_zero(zero));
+    assert_true(|entry|::arithmetic_carrier_is_computational(|lin|::CARRIER_UNSIGNED_COMPUTATIONAL));
+    assert_true(|entry|::arithmetic_chain_operand_mode(|rg|::OP_BIT_AND) == |rg|::CHAIN_BOTH_SIDES);
+    assert_true(|entry|::arithmetic_flip_direction(|wd|::DIR_UPPER) == |wd|::DIR_LOWER);
 }

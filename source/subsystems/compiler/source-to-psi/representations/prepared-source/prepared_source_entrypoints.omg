@@ -1,0 +1,52 @@
+// Canonical facade entrypoints for the prepared-source representation package.
+// Wires all 5 sibling modules (constant_reads, finite_family, prepared_source,
+// prepared_syntax_side_table, values).
+
+use constant_reads.omg as cr;
+use finite_family.omg as ff;
+use prepared_source.omg as ps;
+use prepared_syntax_side_table.omg as pst;
+use values.omg as val;
+
+public machine prepared_source_is_immutable_toolchain_build_file(
+    file: |cr|::SourceFileMeta
+) -> bool {
+    |cr|::is_immutable_toolchain_build_file(file)
+}
+
+public machine prepared_source_finite_family_contains_raw(
+    roster: @|ff|::FiniteFamilyRoster,
+    wanted: u64
+) -> bool {
+    |ff|::contains (roster, wanted)
+}
+
+public machine prepared_source_finite_family_is_valid(
+    roster: @|ff|::FiniteFamilyRoster
+) -> bool {
+    |ps|::prepared_finite_family_is_valid(roster)
+}
+
+public machine prepared_source_const_none(
+) -> |pst|::ConstValue {
+    |pst|::const_none()
+}
+
+public machine prepared_source_const_uint(
+    value: u64
+) -> |pst|::ConstValue {
+    |pst|::const_uint(value)
+}
+
+public machine prepared_source_symbol_key_valid(
+    s: |val|::SymbolKey
+) -> bool {
+    |val|::symbol_key_valid(s)
+}
+
+public machine prepared_source_symbol_key_eq(
+    a: |val|::SymbolKey,
+    b: |val|::SymbolKey
+) -> bool {
+    |val|::symbol_key_eq(a, b)
+}

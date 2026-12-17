@@ -1,0 +1,36 @@
+// Canonical facade entrypoints for Stage 06 proof arithmetic.
+// Wires all 4 sibling modules (bounds_and_images, linear, ranges, widths).
+
+use bounds_and_images.omg as bi;
+use linear.omg as lin;
+use ranges.omg as rg;
+use widths.omg as wd;
+
+public machine arithmetic_exact_zero(
+) -> |bi|::ExactInteger {
+    |bi|::exact_zero()
+}
+
+public machine arithmetic_exact_is_zero(
+    exact_value: |bi|::ExactInteger
+) -> bool {
+    |bi|::exact_is_zero(exact_value)
+}
+
+public machine arithmetic_carrier_is_computational(
+    carrier_kind: u8
+) -> bool {
+    |lin|::carrier_is_computational(carrier_kind)
+}
+
+public machine arithmetic_chain_operand_mode(
+    op_kind: u8
+) -> u8 {
+    |rg|::chain_operand_mode(op_kind)
+}
+
+public machine arithmetic_flip_direction(
+    dir: u8
+) -> u8 {
+    |wd|::flip_direction(dir)
+}

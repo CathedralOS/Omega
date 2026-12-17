@@ -24,6 +24,18 @@ use {stage06_publication}/publication_entrypoints.omg as s6_pub;
 use {stage06_reports}/slow_check.omg as s6_reports;
 use {stage06_storage}/storage_parent_entrypoints.omg as s6_storage;
 use {stage06_verdict}/verdict_entrypoints.omg as s6_verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use bitmask_set.omg as s6_bitmask;
+use call_progress.omg as s6_call_progress;
+use check_lowered.omg as s6_check_lowered;
+use crash_conditions.omg as s6_crash_cond;
+use deadlock_graph.omg as s6_deadlock;
+use entry_guards.omg as s6_entry_guards;
+use field_restoration.omg as s6_field_rest;
+use result_fields.omg as s6_result_fields;
+use waiting_guarantees.omg as s6_waiting;
 
 public machine stage06_calls_block_exists(
     block_count: u64,
@@ -329,4 +341,89 @@ public machine stage06_effects_validate_service_row(
     requires row_len < 18446744073709551615u64
 {
     |s6_eff_op|::validate_service_row(row, row_len, decls, decl_count, parent_ids, check_parents)
+}
+
+// ---------------------------------------------------------------------------
+// Stage 06 root sibling modules (`bitmask_set`, `call_progress`, `check_lowered`,
+// `crash_conditions`, `deadlock_graph`, `entry_guards`, `field_restoration`,
+// `result_fields`, `waiting_guarantees`)
+// ---------------------------------------------------------------------------
+
+public machine stage06_bitmask_empty(
+) -> |s6_bitmask|::InlineBitmaskSet {
+    |s6_bitmask|::bitmask_empty()
+}
+
+public machine stage06_bitmask_is_empty(
+    set: @|s6_bitmask|::InlineBitmaskSet,
+    spill: @[u64]
+) -> bool {
+    |s6_bitmask|::bitmask_is_empty(set, spill)
+}
+
+public machine stage06_call_progress_permits_requirement(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    caller: u32,
+    application: u32
+) -> bool {
+    |s6_call_progress|::permits_requirement(program, typed, caller, application)
+}
+
+public machine stage06_check_lowered_is_admitted(
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    |s6_check_lowered|::is_admitted(verdict)
+}
+
+public machine stage06_crash_conditions_forwarded_callback(
+    program: @|lpir|::LoweredProgram,
+    slot: u64
+) -> u32 {
+    |s6_crash_cond|::forwarded_callback(program, slot)
+}
+
+public machine stage06_deadlock_reset_graph(
+    graph: @mutable |s6_deadlock|::DeadlockGraph
+) {
+    |s6_deadlock|::reset_deadlock_graph(graph);
+}
+
+public machine stage06_entry_guards_payload_equal(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    first: u32,
+    second: u32
+) -> bool {
+    |s6_entry_guards|::payload_equal(program, typed, verdict, first, second)
+}
+
+public machine stage06_field_restoration_unsigned_carrier(
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    |s6_field_rest|::unsigned_carrier(pool, carrier)
+}
+
+public machine stage06_result_fields_embedded_argument(
+    program: @|lpir|::LoweredProgram,
+    callee: u64,
+    call: |lpir|::LoweredInst,
+    before: u64
+) -> u32 {
+    |s6_result_fields|::embedded_argument(program, callee, call, before)
+}
+
+public machine stage06_waiting_guarantees_seed(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    count: u64,
+    waits: @mutable |s6_waiting|::Waiting,
+    needed: bool
+) -> bool
+    requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES
+{
+    |s6_waiting|::seed(program, typed, slot, count, waits, needed)
 }
