@@ -6,6 +6,7 @@ use {compiler_checked_output}/counts.omg as output;
 
 use validation.omg as val;
 use supply_resolution.omg as res;
+use provider_supply_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -505,4 +506,23 @@ public machine test_indexed_supply_resolution_and_ordering()
     |res|::sort_demanded_requirements(@mutable rows[..], 2u64);
     require_true(rows[0u64].boundary_id == 2u64);
     require_true(rows[1u64].boundary_id == 7u64);
+}
+
+public machine test_provider_supply_entrypoints_wiring()
+    satisfies Stage07ProviderSupplyTests::run
+    crashes? Trap
+{
+    mutable supplies: [|res|::ProviderSupplyEntry; 1];
+    let ch: |res|::SupplyChoiceOutcome = |entry|::choose_supply(@supplies[..], 0u64);
+    require_true(ch.kind == |res|::CHOICE_UNSUPPLIED);
+
+    let k: |val|::SymbolKey = |val|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    require_true(|entry|::symbol_key_equals(k, k));
+    let decl: |val|::BoundaryDeclarationRow = |val|::BoundaryDeclarationRow {
+        boundary_id: 1u64,
+        has_numeric_intrinsic: false,
+        role: |val|::ROLE_CALLABLE,
+        execution_kind: |val|::EXECUTION_DIRECT_PRIMITIVE
+    };
+    require_true(|entry|::is_direct_compiler_primitive(decl));
 }

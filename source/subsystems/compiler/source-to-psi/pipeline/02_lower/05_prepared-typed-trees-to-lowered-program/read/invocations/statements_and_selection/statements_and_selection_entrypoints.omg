@@ -1,0 +1,26 @@
+use selection.omg as sel;
+use statements.omg as st;
+
+public machine check_designate(
+    input: |sel|::DesignateInput
+) -> |sel|::DesignateResult {
+    |sel|::check_designate(input)
+}
+
+public machine validate_named_call(
+    input: |sel|::NamedCallInput
+) -> |sel|::NamedCallResult {
+    |sel|::validate_named_call(input)
+}
+
+public machine classify_call_mode(
+    mode: |st|::CallModeInput
+) -> |st|::CallRouteResult {
+    |st|::classify_call_mode(mode)
+}
+
+public machine route_call_statement(
+    call: |st|::CallStatementInput
+) -> |st|::CallRouteResult {
+    |st|::route_call_statement(call)
+}

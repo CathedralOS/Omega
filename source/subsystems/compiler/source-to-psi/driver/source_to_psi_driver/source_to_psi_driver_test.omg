@@ -45,6 +45,7 @@ use driver_compile_and_handoff.omg as compile_phase;
 use driver_providers_and_policy.omg as policy_phase;
 use driver_request_and_staging.omg as request_phase;
 use source_to_psi_driver.omg as driver;
+use source_to_psi_driver_entrypoints.omg as entry;
 
 public trait SourceToPsiDriverTests {
     machine run()
@@ -1538,4 +1539,15 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
     let envelope_bad: |driver|::SourceToPsiDriverEnvelopeResult = |driver|::validate_source_to_psi_driver_envelope(0u64, 4u64);
     require_ok(envelope_bad.status == |driver|::DRIVER_ERR_PAGING);
     require_ok(!envelope_bad.paging_valid);
+}
+
+public machine test_source_to_psi_driver_entrypoints_wiring()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::source_to_psi_driver_ready());
+    let env_ok: |driver|::SourceToPsiDriverEnvelopeResult = |entry|::validate_source_to_psi_driver_envelope(1u64, 2u64);
+    require_ok((env_ok.status == |driver|::DRIVER_OK) && env_ok.paging_valid && (env_ok.checked_subpackages == 27u64));
+    let env_bad: |driver|::SourceToPsiDriverEnvelopeResult = |entry|::validate_source_to_psi_driver_envelope(0u64, 2u64);
+    require_ok((env_bad.status == |driver|::DRIVER_ERR_PAGING) && !env_bad.paging_valid);
 }

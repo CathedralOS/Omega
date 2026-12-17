@@ -1,5 +1,6 @@
 use validation.omg;
 use supply_resolution.omg as resolution;
+use publication_entrypoints.omg as entry;
 
 public trait Stage07PublicationProviderSupplyTests {
     machine run()
@@ -827,4 +828,18 @@ public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_ov
         @mutable out_nums[..]
     );
     require_true((bad_purpose_summary.refusal_mask & |resolution|::REFUSAL_UNPLANNED_MODULE_DEMAND) != 0u32);
+}
+
+public machine test_publication_provider_supply_entrypoints_wiring()
+    satisfies Stage07PublicationProviderSupplyTests::run
+    crashes? Trap
+{
+    mutable supplies: [|resolution|::ProviderSupplyCandidate; 1];
+    let ch: |resolution|::ChooseSupplyResult = |entry|::choose_supply(@supplies[..], 0u64);
+    require_true(ch.status == |resolution|::CHOOSE_UNSUPPLIED);
+
+    let vals: [u32; 3] = [10u32, 20u32, 30u32];
+    require_true(|entry|::binary_search_u32(@vals[..], 3u64, 20u32));
+    require_true(!|entry|::binary_search_u32(@vals[..], 3u64, 25u32));
+    require_true(|entry|::selection_applies_to_target(|validation|::ANY_TARGET, 5u32));
 }

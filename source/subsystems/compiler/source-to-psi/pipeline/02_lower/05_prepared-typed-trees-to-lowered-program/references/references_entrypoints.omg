@@ -1,0 +1,23 @@
+use default_obligations.omg as defo;
+use ends.omg as re;
+
+public machine referent_read_path(
+    op: |defo|::DefaultOpSpec,
+    segments: @[|re|::PathSegment],
+    out_segments: @mutable [|re|::PathSegment]
+) -> |defo|::ReferentReadOut {
+    |defo|::referent_read_path(op, segments, out_segments)
+}
+
+public machine point_eq(
+    a: |re|::ProgramPoint,
+    b: |re|::ProgramPoint
+) -> bool {
+    |re|::point_eq(a, b)
+}
+
+public machine should_plan_reference_ends(
+    active_machine_count: u64
+) -> bool {
+    |re|::should_plan_reference_ends(active_machine_count)
+}

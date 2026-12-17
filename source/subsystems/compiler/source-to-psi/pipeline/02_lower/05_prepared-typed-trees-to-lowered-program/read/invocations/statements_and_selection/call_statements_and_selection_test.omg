@@ -1,5 +1,6 @@
 use selection.omg as sel;
 use statements.omg as st;
+use statements_and_selection_entrypoints.omg as entry;
 
 public trait Stage05CallStatementsAndSelectionTests {
     machine run()
@@ -329,4 +330,25 @@ public machine test_selected_call_equality_evidence_and_named_call_boundary_guar
     let m_res: |sel|::NamedCallResult = |sel|::validate_named_call(map_named);
     assert_true(m_res.status == |st|::CS_OK);
     assert_true(m_res.dispatched_symbolic_map);
+}
+
+public machine test_statements_and_selection_entrypoints_wiring()
+    satisfies Stage05CallStatementsAndSelectionTests::run
+    crashes? Trap
+{
+    let d_in: |sel|::DesignateInput = |sel|::DesignateInput {
+        request_present: false,
+        request_kind: 0u64,
+        is_boundary_call: false,
+        is_selection_protocol: false,
+        provider_scope_ok: false,
+        service_id: 0u64
+    };
+    let d_res: |sel|::DesignateResult = |entry|::check_designate(d_in);
+    assert_true((d_res.status == |st|::CS_ERR_FOREIGN) && !d_res.awaits_readiness);
+
+    mutable mode: |st|::CallModeInput;
+    mode.has_runtime_call = true;
+    let r: |st|::CallRouteResult = |entry|::classify_call_mode(mode);
+    assert_true((r.status == |st|::CS_OK) && (r.route == |st|::ROUTE_RUNTIME_CALL));
 }

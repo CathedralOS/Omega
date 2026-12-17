@@ -1,0 +1,30 @@
+use driver_compile_and_handoff.omg as compile_phase;
+use driver_providers_and_policy.omg as policy_phase;
+use driver_request_and_staging.omg as request_phase;
+use source_to_psi_driver.omg as driver;
+
+public machine combine_source_to_psi_driver_phases(
+    request_outcome: |request_phase|::RequestStagingOutcome,
+    policy_outcome: |policy_phase|::ProviderPolicyOutcome,
+    compile_outcome: |compile_phase|::CompileHandoffOutcome
+) -> |driver|::SourceToPsiDriverOutcome
+    reaches none
+{
+    |driver|::combine_source_to_psi_driver_phases(request_outcome, policy_outcome, compile_outcome)
+}
+
+public machine validate_source_to_psi_driver_envelope(
+    first_page: u64,
+    page_count: u64
+) -> |driver|::SourceToPsiDriverEnvelopeResult
+    reaches none
+{
+    |driver|::validate_source_to_psi_driver_envelope(first_page, page_count)
+}
+
+public machine source_to_psi_driver_ready(
+) -> bool
+    reaches none
+{
+    |driver|::source_to_psi_driver_ready()
+}
