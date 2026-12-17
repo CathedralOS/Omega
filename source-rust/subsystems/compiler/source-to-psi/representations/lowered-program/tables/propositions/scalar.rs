@@ -1,4 +1,4 @@
-use super::arena::{Rows, Slices, Span, postorder};
+use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use semantic_vocabulary::{
     ByteSequencePredicate, CanonicalStructuralPathSegment as Segment, ClauseDeclaration,
     ContentPlaceVersion, IeeeFloatFormat, IeeeFloatValue, IntegerType, IntegerValue, PlaceId,
@@ -81,7 +81,7 @@ macro_rules! term_forms {
                     ScalarTerm::ByteSequencePredicate { predicate, root, path } =>
                         Kind::ByteSequencePredicate(*predicate, *root, self.paths.intern(path)),
                     ScalarTerm::WideInteger { scalar_type, value } =>
-                        Kind::WideInteger(*scalar_type, self.wide_integers.intern((**value).clone())),
+                        Kind::WideInteger(*scalar_type, self.wide_integers.intern_ref(value)),
                 }
             }
 
@@ -175,16 +175,108 @@ impl Terms {
 
     pub fn intern(&mut self, term: &ScalarTerm) -> TermId {
         let mut steps = Vec::new();
+        self.intern_bounded(term, INLINE_RECURSION_DEPTH, &mut steps)
+    }
+
+    fn intern_bounded(
+        &mut self,
+        term: &ScalarTerm,
+        depth: u8,
+        steps: &mut Vec<ReadStep>,
+    ) -> TermId {
+        if depth == 0 {
+            return self.intern_iterative(term, steps);
+        }
+        let next = depth - 1;
+        let children = match term {
+            semantic_vocabulary::scalar_term_unary_operand!(operand) => {
+                let child = self.intern_bounded(operand, next, steps);
+                self.children.intern(&[child])
+            }
+            semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
+                let left = self.intern_bounded(left, next, steps);
+                let right = self.intern_bounded(right, next, steps);
+                self.children.intern(&[left, right])
+            }
+            ScalarTerm::DeclarationApplication { arguments, .. } => {
+                if arguments.is_empty() {
+                    Span::EMPTY
+                } else if arguments.len() <= 4 {
+                    let mut inline = [TermId(0); 4];
+                    for (slot, argument) in inline.iter_mut().zip(arguments) {
+                        *slot = self.intern_bounded(argument, next, steps);
+                    }
+                    self.children.intern(&inline[..arguments.len()])
+                } else {
+                    let mut ids = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        ids.push(self.intern_bounded(argument, next, steps));
+                    }
+                    self.children.intern(&ids)
+                }
+            }
+            ScalarTerm::StructuralRead { path, .. } => {
+                let mut inline = [TermId(0); 4];
+                let mut inline_len = 0usize;
+                let mut spilled: Option<Vec<TermId>> = None;
+                for segment in path {
+                    if let ScalarReadProjection::Index(index) = segment {
+                        let id = self.intern_bounded(index, next, steps);
+                        if let Some(vec) = &mut spilled {
+                            vec.push(id);
+                        } else if inline_len < inline.len() {
+                            inline[inline_len] = id;
+                            inline_len += 1;
+                        } else {
+                            let mut vec = Vec::with_capacity(inline.len() + 4);
+                            vec.extend_from_slice(&inline);
+                            vec.push(id);
+                            spilled = Some(vec);
+                        }
+                    }
+                }
+                if let Some(vec) = spilled {
+                    self.children.intern(&vec)
+                } else {
+                    self.children.intern(&inline[..inline_len])
+                }
+            }
+            _ => Span::EMPTY,
+        };
+        let kind = self.kind(term, steps);
+        TermId(self.rows.intern(Node { kind, children }))
+    }
+
+    #[cold]
+    fn intern_iterative(&mut self, term: &ScalarTerm, steps: &mut Vec<ReadStep>) -> TermId {
         postorder(term, ScalarTerm::append_operands, |term, output, count| {
             let start = output.len() - count;
             let children = self.children.intern(&output[start..]);
             output.truncate(start);
-            let kind = self.kind(term, &mut steps);
+            let kind = self.kind(term, steps);
             TermId(self.rows.intern(Node { kind, children }))
         })
     }
 
     pub fn term(&self, id: TermId) -> ScalarTerm {
+        self.term_bounded(id, INLINE_RECURSION_DEPTH)
+    }
+
+    fn term_bounded(&self, id: TermId, depth: u8) -> ScalarTerm {
+        if depth == 0 {
+            return self.term_iterative(id);
+        }
+        let next = depth - 1;
+        let node = *self.rows.get(id.0);
+        let children = self.children.get(node.children);
+        self.expand(
+            node.kind,
+            children.iter().map(|&child| self.term_bounded(child, next)),
+        )
+    }
+
+    #[cold]
+    fn term_iterative(&self, id: TermId) -> ScalarTerm {
         postorder(
             id,
             |id, work| work.extend(self.children.get(self.rows.get(id.0).children)),

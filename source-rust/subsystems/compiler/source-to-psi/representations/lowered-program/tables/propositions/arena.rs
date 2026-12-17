@@ -4,6 +4,8 @@ use std::hash::{BuildHasher, Hash};
 
 const EMPTY_SLOT: u32 = u32::MAX;
 const INITIAL_BUCKETS: usize = 16;
+const HASH_TABLE_THRESHOLD: usize = 8;
+pub(super) const INLINE_RECURSION_DEPTH: u8 = 32;
 
 #[derive(Debug, Clone, Default)]
 struct Index {
@@ -15,6 +17,11 @@ struct Index {
 impl Index {
     fn find(&self, hash: u64, equal: impl Fn(u32) -> bool) -> Option<u32> {
         if self.buckets.is_empty() {
+            for (slot, &stored) in self.hashes.iter().enumerate() {
+                if stored == hash && equal(slot as u32) {
+                    return Some(slot as u32);
+                }
+            }
             return None;
         }
         let mask = self.buckets.len() - 1;
@@ -29,18 +36,29 @@ impl Index {
         None
     }
 
+    fn promote_to_buckets(&mut self) {
+        let mask = INITIAL_BUCKETS - 1;
+        self.buckets.clear();
+        self.buckets.resize(INITIAL_BUCKETS, EMPTY_SLOT);
+        self.previous.clear();
+        self.previous.reserve(self.hashes.len());
+        for (slot, &hash) in self.hashes.iter().enumerate() {
+            let bucket = (hash as usize) & mask;
+            self.previous.push(self.buckets[bucket]);
+            self.buckets[bucket] = slot as u32;
+        }
+    }
+
     fn ensure_capacity_for_insert(&mut self) {
-        let next_len = self.previous.len() + 1;
-        let target_buckets = if self.buckets.is_empty() {
-            INITIAL_BUCKETS
-        } else if next_len * 4 > self.buckets.len() * 3 {
-            self.buckets
-                .len()
-                .checked_mul(2)
-                .expect("machine proof arena bucket table overflow")
-        } else {
+        let next_len = self.hashes.len() + 1;
+        if next_len * 4 <= self.buckets.len() * 3 {
             return;
-        };
+        }
+        let target_buckets = self
+            .buckets
+            .len()
+            .checked_mul(2)
+            .expect("machine proof arena bucket table overflow");
         let mask = target_buckets - 1;
         self.buckets.clear();
         self.buckets.resize(target_buckets, EMPTY_SLOT);
@@ -52,10 +70,17 @@ impl Index {
     }
 
     fn append(&mut self, hash: u64) -> u32 {
-        let id = u32::try_from(self.previous.len())
+        let id = u32::try_from(self.hashes.len())
             .ok()
             .filter(|&id| id < EMPTY_SLOT)
             .expect("machine proof arena exceeds 32-bit addressing");
+        if self.buckets.is_empty() {
+            self.hashes.push(hash);
+            if self.hashes.len() >= HASH_TABLE_THRESHOLD {
+                self.promote_to_buckets();
+            }
+            return id;
+        }
         self.ensure_capacity_for_insert();
         let bucket = (hash as usize) & (self.buckets.len() - 1);
         self.previous.push(self.buckets[bucket]);
@@ -135,6 +160,37 @@ impl<T: Eq + Hash> Rows<T> {
                 .find(hash, |id| self.phase.values[id as usize] == value)
                 .unwrap_or_else(|| {
                     self.phase.values.push(value);
+                    self.phase.index.append(hash)
+                })
+        };
+        u32::try_from(offset + local as usize)
+            .expect("machine proof arena exceeds 32-bit addressing")
+    }
+    pub fn intern_ref(&mut self, value: &T) -> u32
+    where
+        T: Clone,
+    {
+        let hash = arena::BuildIndexHasher.hash_one(value);
+        let offset = if let Some(body) = &self.body {
+            if let Some(id) = body
+                .index
+                .find(hash, |id| &body.values[id as usize] == value)
+            {
+                return id;
+            }
+            body.values.len()
+        } else {
+            0
+        };
+        let local = if self.phase.values.is_empty() {
+            self.phase.values.push(value.clone());
+            self.phase.index.append(hash)
+        } else {
+            self.phase
+                .index
+                .find(hash, |id| &self.phase.values[id as usize] == value)
+                .unwrap_or_else(|| {
+                    self.phase.values.push(value.clone());
                     self.phase.index.append(hash)
                 })
         };
@@ -308,6 +364,7 @@ impl<T: Eq + Hash + Clone> Slices<T> {
 
 /// Visit children before their parent without depending on the Rust call stack.
 /// The same growing work vectors serve every node of a single expression.
+#[cold]
 pub(super) fn postorder<T: Copy, R>(
     root: T,
     mut children: impl FnMut(T, &mut Vec<T>),
