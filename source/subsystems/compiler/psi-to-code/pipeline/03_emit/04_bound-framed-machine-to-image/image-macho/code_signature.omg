@@ -988,7 +988,8 @@ machine compress_page_block(
     state: @mutable |sha|::Sha256,
     empty: bool
 ) {
-    rounds(state, @PAGE_ROUND_CONSTANTS, empty, 0, state.h[0], state.h[1], state.h[2], state.h[3], state.h[4], state.h[5], state.h[6], state.h[7])
+    let initial: [u32 in |numeric_policy|::Wrapping; 8] = state.h;
+    rounds(state, @PAGE_ROUND_CONSTANTS, empty, 0, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5], initial[6], initial[7])
 
     machine rounds(
         state: @mutable |sha|::Sha256,
