@@ -841,6 +841,77 @@ public machine build_predecessor_csr(
     }
 }
 
+machine prefix_sum_preds_in_place_loop(
+    block_count: u64,
+    idx: u64,
+    acc: u64,
+    pred_offsets: @mutable [u32],
+    pred_cursors: @mutable [u32]
+) -> u32
+    requires block_count < pred_offsets.length && block_count <= pred_cursors.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition (idx < block_count) {
+        false -> {
+            transition (acc <= 4294967295u64) {
+                false -> FLOW_ERR_CAPACITY_EXCEEDED,
+                true -> {
+                    pred_offsets[block_count] = acc as u32;
+                    FLOW_OK
+                }
+            }
+        },
+        true -> {
+            let count: u64 = pred_cursors[idx] as u64;
+            transition (acc <= 4294967295u64 && count <= 4294967295u64 - acc) {
+                false -> FLOW_ERR_CAPACITY_EXCEEDED,
+                true -> {
+                    pred_offsets[idx] = acc as u32;
+                    pred_cursors[idx] = acc as u32;
+                    prefix_sum_preds_in_place_loop(block_count, idx + 1u64, acc + count, pred_offsets, pred_cursors)
+                }
+            }
+        }
+    }
+}
+
+// Reuses `pred_cursors` in place for counting and then scattering edges, eliminating
+// the separate `pred_counts` scratch buffer (1:1 mirror of `flow.rs` in-place reuse).
+public machine build_predecessor_csr_in_place(
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    block_count: u64,
+    pred_offsets: @mutable [u32],
+    pred_cursors: @mutable [u32],
+    pred_entries: @mutable [u32]
+) -> u32
+    requires block_count < edge_offsets.length && block_count < pred_offsets.length && block_count <= pred_cursors.length
+{
+    let total_edges: u64 = edge_offsets[block_count] as u64;
+    match edge_offsets[0u64] == 0u32 && total_edges <= edge_targets.length && total_edges <= pred_entries.length && u32_offsets_monotonic_loop(
+            edge_offsets,
+            block_count,
+            total_edges,
+            0u64
+        ) {
+        false -> FLOW_ERR_CAPACITY_EXCEEDED,
+        true -> {
+            zero_u32_loop(pred_cursors, block_count, 0u64);
+            let rc1: u32 = count_preds_loop(edge_targets, total_edges, block_count, 0u64, pred_cursors);
+            match rc1 != FLOW_OK {
+                true -> rc1,
+                false -> {
+                    let rc2: u32 = prefix_sum_preds_in_place_loop(block_count, 0u64, 0u64, pred_offsets, pred_cursors);
+                    match rc2 != FLOW_OK {
+                        true -> rc2,
+                        false -> scatter_all_preds_loop(edge_offsets, edge_targets, block_count, 0u64, pred_cursors, pred_entries)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine enqueue_preds_loop(
     pred_entries: @[u32],
     p_end: u64,
