@@ -9,6 +9,7 @@ use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use static_executable.omg as se;
 use dynamic_tables.omg as dt;
+use imports.omg as imp;
 
 public const SECTION_NAME_TABLE_INDEX: u16 = 13u16;
 public const COMPLETE_SECTION_NAME_TABLE_LEN: u64 = 122u64;
@@ -238,8 +239,9 @@ machine place_one_section(
 // Plans all 14 ELF64 sections and 5 program headers into `plan` and validates
 // PT_LOAD congruence, W^X policy, `.got.plt` alignment, and ISA placement
 // envelopes. Mirrors `plan_dynamic_layout` in `dynamic_layout.rs`.
-public machine plan_dynamic_layout(
+public machine plan_dynamic_layout_with_call_sites(
     inp: DynamicLayoutInputs,
+    call_site_offsets: @[u64],
     plan: @mutable DynamicLayoutPlan
 ) -> bool
     reaches none
@@ -431,11 +433,8 @@ public machine plan_dynamic_layout(
                         alignment: dyn_sec.alignment
                     };
 
-                    let pt_status: u8 = |dt|::validate_pt_load_headers(@plan.program_headers[1..4], page_size);
-                    let plt: PlannedSection = plan.sections[8];
-                    let got: PlannedSection = plan.sections[9];
-                    let env_ok: bool = validate_envelopes(is_x64, plt, got);
-                    match pt_status != |dt|::LAYOUT_OK || !env_ok {
+                    let env_status: u8 = validate_abi_and_envelopes(inp.arch, @plan.program_headers, @plan.sections, text_addr.value, call_site_offsets);
+                    match env_status != ENVELOPE_OK {
                         true -> false,
                         false -> {
                             plan.ok = true;
@@ -494,39 +493,178 @@ public machine plan_dynamic_layout(
             true -> checked_add_u64(cur.value, delta)
         }
     }
+}
 
-    machine validate_envelopes(
-        is_x64: bool,
-        plt: PlannedSection,
-        got: PlannedSection
-    ) -> bool
-        reaches none
-    {
-        match got.alignment < 8u64 || (got.virtual_address & 7u64) != 0u64 || plt.byte_size == 0u64 || got.byte_size == 0u64 {
-            true -> false,
-            false -> {
-                let plt_last_opt: |cb|::OptU64 = checked_add_u64(plt.virtual_address, plt.byte_size - 1u64);
-                let got_last_opt: |cb|::OptU64 = checked_add_u64(got.virtual_address, got.byte_size - 1u64);
-                match !plt_last_opt.some || !got_last_opt.some {
-                    true -> false,
-                    false ->
-                        match is_x64 {
-                            true -> {
-                                let span: u64 = max_u64(
-                                    abs_diff_u64(plt.virtual_address, got.virtual_address),
-                                    abs_diff_u64(plt_last_opt.value, got_last_opt.value)
-                                );
-                                span <= 2147483647u64
-                            },
-                            false ->
-                                |dt|::aarch64_page_delta_covers_extent(plt.virtual_address, got.virtual_address, got.byte_size) && |dt|::aarch64_page_delta_covers_extent(
-                                    plt_last_opt.value,
-                                    got.virtual_address,
-                                    got.byte_size
-                                )
+public const ENTRY_SYM_OK: u8 = 0u8;
+public const ENTRY_SYM_ERR_INVALID_HANDLE: u8 = 1u8;
+public const ENTRY_SYM_ERR_NOT_TEXT: u8 = 2u8;
+public const ENTRY_SYM_ERR_NOT_FUNCTION: u8 = 3u8;
+public const ENTRY_SYM_ERR_EMPTY_SPAN: u8 = 4u8;
+public const ENTRY_SYM_ERR_OUT_OF_TEXT: u8 = 5u8;
+
+public data EntrySymbolResult [copy] {
+    status: u8;
+    entry_offset: u64;
+}
+
+// Mirrors `dynamic_layout.rs::validate_entry_symbol` 1:1: verifies the entry
+// symbol handle is live and generation-matched, belongs to `.text`, has
+// function kind, has non-empty span, and fits completely within `text_len`.
+public machine validate_entry_symbol(
+    symbols: @[|imp|::SymbolRecord],
+    entry_handle: |imp|::SymbolHandle,
+    text_len: u64
+) -> EntrySymbolResult
+    reaches none
+{
+    let slot: u64 = entry_handle.slot as u64;
+    transition slot < symbols.length {
+        false -> EntrySymbolResult { status: ENTRY_SYM_ERR_INVALID_HANDLE, entry_offset: 0u64 },
+        true -> {
+            let entry: |imp|::SymbolRecord = symbols[slot];
+            transition !entry.alive || entry.generation != entry_handle.generation {
+                true -> EntrySymbolResult { status: ENTRY_SYM_ERR_INVALID_HANDLE, entry_offset: 0u64 },
+                false -> {
+                    transition entry.section != |imp|::SECTION_TEXT {
+                        true -> EntrySymbolResult { status: ENTRY_SYM_ERR_NOT_TEXT, entry_offset: 0u64 },
+                        false -> {
+                            transition entry.kind != |imp|::SYM_KIND_FUNCTION {
+                                true -> EntrySymbolResult { status: ENTRY_SYM_ERR_NOT_FUNCTION, entry_offset: 0u64 },
+                                false -> {
+                                    transition entry.size == 0u64 {
+                                        true -> EntrySymbolResult { status: ENTRY_SYM_ERR_EMPTY_SPAN, entry_offset: 0u64 },
+                                        false -> {
+                                            let end_opt: |cb|::OptU64 = checked_add_u64(entry.offset, entry.size);
+                                            match !end_opt.some || entry.offset >= text_len || end_opt.value > text_len {
+                                                true -> EntrySymbolResult { status: ENTRY_SYM_ERR_OUT_OF_TEXT, entry_offset: 0u64 },
+                                                false -> EntrySymbolResult { status: ENTRY_SYM_OK, entry_offset: entry.offset }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
                 }
             }
         }
     }
+}
+
+public const ENVELOPE_OK: u8 = 0u8;
+public const ENVELOPE_ERR_TARGET: u8 = 1u8;
+public const ENVELOPE_ERR_PT_LOAD: u8 = 2u8;
+public const ENVELOPE_ERR_GOT_ALIGNMENT: u8 = 3u8;
+public const ENVELOPE_ERR_EMPTY_LINKAGE: u8 = 4u8;
+public const ENVELOPE_ERR_PLT_GOT_ENVELOPE: u8 = 5u8;
+public const ENVELOPE_ERR_CALL_SITE_ENVELOPE: u8 = 6u8;
+
+// Mirrors `dynamic_layout.rs::validate_abi_and_envelopes` 1:1: validates
+// `PT_LOAD` alignment/congruence/W^X/non-overlap, `.got.plt` 8-byte alignment,
+// non-empty `.plt`/`.got.plt`, PLT-to-GOT placement envelope, and every
+// dynamic call-site relocation offset against the ISA placement envelope.
+public machine validate_abi_and_envelopes(
+    arch: u8,
+    program_headers: @[|dt|::PlannedProgramHeader; 5],
+    sections: @[PlannedSection; 14],
+    text_address: u64,
+    call_site_offsets: @[u64]
+) -> u8
+    reaches none
+{
+    let is_x64: bool = arch == |tp|::ARCH_X86_64;
+    let is_a64: bool = arch == |tp|::ARCH_AARCH64;
+    transition !is_x64 && !is_a64 {
+        true -> ENVELOPE_ERR_TARGET,
+        false -> {
+            let page_size: u64 = |se|::elf_page_size(arch);
+            let pt_status: u8 = |dt|::validate_pt_load_headers(@program_headers[1..4], page_size);
+            transition pt_status != |dt|::LAYOUT_OK {
+                true -> ENVELOPE_ERR_PT_LOAD,
+                false -> {
+                    let plt: PlannedSection = sections[8];
+                    let got: PlannedSection = sections[9];
+                    transition got.alignment < 8u64 || (got.virtual_address & 7u64) != 0u64 {
+                        true -> ENVELOPE_ERR_GOT_ALIGNMENT,
+                        false -> {
+                            transition plt.byte_size == 0u64 || got.byte_size == 0u64 {
+                                true -> ENVELOPE_ERR_EMPTY_LINKAGE,
+                                false -> {
+                                    let plt_last_opt: |cb|::OptU64 = checked_add_u64(plt.virtual_address, plt.byte_size - 1u64);
+                                    let got_last_opt: |cb|::OptU64 = checked_add_u64(got.virtual_address, got.byte_size - 1u64);
+                                    transition !plt_last_opt.some || !got_last_opt.some {
+                                        true -> ENVELOPE_ERR_PLT_GOT_ENVELOPE,
+                                        false -> {
+                                            let plt_got_ok: bool = match is_x64 {
+                                                true -> {
+                                                    let span: u64 = max_u64(
+                                                        abs_diff_u64(plt.virtual_address, got.virtual_address),
+                                                        abs_diff_u64(plt_last_opt.value, got_last_opt.value)
+                                                    );
+                                                    span <= 2147483647u64
+                                                },
+                                                false ->
+                                                    |dt|::aarch64_page_delta_covers_extent(plt.virtual_address, got.virtual_address, got.byte_size)
+                                                        && |dt|::aarch64_page_delta_covers_extent(plt_last_opt.value, got.virtual_address, got.byte_size)
+                                            };
+                                            transition !plt_got_ok {
+                                                true -> ENVELOPE_ERR_PLT_GOT_ENVELOPE,
+                                                false ->
+                                                    check_call_sites(is_x64, text_address, plt.virtual_address, plt_last_opt.value, call_site_offsets, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_call_sites(
+        x64: bool,
+        t_addr: u64,
+        plt_vaddr: u64,
+        plt_last: u64,
+        sites: @[u64],
+        idx: u64
+    ) -> u8
+        requires idx <= sites.length
+        terminates by sites.length - idx
+        reaches none
+    {
+        transition idx < sites.length {
+            false -> ENVELOPE_OK,
+            true -> {
+                let src_opt: |cb|::OptU64 = checked_add_u64(t_addr, sites[idx]);
+                transition !src_opt.some {
+                    true -> ENVELOPE_ERR_CALL_SITE_ENVELOPE,
+                    false -> {
+                        let source: u64 = src_opt.value;
+                        let call_span: u64 = max_u64(abs_diff_u64(source, plt_vaddr), abs_diff_u64(source, plt_last));
+                        let ok: bool = match x64 {
+                            true -> call_span <= 2147483647u64,
+                            false -> (source & 3u64) == 0u64 && call_span < 134217728u64
+                        };
+                        match ok {
+                            false -> ENVELOPE_ERR_CALL_SITE_ENVELOPE,
+                            true -> check_call_sites(x64, t_addr, plt_vaddr, plt_last, sites, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_dynamic_layout(
+    inp: DynamicLayoutInputs,
+    plan: @mutable DynamicLayoutPlan
+) -> bool
+    reaches none
+{
+    let empty_sites: [u64; 0] = [];
+    plan_dynamic_layout_with_call_sites(inp, @empty_sites[..], plan)
 }

@@ -2072,3 +2072,140 @@ machine link_shared_provider(
         @mutable bufs.file_buf[..]
     )
 }
+
+public machine test_dynamic_entry_symbol_and_call_site_envelopes(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // 1. Entry symbol validation: positive twin + 5 negative twins mirroring dynamic_layout.rs.
+    let good_entry: |imp|::SymbolRecord = |imp|::SymbolRecord {
+        alive: true,
+        generation: 3u32,
+        kind: |imp|::SYM_KIND_FUNCTION,
+        section: |imp|::SECTION_TEXT,
+        offset: 16u64,
+        size: 32u64
+    };
+    mutable syms: [|imp|::SymbolRecord; 2] = [good_entry, good_entry];
+    let h0: |imp|::SymbolHandle = |imp|::SymbolHandle { slot: 0u32, generation: 3u32 };
+    let ok_res: |dl|::EntrySymbolResult = |dl|::validate_entry_symbol(@syms[..], h0, 64u64);
+    require_ok(ok_res.status == |dl|::ENTRY_SYM_OK && ok_res.entry_offset == 16u64);
+
+    // Out-of-range slot, dead symbol, and stale generation -> ENTRY_SYM_ERR_INVALID_HANDLE.
+    require_ok(|dl|::validate_entry_symbol(@syms[..], |imp|::SymbolHandle { slot: 5u32, generation: 3u32 }, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    require_ok(|dl|::validate_entry_symbol(@syms[..], |imp|::SymbolHandle { slot: 0u32, generation: 4u32 }, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    syms[0u64].alive = false;
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    syms[0u64].alive = true;
+
+    // Wrong section -> ENTRY_SYM_ERR_NOT_TEXT; wrong kind -> ENTRY_SYM_ERR_NOT_FUNCTION.
+    syms[0u64].section = |imp|::SECTION_DATA;
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_NOT_TEXT);
+    syms[0u64].section = |imp|::SECTION_TEXT;
+    syms[0u64].kind = |imp|::SYM_KIND_IMPORT;
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_NOT_FUNCTION);
+    syms[0u64].kind = |imp|::SYM_KIND_FUNCTION;
+
+    // Empty span -> ENTRY_SYM_ERR_EMPTY_SPAN; beyond text or u64 overflow -> ENTRY_SYM_ERR_OUT_OF_TEXT.
+    syms[0u64].size = 0u64;
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_EMPTY_SPAN);
+    syms[0u64].size = 49u64; // 16 + 49 = 65 > 64
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_OUT_OF_TEXT);
+    syms[0u64].size = 18446744073709551615u64;
+    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_OUT_OF_TEXT);
+
+    // 2. ABI & per-call-site envelope validation for x86-64 and AArch64.
+    let x64_inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
+        arch: |tp|::ARCH_X86_64,
+        text_len: 64u64,
+        data_len: 16u64,
+        bss_size: 8u64,
+        bss_alignment: 8u64,
+        pointer_alignment: 8u64,
+        entry_offset: 0u64,
+        interp_len: 28u64,
+        dynstr_len: 32u64,
+        dynsym_len: 48u64,
+        sysv_hash_len: 24u64,
+        versym_len: 4u64,
+        verneed_len: 32u64,
+        verneed_count: 1u32,
+        gnu_hash_len: 32u64,
+        plt_len: 32u64,
+        got_plt_len: 32u64,
+        rela_plt_len: 24u64,
+        rela_dyn_len: 0u64,
+        dynamic_len: 256u64
+    };
+    let x64_sites_ok: [u64; 2] = [1u64, 17u64];
+    require_ok(|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_ok[..]
+    ) == |dl|::ENVELOPE_OK);
+
+    // x86-64 call site beyond signed-32 span and overflowing text_address + offset -> ENVELOPE_ERR_CALL_SITE_ENVELOPE.
+    let x64_sites_far: [u64; 1] = [2147483750u64];
+    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_far[..], @mutable bufs.dyn_plan));
+    require_ok(|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_far[..]
+    ) == |dl|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
+    let sites_overflow: [u64; 1] = [18446744073709551615u64];
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @sites_overflow[..]
+    ) == |dl|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
+
+    // Target, PT_LOAD W^X, .got.plt alignment, and empty .plt refusals.
+    require_ok(|dl|::validate_abi_and_envelopes(99u8, @bufs.dyn_plan.program_headers, @bufs.dyn_plan.sections, bufs.dyn_plan.text_address, @x64_sites_ok[..]) == |dl|::ENVELOPE_ERR_TARGET);
+    bufs.dyn_plan.program_headers[2u64].flags = |se|::PF_R | |se|::PF_W | |se|::PF_X;
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_ok[..]
+    ) == |dl|::ENVELOPE_ERR_PT_LOAD);
+    bufs.dyn_plan.program_headers[2u64].flags = |se|::PF_R | |se|::PF_X;
+    let saved_got_va: u64 = bufs.dyn_plan.sections[9u64].virtual_address;
+    bufs.dyn_plan.sections[9u64].virtual_address = 4194308u64;
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_ok[..]
+    ) == |dl|::ENVELOPE_ERR_GOT_ALIGNMENT);
+    bufs.dyn_plan.sections[9u64].virtual_address = saved_got_va;
+    bufs.dyn_plan.sections[8u64].byte_size = 0u64;
+    require_ok(|dl|::validate_abi_and_envelopes(
+        |tp|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_ok[..]
+    ) == |dl|::ENVELOPE_ERR_EMPTY_LINKAGE);
+
+    // AArch64: 4-byte aligned call sites pass; misaligned (offset 2) and >= 2^27 span fail closed.
+    mutable arm_inp: |dl|::DynamicLayoutInputs = x64_inp;
+    arm_inp.arch = |tp|::ARCH_AARCH64;
+    let arm_sites_ok: [u64; 2] = [0u64, 16u64];
+    require_ok(|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_ok[..], @mutable bufs.dyn_plan));
+    let arm_sites_unaligned: [u64; 1] = [2u64];
+    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_unaligned[..], @mutable bufs.dyn_plan));
+    let arm_sites_far: [u64; 1] = [134217800u64];
+    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_far[..], @mutable bufs.dyn_plan));
+}
