@@ -2,11 +2,15 @@
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/private_posix.rs`
 // (including Darwin-to-Linux flag, AT_FDCWD, AT_*, and errno translation rules).
 //
-// Answers private in-memory POSIX libc imports for Psi test execution:
-// - Linux `libc.so.6` `realpath` and `__errno_location`
-// - Darwin `/usr/lib/libSystem.B.dylib` filesystem calls, `_realpath`, and `___error`
-// with exact signature/errno-reference admission, flag/errno translation, and
-// realpath buffer-capacity/ENAMETOOLONG semantics.
+// Answers confined POSIX libc imports for Psi execution (`ConfinedPosixLibcImport`):
+// - On a matching Linux host, mapped runs admit versioned `libc.so.6`
+//   `realpath` and `__errno_location` against the guest directory resolver and
+//   invocation-scoped errno cell.
+// - Private namespaces additionally answer Linux `libc.so.6` `realpath` /
+//   `__errno_location` on any host and Darwin `/usr/lib/libSystem.B.dylib`
+//   filesystem calls, `_realpath`, and `___error`.
+// Exact signature/errno-reference admission, flag/errno translation, and
+// realpath buffer-capacity/ENAMETOOLONG semantics are preserved.
 
 use filesystem.omg as fs_core;
 
@@ -245,19 +249,23 @@ machine make_private_posix_selection(
     }
 }
 
-// Mirrors `PrivatePosixLibcImport::admit` symbol/locator selection for Linux and Darwin.
-public machine select_private_posix_import(
+// Mirrors `ConfinedPosixLibcImport::admit` symbol/locator selection for Linux
+// (private or matching-host mapped) and Darwin (private only; mapped Darwin
+// calls are handled by `darwin_mapped.omg`).
+public machine select_confined_posix_import(
     policy: |fs_core|::FilesystemContextPolicy,
     target_profile: u8,
+    host_profile: u8,
     object_or_install_name: @[u8],
     symbol_name: @[u8],
     version_name: @[u8]
 ) -> PrivatePosixSelection {
-    match !policy.is_private {
+    let is_linux: bool = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
+    let is_darwin: bool = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
+    let linux_mapped: bool = is_linux && policy.mapped && target_profile == host_profile;
+    match !policy.is_private && !linux_mapped {
         true -> no_private_posix_selection(),
-        false -> {
-            let is_linux: bool = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
-            let is_darwin: bool = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
+        false ->
             match is_linux {
                 true ->
                     match |fs_core|::matches_glibc_realpath(target_profile, object_or_install_name, symbol_name, version_name) {
@@ -269,12 +277,11 @@ public machine select_private_posix_import(
                             }
                     },
                 false ->
-                    match !is_darwin {
+                    match !is_darwin || !policy.is_private {
                         true -> no_private_posix_selection(),
                         false -> select_darwin_private_symbol(object_or_install_name, symbol_name)
                     }
             }
-        }
     }
 
     machine select_darwin_private_symbol(
@@ -625,7 +632,43 @@ public machine select_private_posix_import(
     }
 }
 
-// Mirrors `PrivatePosixLibcImport::admit` contract check for `PosixErrno::slot() -> @i32`
+// Backward-compatible private-only selection entry point.
+public machine select_private_posix_import(
+    policy: |fs_core|::FilesystemContextPolicy,
+    target_profile: u8,
+    object_or_install_name: @[u8],
+    symbol_name: @[u8],
+    version_name: @[u8]
+) -> PrivatePosixSelection {
+    select_confined_posix_import(policy, target_profile, |fs_core|::TARGET_OTHER, object_or_install_name, symbol_name, version_name)
+}
+
+// Mirrors `ConfinedPosixLibcImport::handle_effect_with_buffers` dispatch gating:
+// requires the invocation-scoped `posix_errno` cell, permits Linux `realpath`
+// and `__errno_location` for private or mapped Linux hosts, and restricts all
+// Darwin operations to private namespaces.
+public machine can_dispatch_confined_posix_op(
+    policy: |fs_core|::FilesystemContextPolicy,
+    host_profile: u8,
+    operation: u8
+) -> bool {
+    match !|fs_core|::has_posix_errno_cell(policy, host_profile) {
+        true -> false,
+        false -> {
+            let is_linux_host: bool = host_profile == |fs_core|::TARGET_LINUX_X64 || host_profile == |fs_core|::TARGET_LINUX_ARM64;
+            match operation == PRIVATE_POSIX_OP_ERRNO || operation == PRIVATE_POSIX_OP_REALPATH_LINUX {
+                true -> policy.is_private || (policy.mapped && is_linux_host),
+                false ->
+                    match operation >= PRIVATE_POSIX_OP_REALPATH_DARWIN && operation <= PRIVATE_POSIX_OP_DARWIN_GETDIRENTRIES64 {
+                        true -> policy.is_private,
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `ConfinedPosixLibcImport::admit` contract check for `PosixErrno::slot() -> @i32`
 // and all filesystem operations.
 public machine admit_private_posix_import(
     selection: PrivatePosixSelection,

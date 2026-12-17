@@ -376,6 +376,17 @@ public machine is_context_mapped(
     policy.mapped
 }
 
+// Mirrors `FilesystemContext::new`'s invocation-scoped `posix_errno` cell
+// and `FilesystemContext::posix_errno()`.
+// Present for any private namespace or for a mapped namespace on Linux/macOS.
+public machine has_posix_errno_cell(
+    policy: FilesystemContextPolicy,
+    host_profile: u8
+) -> bool {
+    let is_posix_host: bool = host_profile == TARGET_LINUX_X64 || host_profile == TARGET_LINUX_ARM64 || host_profile == TARGET_MACOS_ARM64 || host_profile == TARGET_MACOS_X64;
+    policy.is_private || (policy.mapped && is_posix_host)
+}
+
 // Mirrors `FilesystemContext::process_namespace`.
 public machine check_process_namespace(
     policy: FilesystemContextPolicy
