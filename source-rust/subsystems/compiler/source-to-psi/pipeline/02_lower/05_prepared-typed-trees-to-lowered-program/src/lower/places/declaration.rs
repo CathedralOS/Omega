@@ -1,5 +1,58 @@
 use super::*;
 
+#[derive(Default)]
+pub(in crate::lower) struct FieldIdentityTable {
+    spans: IdTable<StructuralTypeId, (u32, u32)>,
+    identities: Vec<TerminalIdentityIndex>,
+}
+
+impl FieldIdentityTable {
+    pub(in crate::lower) fn row(
+        &self,
+        owner: StructuralTypeId,
+        machine: MachineId,
+    ) -> Checked<&[TerminalIdentityIndex]> {
+        let &(start, end) =
+            terminal_check_tables::row(&self.spans, owner, machine, Construct::Machine)?;
+        Ok(&self.identities[start as usize..end as usize])
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PayloadIdentityTable {
+    type_cases: IdTable<StructuralTypeId, (u32, u32)>,
+    case_fields: Vec<(u32, u32)>,
+    identities: Vec<TerminalIdentityIndex>,
+}
+
+impl PayloadIdentityTable {
+    pub(super) fn case_row(
+        &self,
+        owner: StructuralTypeId,
+        case: usize,
+        machine: MachineId,
+    ) -> Checked<Option<&[TerminalIdentityIndex]>> {
+        let &(case_start, case_end) =
+            terminal_check_tables::row(&self.type_cases, owner, machine, Construct::Machine)?;
+        Ok(self.case_fields[case_start as usize..case_end as usize]
+            .get(case)
+            .map(|&(start, end)| &self.identities[start as usize..end as usize]))
+    }
+}
+
+pub(super) struct SlotHomeTable {
+    spans: IdTable<MachineId, (u32, u32)>,
+    homes: Vec<Option<StructuralTypeId>>,
+}
+
+impl SlotHomeTable {
+    fn row(&self, member: MachineId, machine: MachineId) -> Checked<&[Option<StructuralTypeId>]> {
+        let &(start, end) =
+            terminal_check_tables::row(&self.spans, member, machine, Construct::Machine)?;
+        Ok(&self.homes[start as usize..end as usize])
+    }
+}
+
 /// Record types and interned field identities needed during lowering.
 pub(crate) struct Records<'a> {
     pub(crate) field_openings: crate::read::field_openings::FieldOpenings,
@@ -11,12 +64,12 @@ pub(crate) struct Records<'a> {
     pub(super) primitives: Vec<(ValueType, String, StructuralTypeId)>,
     /// Primitive storage type for each borrowed or control-flow-assigned scalar
     /// slot, in body slot order.
-    pub(super) slot_homes: IdTable<MachineId, Vec<Option<StructuralTypeId>>>,
-    /// `field_identities[record][position]`: interned field ID written into
+    pub(super) slot_homes: SlotHomeTable,
+    /// `field_identities.row(record)[position]`: interned field ID written into
     /// `StructuralLeafCopy` paths.
-    pub(in crate::lower) field_identities: IdTable<StructuralTypeId, Vec<TerminalIdentityIndex>>,
-    /// `payload_identities[sum][case][position]`: interned payload field IDs.
-    pub(super) payload_identities: IdTable<StructuralTypeId, Vec<Vec<TerminalIdentityIndex>>>,
+    pub(in crate::lower) field_identities: FieldIdentityTable,
+    /// `payload_identities.case_row(sum, case)[position]`: interned payload field IDs.
+    pub(super) payload_identities: PayloadIdentityTable,
 }
 
 #[derive(Clone, Copy)]
@@ -258,121 +311,140 @@ pub(crate) fn declare<'a, 'b>(
     _typed_source: Option<()>,
     mut identities: TerminalIdentityTableBuilder,
 ) -> Checked<Declared<'a>> {
-    let mut field_identities = IdTable::default();
+    let mut field_identities = FieldIdentityTable::default();
     let mut structural_types: Vec<StructuralTypeDeclaration> = Vec::with_capacity(types.len());
     // Tracks transitive linear claims across children; the published flag only
     // marks an intrinsic root claim.
     let mut potential_claims: Vec<bool> = Vec::with_capacity(types.len());
     let mut native_layouts = NativeLayoutCatalog::default();
-    let mut payload_identities = IdTable::default();
+    let mut payload_identities = PayloadIdentityTable::default();
     for (id, record) in types.iter() {
-        let mut declare_fields = |declared: &[RecordField], case: Option<usize>| {
-            let mut indexes = Vec::with_capacity(declared.len());
-            let mut fields = Vec::with_capacity(declared.len());
-            for field in declared {
-                let identity = identities.intern(&field.identity);
-                indexes.push(identity);
-                let mut inline_carrier = None;
-                let field_type = match field.value_type {
-                    // The reader rejects data types with rigid fields.
-                    ValueType::Rigid(_) => {
-                        return Err(foreign_identity(
-                            entry,
-                            "rigid field reached structural type declaration",
-                        ));
-                    }
-                    ValueType::Scalar(scalar_type, _) => StructuralFieldType::Scalar(scalar_type),
-                    ValueType::Record(nested, _, _) => {
-                        // Data types may only reference earlier types (acyclic dependency order).
-                        if nested.get() >= id.get() {
+        let mut declare_fields =
+            |declared: &[RecordField],
+             case: Option<usize>,
+             identity_sink: &mut Vec<TerminalIdentityIndex>| {
+                let start = u32::try_from(identity_sink.len())
+                    .map_err(|_| foreign_identity(entry, "field identity table overflow"))?;
+                identity_sink.reserve(declared.len());
+                let mut fields = Vec::with_capacity(declared.len());
+                for field in declared {
+                    let identity = identities.intern(&field.identity);
+                    identity_sink.push(identity);
+                    let mut inline_carrier = None;
+                    let field_type = match field.value_type {
+                        // The reader rejects data types with rigid fields.
+                        ValueType::Rigid(_) => {
                             return Err(foreign_identity(
                                 entry,
-                                "record field of a later record type",
+                                "rigid field reached structural type declaration",
                             ));
                         }
-                        // Shared byte views use inline byte fields; mutable views
-                        // use structural descriptors to preserve affine ownership.
-                        match types.get(nested).map(|row| &row.shape) {
-                            Some(crate::StorageShape::AtomicCell(cell, _)) => {
-                                inline_carrier = Some(nested);
-                                StructuralFieldType::from(*cell)
-                            }
-                            Some(crate::StorageShape::ByteSequence(carrier))
-                                if is_stored_view(*carrier) =>
-                            {
-                                // Keep the view type so copies retain its valid region.
-                                inline_carrier = Some(nested);
-                                // Keep domain predicates on the field type to check stores.
-                                if field.byte_predicates.is_empty() {
-                                    StructuralFieldType::ByteSequence(*carrier)
-                                } else {
-                                    StructuralFieldType::PredicateByteSequence {
-                                        carrier: *carrier,
-                                        predicates: field.byte_predicates,
-                                    }
-                                }
-                            }
-                            Some(crate::StorageShape::ByteSequence(
-                                terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                    access: Some(StructuralAccess::MutableBorrow),
-                                },
-                            )) if field.byte_predicates.is_empty()
-                                && field.value_type.qualification() == Qualification::NONE =>
-                            {
-                                StructuralFieldType::Structural(nested)
-                            }
-                            Some(crate::StorageShape::ByteSequence(_)) => {
-                                return Err(refuse(
+                        ValueType::Scalar(scalar_type, _) => {
+                            StructuralFieldType::Scalar(scalar_type)
+                        }
+                        ValueType::Record(nested, _, _) => {
+                            // Data types may only reference earlier types (acyclic dependency order).
+                            if nested.get() >= id.get() {
+                                return Err(foreign_identity(
                                     entry,
-                                    Construct::Machine,
-                                    Unserved::Type("stored view that is not a shared byte view"),
+                                    "record field of a later record type",
                                 ));
                             }
-                            _ => StructuralFieldType::Structural(nested),
+                            // Shared byte views use inline byte fields; mutable views
+                            // use structural descriptors to preserve affine ownership.
+                            match types.get(nested).map(|row| &row.shape) {
+                                Some(crate::StorageShape::AtomicCell(cell, _)) => {
+                                    inline_carrier = Some(nested);
+                                    StructuralFieldType::from(*cell)
+                                }
+                                Some(crate::StorageShape::ByteSequence(carrier))
+                                    if is_stored_view(*carrier) =>
+                                {
+                                    // Keep the view type so copies retain its valid region.
+                                    inline_carrier = Some(nested);
+                                    // Keep domain predicates on the field type to check stores.
+                                    if field.byte_predicates.is_empty() {
+                                        StructuralFieldType::ByteSequence(*carrier)
+                                    } else {
+                                        StructuralFieldType::PredicateByteSequence {
+                                            carrier: *carrier,
+                                            predicates: field.byte_predicates,
+                                        }
+                                    }
+                                }
+                                Some(crate::StorageShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                        access: Some(StructuralAccess::MutableBorrow),
+                                    },
+                                )) if field.byte_predicates.is_empty()
+                                    && field.value_type.qualification() == Qualification::NONE =>
+                                {
+                                    StructuralFieldType::Structural(nested)
+                                }
+                                Some(crate::StorageShape::ByteSequence(_)) => {
+                                    return Err(refuse(
+                                        entry,
+                                        Construct::Machine,
+                                        Unserved::Type(
+                                            "stored view that is not a shared byte view",
+                                        ),
+                                    ));
+                                }
+                                _ => StructuralFieldType::Structural(nested),
+                            }
                         }
-                    }
-                };
-                fields.push(StructuralFieldDeclaration {
-                    declaration_identity: Default::default(),
-                    inline_carrier,
-                    id: field.id,
-                    identity,
-                    relevance: language_core::BindingRelevance::Relevant,
-                    field_type,
-                    storage: None,
-                });
-            }
-            // Keep erased fields in source order with their normalized type ID
-            // (contracts.md). They have no storage and are omitted from `indexes`.
-            for erased in record.erased.iter().filter(|erased| erased.case == case) {
-                let row = StructuralFieldDeclaration {
-                    declaration_identity: Default::default(),
-                    inline_carrier: None,
-                    id: erased.id,
-                    identity: identities.intern(&erased.identity),
-                    relevance: language_core::BindingRelevance::Erased,
-                    field_type: StructuralFieldType::Erased {
-                        type_identity: identities.intern(&erased.type_identity),
-                        scalar: (!erased.evidence)
-                            .then(|| erased.value_type.scalar())
-                            .flatten(),
-                    },
-                    storage: None,
-                };
-                fields.insert(erased.position.min(fields.len()), row);
-            }
-            Ok((indexes, fields))
-        };
-        let (indexes, fields) = declare_fields(record.fields(), None)?;
-        let mut case_indexes = Vec::with_capacity(record.cases().len());
+                    };
+                    fields.push(StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier,
+                        id: field.id,
+                        identity,
+                        relevance: language_core::BindingRelevance::Relevant,
+                        field_type,
+                        storage: None,
+                    });
+                }
+                // Keep erased fields in source order with their normalized type ID
+                // (contracts.md). They have no storage and are omitted from `identity_sink`.
+                for erased in record.erased.iter().filter(|erased| erased.case == case) {
+                    let row = StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: erased.id,
+                        identity: identities.intern(&erased.identity),
+                        relevance: language_core::BindingRelevance::Erased,
+                        field_type: StructuralFieldType::Erased {
+                            type_identity: identities.intern(&erased.type_identity),
+                            scalar: (!erased.evidence)
+                                .then(|| erased.value_type.scalar())
+                                .flatten(),
+                        },
+                        storage: None,
+                    };
+                    fields.insert(erased.position.min(fields.len()), row);
+                }
+                let end = u32::try_from(identity_sink.len())
+                    .map_err(|_| foreign_identity(entry, "field identity table overflow"))?;
+                Ok(((start, end), fields))
+            };
+        let (field_span, fields) =
+            declare_fields(record.fields(), None, &mut field_identities.identities)?;
+        let case_start = u32::try_from(payload_identities.case_fields.len())
+            .map_err(|_| foreign_identity(entry, "payload identity table overflow"))?;
         let mut cases = Vec::with_capacity(record.cases().len());
         for (position, case) in record.cases().iter().enumerate() {
-            let (indexes, fields) = declare_fields(&case.fields, Some(position))?;
-            case_indexes.push(indexes);
+            let (case_field_span, fields) = declare_fields(
+                &case.fields,
+                Some(position),
+                &mut payload_identities.identities,
+            )?;
+            payload_identities.case_fields.push(case_field_span);
             cases.push((case, fields));
         }
-        field_identities.push(indexes);
-        payload_identities.push(case_indexes);
+        let case_end = u32::try_from(payload_identities.case_fields.len())
+            .map_err(|_| foreign_identity(entry, "payload identity table overflow"))?;
+        field_identities.spans.push(field_span);
+        payload_identities.type_cases.push((case_start, case_end));
         let shape = match &record.shape {
             crate::StorageShape::AtomicCell(cell, _) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
@@ -572,7 +644,33 @@ pub(crate) fn declare<'a, 'b>(
             _ => None,
         })
         .collect();
-    let mut slot_homes = bodies.map(|_, _| Vec::new());
+    let mut slot_lengths = bodies.map(|_, _| 0usize);
+    for demand in &homes {
+        if let Some((machine, slot)) = demand.slot
+            && let Some(body) = bodies.get(machine)
+            && slot < body.slots.len()
+            && let Some(len) = slot_lengths.get_mut(machine)
+            && *len <= slot
+        {
+            *len = slot + 1;
+        }
+    }
+    let mut total_slots = 0usize;
+    let mut slot_home_spans = IdTable::default();
+    for (_, &len) in slot_lengths.iter() {
+        let start = u32::try_from(total_slots)
+            .map_err(|_| foreign_identity(entry, "scalar slot home table overflow"))?;
+        total_slots = total_slots
+            .checked_add(len)
+            .ok_or_else(|| foreign_identity(entry, "scalar slot home table overflow"))?;
+        let end = u32::try_from(total_slots)
+            .map_err(|_| foreign_identity(entry, "scalar slot home table overflow"))?;
+        slot_home_spans.push((start, end));
+    }
+    let mut slot_homes = SlotHomeTable {
+        spans: slot_home_spans,
+        homes: vec![None; total_slots],
+    };
     for ScalarHomeDemand {
         value_type,
         identity,
@@ -643,10 +741,8 @@ pub(crate) fn declare<'a, 'b>(
             if body.slots.get(slot) != Some(&value_type) {
                 return Err(invalid());
             }
-            let slots = slot_homes.get_mut(machine).ok_or_else(invalid)?;
-            if slots.len() <= slot {
-                slots.resize(slot + 1, None);
-            }
+            let &(start, end) = slot_homes.spans.get(machine).ok_or_else(invalid)?;
+            let slots = &mut slot_homes.homes[start as usize..end as usize];
             if slots[slot]
                 .replace(home_type)
                 .is_some_and(|earlier| earlier != home_type)
@@ -1248,47 +1344,34 @@ impl Records<'_> {
             )?;
             prefix.pop();
         }
-        let mut members: Vec<(
-            Option<StructuralCaseId>,
-            &RecordField,
-            TerminalIdentityIndex,
-        )> = Vec::new();
         let missing = || foreign_identity(machine, "a field has no declared identity");
-        for (position, field) in declaration.fields().iter().enumerate() {
-            let identity = terminal_check_tables::row(
-                &self.field_identities,
-                record,
-                machine,
-                Construct::Machine,
-            )?
-            .get(position)
-            .copied()
-            .ok_or_else(missing)?;
-            members.push((None, field, identity));
-        }
-        for (ordinal, case) in declaration.cases().iter().enumerate() {
-            for (position, field) in case.fields.iter().enumerate() {
-                let identity = terminal_check_tables::row(
-                    &self.payload_identities,
-                    record,
-                    machine,
-                    Construct::Machine,
-                )?
-                .get(ordinal)
-                .and_then(|fields| fields.get(position))
-                .copied()
-                .ok_or_else(missing)?;
-                members.push((Some(case.id), field, identity));
+        let fields = declaration.fields();
+        let field_ids = if fields.is_empty() {
+            &[][..]
+        } else {
+            let row = self.field_identities.row(record, machine)?;
+            if row.len() < fields.len() {
+                return Err(missing());
+            }
+            row
+        };
+        let cases = declaration.cases();
+        for (ordinal, case) in cases.iter().enumerate() {
+            if !case.fields.is_empty() {
+                let row = self
+                    .payload_identities
+                    .case_row(record, ordinal, machine)?
+                    .ok_or_else(missing)?;
+                if row.len() < case.fields.len() {
+                    return Err(missing());
+                }
             }
         }
-        for (case, field, identity) in members {
+        for (field, &identity) in fields.iter().zip(field_ids) {
             let ValueType::Record(inner, qualification, _) = field.value_type else {
                 continue;
             };
             let depth = prefix.len();
-            if let Some(case) = case {
-                prefix.push(StructuralPathSegment::Case(case));
-            }
             prefix.push(StructuralPathSegment::Field(identity));
             self.collect_memberships(
                 inner,
@@ -1299,6 +1382,32 @@ impl Records<'_> {
                 memberships,
             )?;
             prefix.truncate(depth);
+        }
+        for (ordinal, case) in cases.iter().enumerate() {
+            if case.fields.is_empty() {
+                continue;
+            }
+            let payload_ids = self
+                .payload_identities
+                .case_row(record, ordinal, machine)?
+                .ok_or_else(missing)?;
+            for (field, &identity) in case.fields.iter().zip(payload_ids) {
+                let ValueType::Record(inner, qualification, _) = field.value_type else {
+                    continue;
+                };
+                let depth = prefix.len();
+                prefix.push(StructuralPathSegment::Case(case.id));
+                prefix.push(StructuralPathSegment::Field(identity));
+                self.collect_memberships(
+                    inner,
+                    qualification,
+                    prefix,
+                    qualifications,
+                    machine,
+                    memberships,
+                )?;
+                prefix.truncate(depth);
+            }
         }
         Ok(())
     }
@@ -1342,9 +1451,7 @@ impl Records<'_> {
         member: MachineId,
         machine: MachineId,
     ) -> Checked<&[Option<StructuralTypeId>]> {
-        let homes =
-            terminal_check_tables::row(&self.slot_homes, member, machine, Construct::Machine)?;
-        Ok(homes)
+        self.slot_homes.row(member, machine)
     }
 
     /// Looks up the published primitive storage type for this scalar source type.

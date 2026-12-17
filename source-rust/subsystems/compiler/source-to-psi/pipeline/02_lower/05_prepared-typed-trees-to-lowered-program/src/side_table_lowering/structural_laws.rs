@@ -12,15 +12,22 @@ enum Operand {
     Constructor(usize, Vec<Operand>),
 }
 
-struct Inductive {
+struct Inductive<'syntax> {
     symbol: u32,
     data: u32,
     shape: PlainData,
-    cases: Vec<String>,
-    field_names: Vec<Vec<String>>,
+    cases: Vec<&'syntax str>,
+    field_name_offsets: Vec<u32>,
+    field_names: Vec<&'syntax str>,
 }
 
-impl Inductive {
+impl<'syntax> Inductive<'syntax> {
+    fn case_fields(&self, case: usize) -> &[&'syntax str] {
+        let start = self.field_name_offsets[case] as usize;
+        let end = self.field_name_offsets[case + 1] as usize;
+        &self.field_names[start..end]
+    }
+
     fn term(
         &self,
         signature: &mut MathematicalSignature,
@@ -108,9 +115,9 @@ fn data_symbol(context: &SideTableContext<'_>, reference: TypeReferenceHandle) -
     matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance).then_some(row.data_first)
 }
 
-impl Inductive {
+impl<'syntax> Inductive<'syntax> {
     fn declare(
-        context: &SideTableContext<'_>,
+        context: &SideTableContext<'syntax>,
         symbol: u32,
         signature: &mut MathematicalSignature,
     ) -> Option<Self> {
@@ -120,6 +127,7 @@ impl Inductive {
         };
         let name = definition.name.as_str(context.syntax);
         let mut cases = Vec::new();
+        let mut field_name_offsets = vec![0u32];
         let mut field_names = Vec::new();
         let mut fields = Vec::new();
         for member in context.syntax.items.data_members(definition.members) {
@@ -136,19 +144,28 @@ impl Inductive {
             {
                 return None;
             }
-            field_names.push(
+            field_names.extend(
                 payload
                     .iter()
-                    .map(|field| field.name.as_str(context.syntax).to_owned())
-                    .collect(),
+                    .map(|field| field.name.as_str(context.syntax)),
             );
-            cases.push(variant.name.as_str(context.syntax).to_owned());
+            field_name_offsets.push(u32::try_from(field_names.len()).ok()?);
+            cases.push(variant.name.as_str(context.syntax));
             fields.push(vec![PlainField::Recursive; payload.len()]);
         }
         let shape = PlainData::new(fields)?;
         let data = u32::try_from(signature.declarations.len()).ok()?;
-        if let Some(position)=signature.entries.iter().position(|entry|matches!(&entry.kind,SignatureEntryKind::Data{declaration,..} if *declaration==SymbolHandle::from_parts(symbol,1))){
-            return Some(Self{symbol,data:u32::try_from(position).ok()?,shape,cases,field_names});
+        if let Some(position) = signature.entries.iter().position(|entry| {
+            matches!(&entry.kind, SignatureEntryKind::Data { declaration, .. } if *declaration == SymbolHandle::from_parts(symbol, 1))
+        }) {
+            return Some(Self {
+                symbol,
+                data: u32::try_from(position).ok()?,
+                shape,
+                cases,
+                field_name_offsets,
+                field_names,
+            });
         }
         let declarations = shape.declarations(&mut signature.arena, data);
         for declaration in declarations {
@@ -170,7 +187,7 @@ impl Inductive {
                         data,
                         case: case as u32,
                     },
-                    cases[case].clone(),
+                    cases[case].to_owned(),
                 )
             } else {
                 (
@@ -186,6 +203,7 @@ impl Inductive {
             data,
             shape,
             cases,
+            field_name_offsets,
             field_names,
         })
     }
@@ -200,7 +218,7 @@ enum Value {
 
 struct Reader<'a, 'syntax> {
     context: &'a SideTableContext<'syntax>,
-    carrier: &'a Inductive,
+    carrier: &'a Inductive<'syntax>,
 
     binders: Vec<String>,
     // Each opaque application is universally quantified. Reuse the variable
@@ -298,9 +316,11 @@ impl Reader<'_, '_> {
                 else {
                     return None;
                 };
-                let index = self.carrier.field_names[case]
+                let index = self
+                    .carrier
+                    .case_fields(case)
                     .iter()
-                    .position(|field| field == member.member.as_str(syntax))?;
+                    .position(|&field| field == member.member.as_str(syntax))?;
                 Some(Value::Term(fields.get(index)?.clone()))
             }
             ExpressionNode::StructLiteral(literal) => {
@@ -318,7 +338,7 @@ impl Reader<'_, '_> {
                     return None;
                 }
                 let mut terms = Vec::new();
-                for expected in &self.carrier.field_names[case] {
+                for &expected in self.carrier.case_fields(case) {
                     let field = fields
                         .iter()
                         .find(|field| field.name.as_str(syntax) == expected)?;

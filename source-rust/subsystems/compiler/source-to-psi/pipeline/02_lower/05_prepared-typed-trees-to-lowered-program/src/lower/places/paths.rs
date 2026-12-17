@@ -572,23 +572,17 @@ impl<'a> Lowering<'a> {
                     path.push(segment);
                     continue;
                 }
-                Step::Field { owner, field } => terminal_check_tables::row(
-                    &self.records.field_identities,
-                    owner,
-                    self.id,
-                    Construct::Machine,
-                )?
-                .get(field),
+                Step::Field { owner, field } => self
+                    .records
+                    .field_identities
+                    .row(owner, self.id)?
+                    .get(field),
                 Step::Payload { owner, case, field } => {
                     path.push(StructuralPathSegment::Case(self.case_of(owner, case)?.id));
-                    terminal_check_tables::row(
-                        &self.records.payload_identities,
-                        owner,
-                        self.id,
-                        Construct::Machine,
-                    )?
-                    .get(case)
-                    .and_then(|fields| fields.get(field))
+                    self.records
+                        .payload_identities
+                        .case_row(owner, case, self.id)?
+                        .and_then(|fields| fields.get(field))
                 }
             };
             path.push(StructuralPathSegment::Field(*identity.ok_or_else(
