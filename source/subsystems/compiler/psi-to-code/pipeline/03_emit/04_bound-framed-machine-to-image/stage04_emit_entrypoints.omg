@@ -5,7 +5,14 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
 use {encoding_and_layout}/resolve_layout.omg as enc_layout;
+use {native_image}/final_image_exports_and_layout.omg as img_exports;
+use {native_image}/imports_and_thunks.omg as img_thunks;
+use {native_image}/obj_verify.omg as img_verify;
+use {native_image}/placed_region_inventories.omg as img_inv;
 use {native_image}/region_extent.omg as img_extent;
+use {native_image}/relocations.omg as img_reloc;
+use {native_image}/symbol_digest_and_builder.omg as img_sym;
+use {native_image}/unwind_and_line_tables.omg as img_unwind;
 use {backend_image_emission}/callback_stack.omg as img_emit_cb;
 use {backend_image_emission}/final_image_targets.omg as img_fit;
 use {backend_image_emission}/terminal_image_validation.omg as img_tiv;
@@ -18,7 +25,7 @@ use {backend_native_artifact}/publication_and_identities.omg as na_pi;
 use {backend_native_artifact}/runtime_layout.omg as na_runtime;
 
 // ---------------------------------------------------------------------------
-// End-to-end Stage 04 emit -> admit -> replay -> receipt publish status codes
+// End-to-end Stage 04 emit -> verify -> admit -> replay -> receipt status codes
 // ---------------------------------------------------------------------------
 
 public const STAGE04_PUBLISH_OK: u64 = 0u64;
@@ -29,6 +36,20 @@ public const STAGE04_PUBLISH_ERR_BEHAVIOR_EXCLUSION: u64 = 4u64;
 public const STAGE04_PUBLISH_ERR_BOUNDARY_COVERAGE: u64 = 5u64;
 public const STAGE04_PUBLISH_ERR_IEEE_FMA: u64 = 6u64;
 public const STAGE04_PUBLISH_ERR_RECEIPT_FAILED: u64 = 7u64;
+public const STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED: u64 = 8u64;
+
+public const STAGE04_VERIFY_OK: u64 = 0u64;
+public const STAGE04_VERIFY_ERR_EMIT_FAILED: u64 = 1u64;
+public const STAGE04_VERIFY_ERR_BINARY_REJECTED: u64 = 2u64;
+public const STAGE04_VERIFY_ERR_ARCH_MISMATCH: u64 = 3u64;
+public const STAGE04_VERIFY_ERR_SIZE_MISMATCH: u64 = 4u64;
+
+public data Stage04VerifiedImage [copy] {
+    status: u64;
+    sub_status: u64;
+    emitted: |emit_pipe|::EmittedNativeImage;
+    verified: |img_verify|::VerifiedImageResult;
+}
 
 public data Stage04VerifiedPublication [copy] {
     status: u64;
@@ -87,6 +108,347 @@ public machine stage04_emit_native_image(
     image_output: @mutable [u8]
 ) -> |emit_pipe|::EmittedNativeImage {
     |emit_pipe|::emit_batch(@mutable workspace.text_bytes[..], bound, selected_profile, @mutable workspace.state, image_output, 0u64, bound.function_count)
+}
+
+// ---------------------------------------------------------------------------
+// Native-image verification, placement, relocation, thunk, export & debug entrypoints
+// ---------------------------------------------------------------------------
+
+machine empty_verified_image_result(
+    error: u8
+) -> |img_verify|::VerifiedImageResult {
+    |img_verify|::VerifiedImageResult {
+        error: error,
+        format: |img_verify|::VERIFIED_FORMAT_NONE,
+        architecture: 0u8,
+        region_count: 0u64,
+        entry_point: 0u64,
+        image_byte_count: 0u64
+    }
+}
+
+public machine stage04_verify_binary_image(
+    bytes: @[u8]
+) -> |img_verify|::VerifiedImageResult {
+    |img_verify|::verify_binary_image(bytes)
+}
+
+public machine stage04_emit_and_verify_native_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> Stage04VerifiedImage {
+    let emitted: |emit_pipe|::EmittedNativeImage = stage04_emit_native_image(bound, selected_profile, workspace, image_output);
+    match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
+        true ->
+            Stage04VerifiedImage {
+                status: STAGE04_VERIFY_ERR_EMIT_FAILED,
+                sub_status: emitted.status as u64,
+                emitted: emitted,
+                verified: empty_verified_image_result(|img_verify|::VERIFY_ERR_TRUNCATED_HEADER)
+            },
+        false -> {
+            let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_binary_image(@image_output[0u64..emitted.image_byte_length]);
+            match verified.error != |img_verify|::VERIFY_OK {
+                true ->
+                    Stage04VerifiedImage {
+                        status: STAGE04_VERIFY_ERR_BINARY_REJECTED,
+                        sub_status: verified.error as u64,
+                        emitted: emitted,
+                        verified: verified
+                    },
+                false ->
+                    match verified.architecture != emitted.architecture {
+                        true ->
+                            Stage04VerifiedImage {
+                                status: STAGE04_VERIFY_ERR_ARCH_MISMATCH,
+                                sub_status: verified.architecture as u64,
+                                emitted: emitted,
+                                verified: verified
+                            },
+                        false ->
+                            match verified.image_byte_count != emitted.image_byte_length {
+                                true ->
+                                    Stage04VerifiedImage {
+                                        status: STAGE04_VERIFY_ERR_SIZE_MISMATCH,
+                                        sub_status: verified.image_byte_count,
+                                        emitted: emitted,
+                                        verified: verified
+                                    },
+                                false -> Stage04VerifiedImage {
+                                        status: STAGE04_VERIFY_OK,
+                                        sub_status: 0u64,
+                                        emitted: emitted,
+                                        verified: verified
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine stage04_place_extent(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    regions: @[|img_extent|::RegionSpec],
+    out: @mutable |img_extent|::PlacedExtentInventory
+) -> u8 {
+    |img_extent|::place_extent(enc, extent_domain, region_domain, gap_domain, inv_domain, base_address, bytes, regions, out)
+}
+
+public machine stage04_replay_extent(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    inv: @|img_extent|::PlacedExtentInventory,
+    bytes: @[u8]
+) -> u8 {
+    |img_extent|::replay_extent(enc, extent_domain, region_domain, gap_domain, inv_domain, inv, bytes)
+}
+
+public machine stage04_place_executable_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    text_address: u64,
+    text_bytes: @[u8],
+    specs: @[|img_inv|::FinalExecutableRegionSpec],
+    symbol_pool: @[u8],
+    order_scratch: @mutable [u64],
+    out_regions: @mutable [|img_inv|::PlacedExecutableRegionRow],
+    out_gaps: @mutable [|img_inv|::PlacedRegionGapRow]
+) -> |img_inv|::PlacedInventorySummary {
+    |img_inv|::place_executable_regions(enc, text_address, text_bytes, specs, symbol_pool, order_scratch, out_regions, out_gaps)
+}
+
+public machine stage04_validate_placed_executable_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    summary: @|img_inv|::PlacedInventorySummary,
+    regions: @[|img_inv|::PlacedExecutableRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[|img_inv|::PlacedRegionGapRow],
+    final_text_bytes: @[u8]
+) -> u8 {
+    |img_inv|::validate_placed_executable_region_inventory(enc, summary, regions, symbol_pool, gaps, final_text_bytes)
+}
+
+public machine stage04_place_data_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    data_address: u64,
+    data_bytes: @[u8],
+    specs: @[|img_inv|::FinalDataRegionSpec],
+    symbol_pool: @[u8],
+    order_scratch: @mutable [u64],
+    out_regions: @mutable [|img_inv|::PlacedDataRegionRow],
+    out_gaps: @mutable [|img_inv|::PlacedRegionGapRow]
+) -> |img_inv|::PlacedInventorySummary {
+    |img_inv|::place_data_regions(enc, data_address, data_bytes, specs, symbol_pool, order_scratch, out_regions, out_gaps)
+}
+
+public machine stage04_validate_placed_data_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    summary: @|img_inv|::PlacedInventorySummary,
+    regions: @[|img_inv|::PlacedDataRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[|img_inv|::PlacedRegionGapRow],
+    final_data_bytes: @[u8]
+) -> u8 {
+    |img_inv|::validate_placed_data_region_inventory(enc, summary, regions, symbol_pool, gaps, final_data_bytes)
+}
+
+public machine stage04_patch_relocations_sliding_window(
+    backing: @mutable [u8],
+    window: @mutable [u8],
+    section_addr: u64,
+    arch: u8,
+    sites: @[|img_reloc|::RelocationPatchSite]
+) -> |img_reloc|::SlidingWindowResult {
+    |img_reloc|::patch_relocations_sliding_window(backing, window, section_addr, arch, sites)
+}
+
+public machine stage04_validate_final_text_relocation_envelope(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[|img_reloc|::RelocationRecord],
+    spans: @mutable [|img_reloc|::SpanEntry]
+) -> u8 {
+    |img_reloc|::validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
+}
+
+public machine stage04_validate_final_initialized_data_relocation_envelope(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[|img_reloc|::RelocationRecord],
+    spans: @mutable [|img_reloc|::SpanEntry]
+) -> u8 {
+    |img_reloc|::validate_final_initialized_data_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
+}
+
+public machine stage04_patch_slot_thunk(
+    arch: u8,
+    text: @mutable [u8],
+    text_offset: u64,
+    thunk_address: u64,
+    slot_address: u64
+) -> u8 {
+    |img_thunks|::patch_slot_thunk(arch, text, text_offset, thunk_address, slot_address)
+}
+
+public machine stage04_validate_slot_thunk(
+    arch: u8,
+    text: @[u8],
+    text_offset: u64,
+    symbol_id: u32,
+    expected_footprint_hash: u64,
+    regions: @[|img_thunks|::ThunkRegionRecord]
+) -> u8 {
+    |img_thunks|::validate_slot_thunk(arch, text, text_offset, symbol_id, expected_footprint_hash, regions)
+}
+
+public machine stage04_validate_import_program(
+    image_arch: u8,
+    image_format: u8,
+    prog_arch: u8,
+    prog_format: u8,
+    prog_has_resolver: bool,
+    symbols: @[|img_thunks|::ImportSymbolEntry],
+    imports: @[|img_thunks|::ImageImportRecord],
+    prog_locators: @[u64],
+    seen_slot: @mutable [u8]
+) -> u8 {
+    |img_thunks|::validate_import_program(image_arch, image_format, prog_arch, prog_format, prog_has_resolver, symbols, imports, prog_locators, seen_slot)
+}
+
+public machine stage04_final_image_symbol_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    arch_tag: u8,
+    object_format_tag: u8,
+    pointer_size: u64,
+    pointer_alignment: u64,
+    entry_symbol: |img_thunks|::ImportSymbolHandle,
+    symbols: @[|img_sym|::DigestSymbolRow],
+    name_pool: @[u8],
+    out_digest: @mutable [u8]
+) -> bool
+    requires out_digest.length >= 32u64
+{
+    |img_sym|::final_image_symbol_digest(enc, arch_tag, object_format_tag, pointer_size, pointer_alignment, entry_symbol, symbols, name_pool, out_digest)
+}
+
+public machine stage04_copy_object_imports_dense(
+    symbols: @[|img_sym|::DigestSymbolRow],
+    normalized_imports: @[|img_sym|::NormalizedImportEntry],
+    norm_by_slot: @mutable [u32],
+    out_imports: @mutable [|img_thunks|::ImageImportRecord]
+) -> |img_sym|::CopyCountResult
+    ensures result.count <= out_imports.length
+{
+    |img_sym|::copy_object_imports_dense(symbols, normalized_imports, norm_by_slot, out_imports)
+}
+
+public machine stage04_copy_object_relocations_validated(
+    symbols: @[|img_thunks|::ImportSymbolEntry],
+    relocations: @[|img_sym|::ObjectRelocInput],
+    out_relocs: @mutable [|img_sym|::ObjectRelocInput]
+) -> |img_sym|::CopyCountResult
+    ensures result.count <= out_relocs.length
+{
+    |img_sym|::copy_object_relocations_validated(symbols, relocations, out_relocs)
+}
+
+public machine stage04_layout_section_address(
+    image_layout: |img_exports|::FinalImageLayoutRecord,
+    section_kind: u8
+) -> |img_exports|::SectionAddressLookup {
+    |img_exports|::layout_section_address(image_layout, section_kind)
+}
+
+public machine stage04_validate_shared_library_exports(
+    symbols: @[|img_sym|::DigestSymbolRow],
+    text_byte_length: u64,
+    data_byte_length: u64,
+    exports: @[|img_exports|::SharedLibraryExportRow],
+    name_pool: @[u8],
+    allow_ordinals: bool
+) -> u64 {
+    |img_exports|::validate_shared_library_exports(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals)
+}
+
+public machine stage04_state_footprint_evidence_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    registers: @[|img_exports|::RegisterWireEntry],
+    machine_state_bits: u32,
+    out_digest: @mutable [u8]
+)
+    requires out_digest.length >= 32u64
+{
+    |img_exports|::state_footprint_evidence_digest(encoder, registers, machine_state_bits, out_digest);
+}
+
+public machine stage04_state_effects_evidence_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    footprint_digest: @[u8],
+    registers_read: @[|img_exports|::RegisterWireEntry],
+    clobbered_state_bits: u32,
+    out_digest: @mutable [u8]
+)
+    requires footprint_digest.length == 32u64
+    requires out_digest.length >= 32u64
+{
+    |img_exports|::state_effects_evidence_digest(encoder, footprint_digest, registers_read, clobbered_state_bits, out_digest);
+}
+
+public machine stage04_unwind_table_push(
+    state: @mutable |img_unwind|::UnwindTableState,
+    entries: @mutable [|img_unwind|::UnwindEntry],
+    entry: |img_unwind|::UnwindEntry
+) -> u8 {
+    |img_unwind|::unwind_table_push(state, entries, entry)
+}
+
+public machine stage04_unwind_table_find_pc(
+    state: @|img_unwind|::UnwindTableState,
+    entries: @[|img_unwind|::UnwindEntry],
+    pc_offset: u32
+) -> |img_unwind|::TableLookupResult {
+    |img_unwind|::unwind_table_find_pc(state, entries, pc_offset)
+}
+
+public machine stage04_unwind_table_reset(
+    state: @mutable |img_unwind|::UnwindTableState,
+    entries: @mutable [|img_unwind|::UnwindEntry]
+) {
+    |img_unwind|::unwind_table_reset(state, entries);
+}
+
+public machine stage04_line_map_push(
+    state: @mutable |img_unwind|::LineMapTableState,
+    entries: @mutable [|img_unwind|::LineMapEntry],
+    entry: |img_unwind|::LineMapEntry
+) -> u8 {
+    |img_unwind|::line_map_push(state, entries, entry)
+}
+
+public machine stage04_line_map_find_pc(
+    state: @|img_unwind|::LineMapTableState,
+    entries: @[|img_unwind|::LineMapEntry],
+    pc_offset: u32
+) -> |img_unwind|::TableLookupResult {
+    |img_unwind|::line_map_find_pc(state, entries, pc_offset)
+}
+
+public machine stage04_line_map_reset(
+    state: @mutable |img_unwind|::LineMapTableState,
+    entries: @mutable [|img_unwind|::LineMapEntry]
+) {
+    |img_unwind|::line_map_reset(state, entries);
 }
 
 // ---------------------------------------------------------------------------
@@ -410,127 +772,138 @@ public machine stage04_emit_verify_and_publish_executable(
     semantic_bytes: @[u8],
     target_wire_id: @[u8]
 ) -> Stage04VerifiedPublication {
-    let emitted: |emit_pipe|::EmittedNativeImage = stage04_emit_native_image(bound, selected_profile, workspace, image_output);
-    match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
+    let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(bound, selected_profile, workspace, image_output);
+    let emitted: |emit_pipe|::EmittedNativeImage = checked.emitted;
+    match checked.status == STAGE04_VERIFY_ERR_EMIT_FAILED || emitted.image_byte_length > image_output.length {
         true ->
             Stage04VerifiedPublication {
                 status: STAGE04_PUBLISH_ERR_EMIT_FAILED,
-                sub_status: emitted.status as u64,
+                sub_status: checked.sub_status,
                 emitted: emitted,
                 receipt: empty_exec_receipt(0u8)
             },
-        false -> {
-            let adm_err: u64 = |na_replay|::validate_image_input_admission(admission, true);
-            match adm_err != |na_replay|::NAR_OK {
+        false ->
+            match checked.status != STAGE04_VERIFY_OK {
                 true ->
                     Stage04VerifiedPublication {
-                        status: STAGE04_PUBLISH_ERR_ADMISSION_FAILED,
-                        sub_status: adm_err,
+                        status: STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED,
+                        sub_status: checked.sub_status,
                         emitted: emitted,
                         receipt: empty_exec_receipt(0u8)
                     },
-                false ->
-                    match |na_replay|::terminal_authority_closure_matches(
-                            replay_header.closure_review,
-                            replay_header.manifest_artifact_identity,
-                            replay_header.target,
-                            replay_header.selected_provider_closure_digest,
-                            replay_header.physical_policy_version,
-                            replay_header.physical_policy_commitment,
-                            replay_header.has_permission_policy,
-                            replay_header.permission_policy_version,
-                            replay_header.permission_policy_commitment
-                        ) {
-                        false ->
+                false -> {
+                    let adm_err: u64 = |na_replay|::validate_image_input_admission(admission, true);
+                    match adm_err != |na_replay|::NAR_OK {
+                        true ->
                             Stage04VerifiedPublication {
-                                status: STAGE04_PUBLISH_ERR_AUTHORITY_CLOSURE,
-                                sub_status: |na_replay|::NAR_ERR_AUTHORITY_CLOSURE_DRIFT,
+                                status: STAGE04_PUBLISH_ERR_ADMISSION_FAILED,
+                                sub_status: adm_err,
                                 emitted: emitted,
                                 receipt: empty_exec_receipt(0u8)
                             },
-                        true ->
-                            match |na_replay|::behavior_exclusion_receipt_matches(
-                                    replay_header.behavior_exclusion,
+                        false ->
+                            match |na_replay|::terminal_authority_closure_matches(
+                                    replay_header.closure_review,
                                     replay_header.manifest_artifact_identity,
-                                    replay_header.manifest_semantic,
+                                    replay_header.target,
                                     replay_header.selected_provider_closure_digest,
-                                    replay_header.closure_review.review_identity,
-                                    replay_header.retained_identity
+                                    replay_header.physical_policy_version,
+                                    replay_header.physical_policy_commitment,
+                                    replay_header.has_permission_policy,
+                                    replay_header.permission_policy_version,
+                                    replay_header.permission_policy_commitment
                                 ) {
                                 false ->
                                     Stage04VerifiedPublication {
-                                        status: STAGE04_PUBLISH_ERR_BEHAVIOR_EXCLUSION,
-                                        sub_status: |na_replay|::NAR_ERR_BEHAVIOR_EXCLUSION_DRIFT,
+                                        status: STAGE04_PUBLISH_ERR_AUTHORITY_CLOSURE,
+                                        sub_status: |na_replay|::NAR_ERR_AUTHORITY_CLOSURE_DRIFT,
                                         emitted: emitted,
                                         receipt: empty_exec_receipt(0u8)
                                     },
-                                true -> {
-                                    let cov_err: u64 = |na_replay|::validate_boundary_application_coverage(
-                                        replay_header.manifest_semantic,
-                                        replay_header.has_boundary_coverage,
-                                        replay_header.coverage_terminal,
-                                        expected_demands,
-                                        coverage_demands,
-                                        coverage_references,
-                                        module_operation_ids,
-                                        replay_header.evidence_scope_kind
-                                    );
-                                    match cov_err != |na_replay|::NAR_OK {
-                                        true ->
+                                true ->
+                                    match |na_replay|::behavior_exclusion_receipt_matches(
+                                            replay_header.behavior_exclusion,
+                                            replay_header.manifest_artifact_identity,
+                                            replay_header.manifest_semantic,
+                                            replay_header.selected_provider_closure_digest,
+                                            replay_header.closure_review.review_identity,
+                                            replay_header.retained_identity
+                                        ) {
+                                        false ->
                                             Stage04VerifiedPublication {
-                                                status: STAGE04_PUBLISH_ERR_BOUNDARY_COVERAGE,
-                                                sub_status: cov_err,
+                                                status: STAGE04_PUBLISH_ERR_BEHAVIOR_EXCLUSION,
+                                                sub_status: |na_replay|::NAR_ERR_BEHAVIOR_EXCLUSION_DRIFT,
                                                 emitted: emitted,
                                                 receipt: empty_exec_receipt(0u8)
                                             },
-                                        false -> {
-                                            let fma_err: u64 = |na_replay|::validate_ieee_float_fma_occurrences(
-                                                fma_flags,
-                                                replay_header.has_execution_scope,
-                                                scope_machine_ids
+                                        true -> {
+                                            let cov_err: u64 = |na_replay|::validate_boundary_application_coverage(
+                                                replay_header.manifest_semantic,
+                                                replay_header.has_boundary_coverage,
+                                                replay_header.coverage_terminal,
+                                                expected_demands,
+                                                coverage_demands,
+                                                coverage_references,
+                                                module_operation_ids,
+                                                replay_header.evidence_scope_kind
                                             );
-                                            match fma_err != |na_replay|::NAR_OK {
+                                            match cov_err != |na_replay|::NAR_OK {
                                                 true ->
                                                     Stage04VerifiedPublication {
-                                                        status: STAGE04_PUBLISH_ERR_IEEE_FMA,
-                                                        sub_status: fma_err,
+                                                        status: STAGE04_PUBLISH_ERR_BOUNDARY_COVERAGE,
+                                                        sub_status: cov_err,
                                                         emitted: emitted,
                                                         receipt: empty_exec_receipt(0u8)
                                                     },
                                                 false -> {
-                                                    let receipt: |na_frp|::ExecutablePublicationReceipt = |na_frp|::prepare_and_issue_executable_receipt(
-                                                        enc,
-                                                        pub_input,
-                                                        file_name,
-                                                        output_path_bytes,
-                                                        semantic_bytes,
-                                                        target_wire_id,
-                                                        @image_output[0u64..emitted.image_byte_length]
+                                                    let fma_err: u64 = |na_replay|::validate_ieee_float_fma_occurrences(
+                                                        fma_flags,
+                                                        replay_header.has_execution_scope,
+                                                        scope_machine_ids
                                                     );
-                                                    match receipt.status != |na_frp|::PUB_OK {
+                                                    match fma_err != |na_replay|::NAR_OK {
                                                         true ->
                                                             Stage04VerifiedPublication {
-                                                                status: STAGE04_PUBLISH_ERR_RECEIPT_FAILED,
-                                                                sub_status: receipt.status as u64,
+                                                                status: STAGE04_PUBLISH_ERR_IEEE_FMA,
+                                                                sub_status: fma_err,
                                                                 emitted: emitted,
-                                                                receipt: receipt
+                                                                receipt: empty_exec_receipt(0u8)
                                                             },
-                                                        false ->
-                                                            Stage04VerifiedPublication {
-                                                                status: STAGE04_PUBLISH_OK,
-                                                                sub_status: 0u64,
-                                                                emitted: emitted,
-                                                                receipt: receipt
+                                                        false -> {
+                                                            let receipt: |na_frp|::ExecutablePublicationReceipt = |na_frp|::prepare_and_issue_executable_receipt(
+                                                                enc,
+                                                                pub_input,
+                                                                file_name,
+                                                                output_path_bytes,
+                                                                semantic_bytes,
+                                                                target_wire_id,
+                                                                @image_output[0u64..emitted.image_byte_length]
+                                                            );
+                                                            match receipt.status != |na_frp|::PUB_OK {
+                                                                true ->
+                                                                    Stage04VerifiedPublication {
+                                                                        status: STAGE04_PUBLISH_ERR_RECEIPT_FAILED,
+                                                                        sub_status: receipt.status as u64,
+                                                                        emitted: emitted,
+                                                                        receipt: receipt
+                                                                    },
+                                                                false ->
+                                                                    Stage04VerifiedPublication {
+                                                                        status: STAGE04_PUBLISH_OK,
+                                                                        sub_status: 0u64,
+                                                                        emitted: emitted,
+                                                                        receipt: receipt
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                     }
+                }
             }
-        }
     }
 }
