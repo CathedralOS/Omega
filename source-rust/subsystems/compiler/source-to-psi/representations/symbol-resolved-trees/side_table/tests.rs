@@ -253,6 +253,37 @@ fn sparse_sorted_tables_support_out_of_order_inserts_updates_and_binary_search()
 }
 
 #[test]
+fn forwarded_conformance_requires_both_resolved_symbols() {
+    use super::StaticDescriptor;
+
+    let mut table = ResolvedSideTable::default();
+    let implementation = SymbolId::from_zero_based(7);
+    let required = SymbolId::from_zero_based(8);
+    let other = SymbolId::from_zero_based(9);
+    let span = |file| SourceSpan::new(SourceId(file), Span::new(4, 12));
+    assert!(table.bind_static_descriptor(span(1), StaticDescriptor::Data(implementation)));
+    assert!(table.bind_static_descriptor(span(2), StaticDescriptor::Machine(implementation)));
+    assert!(table.bind_static_descriptor(
+        span(3),
+        StaticDescriptor::Conformance {
+            symbol: implementation,
+            implemented_trait: None,
+        },
+    ));
+    assert!(!table.has_static_conformance(implementation, required));
+    assert!(table.bind_static_descriptor(
+        span(4),
+        StaticDescriptor::Conformance {
+            symbol: implementation,
+            implemented_trait: Some(required),
+        },
+    ));
+    assert!(table.has_static_conformance(implementation, required));
+    assert!(!table.has_static_conformance(implementation, other));
+    assert!(!table.has_static_conformance(other, required));
+}
+
+#[test]
 fn resolve_refusals_transition_side_table_out_of_ok_state() {
     let mut table = ResolvedSideTable::default();
     assert!(table.is_ok());
