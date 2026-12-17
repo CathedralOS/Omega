@@ -358,6 +358,8 @@ pub struct ResolvedSideTable {
     pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
     pub core_exit_sources: Vec<SourceId>,
     pub core_exit_primitive_sources: Vec<SourceId>,
+    /// Selected, authenticated Core float declarations, including integer destinations.
+    pub core_float_operation_sources: Vec<SourceId>,
     pub prelude_sources: Vec<SourceId>,
     pub external_binding_sources: Vec<SourceId>,
     /// Build operands retain file aliases as text after the symbol interner is dropped.
@@ -406,6 +408,7 @@ impl PartialEq for ResolvedSideTable {
             && self.mathematical_definitions == other.mathematical_definitions
             && self.core_exit_sources == other.core_exit_sources
             && self.core_exit_primitive_sources == other.core_exit_primitive_sources
+            && self.core_float_operation_sources == other.core_float_operation_sources
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
             && self.product_aliases == other.product_aliases
@@ -441,6 +444,7 @@ impl ResolvedSideTable {
             mathematical_definitions: Vec::new(),
             core_exit_sources: Vec::new(),
             core_exit_primitive_sources: Vec::new(),
+            core_float_operation_sources: Vec::new(),
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
             product_aliases: Vec::new(),

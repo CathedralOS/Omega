@@ -34,6 +34,7 @@ use crate::body::{
 use crate::callables::{CallableContract, CallableNamespace, MachineSelection};
 use crate::declare::BoundaryDeclarationSource;
 use crate::declare::boundaries::{BoundaryNamespace, BoundarySource};
+use crate::declare::boundary_sources::BoundaryOrigin;
 use crate::publication::reach::SourceEnvelope;
 use crate::{Unserved, refuse};
 
@@ -1223,8 +1224,9 @@ impl<'a> SideTableContext<'a> {
         application_id: Option<u32>,
         name: String,
         signature: Signature,
+        origin: BoundaryOrigin,
     ) -> BoundaryMachineId {
-        let boundary_id = self.allocate_boundary(&name, signature);
+        let boundary_id = self.allocate_boundary(&name, signature, origin);
         if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
             self.symbol_to_boundary[slot_index] = Some(boundary_id);
         }
@@ -1239,6 +1241,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         name: &str,
         signature: Signature,
+        origin: BoundaryOrigin,
     ) -> BoundaryMachineId {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
@@ -1252,6 +1255,7 @@ impl<'a> SideTableContext<'a> {
         // Result-dispatched overloads have the same lookup name and carrier.
         // Keep the arithmetic policy in the callable identity on the wire.
         let mut declaration = BoundaryDeclarationSource::for_side_table_boundary(name, &signature);
+        declaration.origin = origin;
         if let Some(policy) = signature
             .result
             .and_then(|result| result.qualification().policy)
@@ -1737,7 +1741,8 @@ impl<'a> SideTableContext<'a> {
                 self.boundaries
                     .row(*boundary_id)
                     .is_some_and(|row| {
-                        row.signature.parameters == *current_params
+                        row.declaration.origin == current_row.declaration.origin
+                            && row.signature.parameters == *current_params
                             && row.signature.result == Some(expected)
                     })
                     .then_some(*boundary_id)
@@ -1750,7 +1755,7 @@ impl<'a> SideTableContext<'a> {
         current: BoundaryMachineId,
         target_result: ValueType,
     ) -> Option<BoundaryMachineId> {
-        let (current_params, current_sig, current_terminates) = {
+        let (current_params, current_sig, current_terminates, origin) = {
             let row = self.boundaries.row(current)?;
             if row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait {
                 return None;
@@ -1762,6 +1767,7 @@ impl<'a> SideTableContext<'a> {
                     row.envelope.termination,
                     terminal_psi::TerminalCallableTermination::Terminates { .. }
                 ),
+                row.declaration.origin,
             )
         };
         let current_name = self
@@ -1778,7 +1784,8 @@ impl<'a> SideTableContext<'a> {
                     self.boundaries
                         .row(*boundary_id)
                         .is_some_and(|row| {
-                            row.signature.parameters == current_params
+                            row.declaration.origin == origin
+                                && row.signature.parameters == current_params
                                 && row.signature.result == Some(target_result)
                         })
                         .then_some(*boundary_id)
@@ -1798,6 +1805,7 @@ impl<'a> SideTableContext<'a> {
             };
             if !decl.boundary
                 || !decl.type_parameters.is_empty()
+                || BoundaryOrigin::Authored(decl.name.source_span().source_id) != origin
                 || decl.name.as_str(self.syntax) != current_name
             {
                 return None;
@@ -1833,7 +1841,7 @@ impl<'a> SideTableContext<'a> {
             }
             _ => crate::body::CrashCeiling::DeclaredNone,
         };
-        let boundary_id = self.register_boundary(0, None, current_name, sig);
+        let boundary_id = self.register_boundary(0, None, current_name, sig, origin);
         if (terminates_guarantee || current_terminates)
             && let Some(boundary) = self.boundaries.rows.get_mut(boundary_id)
         {
@@ -1858,6 +1866,10 @@ impl<'a> SideTableContext<'a> {
             }
             let row = self.boundaries.row(*id)?;
             (row.kind == semantic_vocabulary::BoundaryRequirementKind::Machine
+                && row
+                    .declaration
+                    .numeric_name(&self.resolved.core_float_operation_sources)
+                    == Some(path)
                 && row.signature.parameters.len() == 1
                 && row.signature.parameters[0].scalar() == Some(source)
                 && row.signature.result.and_then(ValueType::scalar) == Some(target))
@@ -1880,7 +1892,12 @@ impl<'a> SideTableContext<'a> {
                 }
                 self.boundaries
                     .row(*boundary_id)
-                    .is_some_and(|row| row.signature.parameters == arg_types)
+                    .is_some_and(|row| {
+                        row.declaration
+                            .numeric_name(&self.resolved.core_float_operation_sources)
+                            == Some(name)
+                            && row.signature.parameters == arg_types
+                    })
                     .then_some(*boundary_id)
             })
     }
@@ -1933,7 +1950,8 @@ impl<'a> SideTableContext<'a> {
                 premises: Vec::new(),
             },
         };
-        let declaration = BoundaryDeclarationSource::for_side_table_boundary(name, &signature);
+        let mut declaration = BoundaryDeclarationSource::for_side_table_boundary(name, &signature);
+        declaration.origin = BoundaryOrigin::FloatOperator;
         let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,

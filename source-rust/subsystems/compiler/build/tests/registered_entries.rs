@@ -7,6 +7,56 @@ const BUILD: &str = include_str!("fixtures/registered_entries/run/observations/b
 const PRODUCT: &str = include_str!("fixtures/registered_entries/run/observations/main.omg");
 const WORD_BUILD: &str = include_str!("fixtures/registered_entries/run/byte_words/build.omg");
 const WORD_PRODUCT: &str = include_str!("fixtures/registered_entries/run/byte_words/main.omg");
+const FLOAT_BUILD: &str =
+    include_str!("fixtures/registered_entries/run/float_conversions/build.omg");
+const FLOAT_PRODUCT: &str =
+    include_str!("fixtures/registered_entries/run/float_conversions/main.omg");
+
+#[test]
+fn core_float_conversions_dispatch_on_the_expected_result_policy() {
+    let rows = interpret(FLOAT_BUILD, FLOAT_PRODUCT).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("check_conversions")
+                && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn trapping_float_conversions_keep_their_range_guard() {
+    // Remove the assertion's crash so only the conversion can signal Trap.
+    let unchecked = FLOAT_PRODUCT.replace("crash Trap;", "");
+    for (valid, invalid) in [("23.5f32", "32768.0f32"), ("-23.5", "-32769.0")] {
+        let source = unchecked.replace(valid, invalid);
+        let error = interpret(FLOAT_BUILD, &source).unwrap_err();
+        assert!(error.contains("crashed with Trap"), "{error}");
+    }
+}
+
+#[test]
+fn rounded_lower_bounds_preserve_the_trapping_conversion_contract() {
+    let wide = FLOAT_PRODUCT
+        .replace("i16", "i32")
+        .replace("I16", "I32")
+        .replace("40000.0", "5000000000.0")
+        .replace("32767i32", "2147483647i32")
+        .replace("-32768i32", "-2147483648i32");
+    interpret(FLOAT_BUILD, &wide).unwrap();
+}
+
+#[test]
+fn user_conversions_cannot_claim_a_core_overload_by_name() {
+    let source = format!(
+        "{}\npublic boundary machine I16::from_f32(value: f32) -> i16 in |policy|::Saturating;\n",
+        FLOAT_PRODUCT.replacen("|fp|::I16::from_f32", "I16::from_f32", 1)
+    );
+    let error = interpret(FLOAT_BUILD, &source).unwrap_err();
+    assert!(
+        error.contains("boundary requirement `I16::from_f32 in Saturating` has no provider"),
+        "{error}"
+    );
+}
 
 #[test]
 fn byte_words_use_the_lent_storage_in_little_endian_order() {

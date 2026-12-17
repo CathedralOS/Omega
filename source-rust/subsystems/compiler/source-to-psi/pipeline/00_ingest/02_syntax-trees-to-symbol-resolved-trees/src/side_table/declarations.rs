@@ -143,6 +143,15 @@ pub(crate) fn index_file_aliases(
                     {
                         sink.side_table.core_exit_sources.push(file.source_id);
                     }
+                    BundledFile::CoreFloatOperations
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreFloatOperations) =>
+                    {
+                        sink.side_table
+                            .core_float_operation_sources
+                            .push(file.source_id);
+                    }
                     BundledFile::CoreProcessExitNative
                         if source_map.source_is_selected(file.source_id)
                             && crate::source_symbols::recognize_bundled_core_file(file)

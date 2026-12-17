@@ -100,6 +100,13 @@ pub fn float_integer_preconditions(
     source: ScalarTerm,
     target: FixedInteger,
 ) -> Result<Vec<crate::Proposition>, &'static str> {
+    Ok(float_integer_conditions(source, target)?.into())
+}
+
+fn float_integer_conditions(
+    source: ScalarTerm,
+    target: FixedInteger,
+) -> Result<[crate::Proposition; 3], &'static str> {
     use crate::{IeeeFloatComparisonKind, IeeeFloatValue, Proposition};
     use bignum::BigInt;
     use numerics::float_semantics::{FloatFormat, FloatSemantics};
@@ -147,7 +154,7 @@ pub fn float_integer_preconditions(
         right,
     };
     // The three rows are in canonical wire order: equality, upper <, lower.
-    Ok(vec![
+    Ok([
         predicate(
             IeeeFloatComparisonKind::Equal,
             source.clone(),
@@ -171,7 +178,11 @@ pub fn float_integer_failure_condition(
     target: FixedInteger,
 ) -> Result<crate::Proposition, &'static str> {
     use crate::{IeeeFloatComparisonKind as Kind, Proposition};
-    let mut failures = float_integer_preconditions(source, target)?;
+    let [is_number, below_upper, above_lower] = float_integer_conditions(source, target)?;
+    // Complementing the bounds reverses their order on the wire. The lower
+    // failure compares the formal with a literal using < or <=. The upper
+    // failure always compares a literal with the formal using <=.
+    let mut failures = vec![is_number, above_lower, below_upper];
     for condition in &mut failures {
         let Proposition::ScalarIeeeFloatComparison {
             kind, left, right, ..
@@ -192,8 +203,7 @@ pub fn float_integer_failure_condition(
             _ => return Err("integer conversion has a noncanonical bound"),
         }
     }
-    // Consumers canonicalize compound clauses with their wire owner after
-    // binding actual sources. Rust enum order is not canonical wire order.
+    // Consumers substituting actual arguments must canonicalize again.
     Ok(Proposition::Disjunction(failures))
 }
 
