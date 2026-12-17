@@ -1,5 +1,6 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
+use alpha.omg as alpha_art;
 use evidence.omg as ev;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
@@ -577,4 +578,64 @@ public machine test_native_artifact_stage04_pipeline(
     );
     require_ok(bad_body.status == |na|::ARTIFACT_ERR_COMPONENT_BODY);
     require_ok(bufs.id_buf.length == 64u64);
+}
+
+public machine test_alpha_tape_admission_identity_and_hex(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let fname: [u8; 18] = |alpha_art|::alpha_tape_file_name();
+    let exp_fname: [u8; 18] = "omega-program.tape";
+    require_ok(fname[0u64] == exp_fname[0u64] && fname[17u64] == exp_fname[17u64]);
+
+    mutable prov_psi: [u8; 32];
+    mutable art_psi: [u8; 32];
+    mutable diff_psi: [u8; 32];
+    mutable manifest_a: [u8; 32];
+    mutable manifest_b: [u8; 32];
+    prov_psi[0u64] = 0x11u8;
+    art_psi[0u64] = 0x11u8;
+    diff_psi[0u64] = 0x22u8;
+    manifest_a[0u64] = 0x33u8;
+    manifest_b[0u64] = 0x44u8;
+
+    let tape_a: [u8; 4] = [0x01u8, 0x02u8, 0x03u8, 0x04u8];
+    let tape_b: [u8; 4] = [0x01u8, 0x02u8, 0x03u8, 0x05u8];
+    let empty_tape: [u8; 0] = [];
+
+    // Positive: matching AlphaBootstrap profile, Psi identity, and non-empty tape.
+    let ok_a: |alpha_art|::AlphaTapeAdmissionResult = |alpha_art|::admit_alpha_tape(@mutable bufs.enc, true, prov_psi, art_psi, manifest_a, @tape_a[..]);
+    let ok_a2: |alpha_art|::AlphaTapeAdmissionResult = |alpha_art|::admit_alpha_tape(@mutable bufs.enc, true, prov_psi, art_psi, manifest_a, @tape_a[..]);
+    let ok_diff_manifest: |alpha_art|::AlphaTapeAdmissionResult = |alpha_art|::admit_alpha_tape(
+        @mutable bufs.enc,
+        true,
+        prov_psi,
+        art_psi,
+        manifest_b,
+        @tape_a[..]
+    );
+    let ok_diff_tape: |alpha_art|::AlphaTapeAdmissionResult = |alpha_art|::admit_alpha_tape(@mutable bufs.enc, true, prov_psi, art_psi, manifest_a, @tape_b[..]);
+    require_ok(ok_a.status == |alpha_art|::ALPHA_TAPE_OK && ok_a.byte_count == 4u64);
+    require_ok(|pi|::bytes32_eq(ok_a.identity, ok_a2.identity));
+    require_ok(!|pi|::bytes32_eq(ok_a.identity, ok_diff_manifest.identity));
+    require_ok(!|pi|::bytes32_eq(ok_a.identity, ok_diff_tape.identity));
+
+    // Negative twins: wrong target profile, mismatched Psi identity, empty tape bytes.
+    require_ok(|alpha_art|::admit_alpha_tape(@mutable bufs.enc, false, prov_psi, art_psi, manifest_a, @tape_a[..]).status == |alpha_art|::ALPHA_TAPE_ERR_PROVIDER_MISMATCH);
+    require_ok(|alpha_art|::admit_alpha_tape(@mutable bufs.enc, true, prov_psi, diff_psi, manifest_a, @tape_a[..]).status == |alpha_art|::ALPHA_TAPE_ERR_PROVIDER_MISMATCH);
+    require_ok(|alpha_art|::admit_alpha_tape(@mutable bufs.enc, true, prov_psi, art_psi, manifest_a, @empty_tape[..]).status == |alpha_art|::ALPHA_TAPE_ERR_EMPTY);
+
+    // Display hex formatting: 32 bytes -> 64 lowercase hex characters; undersized buffer fails closed.
+    mutable sample_id: [u8; 32];
+    sample_id[0u64] = 0x0au8;
+    sample_id[1u64] = 0xf5u8;
+    sample_id[31u64] = 0xdeu8;
+    let hex_ok: |pi|::EncodeResult = |alpha_art|::format_alpha_tape_identity_hex(sample_id, @mutable bufs.id_buf[..]);
+    require_ok(hex_ok.ok && hex_ok.len == 64u64);
+    require_ok(bufs.id_buf[0u64] == 48u8 && bufs.id_buf[1u64] == 97u8);
+    require_ok(bufs.id_buf[2u64] == 102u8 && bufs.id_buf[3u64] == 53u8);
+    require_ok(bufs.id_buf[62u64] == 100u8 && bufs.id_buf[63u64] == 101u8);
+    require_ok(!|alpha_art|::format_alpha_tape_identity_hex(sample_id, @mutable bufs.id_buf[0u64..63u64]).ok);
 }

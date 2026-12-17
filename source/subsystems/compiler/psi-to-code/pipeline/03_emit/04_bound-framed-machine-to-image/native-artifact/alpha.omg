@@ -1,0 +1,151 @@
+// Raw Alpha tape admission, BLAKE3 identity derivation, and hex formatting.
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/alpha.rs`.
+
+use {wire}/hashes/digest_encoder.omg as de;
+use publication_and_identities.omg as pi;
+
+public const ALPHA_TAPE_OK: u8 = 0u8;
+public const ALPHA_TAPE_ERR_PROVIDER_MISMATCH: u8 = 1u8;
+public const ALPHA_TAPE_ERR_EMPTY: u8 = 2u8;
+
+public data AlphaTapeAdmissionResult [copy] {
+    status: u8;
+    identity: [u8; 32];
+    byte_count: u64;
+}
+
+public machine alpha_tape_file_name(
+) -> [u8; 18] {
+    "omega-program.tape"
+}
+
+// Mirrors `AlphaTape::from_emitted` BLAKE3 identity derivation.
+// Domain: "omega.alpha-bootstrap-tape.blake3.v1\0" (37 bytes).
+public machine alpha_tape_identity(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    psi_manifest_identity: [u8; 32],
+    tape_bytes: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 37] = "omega.alpha-bootstrap-tape.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_bytes(encoder, @psi_manifest_identity[..]);
+    |de|::dde_bytes(encoder, tape_bytes);
+    |de|::dde_finish(encoder)
+}
+
+// Mirrors `AlphaTape::from_emitted`: validates AlphaBootstrap profile, matching
+// Psi semantic identity between providers and artifact, and non-empty tape bytes.
+public machine admit_alpha_tape(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    is_alpha_bootstrap_profile: bool,
+    provider_psi_identity: [u8; 32],
+    artifact_psi_identity: [u8; 32],
+    psi_manifest_identity: [u8; 32],
+    tape_bytes: @[u8]
+) -> AlphaTapeAdmissionResult {
+    let zero_id: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    match !is_alpha_bootstrap_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) {
+        true -> AlphaTapeAdmissionResult {
+                status: ALPHA_TAPE_ERR_PROVIDER_MISMATCH,
+                identity: zero_id,
+                byte_count: 0u64
+            },
+        false ->
+            match tape_bytes.length == 0u64 {
+                true -> AlphaTapeAdmissionResult {
+                        status: ALPHA_TAPE_ERR_EMPTY,
+                        identity: zero_id,
+                        byte_count: 0u64
+                    },
+                false ->
+                    AlphaTapeAdmissionResult {
+                        status: ALPHA_TAPE_OK,
+                        identity: alpha_tape_identity(encoder, psi_manifest_identity, tape_bytes),
+                        byte_count: tape_bytes.length
+                    }
+            }
+    }
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8 {
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false ->
+            match nibble < 16u8 {
+                true -> 87u8 + nibble,
+                false -> 48u8
+            }
+    }
+}
+
+// Mirrors `Display for AlphaTapeIdentity`: writes 64 lowercase hex ASCII bytes.
+public machine format_alpha_tape_identity_hex(
+    identity: [u8; 32],
+    out: @mutable [u8]
+) -> |pi|::EncodeResult {
+    match out.length < 64u64 {
+        true -> |pi|::EncodeResult { ok: false, len: 0u64 },
+        false -> {
+            encode_loop(identity, out, 0u64);
+            |pi|::EncodeResult { ok: true, len: 64u64 }
+        }
+    }
+
+    machine encode_loop(
+        id: [u8; 32],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= 32u64
+        requires dst.length >= 64u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                let b: u8 = id[idx];
+                let hi: u8 = (b >> 4u8) & 15u8;
+                let lo: u8 = b & 15u8;
+                let pos: u64 = idx + idx;
+                dst[pos] = hex_nibble(hi);
+                dst[pos + 1u64] = hex_nibble(lo);
+                encode_loop(id, dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
