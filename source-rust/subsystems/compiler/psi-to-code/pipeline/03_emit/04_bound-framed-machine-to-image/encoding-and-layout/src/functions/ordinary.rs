@@ -29,15 +29,18 @@ pub(crate) use encoding_admission::layout::geometry::{
     function_pre_rows, instructions, select, unexpected,
 };
 
+const NO_BLOCK: u32 = u32::MAX;
+
 pub(crate) fn derive_order(
     function: &EncodedLayoutFunction,
     policy: SelectedFunctionLayoutPolicy,
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
     let invalid = || Error::UnsupportedFunctionShape(function.machine);
     let count = function.blocks.len();
-    if count == 0 {
+    if count == 0 || count >= NO_BLOCK as usize {
         return Err(invalid());
     }
+    let count_u32 = count as u32;
     if count == 1 {
         let block = &function.blocks[0];
         if block.id != function.entry_block
@@ -59,7 +62,7 @@ pub(crate) fn derive_order(
             .blocks
             .iter()
             .enumerate()
-            .map(|(position, block)| (block.id, position))
+            .map(|(position, block)| (block.id, position as u32))
             .collect();
         if !positions.is_sorted_by_key(|(identity, _)| *identity) {
             positions.sort_unstable_by_key(|(identity, _)| *identity);
@@ -71,25 +74,26 @@ pub(crate) fn derive_order(
     {
         return Err(invalid());
     }
-    let position_of = |identity: selected_instructions::SelectedBlockId| {
+    let position_of = |identity: selected_instructions::SelectedBlockId| -> Option<u32> {
         if let Some(positions) = positions.as_deref() {
             positions
                 .binary_search_by_key(&identity, |(identity, _)| *identity)
                 .ok()
                 .map(|position| positions[position].1)
         } else {
-            let idx = identity.0 as usize;
-            (idx < count).then_some(idx)
+            let idx = identity.0;
+            (idx < count_u32).then_some(idx)
         }
     };
     let entry = position_of(function.entry_block).ok_or_else(invalid)?;
     if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1 {
         return Err(invalid());
     }
-    let mut following = vec![None; count];
-    let mut preceding = vec![None; count];
+    let mut following = vec![NO_BLOCK; count];
+    let mut preceding = vec![NO_BLOCK; count];
     let mut has_jumps = false;
     for (source, block) in function.blocks.iter().enumerate() {
+        let source_u32 = source as u32;
         if matches!(block.terminator, EncodedLayoutTerminator::Jump { .. }) {
             has_jumps = true;
         }
@@ -97,26 +101,29 @@ pub(crate) fn derive_order(
             conditional_branch_descriptor(block).map(|descriptor| descriptor.when_fallthrough);
         if let Some(successor) = successor {
             let destination = position_of(successor.block).ok_or_else(invalid)?;
-            if destination == source || preceding[destination].replace(source).is_some() {
+            let dest_idx = destination as usize;
+            if destination == source_u32 || preceding[dest_idx] != NO_BLOCK {
                 return Err(invalid());
             }
-            following[source] = Some(destination);
+            preceding[dest_idx] = source_u32;
+            following[source] = destination;
         }
     }
-    if preceding[entry].is_some() {
+    if preceding[entry as usize] != NO_BLOCK {
         return Err(invalid());
     }
     let mut visited = vec![false; count];
     if has_jumps {
-        let mut in_degree = vec![0usize; count];
-        let mut jump_target = vec![None; count];
+        let mut in_degree = vec![0u32; count];
+        let mut jump_target = vec![NO_BLOCK; count];
         for (source, block) in function.blocks.iter().enumerate() {
-            let mut count_edge = |successor: &EncodedLayoutSuccessor| {
+            let mut count_edge = |successor: &EncodedLayoutSuccessor| -> u32 {
                 if let Some(destination) = position_of(successor.block) {
-                    in_degree[destination] += 1;
-                    Some(destination)
+                    let dest_idx = destination as usize;
+                    in_degree[dest_idx] = in_degree[dest_idx].saturating_add(1);
+                    destination
                 } else {
-                    None
+                    NO_BLOCK
                 }
             };
             match &block.terminator {
@@ -178,49 +185,50 @@ pub(crate) fn derive_order(
                 }
             }
         }
-        let mut chain_head: Vec<usize> = (0..count).collect();
-        let mut chain_tail: Vec<usize> = (0..count).collect();
-        for root in 0..count {
-            if preceding[root].is_none() {
+        let mut chain_head: Vec<u32> = (0..count_u32).collect();
+        let mut chain_tail: Vec<u32> = (0..count_u32).collect();
+        for root in 0..count_u32 {
+            if preceding[root as usize] == NO_BLOCK {
                 let mut cur = root;
-                visited[cur] = true;
-                while let Some(next) = following[cur] {
-                    if std::mem::replace(&mut visited[next], true) {
+                visited[cur as usize] = true;
+                while following[cur as usize] != NO_BLOCK {
+                    let next = following[cur as usize];
+                    if std::mem::replace(&mut visited[next as usize], true) {
                         return Err(invalid());
                     }
                     cur = next;
                 }
-                chain_head[cur] = root;
-                chain_tail[root] = cur;
+                chain_head[cur as usize] = root;
+                chain_tail[root as usize] = cur;
             }
         }
-        let link_jump = |source: usize,
-                         destination: usize,
-                         following: &mut [Option<usize>],
-                         preceding: &mut [Option<usize>],
-                         chain_head: &mut [usize],
-                         chain_tail: &mut [usize]| {
-            if following[source].is_some()
+        let link_jump = |source: u32,
+                         destination: u32,
+                         following: &mut [u32],
+                         preceding: &mut [u32],
+                         chain_head: &mut [u32],
+                         chain_tail: &mut [u32]| {
+            let src_idx = source as usize;
+            let dst_idx = destination as usize;
+            if following[src_idx] != NO_BLOCK
                 || destination == entry
                 || destination == source
-                || preceding[destination].is_some()
-                || chain_head[source] == destination
+                || preceding[dst_idx] != NO_BLOCK
+                || chain_head[src_idx] == destination
             {
                 return;
             }
-            let head = chain_head[source];
-            let tail = chain_tail[destination];
-            following[source] = Some(destination);
-            preceding[destination] = Some(source);
-            chain_tail[head] = tail;
-            chain_head[tail] = head;
+            let head = chain_head[src_idx];
+            let tail = chain_tail[dst_idx];
+            following[src_idx] = destination;
+            preceding[dst_idx] = source;
+            chain_tail[head as usize] = tail;
+            chain_head[tail as usize] = head;
         };
-        for (source, &target) in jump_target.iter().enumerate() {
-            if let Some(destination) = target
-                && in_degree[destination] == 1
-            {
+        for (source, &destination) in jump_target.iter().enumerate() {
+            if destination != NO_BLOCK && in_degree[destination as usize] == 1 {
                 link_jump(
-                    source,
+                    source as u32,
                     destination,
                     &mut following,
                     &mut preceding,
@@ -229,12 +237,10 @@ pub(crate) fn derive_order(
                 );
             }
         }
-        for (source, &target) in jump_target.iter().enumerate() {
-            if let Some(destination) = target
-                && preceding[source].is_none()
-            {
+        for (source, &destination) in jump_target.iter().enumerate() {
+            if destination != NO_BLOCK && preceding[source] == NO_BLOCK {
                 link_jump(
-                    source,
+                    source as u32,
                     destination,
                     &mut following,
                     &mut preceding,
@@ -243,10 +249,10 @@ pub(crate) fn derive_order(
                 );
             }
         }
-        for (source, &target) in jump_target.iter().enumerate() {
-            if let Some(destination) = target {
+        for (source, &destination) in jump_target.iter().enumerate() {
+            if destination != NO_BLOCK {
                 link_jump(
-                    source,
+                    source as u32,
                     destination,
                     &mut following,
                     &mut preceding,
@@ -257,17 +263,19 @@ pub(crate) fn derive_order(
         }
         visited.fill(false);
     }
-    let roots = std::iter::once(entry)
-        .chain((0..count).filter(|index| *index != entry && preceding[*index].is_none()));
+    let roots = std::iter::once(entry).chain(
+        (0..count_u32).filter(|&index| index != entry && preceding[index as usize] == NO_BLOCK),
+    );
     let mut order = Vec::with_capacity(count);
     for root in roots {
-        let mut current = Some(root);
-        while let Some(index) = current {
-            if std::mem::replace(&mut visited[index], true) {
+        let mut current = root;
+        while current != NO_BLOCK {
+            let idx = current as usize;
+            if std::mem::replace(&mut visited[idx], true) {
                 return Err(invalid());
             }
-            order.push(&function.blocks[index]);
-            current = following[index];
+            order.push(&function.blocks[idx]);
+            current = following[idx];
         }
     }
     if order.len() != count {
