@@ -270,13 +270,15 @@ machine block_results(
                 _ -> 0
             };
             let wire: u64 = op.result.id;
-            // The ABI result is a register, but its wire definition is
-            // a place. Never insert that ordinal into the ValueId map.
+            // Reserve a consecutive register range for the fields of a
+            // returned record. Its place ordinal is never a wire ValueId.
             let record: bool = op.record_result.place != 0;
+            let count: u64 = op.record_result.count;
+            let last: u64 = map.count;
             let reg: u64 = match {
-                record && op.record_result.count == 1 && wire == 0 && map.count < |ir|::MAX_ABSTRACT_VREGS - 1 -> {
-                    map.count = map.count + 1;
-                    map.count
+                record && wire == 0 && count > 0 && last < |ir|::MAX_ABSTRACT_VREGS && count < |ir|::MAX_ABSTRACT_VREGS - last -> {
+                    map.count = last + count;
+                    last + 1
                 },
                 record || wire == 0 -> 0,
                 _ -> bind(map, wire, previous)

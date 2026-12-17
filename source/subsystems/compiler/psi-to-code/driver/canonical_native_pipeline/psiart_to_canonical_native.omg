@@ -665,8 +665,7 @@ machine lower_block_exit(
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
         |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
-        |scalar_body|::ScalarExit::ReturnStructural { source,.. } ->
-            |record_fields|::return_fields(locals, source, operands, |abstract_calls|::RESULT_STRUCTURAL),
+        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::Jump { successor } ->
@@ -956,7 +955,8 @@ machine translate_machines(
                     transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
                             || !|value_types|::index(
                             @mutable types,
-                            @locals.layout.fields[..fields],
+                            @locals.layout.fields[..],
+                            fields,
                             @params[machine_param_base..machine_param_base + param_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
                             @summary.blocks.params[..],

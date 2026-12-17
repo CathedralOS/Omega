@@ -77,6 +77,7 @@ machine block_parameters(
 
 machine results(
     types: @mutable ValueTypeTable,
+    fields: @[|body|::ScalarType],
     ops: @[|body|::ScalarOperation],
     i: u64
 ) -> bool
@@ -85,16 +86,31 @@ machine results(
 {
     transition {
         i == ops.length -> true,
-        ops[i].result.id != 0 && !insert(types, ops[i].result) -> false,
-        _ -> results(types, ops, i + 1)
+        !define_result(types, fields, ops[i]) -> false,
+        _ -> results(types, fields, ops, i + 1)
+    }
+
+    machine define_result(
+        types: @mutable ValueTypeTable,
+        fields: @[|body|::ScalarType],
+        op: |body|::ScalarOperation
+    ) -> bool {
+        let first: u64 = op.record_result.first;
+        let count: u64 = op.record_result.count;
+        transition {
+            count == 0 -> op.result.id == 0 || insert(types, op.result),
+            first > fields.length || count > fields.length - first -> false,
+            _ -> record_fields(types, @fields[first..first + count], op.result.id, 0)
+        }
     }
 }
 
-// Flattened record parameters occupy the first ABI positions even
-// though the source machine has no scalar ValueIds for them.
-machine incoming(
+// Parameters and call results use the same declaration order. The
+// first dense register is independent of a record's field table offset.
+machine record_fields(
     types: @mutable ValueTypeTable,
     fields: @[|body|::ScalarType],
+    base: u64,
     i: u64
 ) -> bool
     requires i <= fields.length
@@ -102,19 +118,26 @@ machine incoming(
 {
     transition {
         i == fields.length -> true,
-        !insert(types, |body|::ScalarValue { id: i + 1, scalar_type: fields[i] }) -> false,
-        _ -> incoming(types, fields, i + 1)
+        base == 0 || base >= types.rows.length -> false,
+        !insert(types, |body|::ScalarValue { id: base, scalar_type: fields[i] }) -> false,
+        _ -> record_fields(types, fields, base + 1, i + 1)
     }
 }
 
 public machine index(
     types: @mutable ValueTypeTable,
     fields: @[|body|::ScalarType],
+    incoming: u64,
     params: @[|body|::ScalarValue],
     block_rows: @[|body|::ScalarBlock],
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool {
     $types = ValueTypeTable { .. };
-    incoming(types, fields, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0) && results(types, ops, 0)
+    incoming <= fields.length && record_fields(types, @fields[..incoming], 1, 0) && parameters(types, params, 0, params.length) && block_parameters(
+        types,
+        block_rows,
+        block_params,
+        0
+    ) && results(types, fields, ops, 0)
 }

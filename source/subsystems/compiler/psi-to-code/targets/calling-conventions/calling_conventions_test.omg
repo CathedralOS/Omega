@@ -153,6 +153,12 @@ machine test_vocabulary_shapes_clobbers_and_state_plan(
     assert_true(|voc|::policy_for_program_entry_convention(|voc|::ENTRY_CONV_WASM_CANONICAL_ABI) == |voc|::POLICY_WASM_CANONICAL_ABI);
     assert_true(|voc|::policy_for_program_entry_convention(99u8) == |voc|::POLICY_NONE);
     let bad_target: |tp|::NativeTarget = |tp|::NativeTarget { architecture: 99u8, object_format: |tp|::FMT_ELF, .. };
+    assert_true(|voc|::single_integer_result(|tp|::PROFILE_WINDOWS_X64, 4));
+    assert_true(!|voc|::single_integer_result(|tp|::PROFILE_WINDOWS_X64, 6));
+    assert_true(|voc|::single_integer_result(|tp|::PROFILE_LINUX_X64, 6));
+    assert_true(|voc|::single_integer_result(|tp|::PROFILE_LINUX_ARM64, 6));
+    assert_true(!|voc|::single_integer_result(|tp|::PROFILE_LINUX_ARM64, 9));
+    assert_true(!|voc|::single_integer_result(|tp|::PROFILE_LINUX_X64, 0));
     assert_true(|voc|::policy_native_for_target(bad_target) == |voc|::POLICY_NONE);
     assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 }) == |tp|::ARCH_WASM64);
     assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: 99u8, exception_level: 0u8 }) == |voc|::ARCH_INVALID);

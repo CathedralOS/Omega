@@ -9,6 +9,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
 use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/calls.omg;
 
 public data LocalField [copy] {
     place: u64;
@@ -501,8 +502,7 @@ machine bind_fields(
 public machine return_fields(
     locals: @LocalFields,
     place: u64,
-    arguments: @mutable |ir|::CallArguments,
-    kind: u8
+    arguments: @mutable |ir|::CallArguments
 ) -> |ir|::AdmittedBlockInput {
     let start: u64 = arguments.count;
     let missing: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { .. };
@@ -513,24 +513,24 @@ public machine return_fields(
             transition {
                 count == 1 -> {
                     mutable value: [u64; 1];
-                    match forward_fields(locals, place, @mutable value[..], 0) {
+                    match forward_fields(locals, place, @mutable value[..]) {
                         true ->
                             |ir|::AdmittedBlockInput {
                                 terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
                                 terminator_value_id: value[0],
-                                terminator_return_kind: kind,
+                                terminator_return_kind: |calls|::RESULT_STRUCTURAL,
                                 ..
                             },
                         false -> missing
                     }
                 },
                 start > arguments.values.length || count == 0 || count > arguments.values.length - start -> missing,
-                !forward_fields(locals, place, @mutable arguments.values[start..start + count], 0) -> missing,
+                !forward_fields(locals, place, @mutable arguments.values[start..start + count]) -> missing,
                 _ -> {
                     arguments.count = start + count;
                     |ir|::AdmittedBlockInput {
                         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-                        terminator_return_kind: kind,
+                        terminator_return_kind: |calls|::RESULT_STRUCTURAL,
                         returned_fields: |ir|::CallArgumentSpan { start: start, count: count },
                         ..
                     }
@@ -593,7 +593,7 @@ public machine call_arguments(
             let count: u64 = row.count;
             transition {
                 count == 0 || count > values.length -> false,
-                !forward_fields(locals, row.place, @mutable values[..count], 0) -> false,
+                !forward_fields(locals, row.place, @mutable values[..count]) -> false,
                 _ -> call_arguments(locals, records, slot + 1, remaining - 1, @mutable values[count..])
             }
         }
@@ -603,24 +603,32 @@ public machine call_arguments(
 machine forward_fields(
     locals: @LocalFields,
     place: u64,
-    values: @mutable [u64],
-    index: u64
-) -> bool
-    requires index <= values.length
-    terminates by values.length - index
-{
-    transition index == values.length {
-        true -> true,
-        false -> {
-            let field: LocalField = field_at(locals, place, index);
-            transition {
-                !field.written -> false,
-                _ -> {
-                    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
-                    values[index] = hit.value_register as u64;
-                    transition hit.found && hit.value_register != 0 {
-                        true -> forward_fields(locals, place, values, index + 1),
-                        false -> false
+    values: @mutable [u64]
+) -> bool {
+    walk(locals, place, values, 0)
+
+    machine walk(
+        locals: @LocalFields,
+        place: u64,
+        values: @mutable [u64],
+        index: u64
+    ) -> bool
+        requires index <= values.length
+        terminates by values.length - index
+    {
+        transition index == values.length {
+            true -> true,
+            false -> {
+                let field: LocalField = field_at(locals, place, index);
+                transition {
+                    !field.written -> false,
+                    _ -> {
+                        let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+                        values[index] = hit.value_register as u64;
+                        transition hit.found && hit.value_register != 0 {
+                            true -> walk(locals, place, values, index + 1),
+                            false -> false
+                        }
                     }
                 }
             }
