@@ -411,7 +411,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_sdot_add_i8x32_to_i32x8_reg: None,
             packed_usdot_add_u8_i8x32_to_i32x8_reg: None,
             packed_avx_vnni_dot_add_u8_i8x32_reg: None,
-            packed_convert_f16x8_to_f32x8_reg: None,
+            packed_convert_f16x8_to_f32x8_reg: Some(crate::AARCH64_PACKED_CONVERT_F16X8_F32X8_REG),
             packed_convert_f32x8_to_f16x8_reg: None,
             packed_hsum_f32x8_to_f32_reg: None,
             packed_binary_256_clobber_ymm0_3_reg: None,

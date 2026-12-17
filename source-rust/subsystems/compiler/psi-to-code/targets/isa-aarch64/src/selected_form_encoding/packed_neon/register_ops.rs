@@ -1015,6 +1015,45 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedConvertF16x8ToF32x8Reg => {
+            check_alt(physical, alternative, Fam::PackedConvertF16x8ToF32x8Reg)?;
+            let &[source, low, high] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source = resolve_vec(physical, source)?;
+            let low = resolve_vec(physical, low)?;
+            let high = resolve_vec(physical, high)?;
+            if low == high {
+                return Err(Error::EncodedFormMismatch);
+            }
+            // Both instructions read the same Q register. Write an overlapping
+            // result last so the other conversion sees the original lanes.
+            let widen_low = neon_rr(0x0e21_7800, low, source);
+            let widen_high = neon_rr(0x4e21_7800, high, source);
+            let (first, second) = if low == source {
+                (widen_high, widen_low)
+            } else {
+                (widen_low, widen_high)
+            };
+            let words = [
+                0xd53b_4409, // mrs x9, fpcr
+                0xb400_0049, // cbz x9, +8
+                0xd51b_441f, // msr fpcr, xzr
+                first,
+                second,
+                0xb400_0049, // cbz x9, +8
+                0xd51b_4409, // msr fpcr, x9
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1, 2],
+                &["x9"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedConvertF16x4ToF32x4Reg | Kind::PackedConvertF32x4ToF16x4Reg => {
             let widen = kind == Kind::PackedConvertF16x4ToF32x4Reg;
             let family = if widen {

@@ -1886,6 +1886,18 @@ pub fn aarch64_register_constraint_catalog(
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_CONVERT_F16X8_F32X8_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["x9"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
         key: crate::AARCH64_PACKED_TBL_U8X16_RAW_REG,
         operands: vec![
             allocatable(0, RegisterOperandAccess::Use, VECTOR128),

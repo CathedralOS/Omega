@@ -1694,6 +1694,11 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("x9")?;
             effects
         }
+        S::PackedConvertF16x8ToF32x8Reg => {
+            let mut effects = plain(vec![0], vec![1, 2]);
+            effects.implicit_unit_clobbers = units("x9")?;
+            effects
+        }
         S::PackedUsdotAddU8I8x16ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             let mut clobbers = Vec::new();
@@ -2076,7 +2081,6 @@ fn encoded_effects(
         | S::PackedSha256Message1
         | S::PackedSha256Message2
         | S::PackedSha256Rounds2
-        | S::PackedConvertF16x8ToF32x8Reg
         | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg
         | S::PackedMinF32x8Reg
@@ -2226,6 +2230,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         }
         MachineSemanticKind::PackedConvertF16x4ToF32x4Reg
         | MachineSemanticKind::PackedConvertF32x4ToF16x4Reg => MachineSizeKnowledge::ExactBytes(16),
+        MachineSemanticKind::PackedConvertF16x8ToF32x8Reg => MachineSizeKnowledge::ExactBytes(28),
         MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => MachineSizeKnowledge::ExactBytes(56),
         MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
             MachineSizeKnowledge::ExactBytes(40)

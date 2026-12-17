@@ -252,6 +252,44 @@ fn every_saturating_carrier_binds_its_shape_key_size_and_flags() {
 }
 
 #[test]
+fn packed_f16x8_widening_declares_two_vector_results_and_one_scratch_register() {
+    use register_model::{RegisterOperandAccess, RegisterOperandConstraint};
+
+    let constraints = constraints();
+    let key = crate::AARCH64_PACKED_CONVERT_F16X8_F32X8_REG;
+    let row = constraints.constraint(key).unwrap();
+    let physical = crate::aarch64_physical_register_model_ref();
+    let vector = physical.view_named("q0").unwrap().class;
+    let scratch = &physical.view_named("x9").unwrap().units;
+    assert_eq!(
+        row.operands,
+        [
+            RegisterOperandConstraint::allocatable(0, RegisterOperandAccess::Use, vector),
+            RegisterOperandConstraint::allocatable(1, RegisterOperandAccess::Def, vector),
+            RegisterOperandConstraint::allocatable(2, RegisterOperandAccess::Def, vector),
+        ]
+    );
+    assert_eq!(&row.clobbers, scratch);
+    let mut expected = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1, 2]);
+    expected.implicit_unit_clobbers = scratch.clone();
+    for target in [
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let declaration = catalog
+            .declaration_by_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
+            .unwrap();
+        assert_eq!(declaration.constraint, key);
+        assert_eq!(declaration.alternatives.len(), 1);
+        let alternative = &declaration.alternatives[0];
+        assert_eq!(alternative.size, MachineSizeKnowledge::ExactBytes(28));
+        assert_eq!(alternative.encoded, expected);
+    }
+}
+
+#[test]
 fn wrapping_remainder_catalog_preserves_inputs_and_flags() {
     let constraints = constraints();
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {

@@ -204,6 +204,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSqrtF64x2Reg
             | Kind::PackedConvertI32x4ToF32x4Reg
             | Kind::PackedConvertF16x4ToF32x4Reg
+            | Kind::PackedConvertF16x8ToF32x8Reg
             | Kind::PackedConvertF32x4ToF16x4Reg
             | Kind::PackedConvertF32x4ToI32x4SaturatingReg
             | Kind::PackedShiftLeftI16x8Reg { .. }
