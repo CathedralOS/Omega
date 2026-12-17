@@ -1,0 +1,193 @@
+// project/services.rs::settle_dependency_command, for local declarations.
+// One traversal fixes the requester lineage, target and empty child inputs.
+// Only the name of a completed package can be replayed. Every caller still
+// consumes its own acquisition cursor and checks its own registration batch.
+use activation/receiver_inputs.omg as receiver;
+use host/staged_children.omg as children;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
+use {omega_interpreter}/memory/storage.omg;
+use {source_admission}/custody.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Key [copy] {
+    case Unavailable;
+    case Local(directory: [u8; 32], capture: [u8; 32]);
+}
+
+data Declaration [copy] {
+    directory: [u8; 32];
+    capture: [u8; 32];
+    result: |receiver|::Invocation;
+    name: |views|::FieldSpan;
+}
+
+public data Table {
+    count: u64;
+    rows: [Declaration; |acquisition|::MAX_CLOSURE_PACKAGES];
+    used: u64;
+    text: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public machine reset(
+    table: @mutable Table
+) {
+    table.count = 0;
+    table.used = 0;
+}
+
+// Include ordered local import paths and file boundaries. Equal concatenated
+// bytes with a different path, split or executable flag are different inputs.
+public machine identify(
+    directory: @[u8],
+    pool: @[u8],
+    entry: u64,
+    files: @[|custody|::SourceFile],
+    executable: @[bool],
+    count: u64
+) -> Key {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    transition {
+        directory.length == 0 || entry == 0 || entry > pool.length || count > files.length || count > executable.length -> Key::Unavailable,
+        _ -> {
+            |digest|::dde_init(@mutable encoder, "omega.local.build.inputs");
+            |digest|::dde_bytes(@mutable encoder, @pool[..entry]);
+            |digest|::dde_len(@mutable encoder, count);
+            transition append_files(@mutable encoder, pool, files, executable, count, 0) {
+                false -> Key::Unavailable,
+                true -> Key::Local {
+                        directory: |digest|::content_identity(directory),
+                        capture: |digest|::dde_finish(@encoder)
+                    }
+            }
+        }
+    }
+}
+
+machine append_files(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    pool: @[u8],
+    files: @[|custody|::SourceFile],
+    executable: @[bool],
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        index >= files.length || index >= executable.length -> false,
+        _ -> {
+            let path: |custody|::TextSpan = files[index].path;
+            let body: |custody|::TextSpan = files[index].source;
+            transition {
+                path.len == 0 || path.start > pool.length || path.len > pool.length - path.start -> false,
+                body.start > pool.length || body.len > pool.length - body.start -> false,
+                _ -> {
+                    |digest|::dde_bytes(encoder, @pool[path.start..path.start + path.len]);
+                    |digest|::dde_bytes(encoder, @pool[body.start..body.start + body.len]);
+                    |digest|::dde_byte(
+                        encoder,
+                        match executable[index] {
+                            true -> 1,
+                            false -> 0
+                        }
+                    );
+                    append_files(encoder, pool, files, executable, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public data Lookup [copy] {
+    case Missing;
+    case Changed;
+    case Invalid;
+    case Found(result: |receiver|::Invocation);
+}
+
+public machine lookup(
+    table: @Table,
+    key: Key,
+    output: @mutable [u8]
+) -> Lookup {
+    transition key {
+        Key::Unavailable -> Lookup::Missing,
+        Key::Local { directory, capture } -> {
+            transition {
+                table.used > table.text.length || table.count > table.rows.length -> Lookup::Invalid,
+                _ -> find(table, @directory, @capture, output, 0)
+            }
+        }
+    }
+}
+
+machine find(
+    table: @Table,
+    directory: @[u8; 32],
+    capture: @[u8; 32],
+    output: @mutable [u8],
+    index: u64
+) -> Lookup
+    requires index <= table.count
+    terminates by table.count - index
+{
+    let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
+    transition {
+        index == table.count -> Lookup::Missing,
+        index >= table.rows.length -> Lookup::Invalid,
+        !|views|::view_bytes_equal(@table.rows[index].directory[..], all, @directory[..]) -> find(table, directory, capture, output, index + 1),
+        !|views|::view_bytes_equal(@table.rows[index].capture[..], all, @capture[..]) -> Lookup::Changed,
+        _ -> {
+            let row: Declaration = table.rows[index];
+            let pos: u64 = row.name.offset;
+            let size: u64 = row.name.length;
+            transition {
+                size == 0 || size != |children|::package_length(row.result) || table.used > table.text.length || pos > table.used || size > table.used - pos ->
+                    Lookup::Invalid,
+                !|bytes|::patch_bytes(output, 0, @table.text[pos..pos + size]) -> Lookup::Invalid,
+                _ -> Lookup::Found { result: row.result }
+            }
+        }
+    }
+}
+
+// Commit a miss only after its descendants have joined and its parent has
+// retained the original cursor. Lookups never acquire a library or a grant.
+public machine remember(
+    table: @mutable Table,
+    key: Key,
+    result: |receiver|::Invocation,
+    text: @[u8]
+) -> bool {
+    let size: u64 = |children|::package_length(result);
+    let next: u64 = table.count;
+    transition key {
+        Key::Unavailable -> true,
+        Key::Local { directory, capture } -> {
+            transition {
+                size == 0 || size > text.length || next >= table.rows.length -> false,
+                _ -> {
+                    let saved: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.text[..], table.used, @text[..size]);
+                    transition saved.ok {
+                        false -> false,
+                        true -> {
+                            table.rows[next] = Declaration {
+                                directory: directory,
+                                capture: capture,
+                                result: result,
+                                name: |views|::FieldSpan { offset: table.used, length: size }
+                            };
+                            table.used = saved.next_pos;
+                            table.count = next + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

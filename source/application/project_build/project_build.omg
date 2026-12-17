@@ -15,10 +15,13 @@ use project_build/native_measurement.omg as measurement;
 use project_build/product_usage.omg as usage;
 use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as closure;
 use project_build/path_input.omg as local_child;
 use {build_entry}/host/dependency_requests.omg as requests;
 use project_build/local_query.omg;
 use {build_entry}/host/staged_children.omg as children;
+use {build_entry}/host/checked_paths.omg as checked;
+use {build_entry}/host/dependency_scope.omg as scope;
 use {build_entry}/host/successor_plan.omg as joined;
 use {build_entry}/host/successor_imports.omg as supplied;
 use {build_entry}/host/successor_batch.omg as pages;
@@ -114,7 +117,12 @@ public data ChildWorkspace {
     issuer: u64;
     preparing: |entered|::Evidence;
     successor_entry: |entered|::Evidence;
-    cursor: |acquisition|::Cursor;
+    // Hold one acquisition per unfinished edge. The VM, argument
+    // inventory and checked pages are reused across the entire walk.
+    inventory: |capture|::Inventory;
+    cursors: [|acquisition|::Cursor; |closure|::MAX_CLOSURE_DEPTH + 1];
+    scopes: |scope|::Stack;
+    nested: |requests|::Host;
     inputs: |build_sources|::Workspace;
     frontend_workspace: |frontend|::Stage06Workspace;
     publication: |frontend|::ApplicationPublicationWorkspace;
@@ -1658,6 +1666,16 @@ machine fail_child(
     false
 }
 
+// Match DeclaredBuildSource::require_dependency before joining the alias.
+machine refuse_non_package(
+    command: SourceCommand
+) -> bool
+    reaches |process|::StandardError
+{
+    source_error(command, "", "", "", "", "Build provider dependency must declare a package");
+    false
+}
+
 machine child_reason(
     result: |children|::Result
 ) -> @[u8] {
@@ -1926,7 +1944,12 @@ machine evaluate_selected(
     terminates?
     crashes? Trap
 {
-    clear_slot(child, slot);
+    // Only the outer batch can supply installed entry evidence. Nested
+    // evaluations use the same scratch pages without writing these slots.
+    match child.scopes.depth == 0 {
+        true -> clear_slot(child, slot),
+        false -> {}
+    };
     |requirements|::clear(@mutable child.native_queue);
     child.measured.record = |measurement|::Record::Pending;
     child.query.trace = |tracked|::Trace { .. };
@@ -1943,7 +1966,7 @@ machine evaluate_selected(
                         "build.omg",
                         target,
                         Supply::None,
-                        @child.cursor.inventory.arguments,
+                        @child.inventory.arguments,
                         @mutable child.inputs,
                         @mutable child.frontend_workspace,
                         @mutable child.publication,
@@ -1971,7 +1994,7 @@ machine evaluate_selected(
                         @library.bytes[..used],
                         @library.batch.members[..count],
                         target,
-                        @child.cursor.inventory.arguments,
+                        @child.inventory.arguments,
                         @mutable child.inputs,
                         @mutable child.frontend_workspace,
                         @mutable child.publication,
@@ -1996,7 +2019,12 @@ machine evaluate_selected(
                                         @child.inputs.pool[..extent]
                                     )
                             };
-                            child.entries[slot] = evidence;
+                            match child.scopes.depth == 0 {
+                                true -> {
+                                    child.entries[slot] = evidence;
+                                },
+                                false -> {}
+                            };
                             // Keep one consumption across all Product queries and native
                             // formations, including declarations that never paused.
                             match result in |initial|::Invocation::Query || child.execution.dependencies.native.formation_count != 0 {
@@ -2034,7 +2062,12 @@ machine evaluate_selected(
                                         result,
                                         child
                                     );
-                                    child.leaves[slot] = saved;
+                                    match child.scopes.depth == 0 {
+                                        true -> {
+                                            child.leaves[slot] = saved;
+                                        },
+                                        false -> {}
+                                    };
                                     transition saved in |leaf|::Result::Invalid {
                                         true -> BuildInputResult::InvalidSelection,
                                         false -> outcome
@@ -2073,7 +2106,12 @@ machine evaluate_selected(
                                                 resumed,
                                                 child
                                             );
-                                            child.leaves[slot] = saved;
+                                            match child.scopes.depth == 0 {
+                                                true -> {
+                                                    child.leaves[slot] = saved;
+                                                },
+                                                false -> {}
+                                            };
                                             transition saved in |leaf|::Result::Invalid {
                                                 true -> BuildInputResult::InvalidSelection,
                                                 false -> completed
@@ -2108,12 +2146,14 @@ machine retain_leaf(
 ) -> |leaf|::Result
     crashes? Trap
 {
+    let depth: u64 = child.scopes.depth;
     let extent: u64 = child.inputs.prepared.byte_count;
     let live: u64 = child.inputs.prepared.file_count;
     let size: u64 = child.inputs.source_length;
     let queries: u64 = child.query.trace.count;
     transition {
-        slot >= child.seeds.length || child.cursor.slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
+        depth >= child.cursors.length || slot >= child.seeds.length -> |leaf|::Result::Invalid,
+        child.cursors[depth].slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
         live == 0 || live > child.inputs.files.length || size == 0 || size > extent || extent > child.inputs.pool.length -> |leaf|::Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> |leaf|::Result::Pending,
         child.execution.dependencies.native.formation_count != 0 -> {
@@ -2138,7 +2178,12 @@ machine retain_leaf(
                         |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
                         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                     };
-                    child.seeds[slot] = seed;
+                    match depth == 0 && slot < child.seeds.length {
+                        true -> {
+                            child.seeds[slot] = seed;
+                        },
+                        false -> {}
+                    };
                     // The declaration anchors are tied to this snapshot. A separate
                     // evaluation receipt still has to bind the executed subset.
                     let record: |measurement|::Record = |measurement|::capture(
@@ -2203,23 +2248,32 @@ machine retain_leaf(
                                                 |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                                             }
                                     };
-                                    child.seeds[slot] = seed;
-                                    |leaf|::retain(
-                                        slot,
-                                        child.cursor.marker,
-                                        child.cursor.member,
-                                        evidence,
-                                        seed,
-                                        roots,
-                                        result,
-                                        @child.execution.dependencies,
-                                        queries,
-                                        product_files,
-                                        @child.execution.product_text[..],
-                                        |hosted|::HostTarget::profile(),
-                                        @mutable child.manifest,
-                                        @mutable child.plan
-                                    )
+                                    match depth == 0 && slot < child.seeds.length {
+                                        true -> {
+                                            child.seeds[slot] = seed;
+                                        },
+                                        false -> {}
+                                    };
+                                    transition depth < child.cursors.length {
+                                        false -> |leaf|::Result::Invalid,
+                                        true ->
+                                            |leaf|::retain(
+                                                slot,
+                                                child.cursors[depth].marker,
+                                                child.cursors[depth].member,
+                                                evidence,
+                                                seed,
+                                                roots,
+                                                result,
+                                                @child.execution.dependencies,
+                                                queries,
+                                                product_files,
+                                                @child.execution.product_text[..],
+                                                |hosted|::HostTarget::profile(),
+                                                @mutable child.manifest,
+                                                @mutable child.plan
+                                            )
+                                    }
                                 }
                             }
                         }
@@ -2314,14 +2368,16 @@ machine capture_error(
                 |local_child|::Result::Capacity -> "local dependency exceeds hosted storage",
                 _ -> "invalid local dependency inventory"
             },
+        |acquisition|::Result::Cycle -> "cyclic package dependency",
+        |acquisition|::Result::Changed -> "dependency Build input changed during capture",
         |acquisition|::Result::Capacity -> "dependency locator exceeds hosted storage",
         |acquisition|::Result::UnsupportedSource -> "unsupported dependency source",
         _ -> "invalid registration on the completed Build"
     }
 }
 
-// Only one child owns the reusable pages. Check and retain its issued
-// marker, path and name before a sibling can overwrite those pages.
+// Each return checks the exact issued batch before its parent can
+// consume the suspended cursor. Only the outer batch survives this walk.
 machine visit_children(
     command: SourceCommand,
     path: @[u8],
@@ -2331,8 +2387,7 @@ machine visit_children(
     base_dir: @[u8],
     host: @|requests|::Host,
     library: @mutable |bundled|::Workspace,
-    child: @mutable ChildWorkspace,
-    slot: u64
+    child: @mutable ChildWorkspace
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -2340,68 +2395,233 @@ machine visit_children(
     crashes? Trap
     crashes? Abort
 {
-    let invalid: @[u8] = "invalid registration on the completed Build";
+    let depth: u64 = child.scopes.depth;
+    let slot: u64 = child.candidates.pending;
+    let count: u64 = match depth == 0 {
+        true -> host.registrations.count,
+        false -> child.nested.registrations.count
+    };
     transition {
-        slot != child.candidates.pending -> fail_child(command, path, invalid),
-        slot == host.registrations.count -> true,
-        slot >= host.registrations.count || slot >= host.dependencies.length || slot >= host.issued.length -> fail_child(command, path, invalid),
+        slot > count -> fail_child(command, path, "invalid registration on the completed Build"),
+        depth >= child.cursors.length -> fail_child(command, path, "dependency chain exceeds hosted storage"),
+        slot == count && depth == 0 -> true,
+        slot == count -> {
+            let joined: |scope|::Return = |scope|::leave(
+                @mutable child.scopes,
+                @mutable child.nested,
+                @mutable child.candidates,
+                @mutable child.execution.product_text[..]
+            );
+            transition joined {
+                |scope|::Return::Invalid -> fail_child(command, path, "invalid nested dependency return"),
+                |scope|::Return::Refused { reason } -> fail_child(command, path, child_reason(reason)),
+                |scope|::Return::Joined { result, length } -> {
+                    transition {
+                        length > child.execution.product_text.length -> fail_child(command, path, "invalid nested package name"),
+                        child.scopes.depth != 0 && !|scope|::project(@child.scopes, @mutable child.nested) ->
+                            fail_child(command, path, "invalid parent registration"),
+                        !finish_child(command, path, host, result, count - slot, length, child) -> false,
+                        _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
+                    }
+                }
+            }
+        },
         _ -> {
-            let first: u64 = host.dependencies[slot].locator.offset;
-            let length: u64 = host.dependencies[slot].locator.length;
-            transition first <= host.used && length > 0 && length <= host.used - first && host.used <= host.text.length {
-                false -> fail_child(command, path, invalid),
-                true -> {
-                    let name: @[u8] = @host.text[first..first + length];
-                    // Development builds use the host profile to capture the
-                    // installed library. The child runs for the requested target.
-                    let selected: |acquisition|::Result = blocks? |acquisition|::capture(
-                        host,
-                        slot,
-                        requester,
-                        root,
-                        base_dir,
-                        |hosted|::HostTarget::profile(),
-                        "",
-                        @mutable child.cursor,
-                        library,
-                        @mutable child.frontend_workspace.parsed,
-                        @mutable child.inputs,
-                        @mutable child.candidates
-                    );
-                    transition selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
-                        false -> fail_child(command, name, capture_error(selected)),
+            let selected: |acquisition|::Result = blocks? select_child(command, path, requester, root, base_dir, host, library, child, slot);
+            let accepted: bool = match selected {
+                |acquisition|::Result::Reused { result } -> {
+                    match depth == 0 {
+                        true -> clear_slot(child, slot),
+                        false -> {}
+                    };
+                    finish_child(command, path, host, result, 0, |children|::package_length(result), child)
+                },
+                _ -> {
+                    match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
+                        false -> false,
                         true -> {
                             let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
-                            transition needs_children(outcome) {
-                                false -> {
-                                    report_child(command, name, outcome, child);
-                                    false
-                                },
-                                true -> {
-                                    let retained: |children|::Result = match outcome {
-                                        BuildInputResult::Activation { result,.. } ->
-                                            |acquisition|::retain(
-                                                host,
-                                                result,
-                                                |installed|::pending(@child.execution.dependencies),
-                                                @child.execution.product_text[..],
-                                                @mutable child.cursor,
-                                                @mutable child.candidates
-                                            ),
-                                        _ -> |children|::Result::InvalidReturn
-                                    };
-                                    transition retained {
-                                        |children|::Result::Retained ->
-                                            blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, slot + 1),
-                                        |children|::Result::NotPackage -> fail_child(command, name, "dependency Build did not return a package"),
-                                        |children|::Result::NeedsDependencies -> fail_child(command, name, "dependency Build requires its own prepared inputs"),
-                                        _ -> fail_child(command, name, child_reason(retained))
-                                    }
-                                }
-                            }
+                            accept_child(command, path, host, outcome, child)
                         }
                     }
                 }
+            };
+            transition accepted {
+                false -> false,
+                true -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
+            }
+        }
+    }
+}
+
+machine select_child(
+    command: SourceCommand,
+    path: @[u8],
+    requester: |acquisition|::Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    host: @|requests|::Host,
+    library: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    slot: u64
+) -> |acquisition|::Result
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let depth: u64 = child.scopes.depth;
+    let issuer: @|requests|::Host = match depth == 0 {
+        true -> host,
+        false -> @child.nested
+    };
+    let invalid: @[u8] = "invalid registration on the completed Build";
+    transition {
+        slot >= issuer.dependencies.length || depth >= child.cursors.length -> {
+            _ = fail_child(command, path, invalid);
+            |acquisition|::Result::InvalidRequest
+        },
+        _ -> {
+            child.cursors[depth].selected = |requests|::Source::Unknown;
+            let selected: |acquisition|::Result = blocks? |acquisition|::capture(
+                issuer,
+                slot,
+                requester,
+                root,
+                base_dir,
+                @child.scopes,
+                @mutable child.execution.product_text[..],
+                |hosted|::HostTarget::profile(),
+                "",
+                @child.inventory,
+                @mutable child.cursors[depth],
+                library,
+                @mutable child.frontend_workspace.parsed,
+                @mutable child.inputs,
+                @mutable child.candidates
+            );
+            let pos: u64 = issuer.dependencies[slot].locator.offset;
+            let length: u64 = issuer.dependencies[slot].locator.length;
+            match {
+                selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled || selected in |acquisition|::Result::Reused -> {},
+                pos > issuer.text.length || length > issuer.text.length - pos -> {
+                    _ = fail_child(command, path, invalid);
+                },
+                _ -> {
+                    _ = fail_child(command, @issuer.text[pos..pos + length], capture_error(selected));
+                }
+            };
+            selected
+        }
+    }
+}
+
+machine accept_child(
+    command: SourceCommand,
+    path: @[u8],
+    host: @|requests|::Host,
+    outcome: BuildInputResult,
+    child: @mutable ChildWorkspace
+) -> bool
+    reaches |process|::StandardError
+{
+    let depth: u64 = child.scopes.depth;
+    let slot: u64 = child.candidates.pending;
+    let issuer: @|requests|::Host = match depth == 0 {
+        true -> host,
+        false -> @child.nested
+    };
+    transition {
+        depth >= child.cursors.length || slot >= issuer.dependencies.length -> fail_child(command, path, "invalid dependency depth"),
+        _ -> {
+            let pos: u64 = issuer.dependencies[slot].locator.offset;
+            let size: u64 = issuer.dependencies[slot].locator.length;
+            transition {
+                pos > issuer.used || size > issuer.used - pos || issuer.used > issuer.text.length -> fail_child(command, path, "invalid dependency locator"),
+                !needs_children(outcome) -> {
+                    report_child(command, @issuer.text[pos..pos + size], outcome, child);
+                    false
+                },
+                _ -> {
+                    transition outcome {
+                        BuildInputResult::Activation { result,.. } -> {
+                            let name: @[u8] = @issuer.text[pos..pos + size];
+                            let pending: u64 = |installed|::pending(@child.execution.dependencies);
+                            transition {
+                                |children|::package_length(result) == 0 -> refuse_non_package(command),
+                                pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
+                                !(child.cursors[depth].selected in |requests|::Source::Path) ->
+                                    fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
+                                child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
+                                    fail_child(command, name, "invalid nested dependency owner"),
+                                _ -> {
+                                    transition |acquisition|::descend(
+                                            @child.cursors[depth],
+                                            @child.execution.dependencies.host,
+                                            result,
+                                            @child.execution.product_text[..],
+                                            @mutable child.candidates,
+                                            @mutable child.scopes
+                                        ) {
+                                        |scope|::Step::Cycle -> fail_child(command, name, "cyclic package dependency"),
+                                        |scope|::Step::Capacity -> fail_child(command, name, "nested dependencies exceed hosted storage"),
+                                        |scope|::Step::Invalid -> fail_child(command, name, "invalid nested package return"),
+                                        |scope|::Step::Entered -> {
+                                            transition |scope|::project(@child.scopes, @mutable child.nested) {
+                                                false -> fail_child(command, path, "invalid nested dependency registrations"),
+                                                true -> true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Called only for a leaf or after checking every dependency of this return.
+machine finish_child(
+    command: SourceCommand,
+    path: @[u8],
+    host: @|requests|::Host,
+    result: |initial|::Invocation,
+    outstanding: u64,
+    length: u64,
+    child: @mutable ChildWorkspace
+) -> bool
+    reaches |process|::StandardError
+{
+    let depth: u64 = child.scopes.depth;
+    let issuer: @|requests|::Host = match depth == 0 {
+        true -> host,
+        false -> @child.nested
+    };
+    transition {
+        depth >= child.cursors.length || length > child.execution.product_text.length -> fail_child(command, path, "invalid dependency return"),
+        _ -> {
+            let retained: |children|::Result = |acquisition|::retain(
+                issuer,
+                result,
+                outstanding,
+                @child.execution.product_text[..length],
+                @mutable child.cursors[depth],
+                @mutable child.candidates
+            );
+            transition retained {
+                |children|::Result::Retained -> {
+                    transition |checked|::remember(@mutable child.scopes.completed, child.cursors[depth].key, result, @child.execution.product_text[..length]) {
+                        true -> true,
+                        false -> fail_child(command, path, "local dependency declarations exceed hosted storage")
+                    }
+                },
+                |children|::Result::NotPackage -> refuse_non_package(command),
+                _ -> fail_child(command, path, child_reason(retained))
             }
         }
     }
@@ -2459,24 +2679,24 @@ machine continue_build(
                 _ -> |planner|::manifest_directory_slice(manifest)
             };
             let host: @|requests|::Host = @runtime.dependencies.host;
-            child.cursor.inventory.count = 0;
-            child.cursor.inventory.used = 0;
-            child.cursor.inventory.arguments.cursor.count = 0;
-            child.cursor.inventory.arguments.cursor.used = 0;
-            child.cursor.inventory.issue = |capture|::Issue::None;
-            child.cursor.selected = |requests|::Source::Unknown;
+            child.inventory.count = 0;
+            child.inventory.used = 0;
+            child.inventory.arguments.cursor.count = 0;
+            child.inventory.arguments.cursor.used = 0;
+            child.inventory.issue = |capture|::Issue::None;
+            |scope|::reset(@mutable child.scopes);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
-            let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child, 0);
+            let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child);
             let next: Continuation = match complete {
                 false -> Continuation::Reported,
                 true -> {
-                    transition plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child) {
+                    match plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child) {
                         ChildStep::Refused { reason } -> {
                             source_error(command, "", path, "", ": ", reason);
                             Continuation::Reported
                         },
                         ChildStep::Joined { count } -> {
-                            transition {
+                            match {
                                 runtime.dependencies.query_serial != 0 || runtime.dependencies.groups.count != 0 || runtime.dependencies.providers.count != 0 || runtime.dependencies.native.count != 0 -> {
                                     source_error(command, "", path, "", ": ", "unresolved Build requests on preparing stage");
                                     Continuation::Reported
@@ -2489,7 +2709,7 @@ machine continue_build(
             };
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
             |installed|::clear(@mutable child.execution.dependencies);
-            child.cursor.selected = |requests|::Source::Unknown;
+            |scope|::reset(@mutable child.scopes);
             match next in Continuation::Joined {
                 true -> {},
                 false -> {
