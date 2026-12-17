@@ -1,0 +1,104 @@
+// Parent facade wiring all 10 Stage 02 `names` child subpackages into `stage02_names`.
+
+use {stage02_blocks_and_spelled_integers}/spelled_integer_carriers.omg as n_spelled;
+use {stage02_body_expression_symbols}/body_expression_symbols.omg as n_body;
+use {stage02_clause_resolution}/domain_zero_gates.omg as n_clause;
+use {stage02_declaration_targets_and_domains}/domain_homes_and_static_namespaces.omg as n_decl;
+use {stage02_namespace_resolution}/declaration_and_trait_scopes.omg as n_nsres;
+use {stage02_namespace_validation}/evidence_and_imports.omg as n_nsval;
+use {stage02_runtime_callables_and_predicates}/type_predicates.omg as n_pred;
+use {stage02_tables}/handle_map.omg as n_tab;
+use {stage02_top_level_declarations}/declaration_child_matching.omg as n_top;
+use {stage02_type_reference_resolution}/trait_slot_classification.omg as n_tref;
+
+public machine names_spelled_integer_bits(
+    spelling: @[u8]
+) -> u32 {
+    let m: |n_spelled|::SpelledIntegerMatch = |n_spelled|::classify_spelled_integer_name(spelling);
+    m.bit_width
+}
+
+public machine names_should_try_nested_receiver_call_fallback(
+    normalized_found: bool,
+    target_valid: bool,
+    needs_declared_projection: bool,
+    chain_len: u64
+) -> bool {
+    |n_body|::should_try_nested_receiver_call_fallback(normalized_found, target_valid, needs_declared_projection, chain_len)
+}
+
+public machine names_membership_gates_zero(
+    has_membership_fact: bool,
+    all_memberships_admit_zero: bool
+) -> bool {
+    let summary: |n_clause|::DeclarationFactSummary = |n_clause|::DeclarationFactSummary {
+        has_membership_fact: has_membership_fact,
+        all_memberships_admit_zero: all_memberships_admit_zero,
+        expression_fact_start: 0u32,
+        expression_fact_count: 0u32,
+        first_variant_fact_start: 0u32,
+        first_variant_fact_count: 0u32
+    };
+    let nodes: [|n_clause|::ZeroFoldExpressionNode; 1] = [|n_clause|::ZeroFoldExpressionNode { node_kind: 0u32, symbol: 0u32, integer_value: 0i64, boolean_value: false, binary_operator: 0u32, left_expression: 0u32, right_expression: 0u32 }];
+    let fields: [u32; 1] = [0u32];
+    let facts: [u32; 1] = [0u32];
+    |n_clause|::evaluate_data_zero_gate(summary, @nodes[0u64..0u64], @fields[0u64..0u64], @facts[0u64..0u64])
+}
+
+public machine names_validate_content_projection_home(
+    is_content_projection: bool,
+    resolved_domain_symbol: u32,
+    same_source_package: bool
+) -> u32 {
+    |n_decl|::validate_content_projection_home(is_content_projection, resolved_domain_symbol, same_source_package)
+}
+
+public machine names_lookup_single_trait_requirement_symbol(
+    requirement_symbol: u32,
+    owner_trait_symbol: u32,
+    name_hash: u64,
+    query_name_hash: u64
+) -> u32 {
+    let entries: [|n_nsres|::TraitRequirementEntry; 1] = [|n_nsres|::TraitRequirementEntry { requirement_symbol: requirement_symbol, owner_trait_symbol: owner_trait_symbol, name_hash: name_hash, source_is_selected: true }];
+    let res: |n_nsres|::RequirementLookupResult = |n_nsres|::lookup_trait_lexical_requirement(@entries[..], owner_trait_symbol, query_name_hash);
+    res.selected_requirement
+}
+
+public machine names_should_register_file_import(
+    has_non_product_qualifier: bool,
+    has_code_qualifier: bool,
+    is_build_dependency_scope: bool
+) -> bool {
+    |n_nsval|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
+}
+
+public machine names_expr_has_type_role(
+    expression_kind: u32,
+    symbol_kind: u32
+) -> bool {
+    let rows: [|n_pred|::PredicateExpressionRow; 1] = [|n_pred|::PredicateExpressionRow { expression_kind: expression_kind, left_child: 0u32, right_child: 0u32, symbol: 1u32, symbol_kind: symbol_kind, is_single_builtin_spelling: false }];
+    let bitmap: [u64; 1] = [0u64];
+    |n_pred|::has_type_role(@rows[..], @bitmap[..], 0u32)
+}
+
+public machine names_handle_key_lt(
+    a_idx: u32,
+    a_gen: u32,
+    b_idx: u32,
+    b_gen: u32
+) -> bool {
+    |n_tab|::hkey_lt(|n_tab|::HandleKey { arena_index: a_idx, generation: a_gen }, |n_tab|::HandleKey { arena_index: b_idx, generation: b_gen })
+}
+
+public machine names_expected_trait_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    |n_top|::expected_trait_or_callable_binder_kind(binder_kind)
+}
+
+public machine names_classify_trait_slot_flags(
+    parameter_kind: u32,
+    const_names_trait: bool
+) -> u8 {
+    |n_tref|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
+}
