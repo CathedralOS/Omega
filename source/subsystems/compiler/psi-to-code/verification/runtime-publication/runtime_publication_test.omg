@@ -1,5 +1,6 @@
 use publication.omg as pub_mod;
 use runtime_provisions.omg as rp;
+use runtime_publication_entrypoints.omg as entrypoints;
 
 public trait RuntimePublicationTests {
     machine run()
@@ -575,4 +576,20 @@ public machine test_sorted_component_index_and_external_binding_index()
     let unsorted_ext: [|rp|::ExternalBindingTargetRow; 3] = [ext_rows[0u64], ext_rows[6u64], ext_rows[1u64]];
     let e7_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@unsorted_ext[..], 100u64, 7u64);
     require_true(e7_srt.status == |rp|::PROV_ERR_AMBIGUOUS_CALLING_APP);
+}
+
+public machine test_wired_all_runtime_publication_entrypoints()
+    satisfies RuntimePublicationTests::run
+    crashes? Trap
+{
+    let d1: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let d2: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    require_true(|entrypoints|::runtime_publication_digest32_eq(d1, d1));
+    require_true(!|entrypoints|::runtime_publication_digest32_eq(d1, d2));
+    require_true(|entrypoints|::runtime_publication_is_power_of_two_u32(16u32));
+    require_true(!|entrypoints|::runtime_publication_is_power_of_two_u32(0u32));
+    require_true(!|entrypoints|::runtime_publication_should_retain_host_provision(|rp|::EXEC_KIND_COMPILER_BUILTIN_FIXED_ACTIVATION));
+    let sorted_ids: [u64; 2] = [10u64, 20u64];
+    require_true(|entrypoints|::runtime_publication_lookup_unique_boundary_sorted(@sorted_ids[..], 20u64) == |rp|::PROV_OK);
+    require_true(|entrypoints|::runtime_publication_lookup_unique_boundary_sorted(@sorted_ids[..], 99u64) == |rp|::PROV_ERR_MISSING_BOUNDARY);
 }

@@ -1,5 +1,6 @@
 use pgo_layout.omg as pgo;
 use branch_flip.omg as bflip;
+use pgo_layout_entrypoints.omg as entrypoints;
 
 public trait PgoLayoutTests {
     machine run()
@@ -1649,4 +1650,16 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
     );
     require_ok(mid_result.order_len == 3u64 && mid_result.flipped_count == 0u64 && !flipped_out[0u64]);
     require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+}
+
+public machine test_wired_all_pgo_layout_entrypoints()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    require_ok(|entrypoints|::pgo_layout_invert_predicate(|bflip|::PRED_NON_ZERO_V1) == |bflip|::PRED_ZERO_V1);
+    require_ok(|entrypoints|::pgo_layout_invert_predicate(|bflip|::PRED_INVALID) == |bflip|::PRED_INVALID);
+    require_ok(|entrypoints|::pgo_layout_family_for_predicate(|bflip|::PRED_ZERO_V1) == |bflip|::FAMILY_CONDITIONAL_BRANCH_ZERO);
+    require_ok(|entrypoints|::pgo_layout_is_cold_control(|pgo|::CONTROL_CRASH));
+    require_ok(!|entrypoints|::pgo_layout_is_cold_control(|pgo|::CONTROL_RETURN));
+    require_ok(|entrypoints|::pgo_layout_is_exiting_control(|pgo|::CONTROL_RETURN));
 }

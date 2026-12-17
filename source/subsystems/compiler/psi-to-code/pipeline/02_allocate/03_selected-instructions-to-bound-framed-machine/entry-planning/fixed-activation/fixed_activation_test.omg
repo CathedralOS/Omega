@@ -1,5 +1,6 @@
 use fixed_activation.omg as fa;
 use import_recipes.omg as imp;
+use fixed_activation_entrypoints.omg as entrypoints;
 
 public trait FixedActivationTests {
     machine run()
@@ -607,4 +608,21 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
         @mutable sites[..]
     );
     assert_eq_u64(bad_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+}
+
+public machine test_wired_all_fixed_activation_entrypoints()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+{
+    let empty: |fa|::FixedActivationLayout = |entrypoints|::fixed_activation_empty_layout();
+    assert_eq_u64(empty.stack_top, 0u64);
+
+    let aligned: |fa|::CheckedU64 = |entrypoints|::fixed_activation_checked_next_multiple_of_u64(17u64, 16u64);
+    assert_true(aligned.ok && aligned.value == 32u64);
+
+    let bad_align: |fa|::CheckedU64 = |entrypoints|::fixed_activation_checked_next_multiple_of_u64(17u64, 0u64);
+    assert_true(!bad_align.ok);
+
+    let empty_imp: |imp|::ImportBodyResources = |entrypoints|::fixed_activation_empty_import_resources();
+    assert_eq_u64(empty_imp.local_stack_bytes, 0u64);
 }

@@ -1,0 +1,32 @@
+// Canonical package entrypoint facade for fixed-activation.
+// Wires fixed_activation and import_recipes through one package boundary.
+
+use fixed_activation.omg;
+use import_recipes.omg;
+
+public machine fixed_activation_empty_layout(
+) -> |fixed_activation|::FixedActivationLayout {
+    |fixed_activation|::empty_layout()
+}
+
+public machine fixed_activation_checked_next_multiple_of_u64(
+    value: u64,
+    align: u64
+) -> |fixed_activation|::CheckedU64 {
+    |fixed_activation|::checked_next_multiple_of_u64(value, align)
+}
+
+public machine fixed_activation_empty_import_resources(
+) -> |import_recipes|::ImportBodyResources {
+    |import_recipes|::empty_import_resources()
+}
+
+public machine fixed_activation_plan_import_program(
+    expected_target_key: u64,
+    object_format: u64,
+    arch: u64,
+    inputs: @[|import_recipes|::ImportLocatorRow],
+    out_retained: @mutable [u64]
+) -> |import_recipes|::ImportProgramPlanResult {
+    |import_recipes|::plan_import_program(expected_target_key, object_format, arch, inputs, out_retained)
+}

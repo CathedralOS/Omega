@@ -1,0 +1,39 @@
+// Canonical package entrypoint facade for post-allocation-manifest.
+// Wires post_allocation_invariants and post_allocation_manifest through one package boundary.
+
+use post_allocation_invariants.omg as invariants;
+use post_allocation_manifest.omg as manifest;
+
+public machine post_allocation_verify_program_function_alignment(
+    selected_machines: @[u64],
+    range_machines: @[u64],
+    home_machines: @[u64]
+) -> |invariants|::InvariantOutcome {
+    |invariants|::verify_program_function_alignment(selected_machines, range_machines, home_machines)
+}
+
+public machine post_allocation_footprints_intersect(
+    a: |invariants|::ViewFootprintMask,
+    b: |invariants|::ViewFootprintMask
+) -> bool {
+    |invariants|::footprints_intersect(a, b)
+}
+
+public machine post_allocation_reconstruct_manifest_statistics(
+    roots: |manifest|::ManifestRoots,
+    transformations: @[u8],
+    assigned_views: @[u16],
+    overflow_scratch: @mutable [u16]
+) -> |manifest|::ManifestStatistics {
+    |manifest|::reconstruct_manifest_statistics(roots, transformations, assigned_views, overflow_scratch)
+}
+
+public machine post_allocation_resolve_structural_use_reload(
+    entries: @[|manifest|::UseReloadEntry],
+    len: u64,
+    load_ids: @[u32]
+) -> |manifest|::SlotLookupOutcome
+    requires len <= entries.length
+{
+    |manifest|::resolve_structural_use_reload(entries, len, load_ids)
+}

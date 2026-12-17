@@ -2,6 +2,7 @@
 
 use frame_protocol.omg as fp;
 use physical_stack_demand.omg as sd;
+use frame_protocol_entrypoints.omg as entrypoints;
 
 public trait FrameProtocolTests {
     machine run()
@@ -1203,4 +1204,15 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
     expect(x64_res.status == |sd|::STACK_OK && x64_res.function_count == 2u64);
     expect(out_fns[0u64].local_peak_bytes == 720u64 && !out_fns[0u64].has_hosted_instruction);
     expect(out_fns[1u64].local_peak_bytes == 48u64 && !out_fns[1u64].has_hosted_instruction);
+}
+
+public machine test_wired_all_frame_protocol_entrypoints()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    expect(|entrypoints|::frame_protocol_argument_register_count(|fp|::ABI_SYSV_AMD64) > 0u64);
+    expect(|entrypoints|::frame_protocol_codec_for_abi(|fp|::ABI_DARWIN_AAPCS64) == |fp|::CODEC_AARCH64);
+    expect(|entrypoints|::frame_protocol_continuation_admits_custody(|fp|::CODEC_AARCH64, |fp|::CUSTODY_SAVED_LINK_SLOT));
+    expect(|entrypoints|::frame_protocol_architecture_linkage_bytes(|sd|::ARCH_X86_64) == 8u32);
+    expect(|entrypoints|::frame_protocol_architecture_linkage_bytes(|sd|::ARCH_AARCH64) == 0u32);
 }
