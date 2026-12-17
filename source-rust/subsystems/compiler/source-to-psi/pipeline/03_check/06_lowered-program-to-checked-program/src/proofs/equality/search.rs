@@ -49,6 +49,19 @@ pub(crate) fn prove_under(
     )
 }
 
+pub(super) struct ExpansionAttempts {
+    offsets: Vec<u32>,
+    laws: Vec<Distribution>,
+}
+
+impl ExpansionAttempts {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &[Distribution]> {
+        self.offsets
+            .windows(2)
+            .map(|span| &self.laws[span[0] as usize..span[1] as usize])
+    }
+}
+
 /// The distributivity laws each attempt may expand products under, in the
 /// order they are tried. The first attempt expands nothing, so a goal that
 /// regrouping and reordering already prove gets the same proof it had
@@ -58,10 +71,11 @@ pub(crate) fn prove_under(
 pub(super) fn expansion_attempts(
     arena: &TermArena,
     distributions: &[Distribution],
-) -> Vec<Vec<Distribution>> {
-    let mut attempts = vec![Vec::new()];
+) -> ExpansionAttempts {
+    let mut offsets = vec![0u32, 0u32];
+    let mut laws = Vec::new();
     if distributions.is_empty() {
-        return attempts;
+        return ExpansionAttempts { offsets, laws };
     }
     let same = |a: &Distribution, b: &Distribution| {
         arena.structurally_equal(a.outer, b.outer) && arena.structurally_equal(a.inner, b.inner)
@@ -84,20 +98,22 @@ pub(super) fn expansion_attempts(
         }
     }
     if directions.is_empty() {
-        attempts.push(one_way);
-        return attempts;
+        laws.extend_from_slice(&one_way);
+        offsets.push(u32::try_from(laws.len()).expect("expansion attempts fit in u32"));
+        return ExpansionAttempts { offsets, laws };
     }
+    laws.reserve(directions.len() * (one_way.len() + 1));
     for direction in &directions {
-        let mut attempt = one_way.clone();
-        attempt.extend(
+        laws.extend_from_slice(&one_way);
+        laws.extend(
             distributions
                 .iter()
                 .copied()
                 .filter(|law| same(law, direction)),
         );
-        attempts.push(attempt);
+        offsets.push(u32::try_from(laws.len()).expect("expansion attempts fit in u32"));
     }
-    attempts
+    ExpansionAttempts { offsets, laws }
 }
 
 /// Both sides of the goal and both endpoints of every citation are
@@ -340,7 +356,8 @@ pub(super) fn prove_as(
     // the search has spent it.
     let allowance = search_steps;
     let mut exhausted: Option<BudgetLimit> = None;
-    for distributions in expansion_attempts(env.arena, licenses.distributions) {
+    let attempts = expansion_attempts(env.arena, licenses.distributions);
+    for distributions in attempts.iter() {
         if !distributions.is_empty() {
             let expands = |arena: &TermArena, term| {
                 distributions
@@ -356,7 +373,7 @@ pub(super) fn prove_as(
         }
         let attempt_licenses = Licenses {
             operations: licenses.operations,
-            distributions: &distributions,
+            distributions,
             index_expansion_terms: licenses.index_expansion_terms,
         };
         if exhausted.is_none() {

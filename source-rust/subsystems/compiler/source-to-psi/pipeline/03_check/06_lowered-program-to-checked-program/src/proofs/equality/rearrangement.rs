@@ -562,19 +562,33 @@ pub(super) fn joined(
 }
 
 /// Removes one occurrence of each term in `taken` from `operands`, or returns `None`.
+pub(super) fn without_into(
+    arena: &TermArena,
+    operands: &[TermHandle],
+    taken: &[TermHandle],
+    out: &mut Vec<TermHandle>,
+) -> bool {
+    out.clear();
+    out.extend_from_slice(operands);
+    for &term in taken {
+        let Some(at) = out
+            .iter()
+            .position(|&operand| arena.structurally_equal(operand, term))
+        else {
+            return false;
+        };
+        out.remove(at);
+    }
+    true
+}
+
 pub(super) fn without(
     arena: &TermArena,
     operands: &[TermHandle],
     taken: &[TermHandle],
 ) -> Option<Vec<TermHandle>> {
-    let mut rest = operands.to_vec();
-    for &term in taken {
-        let at = rest
-            .iter()
-            .position(|&operand| arena.structurally_equal(operand, term))?;
-        rest.remove(at);
-    }
-    Some(rest)
+    let mut rest = Vec::with_capacity(operands.len());
+    without_into(arena, operands, taken, &mut rest).then_some(rest)
 }
 
 /// Maximal chain of a commutative, associative operation with its path and operands.
@@ -649,6 +663,15 @@ pub(super) fn arrangements(
         });
     }
     let mut products: Vec<License> = Vec::new();
+    let mut first: Vec<TermHandle> = Vec::new();
+    let mut op_factors: Vec<TermHandle> = Vec::new();
+    let mut scale_buf: Vec<TermHandle> = Vec::new();
+    let mut scale_offsets: Vec<u32> = Vec::new();
+    let mut scale_values: Vec<TermHandle> = Vec::new();
+    let mut rest: Vec<TermHandle> = Vec::new();
+    let mut wanted: Vec<TermHandle> = Vec::new();
+    let mut have_factors: Vec<TermHandle> = Vec::new();
+    let mut left_scratch: Vec<TermHandle> = Vec::new();
     for law in distributions {
         if !arena.structurally_equal(law.inner, operation) {
             continue;
@@ -668,42 +691,47 @@ pub(super) fn arrangements(
             continue;
         }
         products.push(*product);
-        let factors = |arena: &TermArena, term| {
-            let mut factors = Vec::new();
-            chain(arena, product.operation, term, &mut factors);
-            factors
-        };
-        let first = factors(arena, parts[0]);
-        let mut scales: Vec<Vec<TermHandle>> = Vec::new();
+        first.clear();
+        chain(arena, product.operation, parts[0], &mut first);
+        scale_offsets.clear();
+        scale_offsets.push(0u32);
+        scale_values.clear();
         for &operand in &found.operands {
             // Extra factors in this operand beyond `parts[0]`'s factors.
-            let Some(mut scale) = without(arena, &factors(arena, operand), &first) else {
-                continue;
-            };
-            scale.sort_by(|&a, &b| order(arena, a, b));
-            let known = |known: &Vec<TermHandle>| {
-                known.len() == scale.len()
-                    && known
-                        .iter()
-                        .zip(&scale)
-                        .all(|(&a, &b)| arena.structurally_equal(a, b))
-            };
-            if scale.is_empty() || scales.iter().any(known) {
+            op_factors.clear();
+            chain(arena, product.operation, operand, &mut op_factors);
+            if !without_into(arena, &op_factors, &first, &mut scale_buf) {
                 continue;
             }
-            // Require every part multiplied by `scale` to appear as its own operand.
-            let mut rest = found.operands.clone();
+            scale_buf.sort_by(|&a, &b| order(arena, a, b));
+            let already_known = scale_offsets.windows(2).any(|span| {
+                let known = &scale_values[span[0] as usize..span[1] as usize];
+                known.len() == scale_buf.len()
+                    && known
+                        .iter()
+                        .zip(&scale_buf)
+                        .all(|(&a, &b)| arena.structurally_equal(a, b))
+            });
+            if scale_buf.is_empty() || already_known {
+                continue;
+            }
+            // Require every part multiplied by `scale_buf` to appear as its own operand.
+            rest.clear();
+            rest.extend_from_slice(&found.operands);
             let complete = parts.iter().all(|&part| {
-                let mut wanted = factors(arena, part);
-                wanted.extend(&scale);
+                wanted.clear();
+                chain(arena, product.operation, part, &mut wanted);
+                wanted.extend_from_slice(&scale_buf);
                 let at = rest.iter().position(|&candidate| {
-                    let have = factors(arena, candidate);
-                    have.len() == wanted.len()
-                        && without(arena, &have, &wanted).is_some_and(|left| left.is_empty())
+                    have_factors.clear();
+                    chain(arena, product.operation, candidate, &mut have_factors);
+                    have_factors.len() == wanted.len()
+                        && without_into(arena, &have_factors, &wanted, &mut left_scratch)
+                        && left_scratch.is_empty()
                 });
                 at.map(|at| rest.remove(at)).is_some()
             });
-            if complete && let Some(factor) = joined(arena, product.operation, &scale) {
+            if complete && let Some(factor) = joined(arena, product.operation, &scale_buf) {
                 let scaled = arena.apply_binary(product.operation, stated, factor);
                 arrangements.push(match joined(arena, operation, &rest) {
                     Some(rest) => (
@@ -713,7 +741,8 @@ pub(super) fn arrangements(
                     None => (scaled, vec![0, 1]),
                 });
             }
-            scales.push(scale);
+            scale_values.extend_from_slice(&scale_buf);
+            scale_offsets.push(u32::try_from(scale_values.len()).expect("scales fit in u32"));
         }
     }
     arrangements
