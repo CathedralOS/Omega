@@ -485,6 +485,33 @@ public machine call_arguments(
     }
 }
 
+// A whole move changes the owning place, not the reaching scalar or its
+// slot. Sums have no scalar slots here. Wire admission checks the vacant
+// destination, the exact storage type and the single live owner.
+machine move_fields(
+    locals: @mutable LocalFields,
+    source: u64,
+    destination: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > locals.fields.length -> false,
+        _ -> {
+            let index: u64 = remaining - 1;
+            match locals.fields[index].place == source {
+                true -> {
+                    locals.fields[index].place = destination;
+                },
+                false -> {}
+            };
+            move_fields(locals, source, destination, index)
+        }
+    }
+}
+
 public machine lower(
     arguments: @[u64],
     locals: @mutable LocalFields,
@@ -497,12 +524,14 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        // The reader proved a straight-line owned move and the
-        // destination's exact DiscardRoot. No storage escapes.
-        |body|::local_move(op.kind) -> FieldStep {
-                ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
+        |body|::local_move(op.kind) -> {
+            let count: u64 = locals.count;
+            FieldStep {
+                ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+                    || move_fields(locals, op.right, op.left, count)),
                 next_dest: dest
-            },
+            }
+        },
         !in_acyclic_entry && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,

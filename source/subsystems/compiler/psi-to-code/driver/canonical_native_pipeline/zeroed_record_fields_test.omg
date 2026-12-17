@@ -1133,10 +1133,9 @@ machine finish_owned_move(
     bufs.publish_input.machines[0].block_count = 3;
 }
 
-public machine test_owned_record_move_requires_the_destination_cleanup(
+machine prepare_owned_record_move(
     bufs: @mutable RecordFieldTestBufs
 )
-    satisfies RecordFieldTests::run
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1148,6 +1147,56 @@ public machine test_owned_record_move_requires_the_destination_cleanup(
     bufs.publish_input.struct_op_count = 1;
     require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 0, 0, 1) == 2);
     finish_owned_move(bufs);
+}
+
+public machine test_owned_record_read_follows_the_live_root_across_a_move(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_owned_record_move(bufs);
+    // Carry the local through the second jump and discard it on return.
+    bufs.publish_input.block_exts[0].block_slot = 2;
+    bufs.publish_input.struct_ops[3] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2,
+        id_b: 7,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 4;
+    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 2, scalar_type: |scalar_body|::unsigned_type(64) };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 5,
+        result: result,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 3,
+        ..
+    };
+    bufs.publish_input.op_count = 5;
+    bufs.publish_input.blocks.rows[2].op_count = 1;
+    bufs.publish_input.blocks.rows[2].exit = |scalar_body|::ScalarExit::Return { edge: 3, value: 2 };
+    bufs.publish_input.machines[0].result = result;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    // The old place was consumed, even though it has the identical type.
+    bufs.publish_input.struct_ops[3].id_a = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_ops[3].id_a = 2;
+    // Discharging on the jump is legal only without the subsequent read.
+    bufs.publish_input.block_exts[0].block_slot = 1;
+    require_ok(!admit_published(bufs, true));
+}
+
+public machine test_owned_record_move_requires_the_destination_cleanup(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_owned_record_move(bufs);
     require_ok(admit(bufs));
     bufs.publish_input.cleanup_actions[0].place_id = 1;
     require_ok(!admit_published(bufs, true));
