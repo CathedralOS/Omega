@@ -3153,7 +3153,7 @@ machine resolve_call_types(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let callee: u64 = call.callee.arena_index as u64;
-    let plain_types: bool = has_plain_call_types(resolved, symbol);
+    let plain_types: bool = has_plain_call_types(resolved, symbol) || |rside|::layout_builtin(resolved, symbol);
     let non_plain_args: bool = !plain_types && has_non_plain_call_args(resolved, symbol);
     transition {
         call.machine_arguments.count == 0 -> {},

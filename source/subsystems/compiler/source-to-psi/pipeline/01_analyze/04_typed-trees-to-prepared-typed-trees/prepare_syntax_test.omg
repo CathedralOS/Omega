@@ -1743,6 +1743,7 @@ public machine test_layout_query_requires_one_closed_type()
     let carrier: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, record, 0, 0);
     require_ok(query > 0 && record > 0 && (record as u64) <= typed.sym_types.length);
     typed.sym_types[(record - 1) as u64] = carrier;
+    typed.static_types[0] = carrier;
     typed.expr_types[1] = |tside|::TYPE_U64;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -1770,6 +1771,10 @@ public machine test_layout_query_requires_one_closed_type()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.specs.count == 0);
+    typed.static_types[0] = |tside|::TYPE_NONE;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
     typed.static_types[0] = |tside|::TYPE_BOOL;
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);

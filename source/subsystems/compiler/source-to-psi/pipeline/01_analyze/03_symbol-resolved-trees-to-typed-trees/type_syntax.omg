@@ -4838,6 +4838,19 @@ machine finish_expression_type(
                                     type_build_selection(source, tables, resolved, value, slot, span_start, span_end, typed),
                                 |projections|::selected(typed, resolved.expr_syms[slot]) || (contract_embed != 0 && resolved.expr_syms[slot] == contract_embed) ->
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
+                                |rside|::layout_builtin(resolved, resolved.expr_syms[slot]) -> {
+                                    // The query returns a byte count. Its separate operand
+                                    // is the declared type selected by the static argument.
+                                    let index: u64 = value.machine_arguments.start.arena_index as u64;
+                                    match value.machine_arguments.count == 1 && index > 0 && index <= resolved.static_syms.length && index <= typed.static_types.length {
+                                        true -> {
+                                            let operand: u32 = |type_declarations|::get_sym_type(typed, resolved.static_syms[index - 1]);
+                                            typed.static_types[index - 1] = operand;
+                                        },
+                                        false -> {}
+                                    };
+                                    |tside|::TYPE_U64
+                                },
                                 |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
                                     |tside|::TYPE_U64,
                                 atomic_call_return_type(source, tables, value.callee, typed) != |tside|::TYPE_NONE ->

@@ -1629,6 +1629,21 @@ public machine test_direct_application_lends_a_scalar_array_to_a_helper()
     require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_layout_queries_retain_their_checked_type_operands()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { transition size_of::<u32>() == 4 && align_of::<u16>() == 2 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0);
+    let missing: @[u8] = "machine main() { let bytes: u64 = size_of::<Missing>(); }";
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
+}
+
 public machine test_direct_application_measures_a_fixed_array()
     satisfies ResolvePipelineTests::run
     crashes? Trap
