@@ -1,0 +1,3328 @@
+/*
+place_aliasing_analysis.omg:
+1:1 Omega port of `PlaceAliasingFacts::analyze` (Steps 1-7), `PlaceMentionIndex::build`,
+`instruction_may_mutate_existing_memory`, and all 8 query methods in
+`instruction-selection/selection/structural/aggregates/place_aliasing.rs`,
+wiring `place_aliasing.omg` and `local_vector_and_fragment_compatibility.omg`.
+
+Zero `terminates?`: every scan, sort, binary search, and hop loop carries a
+proved `terminates by` bound.
+*/
+
+use local_vector_and_fragment_compatibility.omg as lvf;
+use place_aliasing.omg as pa;
+
+// -----------------------------------------------------------------------------
+// Function IR inputs for PlaceAliasingFacts::analyze
+// -----------------------------------------------------------------------------
+
+public data PaAccess [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public data PaMultiplicity [copy] {
+    case Unrestricted;
+    case Affine;
+    case Linear;
+}
+
+public data PaInstKind [copy] {
+    case PureScalar;
+    case PackedUnary;
+    case PackedBinary;
+    case PackedTernary;
+    case EstablishRecord;
+    case EstablishStructuralArray;
+    case StructuralLeafCopy;
+    case EstablishScalarArray;
+    case EstablishLocal;
+    case EstablishCase;
+    case StoreStructuralField;
+    case OtherPlaceWrite;
+    case EstablishReference;
+    case Call;
+    case NormalizedForeignCall;
+    case DirectScalarRead;
+    case StructuralReadNeedsHome;
+    case OpaqueMutating;
+}
+
+public data PaTermKind [copy] {
+    case Return;
+    case ReturnCleanup;
+    case Jump;
+    case Conditional;
+    case StructuralCase;
+    case InvokeNoNormal;
+    case ExternalCompletion;
+    case PrivilegeExit;
+    case Other;
+}
+
+public data PaFuncParam [copy] {
+    place_id: u32;
+    access: PaAccess;
+    multiplicity: PaMultiplicity;
+    is_view_descriptor: bool;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data PaCallArg [copy] {
+    place_id: u32;
+    access: PaAccess;
+    path_empty: bool;
+    indices_empty: bool;
+    source_byte_offset: u32;
+    fragment_compatible: bool;
+    has_access_binding: bool;
+}
+
+public data PaInstruction [copy] {
+    operation_id: u32;
+    kind: PaInstKind;
+    result_place_id: u32;
+    has_result_place: bool;
+    result_multiplicity: PaMultiplicity;
+    result_has_claims: bool;
+    result_has_quals: bool;
+    result_is_view_descriptor: bool;
+    result_byte_size: u32;
+    result_alignment: u16;
+    src_place_0: u32;
+    has_src_0: bool;
+    src_place_1: u32;
+    has_src_1: bool;
+    src_place_2: u32;
+    has_src_2: bool;
+    // Specific flags for LeafCopy / StoreStructuralField / EstablishReference / DirectScalarRead / Call.
+    is_ordinary_path: bool;
+    is_whole_ordinary_path: bool;
+    byte_offset: u32;
+    has_indices: bool;
+    is_streaming: bool;
+    is_owned_result_dest: bool;
+    is_field_none: bool;
+    is_shared_reference: bool;
+    direct_read_canonical: bool;
+    direct_read_size: u32;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data PaBlock [copy] {
+    block_index: u32;
+    is_entry_block: bool;
+    inst_start: u64;
+    inst_len: u64;
+    param_start: u64;
+    param_len: u64;
+    term_kind: PaTermKind;
+    // Plain jump target (`NONE_BLOCK` if absent or has bindings/cleanups).
+    plain_jump_target: u32;
+    target_0: u32;
+    target_1: u32;
+    // Return info for Step 6.
+    return_is_op_result: bool;
+    return_producer_op: u32;
+    return_place_id: u32;
+    return_needs_memory_home: bool;
+    // Extra terminator places (bindings, subject, cleanup calls, etc.).
+    term_place_start: u64;
+    term_place_len: u64;
+    term_mutated_start: u64;
+    term_mutated_len: u64;
+    term_home_start: u64;
+    term_home_len: u64;
+}
+
+public data PaFunctionInput [copy] {
+    has_structural: bool;
+    has_indirect_return: bool;
+    return_shape_byte_size: u32;
+    return_shape_alignment: u16;
+    return_placement_fragment_ok: bool;
+}
+
+// -----------------------------------------------------------------------------
+// Output facts table (`PlaceAliasingFacts`)
+// -----------------------------------------------------------------------------
+
+public data DeferredLocalAlias [copy] {
+    dest_place: u32;
+    establish_op: u32;
+    store_op: u32;
+    source_place: u32;
+}
+
+public data OpPlacePair [copy] {
+    operation_id: u32;
+    place_id: u32;
+}
+
+public data PointerBackedEntry [copy] {
+    place_id: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data PlaceAliasingFacts [copy] {
+    mutated: [u32; 128];
+    mutated_len: u64;
+    needs_memory_home: [u32; 128];
+    needs_memory_home_len: u64;
+    deferred_locals: [DeferredLocalAlias; 32];
+    deferred_len: u64;
+    overwritten_before_read: [OpPlacePair; 32];
+    overwritten_len: u64;
+    direct_indirect_return_records: [OpPlacePair; 32];
+    direct_return_len: u64;
+    same_block_unmutated_leaf_copies: [OpPlacePair; 32];
+    same_block_leaf_len: u64;
+    mention_entries: [|pa|::PlaceMentionEntry; 256];
+    mention_len: u64;
+    opaque_sites: [|pa|::OpaqueMentionSite; 64];
+    opaque_len: u64;
+    pred_counts: [u32; 32];
+    pred_count_len: u64;
+}
+
+public machine place_aliasing_facts_empty(
+) -> PlaceAliasingFacts {
+    mutable f: PlaceAliasingFacts;
+    f.mutated_len = 0u64;
+    f.needs_memory_home_len = 0u64;
+    f.deferred_len = 0u64;
+    f.overwritten_len = 0u64;
+    f.direct_return_len = 0u64;
+    f.same_block_leaf_len = 0u64;
+    f.mention_len = 0u64;
+    f.opaque_len = 0u64;
+    f.pred_count_len = 0u64;
+    f
+}
+
+// -----------------------------------------------------------------------------
+// Exhaustive mutation classification (`instruction_may_mutate_existing_memory`)
+// -----------------------------------------------------------------------------
+
+public machine instruction_may_mutate_existing_memory(
+    kind: PaInstKind
+) -> bool {
+    match kind {
+        PaInstKind::PureScalar -> false,
+        PaInstKind::PackedUnary -> false,
+        PaInstKind::PackedBinary -> false,
+        PaInstKind::PackedTernary -> false,
+        PaInstKind::EstablishRecord -> false,
+        PaInstKind::EstablishStructuralArray -> false,
+        PaInstKind::StructuralLeafCopy -> false,
+        PaInstKind::EstablishScalarArray -> false,
+        PaInstKind::EstablishLocal -> false,
+        PaInstKind::EstablishCase -> false,
+        PaInstKind::DirectScalarRead -> false,
+        PaInstKind::StructuralReadNeedsHome -> false,
+        PaInstKind::StoreStructuralField -> true,
+        PaInstKind::OtherPlaceWrite -> true,
+        PaInstKind::EstablishReference -> true,
+        PaInstKind::Call -> true,
+        PaInstKind::NormalizedForeignCall -> true,
+        PaInstKind::OpaqueMutating -> true
+    }
+}
+
+machine is_aliasing_mult(
+    m: PaMultiplicity
+) -> bool {
+    match m {
+        PaMultiplicity::Unrestricted -> true,
+        PaMultiplicity::Affine -> true,
+        PaMultiplicity::Linear -> false
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Sort, dedup, and binary-search primitives
+// -----------------------------------------------------------------------------
+
+machine sort_u32_insert(
+    arr: @mutable [u32],
+    pos: u64
+) -> bool
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> true,
+        true -> {
+            let prev: u32 = arr[pos - 1u64];
+            let curr: u32 = arr[pos];
+            match prev > curr {
+                false -> true,
+                true -> {
+                    arr[pos - 1u64] = curr;
+                    arr[pos] = prev;
+                    sort_u32_insert(arr, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            _ = sort_u32_insert(arr, idx);
+            sort_u32_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    r_idx: u64,
+    w_idx: u64
+) -> u64
+    requires len <= arr.length
+    requires r_idx <= len
+    requires w_idx <= r_idx
+    ensures result <= len
+    terminates by len - r_idx
+{
+    transition r_idx < len {
+        false -> w_idx,
+        true -> {
+            let v: u32 = arr[r_idx];
+            transition w_idx > 0u64 {
+                true ->
+                    match arr[w_idx - 1u64] == v {
+                        true -> dedup_u32_loop(arr, len, r_idx + 1u64, w_idx),
+                        false -> {
+                            arr[w_idx] = v;
+                            dedup_u32_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                        }
+                    },
+                false -> {
+                    arr[w_idx] = v;
+                    dedup_u32_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_u32(
+    arr: @[u32],
+    len: u64,
+    target: u32,
+    low: u64,
+    rem: u64
+) -> bool
+    requires len <= arr.length
+    requires len <= 256u64
+    requires low <= len
+    requires rem <= len
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = rem / 2u64;
+            transition half < rem {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid < len {
+                        false -> false,
+                        true -> {
+                            let v: u32 = arr[mid];
+                            match v == target {
+                                true -> true,
+                                false ->
+                                    match v < target {
+                                        true -> bsearch_u32(arr, len, target, mid + 1u64, rem - (half + 1u64)),
+                                        false -> bsearch_u32(arr, len, target, low, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_sole_u32(
+    sorted: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64,
+    seen: u64
+) -> bool
+    requires len <= sorted.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> seen == 1u64,
+        true -> {
+            let v: u32 = sorted[idx];
+            match v == target {
+                true ->
+                    match seen > 0u64 {
+                        true -> false,
+                        false -> has_sole_u32(sorted, len, target, idx + 1u64, 1u64)
+                    },
+                false ->
+                    match v > target {
+                        true -> seen == 1u64,
+                        false -> has_sole_u32(sorted, len, target, idx + 1u64, seen)
+                    }
+            }
+        }
+    }
+}
+
+// Sort/dedup for `OpPlacePair`.
+machine op_place_lt(
+    a: OpPlacePair,
+    b: OpPlacePair
+) -> bool {
+    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.place_id < b.place_id)
+}
+
+machine op_place_eq(
+    a: OpPlacePair,
+    b: OpPlacePair
+) -> bool {
+    a.operation_id == b.operation_id && a.place_id == b.place_id
+}
+
+machine sort_op_place_insert(
+    arr: @mutable [OpPlacePair],
+    pos: u64
+) -> bool
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> true,
+        true -> {
+            let prev: OpPlacePair = arr[pos - 1u64];
+            let curr: OpPlacePair = arr[pos];
+            match op_place_lt(curr, prev) {
+                false -> true,
+                true -> {
+                    arr[pos - 1u64] = curr;
+                    arr[pos] = prev;
+                    sort_op_place_insert(arr, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_op_place_loop(
+    arr: @mutable [OpPlacePair],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            _ = sort_op_place_insert(arr, idx);
+            sort_op_place_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_op_place_loop(
+    arr: @mutable [OpPlacePair],
+    len: u64,
+    r_idx: u64,
+    w_idx: u64
+) -> u64
+    requires len <= arr.length
+    requires r_idx <= len
+    requires w_idx <= r_idx
+    ensures result <= len
+    terminates by len - r_idx
+{
+    transition r_idx < len {
+        false -> w_idx,
+        true -> {
+            let v: OpPlacePair = arr[r_idx];
+            transition w_idx > 0u64 {
+                true ->
+                    match op_place_eq(arr[w_idx - 1u64], v) {
+                        true -> dedup_op_place_loop(arr, len, r_idx + 1u64, w_idx),
+                        false -> {
+                            arr[w_idx] = v;
+                            dedup_op_place_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                        }
+                    },
+                false -> {
+                    arr[w_idx] = v;
+                    dedup_op_place_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_op_place(
+    arr: @[OpPlacePair],
+    len: u64,
+    target: OpPlacePair,
+    low: u64,
+    rem: u64
+) -> bool
+    requires len <= arr.length
+    requires len <= 64u64
+    requires low <= len
+    requires rem <= len
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = rem / 2u64;
+            transition half < rem {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid < len {
+                        false -> false,
+                        true -> {
+                            let v: OpPlacePair = arr[mid];
+                            match op_place_eq(v, target) {
+                                true -> true,
+                                false ->
+                                    match op_place_lt(v, target) {
+                                        true -> bsearch_op_place(arr, len, target, mid + 1u64, rem - (half + 1u64)),
+                                        false -> bsearch_op_place(arr, len, target, low, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sort/bsearch for `DeferredLocalAlias` by `dest_place`.
+machine sort_deferred_insert(
+    arr: @mutable [DeferredLocalAlias],
+    pos: u64
+) -> bool
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> true,
+        true -> {
+            let prev: DeferredLocalAlias = arr[pos - 1u64];
+            let curr: DeferredLocalAlias = arr[pos];
+            match prev.dest_place > curr.dest_place {
+                false -> true,
+                true -> {
+                    arr[pos - 1u64] = curr;
+                    arr[pos] = prev;
+                    sort_deferred_insert(arr, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_deferred_loop(
+    arr: @mutable [DeferredLocalAlias],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            _ = sort_deferred_insert(arr, idx);
+            sort_deferred_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+data DeferredLookup [copy] {
+    found: bool;
+    entry: DeferredLocalAlias;
+}
+
+machine bsearch_deferred(
+    arr: @[DeferredLocalAlias],
+    len: u64,
+    dest_place: u32,
+    low: u64,
+    rem: u64
+) -> DeferredLookup
+    requires len <= arr.length
+    requires len <= 32u64
+    requires low <= len
+    requires rem <= len
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> DeferredLookup {
+                found: false,
+                entry: DeferredLocalAlias {
+                    dest_place: 0u32,
+                    establish_op: 0u32,
+                    store_op: 0u32,
+                    source_place: 0u32
+                }
+            },
+        true -> {
+            let half: u64 = rem / 2u64;
+            transition half < rem {
+                false -> DeferredLookup {
+                        found: false,
+                        entry: DeferredLocalAlias {
+                            dest_place: 0u32,
+                            establish_op: 0u32,
+                            store_op: 0u32,
+                            source_place: 0u32
+                        }
+                    },
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid < len {
+                        false ->
+                            DeferredLookup {
+                                found: false,
+                                entry: DeferredLocalAlias {
+                                    dest_place: 0u32,
+                                    establish_op: 0u32,
+                                    store_op: 0u32,
+                                    source_place: 0u32
+                                }
+                            },
+                        true -> {
+                            let e: DeferredLocalAlias = arr[mid];
+                            match e.dest_place == dest_place {
+                                true -> DeferredLookup { found: true, entry: e },
+                                false ->
+                                    match e.dest_place < dest_place {
+                                        true -> bsearch_deferred(arr, len, dest_place, mid + 1u64, rem - (half + 1u64)),
+                                        false -> bsearch_deferred(arr, len, dest_place, low, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sort/dedup/bsearch for `PointerBackedEntry` by `place_id`.
+machine sort_pb_insert(
+    arr: @mutable [PointerBackedEntry],
+    pos: u64
+) -> bool
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> true,
+        true -> {
+            let prev: PointerBackedEntry = arr[pos - 1u64];
+            let curr: PointerBackedEntry = arr[pos];
+            match prev.place_id > curr.place_id {
+                false -> true,
+                true -> {
+                    arr[pos - 1u64] = curr;
+                    arr[pos] = prev;
+                    sort_pb_insert(arr, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_pb_loop(
+    arr: @mutable [PointerBackedEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            _ = sort_pb_insert(arr, idx);
+            sort_pb_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+data PbLookup [copy] {
+    found: bool;
+    entry: PointerBackedEntry;
+}
+
+machine bsearch_pb(
+    arr: @[PointerBackedEntry],
+    len: u64,
+    place_id: u32,
+    low: u64,
+    rem: u64
+) -> PbLookup
+    requires len <= arr.length
+    requires len <= 128u64
+    requires low <= len
+    requires rem <= len
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> PbLookup {
+                found: false,
+                entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
+            },
+        true -> {
+            let half: u64 = rem / 2u64;
+            transition half < rem {
+                false -> PbLookup {
+                        found: false,
+                        entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
+                    },
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid < len {
+                        false -> PbLookup {
+                                found: false,
+                                entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
+                            },
+                        true -> {
+                            let e: PointerBackedEntry = arr[mid];
+                            match e.place_id == place_id {
+                                true -> PbLookup { found: true, entry: e },
+                                false ->
+                                    match e.place_id < place_id {
+                                        true -> bsearch_pb(arr, len, place_id, mid + 1u64, rem - (half + 1u64)),
+                                        false -> bsearch_pb(arr, len, place_id, low, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sort/dedup for `PlaceMentionEntry` by `(place_id, block_index, inst_index)`.
+machine mention_lt(
+    a: |pa|::PlaceMentionEntry,
+    b: |pa|::PlaceMentionEntry
+) -> bool {
+    a.place_id < b.place_id || (a.place_id == b.place_id && (a.block_index < b.block_index || (a.block_index == b.block_index && a.inst_index < b.inst_index)))
+}
+
+machine mention_eq(
+    a: |pa|::PlaceMentionEntry,
+    b: |pa|::PlaceMentionEntry
+) -> bool {
+    a.place_id == b.place_id && a.block_index == b.block_index && a.inst_index == b.inst_index
+}
+
+machine sort_mentions_insert(
+    arr: @mutable [|pa|::PlaceMentionEntry],
+    pos: u64
+) -> bool
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> true,
+        true -> {
+            let prev: |pa|::PlaceMentionEntry = arr[pos - 1u64];
+            let curr: |pa|::PlaceMentionEntry = arr[pos];
+            match mention_lt(curr, prev) {
+                false -> true,
+                true -> {
+                    arr[pos - 1u64] = curr;
+                    arr[pos] = prev;
+                    sort_mentions_insert(arr, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_mentions_loop(
+    arr: @mutable [|pa|::PlaceMentionEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            _ = sort_mentions_insert(arr, idx);
+            sort_mentions_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_mentions_loop(
+    arr: @mutable [|pa|::PlaceMentionEntry],
+    len: u64,
+    r_idx: u64,
+    w_idx: u64
+) -> u64
+    requires len <= arr.length
+    requires r_idx <= len
+    requires w_idx <= r_idx
+    ensures result <= len
+    terminates by len - r_idx
+{
+    transition r_idx < len {
+        false -> w_idx,
+        true -> {
+            let v: |pa|::PlaceMentionEntry = arr[r_idx];
+            transition w_idx > 0u64 {
+                true ->
+                    match mention_eq(arr[w_idx - 1u64], v) {
+                        true -> dedup_mentions_loop(arr, len, r_idx + 1u64, w_idx),
+                        false -> {
+                            arr[w_idx] = v;
+                            dedup_mentions_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                        }
+                    },
+                false -> {
+                    arr[w_idx] = v;
+                    dedup_mentions_loop(arr, len, r_idx + 1u64, w_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Analysis scratch and push helpers
+// -----------------------------------------------------------------------------
+
+data AnalyzeScratch [copy] {
+    other_mutated: [u32; 128];
+    other_mutated_len: u64;
+    stored_places: [u32; 128];
+    stored_len: u64;
+    pointer_backed: [PointerBackedEntry; 128];
+    pb_len: u64;
+    has_local_establish: bool;
+    has_establish_record: bool;
+    has_leaf_copy: bool;
+    has_packed_op: bool;
+    visited_stamp: [u32; 32];
+    walk_stamp: u32;
+}
+
+machine push_mutated(
+    facts: @mutable PlaceAliasingFacts,
+    place_id: u32
+) -> bool {
+    let idx: u64 = facts.mutated_len;
+    transition idx < 128u64 {
+        false -> false,
+        true -> {
+            facts.mutated[idx] = place_id;
+            facts.mutated_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_other_mutated(
+    sc: @mutable AnalyzeScratch,
+    place_id: u32
+) -> bool {
+    let idx: u64 = sc.other_mutated_len;
+    transition idx < 128u64 {
+        false -> false,
+        true -> {
+            sc.other_mutated[idx] = place_id;
+            sc.other_mutated_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_both_mutated(
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch,
+    place_id: u32
+) -> bool {
+    let a: bool = push_mutated(facts, place_id);
+    let b: bool = push_other_mutated(sc, place_id);
+    a && b
+}
+
+machine push_needs_home(
+    facts: @mutable PlaceAliasingFacts,
+    place_id: u32
+) -> bool {
+    let idx: u64 = facts.needs_memory_home_len;
+    transition idx < 128u64 {
+        false -> false,
+        true -> {
+            facts.needs_memory_home[idx] = place_id;
+            facts.needs_memory_home_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_stored(
+    sc: @mutable AnalyzeScratch,
+    place_id: u32
+) -> bool {
+    let idx: u64 = sc.stored_len;
+    transition idx < 128u64 {
+        false -> false,
+        true -> {
+            sc.stored_places[idx] = place_id;
+            sc.stored_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_pb(
+    sc: @mutable AnalyzeScratch,
+    place_id: u32,
+    byte_size: u32,
+    alignment: u16
+) -> bool {
+    let idx: u64 = sc.pb_len;
+    transition idx < 128u64 {
+        false -> false,
+        true -> {
+            sc.pointer_backed[idx] = PointerBackedEntry {
+                place_id: place_id,
+                byte_size: byte_size,
+                alignment: alignment
+            };
+            sc.pb_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_mention(
+    facts: @mutable PlaceAliasingFacts,
+    place_id: u32,
+    block_idx: u32,
+    inst_idx: u32
+) -> bool {
+    let idx: u64 = facts.mention_len;
+    transition idx < 256u64 {
+        false -> false,
+        true -> {
+            facts.mention_entries[idx] = |pa|::PlaceMentionEntry {
+                place_id: place_id,
+                block_index: block_idx,
+                inst_index: inst_idx
+            };
+            facts.mention_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine push_opaque(
+    facts: @mutable PlaceAliasingFacts,
+    block_idx: u32,
+    inst_idx: u32
+) -> bool {
+    let idx: u64 = facts.opaque_len;
+    transition idx < 64u64 {
+        false -> false,
+        true -> {
+            facts.opaque_sites[idx] = |pa|::OpaqueMentionSite { block_index: block_idx, inst_index: inst_idx };
+            facts.opaque_len = idx + 1u64;
+            true
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Steps 1-3: Parameter, instruction, and terminator scanning
+// -----------------------------------------------------------------------------
+
+machine scan_func_params_loop(
+    params: @[PaFuncParam],
+    idx: u64,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx < params.length {
+        false -> true,
+        true -> {
+            let p: PaFuncParam = params[idx];
+            match p.access {
+                PaAccess::SharedBorrow -> {
+                    _ = push_pb(sc, p.place_id, p.byte_size, p.alignment);
+                    scan_func_params_loop(params, idx + 1u64, facts, sc)
+                },
+                PaAccess::Owned -> {
+                    match is_aliasing_mult(p.multiplicity) && !p.is_view_descriptor {
+                        true -> {},
+                        false -> {
+                            _ = push_both_mutated(facts, sc, p.place_id);
+                        }
+                    };
+                    scan_func_params_loop(params, idx + 1u64, facts, sc)
+                },
+                _ -> {
+                    _ = push_both_mutated(facts, sc, p.place_id);
+                    scan_func_params_loop(params, idx + 1u64, facts, sc)
+                }
+            }
+        }
+    }
+}
+
+machine scan_u32_slice_both_mutated(
+    places: @[u32],
+    start: u64,
+    end: u64,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires start <= end && end <= places.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            _ = push_both_mutated(facts, sc, places[start]);
+            scan_u32_slice_both_mutated(places, start + 1u64, end, facts, sc)
+        }
+    }
+}
+
+machine scan_u32_slice_needs_home(
+    places: @[u32],
+    start: u64,
+    end: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires start <= end && end <= places.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            _ = push_needs_home(facts, places[start]);
+            scan_u32_slice_needs_home(places, start + 1u64, end, facts)
+        }
+    }
+}
+
+machine scan_call_args_loop(
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    allow_owned_readonly: bool,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires start <= end && end <= args.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            let a: PaCallArg = args[start];
+            let is_shared: bool = match a.access {
+                PaAccess::SharedBorrow -> true,
+                _ -> false
+            };
+            let is_owned: bool = match a.access {
+                PaAccess::Owned -> true,
+                _ -> false
+            };
+            let readonly: bool = is_shared || (allow_owned_readonly && is_owned);
+            match !readonly || a.has_access_binding {
+                true -> {
+                    _ = push_both_mutated(facts, sc, a.place_id);
+                },
+                false -> {}
+            };
+            let needs_home: bool = !allow_owned_readonly || !is_owned || !a.path_empty || !a.indices_empty || a.source_byte_offset != 0u32 || !a.fragment_compatible
+                || a.has_access_binding;
+            match needs_home {
+                true -> {
+                    _ = push_needs_home(facts, a.place_id);
+                },
+                false -> {}
+            };
+            scan_call_args_loop(args, start + 1u64, end, allow_owned_readonly, facts, sc)
+        }
+    }
+}
+
+machine scan_record_args_loop(
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    all_need_home: bool,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires start <= end && end <= args.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            let a: PaCallArg = args[start];
+            let is_owned: bool = match a.access {
+                PaAccess::Owned -> true,
+                _ -> false
+            };
+            match all_need_home || !is_owned || !a.path_empty {
+                true -> {
+                    _ = push_needs_home(facts, a.place_id);
+                },
+                false -> {}
+            };
+            scan_record_args_loop(args, start + 1u64, end, all_need_home, facts)
+        }
+    }
+}
+
+machine mark_result_if_restricted(
+    row: PaInstruction,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool {
+    match row.has_result_place && (row.result_has_claims || row.result_has_quals || !is_aliasing_mult(row.result_multiplicity)) {
+        true -> push_both_mutated(facts, sc, row.result_place_id),
+        false -> true
+    }
+}
+
+machine scan_block_insts_step3(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires start <= end && end <= insts.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            let row: PaInstruction = insts[start];
+            match row.kind {
+                PaInstKind::PackedUnary -> {
+                    sc.has_packed_op = true;
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::PackedBinary -> {
+                    sc.has_packed_op = true;
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_1 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_1);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::PackedTernary -> {
+                    sc.has_packed_op = true;
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_1 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_1);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_2 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_2);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishRecord -> {
+                    sc.has_establish_record = true;
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        true -> {
+                            _ = scan_record_args_loop(args, row.arg_start, row.arg_start + row.arg_len, false, facts);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishCase -> {
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        true -> {
+                            _ = scan_record_args_loop(args, row.arg_start, row.arg_start + row.arg_len, false, facts);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishStructuralArray -> {
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        true -> {
+                            _ = scan_record_args_loop(args, row.arg_start, row.arg_start + row.arg_len, true, facts);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::StructuralLeafCopy -> {
+                    sc.has_leaf_copy = true;
+                    match row.has_src_0 && (!row.is_whole_ordinary_path || row.byte_offset != 0u32 || row.has_indices) {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishScalarArray -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishLocal -> {
+                    sc.has_local_establish = true;
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_pb(sc, row.result_place_id, row.result_byte_size, row.result_alignment);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::StoreStructuralField -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_mutated(facts, row.result_place_id);
+                            _ = push_needs_home(facts, row.result_place_id);
+                            _ = push_stored(sc, row.result_place_id);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::OtherPlaceWrite -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_both_mutated(facts, sc, row.result_place_id);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::EstablishReference -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_both_mutated(facts, sc, row.result_place_id);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                            match !row.is_shared_reference {
+                                true -> {
+                                    _ = push_both_mutated(facts, sc, row.src_place_0);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::Call -> {
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        true -> {
+                            _ = scan_call_args_loop(args, row.arg_start, row.arg_start + row.arg_len, true, facts, sc);
+                        },
+                        false -> {}
+                    };
+                    _ = mark_result_if_restricted(row, facts, sc);
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::NormalizedForeignCall -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_needs_home(facts, row.result_place_id);
+                        },
+                        false -> {}
+                    };
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        true -> {
+                            _ = scan_call_args_loop(args, row.arg_start, row.arg_start + row.arg_len, false, facts, sc);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::DirectScalarRead -> {
+                    let frag_ok: bool = row.direct_read_canonical && |lvf|::direct_fragment_scalar_read_ok(row.byte_offset, row.direct_read_size);
+                    match row.has_src_0 && !frag_ok {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::StructuralReadNeedsHome -> {
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_1 {
+                        true -> {
+                            _ = push_needs_home(facts, row.src_place_1);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::OpaqueMutating -> {
+                    match row.has_result_place {
+                        true -> {
+                            _ = push_both_mutated(facts, sc, row.result_place_id);
+                        },
+                        false -> {}
+                    };
+                    match row.has_src_0 {
+                        true -> {
+                            _ = push_both_mutated(facts, sc, row.src_place_0);
+                        },
+                        false -> {}
+                    };
+                    scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+                },
+                PaInstKind::PureScalar -> scan_block_insts_step3(insts, args, start + 1u64, end, facts, sc)
+            }
+        }
+    }
+}
+
+machine scan_blocks_step2_3(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_params: @[u32],
+    term_mutated: @[u32],
+    term_home: @[u32],
+    return_placement_fragment_ok: bool,
+    idx: u64,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        false -> true,
+        true -> {
+            let blk: PaBlock = blocks[idx];
+            // Step 2: block structural parameters are mutated.
+            match blk.param_start <= block_params.length && blk.param_len <= block_params.length - blk.param_start {
+                true -> {
+                    _ = scan_u32_slice_both_mutated(block_params, blk.param_start, blk.param_start + blk.param_len, facts, sc);
+                },
+                false -> {}
+            };
+            // Step 3a: block instructions.
+            match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+                true -> {
+                    _ = scan_block_insts_step3(insts, args, blk.inst_start, blk.inst_start + blk.inst_len, facts, sc);
+                },
+                false -> {}
+            };
+            // Step 3b: block terminator.
+            match blk.term_mutated_start <= term_mutated.length && blk.term_mutated_len <= term_mutated.length - blk.term_mutated_start {
+                true -> {
+                    _ = scan_u32_slice_both_mutated(term_mutated, blk.term_mutated_start, blk.term_mutated_start + blk.term_mutated_len, facts, sc);
+                },
+                false -> {}
+            };
+            match blk.term_home_start <= term_home.length && blk.term_home_len <= term_home.length - blk.term_home_start {
+                true -> {
+                    _ = scan_u32_slice_needs_home(term_home, blk.term_home_start, blk.term_home_start + blk.term_home_len, facts);
+                },
+                false -> {}
+            };
+            let ret_needs_home: bool = match blk.term_kind {
+                PaTermKind::Return -> blk.return_needs_memory_home || (blk.return_is_op_result && !return_placement_fragment_ok),
+                PaTermKind::ReturnCleanup -> blk.return_needs_memory_home || (blk.return_is_op_result && !return_placement_fragment_ok),
+                _ -> false
+            };
+            match ret_needs_home {
+                true -> {
+                    _ = push_needs_home(facts, blk.return_place_id);
+                },
+                false -> {}
+            };
+            scan_blocks_step2_3(blocks, insts, args, block_params, term_mutated, term_home, return_placement_fragment_ok, idx + 1u64, facts, sc)
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Step 4: Predecessor counts
+// -----------------------------------------------------------------------------
+
+machine bump_pred_count(
+    facts: @mutable PlaceAliasingFacts,
+    target_block: u32
+) -> bool {
+    match target_block == |pa|::NONE_BLOCK {
+        true -> true,
+        false -> {
+            let pos: u64 = target_block as u64;
+            transition pos < 32u64 {
+                false -> false,
+                true -> {
+                    let cur: u32 = facts.pred_counts[pos];
+                    transition cur < 4294967295u32 {
+                        true -> {
+                            facts.pred_counts[pos] = cur + 1u32;
+                            true
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_pred_counts_loop(
+    blocks: @[PaBlock],
+    idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        false -> true,
+        true -> {
+            let blk: PaBlock = blocks[idx];
+            match blk.term_kind {
+                PaTermKind::Jump -> {
+                    _ = bump_pred_count(facts, blk.target_0);
+                },
+                PaTermKind::Conditional -> {
+                    _ = bump_pred_count(facts, blk.target_0);
+                    _ = bump_pred_count(facts, blk.target_1);
+                },
+                PaTermKind::StructuralCase -> {
+                    _ = bump_pred_count(facts, blk.target_0);
+                    _ = bump_pred_count(facts, blk.target_1);
+                },
+                _ -> {}
+            };
+            compute_pred_counts_loop(blocks, idx + 1u64, facts)
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Step 5: Straight-line deferred local & dead pre-store zero-fill analysis
+// -----------------------------------------------------------------------------
+
+machine inst_mentions_place_exact(
+    row: PaInstruction,
+    args: @[PaCallArg],
+    target: u32
+) -> bool {
+    match row.kind {
+        PaInstKind::OpaqueMutating -> true,
+        PaInstKind::PureScalar -> false,
+        _ -> {
+            let direct_hit: bool = (row.has_result_place && row.result_place_id == target) || (row.has_src_0 && row.src_place_0 == target) || (row.has_src_1
+                && row.src_place_1 == target) || (row.has_src_2 && row.src_place_2 == target);
+            match direct_hit {
+                true -> true,
+                false ->
+                    match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                        false -> false,
+                        true -> args_mention_place_loop(args, row.arg_start, row.arg_start + row.arg_len, target)
+                    }
+            }
+        }
+    }
+}
+
+machine args_mention_place_loop(
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires start <= end && end <= args.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> false,
+        true ->
+            match args[start].place_id == target {
+                true -> true,
+                false -> args_mention_place_loop(args, start + 1u64, end, target)
+            }
+    }
+}
+
+data Step5WalkStep [copy] {
+    stopped: bool;
+    found_full_overwrite: bool;
+    found_deferred: bool;
+    store_op: u32;
+    source_place: u32;
+}
+
+machine step5_scan_insts_range(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    dest: u32,
+    dest_byte_size: u32,
+    dest_alignment: u16,
+    deferred_eligible: bool,
+    has_structural: bool,
+    facts: @PlaceAliasingFacts,
+    sc: @AnalyzeScratch
+) -> Step5WalkStep
+    requires start <= end && end <= insts.length
+    requires facts.mutated_len <= 128u64
+    requires sc.pb_len <= 128u64
+    terminates by end - start
+{
+    transition start < end {
+        false -> Step5WalkStep {
+                stopped: false,
+                found_full_overwrite: false,
+                found_deferred: false,
+                store_op: 0u32,
+                source_place: 0u32
+            },
+        true -> {
+            let later: PaInstruction = insts[start];
+            let is_store_to_dest: bool = later.has_result_place && later.result_place_id == dest && match later.kind {
+                PaInstKind::StoreStructuralField -> true,
+                _ -> false
+            };
+            match is_store_to_dest {
+                true -> {
+                    let is_full: bool = later.is_owned_result_dest && later.is_whole_ordinary_path && later.is_field_none && !later.has_indices
+                        && later.byte_offset == 0u32 && later.result_byte_size == dest_byte_size && later.has_src_0 && later.src_place_0 != dest;
+                    match is_full {
+                        false -> Step5WalkStep {
+                                stopped: true,
+                                found_full_overwrite: false,
+                                found_deferred: false,
+                                store_op: 0u32,
+                                source_place: 0u32
+                            },
+                        true -> {
+                            let src_p: u32 = later.src_place_0;
+                            let src_not_mutated: bool = !bsearch_u32(@facts.mutated[..], facts.mutated_len, src_p, 0u64, facts.mutated_len);
+                            let pb_lk: PbLookup = bsearch_pb(@sc.pointer_backed[..], sc.pb_len, src_p, 0u64, sc.pb_len);
+                            let can_defer: bool = !later.is_streaming && deferred_eligible && later.result_alignment >= dest_alignment && src_not_mutated
+                                && has_structural && pb_lk.found && pb_lk.entry.byte_size >= dest_byte_size && pb_lk.entry.alignment >= dest_alignment;
+                            Step5WalkStep {
+                                stopped: true,
+                                found_full_overwrite: true,
+                                found_deferred: can_defer,
+                                store_op: later.operation_id,
+                                source_place: src_p
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match inst_mentions_place_exact(later, args, dest) {
+                        true -> Step5WalkStep {
+                                stopped: true,
+                                found_full_overwrite: false,
+                                found_deferred: false,
+                                store_op: 0u32,
+                                source_place: 0u32
+                            },
+                        false ->
+                            step5_scan_insts_range(
+                                insts,
+                                args,
+                                start + 1u64,
+                                end,
+                                dest,
+                                dest_byte_size,
+                                dest_alignment,
+                                deferred_eligible,
+                                has_structural,
+                                facts,
+                                sc
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine step5_walk_blocks(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    cur_block: u64,
+    start_offset: u64,
+    dest: u32,
+    dest_byte_size: u32,
+    dest_alignment: u16,
+    deferred_eligible: bool,
+    has_structural: bool,
+    crossed_jump: bool,
+    remaining: u64,
+    facts: @PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> Step5WalkStep
+    requires cur_block <
+    blocks.length
+    requires facts.mutated_len <= 128u64
+    requires sc.pb_len <= 128u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> Step5WalkStep {
+                stopped: true,
+                found_full_overwrite: false,
+                found_deferred: false,
+                store_op: 0u32,
+                source_place: 0u32
+            },
+        true -> {
+            let blk: PaBlock = blocks[cur_block];
+            transition blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start && start_offset <= blk.inst_len {
+                false -> Step5WalkStep {
+                        stopped: true,
+                        found_full_overwrite: false,
+                        found_deferred: false,
+                        store_op: 0u32,
+                        source_place: 0u32
+                    },
+                true -> {
+                    let step_res: Step5WalkStep = step5_scan_insts_range(
+                        insts,
+                        args,
+                        blk.inst_start + start_offset,
+                        blk.inst_start + blk.inst_len,
+                        dest,
+                        dest_byte_size,
+                        dest_alignment,
+                        deferred_eligible,
+                        has_structural,
+                        facts,
+                        sc
+                    );
+                    match step_res.stopped {
+                        true -> step_res,
+                        false ->
+                            match blk.plain_jump_target == |pa|::NONE_BLOCK {
+                                true -> step_res,
+                                false -> {
+                                    let next_pos: u64 = blk.plain_jump_target as u64;
+                                    transition next_pos < blocks.length && next_pos < 32u64 && cur_block < 32u64 {
+                                        false -> step_res,
+                                        true -> {
+                                            let next_blk: PaBlock = blocks[next_pos];
+                                            match facts.pred_counts[next_pos] != 1u32 || next_blk.is_entry_block || next_blk.param_len > 0u64 {
+                                                true -> step_res,
+                                                false -> {
+                                                    match !crossed_jump {
+                                                        true -> {
+                                                            let next_stamp: u32 = match sc.walk_stamp == 4294967295u32 {
+                                                                true -> 1u32,
+                                                                false -> sc.walk_stamp +% 1u32
+                                                            };
+                                                            sc.walk_stamp = next_stamp;
+                                                            sc.visited_stamp[cur_block] = next_stamp;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    let stamp: u32 = sc.walk_stamp;
+                                                    match sc.visited_stamp[next_pos] == stamp {
+                                                        true -> step_res,
+                                                        false -> {
+                                                            sc.visited_stamp[next_pos] = stamp;
+                                                            step5_walk_blocks(
+                                                                blocks,
+                                                                insts,
+                                                                args,
+                                                                next_pos,
+                                                                0u64,
+                                                                dest,
+                                                                dest_byte_size,
+                                                                dest_alignment,
+                                                                deferred_eligible,
+                                                                has_structural,
+                                                                true,
+                                                                remaining - 1u64,
+                                                                facts,
+                                                                sc
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step5_block_insts_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_idx: u64,
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    has_structural: bool,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires block_idx <
+    blocks.length
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx <= inst_len
+    terminates by inst_len - local_idx
+{
+    transition local_idx < inst_len {
+        false -> true,
+        true -> {
+            let row: PaInstruction = insts[inst_start + local_idx];
+            let is_local: bool = row.has_result_place && row.result_byte_size > 0u32 && match row.kind {
+                PaInstKind::EstablishLocal -> true,
+                _ -> false
+            };
+            match is_local {
+                false -> step5_block_insts_loop(blocks, insts, args, block_idx, inst_start, inst_len, local_idx + 1u64, has_structural, facts, sc),
+                true -> {
+                    transition sc.stored_len <= 128u64 && sc.other_mutated_len <= 128u64 && facts.mutated_len <= 128u64 && sc.pb_len <= 128u64 {
+                        false -> false,
+                        true -> {
+                            let dest: u32 = row.result_place_id;
+                            match bsearch_u32(@sc.stored_places[..], sc.stored_len, dest, 0u64, sc.stored_len) {
+                                false ->
+                                    step5_block_insts_loop(blocks, insts, args, block_idx, inst_start, inst_len, local_idx + 1u64, has_structural, facts, sc),
+                                true -> {
+                                    let deferred_eligible: bool = !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity)
+                                        && !row.result_is_view_descriptor && !bsearch_u32(
+                                        @sc.other_mutated[..],
+                                        sc.other_mutated_len,
+                                        dest,
+                                        0u64,
+                                        sc.other_mutated_len
+                                    ) && has_sole_u32(@sc.stored_places[..], sc.stored_len, dest, 0u64, 0u64);
+                                    let walk_res: Step5WalkStep = step5_walk_blocks(
+                                        blocks,
+                                        insts,
+                                        args,
+                                        block_idx,
+                                        local_idx + 1u64,
+                                        dest,
+                                        row.result_byte_size,
+                                        row.result_alignment,
+                                        deferred_eligible,
+                                        has_structural,
+                                        false,
+                                        32u64,
+                                        facts,
+                                        sc
+                                    );
+                                    match walk_res.found_deferred {
+                                        true -> {
+                                            let d_idx: u64 = facts.deferred_len;
+                                            transition d_idx < 32u64 {
+                                                true -> {
+                                                    facts.deferred_locals[d_idx] = DeferredLocalAlias {
+                                                        dest_place: dest,
+                                                        establish_op: row.operation_id,
+                                                        store_op: walk_res.store_op,
+                                                        source_place: walk_res.source_place
+                                                    };
+                                                    facts.deferred_len = d_idx + 1u64;
+                                                    step5_block_insts_loop(
+                                                        blocks,
+                                                        insts,
+                                                        args,
+                                                        block_idx,
+                                                        inst_start,
+                                                        inst_len,
+                                                        local_idx + 1u64,
+                                                        has_structural,
+                                                        facts,
+                                                        sc
+                                                    )
+                                                },
+                                                false ->
+                                                    step5_block_insts_loop(
+                                                        blocks,
+                                                        insts,
+                                                        args,
+                                                        block_idx,
+                                                        inst_start,
+                                                        inst_len,
+                                                        local_idx + 1u64,
+                                                        has_structural,
+                                                        facts,
+                                                        sc
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            match walk_res.found_full_overwrite {
+                                                true -> {
+                                                    let o_idx: u64 = facts.overwritten_len;
+                                                    transition o_idx < 32u64 {
+                                                        true -> {
+                                                            facts.overwritten_before_read[o_idx] = OpPlacePair {
+                                                                operation_id: row.operation_id,
+                                                                place_id: dest
+                                                            };
+                                                            facts.overwritten_len = o_idx + 1u64;
+                                                            step5_block_insts_loop(
+                                                                blocks,
+                                                                insts,
+                                                                args,
+                                                                block_idx,
+                                                                inst_start,
+                                                                inst_len,
+                                                                local_idx + 1u64,
+                                                                has_structural,
+                                                                facts,
+                                                                sc
+                                                            )
+                                                        },
+                                                        false ->
+                                                            step5_block_insts_loop(
+                                                                blocks,
+                                                                insts,
+                                                                args,
+                                                                block_idx,
+                                                                inst_start,
+                                                                inst_len,
+                                                                local_idx + 1u64,
+                                                                has_structural,
+                                                                facts,
+                                                                sc
+                                                            )
+                                                    }
+                                                },
+                                                false ->
+                                                    step5_block_insts_loop(
+                                                        blocks,
+                                                        insts,
+                                                        args,
+                                                        block_idx,
+                                                        inst_start,
+                                                        inst_len,
+                                                        local_idx + 1u64,
+                                                        has_structural,
+                                                        facts,
+                                                        sc
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step5_blocks_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_idx: u64,
+    has_structural: bool,
+    facts: @mutable PlaceAliasingFacts,
+    sc: @mutable AnalyzeScratch
+) -> bool
+    requires block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    transition block_idx < blocks.length {
+        false -> true,
+        true -> {
+            let blk: PaBlock = blocks[block_idx];
+            match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+                true -> {
+                    _ = step5_block_insts_loop(blocks, insts, args, block_idx, blk.inst_start, blk.inst_len, 0u64, has_structural, facts, sc);
+                },
+                false -> {}
+            };
+            step5_blocks_loop(blocks, insts, args, block_idx + 1u64, has_structural, facts, sc)
+        }
+    }
+}
+
+machine add_deferred_homes_loop(
+    count: u64,
+    idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires count <= 32u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let e: DeferredLocalAlias = facts.deferred_locals[idx];
+            _ = push_needs_home(facts, e.source_place);
+            _ = push_needs_home(facts, e.dest_place);
+            add_deferred_homes_loop(count, idx + 1u64, facts)
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// PlaceMentionIndex::build
+// -----------------------------------------------------------------------------
+
+machine push_arg_mentions_loop(
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    block_u32: u32,
+    inst_u32: u32,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires start <= end && end <= args.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            _ = push_mention(facts, args[start].place_id, block_u32, inst_u32);
+            push_arg_mentions_loop(args, start + 1u64, end, block_u32, inst_u32, facts)
+        }
+    }
+}
+
+machine build_mentions_insts_loop(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_u32: u32,
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx <= inst_len
+    terminates by inst_len - local_idx
+{
+    transition local_idx < inst_len {
+        false -> true,
+        true -> {
+            transition local_idx <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let row: PaInstruction = insts[inst_start + local_idx];
+                    let i_u32: u32 = local_idx as u32;
+                    match row.kind {
+                        PaInstKind::OpaqueMutating -> {
+                            _ = push_opaque(facts, block_u32, i_u32);
+                        },
+                        PaInstKind::PureScalar -> {},
+                        _ -> {
+                            match row.has_result_place {
+                                true -> {
+                                    _ = push_mention(facts, row.result_place_id, block_u32, i_u32);
+                                },
+                                false -> {}
+                            };
+                            match row.has_src_0 {
+                                true -> {
+                                    _ = push_mention(facts, row.src_place_0, block_u32, i_u32);
+                                },
+                                false -> {}
+                            };
+                            match row.has_src_1 {
+                                true -> {
+                                    _ = push_mention(facts, row.src_place_1, block_u32, i_u32);
+                                },
+                                false -> {}
+                            };
+                            match row.has_src_2 {
+                                true -> {
+                                    _ = push_mention(facts, row.src_place_2, block_u32, i_u32);
+                                },
+                                false -> {}
+                            };
+                            match row.arg_start <= args.length && row.arg_len <= args.length - row.arg_start {
+                                true -> {
+                                    _ = push_arg_mentions_loop(args, row.arg_start, row.arg_start + row.arg_len, block_u32, i_u32, facts);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                    build_mentions_insts_loop(insts, args, block_u32, inst_start, inst_len, local_idx + 1u64, facts)
+                }
+            }
+        }
+    }
+}
+
+machine push_term_mentions_loop(
+    term_places: @[u32],
+    start: u64,
+    end: u64,
+    block_u32: u32,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires start <= end && end <= term_places.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            _ = push_mention(facts, term_places[start], block_u32, |pa|::TERMINATOR_MENTION_SITE);
+            push_term_mentions_loop(term_places, start + 1u64, end, block_u32, facts)
+        }
+    }
+}
+
+machine build_mentions_blocks_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    term_places: @[u32],
+    block_idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    transition block_idx < blocks.length {
+        false -> true,
+        true -> {
+            transition block_idx <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let blk: PaBlock = blocks[block_idx];
+                    let b_u32: u32 = block_idx as u32;
+                    match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+                        true -> {
+                            _ = build_mentions_insts_loop(insts, args, b_u32, blk.inst_start, blk.inst_len, 0u64, facts);
+                        },
+                        false -> {}
+                    };
+                    match blk.term_place_start <= term_places.length && blk.term_place_len <= term_places.length - blk.term_place_start {
+                        true -> {
+                            _ = push_term_mentions_loop(term_places, blk.term_place_start, blk.term_place_start + blk.term_place_len, b_u32, facts);
+                        },
+                        false -> {}
+                    };
+                    match blk.return_is_op_result {
+                        true -> {
+                            _ = push_mention(facts, blk.return_place_id, b_u32, |pa|::TERMINATOR_MENTION_SITE);
+                        },
+                        false -> {}
+                    };
+                    build_mentions_blocks_loop(blocks, insts, args, term_places, block_idx + 1u64, facts)
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Step 6: Direct indirect-return `EstablishRecord` via PlaceMentionIndex
+// -----------------------------------------------------------------------------
+
+data Step6HopScan [copy] {
+    sole_use_ok: bool;
+    owner_term_mentions: bool;
+    has_next_hop: bool;
+    next_producer_op: u32;
+    next_store_op: u32;
+    next_place: u32;
+}
+
+machine step6_check_opaque_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    opaque: @[|pa|::OpaqueMentionSite],
+    opaque_len: u64,
+    cur_producer: u32,
+    cur_store_op: u32,
+    idx: u64
+) -> bool
+    requires opaque_len <= opaque.length
+    requires idx <= opaque_len
+    terminates by opaque_len - idx
+{
+    transition idx < opaque_len {
+        false -> true,
+        true -> {
+            let site: |pa|::OpaqueMentionSite = opaque[idx];
+            let b_pos: u64 = site.block_index as u64;
+            transition b_pos < blocks.length {
+                false -> false,
+                true -> {
+                    let blk: PaBlock = blocks[b_pos];
+                    let b_start: u64 = blk.inst_start;
+                    let i_off: u64 = site.inst_index as u64;
+                    transition b_start <= insts.length && i_off < blk.inst_len && i_off <= insts.length - b_start {
+                        false -> false,
+                        true -> {
+                            let pos: u64 = b_start + i_off;
+                            transition pos < insts.length {
+                                false -> false,
+                                true -> {
+                                    let row: PaInstruction = insts[pos];
+                                    match row.operation_id == cur_producer || row.operation_id == cur_store_op {
+                                        true -> step6_check_opaque_loop(blocks, insts, opaque, opaque_len, cur_producer, cur_store_op, idx + 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step6_scan_mentions_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    mentions: @[|pa|::PlaceMentionEntry],
+    deferred: @[DeferredLocalAlias],
+    deferred_len: u64,
+    owner_block: u32,
+    cur_producer: u32,
+    cur_store_op: u32,
+    cur_place: u32,
+    start: u64,
+    end: u64,
+    acc: Step6HopScan
+) -> Step6HopScan
+    requires deferred_len <= deferred.length && deferred_len <= 32u64
+    requires start <= end && end <= mentions.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> acc,
+        true ->
+            match !acc.sole_use_ok {
+                true -> acc,
+                false -> {
+                    let m: |pa|::PlaceMentionEntry = mentions[start];
+                    match m.inst_index == |pa|::TERMINATOR_MENTION_SITE {
+                        true ->
+                            match m.block_index == owner_block {
+                                true ->
+                                    step6_scan_mentions_loop(
+                                        blocks,
+                                        insts,
+                                        mentions,
+                                        deferred,
+                                        deferred_len,
+                                        owner_block,
+                                        cur_producer,
+                                        cur_store_op,
+                                        cur_place,
+                                        start + 1u64,
+                                        end,
+                                        Step6HopScan {
+                                            sole_use_ok: true,
+                                            owner_term_mentions: true,
+                                            has_next_hop: acc.has_next_hop,
+                                            next_producer_op: acc.next_producer_op,
+                                            next_store_op: acc.next_store_op,
+                                            next_place: acc.next_place
+                                        }
+                                    ),
+                                false ->
+                                    Step6HopScan {
+                                        sole_use_ok: false,
+                                        owner_term_mentions: false,
+                                        has_next_hop: false,
+                                        next_producer_op: 0u32,
+                                        next_store_op: 0u32,
+                                        next_place: 0u32
+                                    }
+                            },
+                        false -> {
+                            let b_pos: u64 = m.block_index as u64;
+                            transition b_pos < blocks.length {
+                                false ->
+                                    Step6HopScan {
+                                        sole_use_ok: false,
+                                        owner_term_mentions: false,
+                                        has_next_hop: false,
+                                        next_producer_op: 0u32,
+                                        next_store_op: 0u32,
+                                        next_place: 0u32
+                                    },
+                                true -> {
+                                    let blk: PaBlock = blocks[b_pos];
+                                    let b_start: u64 = blk.inst_start;
+                                    let i_off: u64 = m.inst_index as u64;
+                                    transition b_start <= insts.length && i_off < blk.inst_len && i_off <= insts.length - b_start {
+                                        false ->
+                                            Step6HopScan {
+                                                sole_use_ok: false,
+                                                owner_term_mentions: false,
+                                                has_next_hop: false,
+                                                next_producer_op: 0u32,
+                                                next_store_op: 0u32,
+                                                next_place: 0u32
+                                            },
+                                        true -> {
+                                            let pos: u64 = b_start + i_off;
+                                            transition pos < insts.length {
+                                                false ->
+                                                    Step6HopScan {
+                                                        sole_use_ok: false,
+                                                        owner_term_mentions: false,
+                                                        has_next_hop: false,
+                                                        next_producer_op: 0u32,
+                                                        next_store_op: 0u32,
+                                                        next_place: 0u32
+                                                    },
+                                                true -> {
+                                                    let row: PaInstruction = insts[pos];
+                                                    match row.operation_id == cur_producer || row.operation_id == cur_store_op {
+                                                        true ->
+                                                            step6_scan_mentions_loop(
+                                                                blocks,
+                                                                insts,
+                                                                mentions,
+                                                                deferred,
+                                                                deferred_len,
+                                                                owner_block,
+                                                                cur_producer,
+                                                                cur_store_op,
+                                                                cur_place,
+                                                                start + 1u64,
+                                                                end,
+                                                                acc
+                                                            ),
+                                                        false ->
+                                                            match m.block_index != owner_block || acc.has_next_hop {
+                                                                true ->
+                                                                    Step6HopScan {
+                                                                        sole_use_ok: false,
+                                                                        owner_term_mentions: false,
+                                                                        has_next_hop: false,
+                                                                        next_producer_op: 0u32,
+                                                                        next_store_op: 0u32,
+                                                                        next_place: 0u32
+                                                                    },
+                                                                false -> {
+                                                                    let is_store: bool = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place
+                                                                        && match row.kind {
+                                                                        PaInstKind::StoreStructuralField -> true,
+                                                                        _ -> false
+                                                                    };
+                                                                    match is_store {
+                                                                        false ->
+                                                                            Step6HopScan {
+                                                                                sole_use_ok: false,
+                                                                                owner_term_mentions: false,
+                                                                                has_next_hop: false,
+                                                                                next_producer_op: 0u32,
+                                                                                next_store_op: 0u32,
+                                                                                next_place: 0u32
+                                                                            },
+                                                                        true -> {
+                                                                            let dlk: DeferredLookup = bsearch_deferred(
+                                                                                deferred,
+                                                                                deferred_len,
+                                                                                row.result_place_id,
+                                                                                0u64,
+                                                                                deferred_len
+                                                                            );
+                                                                            match dlk.found && dlk.entry.store_op == row.operation_id && dlk.entry.source_place == cur_place {
+                                                                                false ->
+                                                                                    Step6HopScan {
+                                                                                        sole_use_ok: false,
+                                                                                        owner_term_mentions: false,
+                                                                                        has_next_hop: false,
+                                                                                        next_producer_op: 0u32,
+                                                                                        next_store_op: 0u32,
+                                                                                        next_place: 0u32
+                                                                                    },
+                                                                                true ->
+                                                                                    step6_scan_mentions_loop(
+                                                                                        blocks,
+                                                                                        insts,
+                                                                                        mentions,
+                                                                                        deferred,
+                                                                                        deferred_len,
+                                                                                        owner_block,
+                                                                                        cur_producer,
+                                                                                        cur_store_op,
+                                                                                        cur_place,
+                                                                                        start + 1u64,
+                                                                                        end,
+                                                                                        Step6HopScan {
+                                                                                            sole_use_ok: true,
+                                                                                            owner_term_mentions: acc.owner_term_mentions,
+                                                                                            has_next_hop: true,
+                                                                                            next_producer_op: dlk.entry.establish_op,
+                                                                                            next_store_op: dlk.entry.store_op,
+                                                                                            next_place: row.result_place_id
+                                                                                        }
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine step6_trace_hops(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    facts: @PlaceAliasingFacts,
+    owner_block: u32,
+    cur_producer: u32,
+    cur_store_op: u32,
+    cur_place: u32,
+    return_producer: u32,
+    return_place: u32,
+    remaining_hops: u64
+) -> bool
+    requires facts.mention_len <= 256u64
+    requires facts.opaque_len <= 64u64
+    requires facts.deferred_len <= 32u64
+    terminates by remaining_hops
+{
+    transition remaining_hops > 0u64 {
+        false -> false,
+        true ->
+            match !step6_check_opaque_loop(blocks, insts, @facts.opaque_sites[..], facts.opaque_len, cur_producer, cur_store_op, 0u64) {
+                true -> false,
+                false -> {
+                    let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@facts.mention_entries[..facts.mention_len], cur_place);
+                    transition rng.start_index <= facts.mention_len && rng.count <= facts.mention_len - rng.start_index {
+                        false -> false,
+                        true -> {
+                            let init_acc: Step6HopScan = Step6HopScan {
+                                sole_use_ok: true,
+                                owner_term_mentions: false,
+                                has_next_hop: false,
+                                next_producer_op: 0u32,
+                                next_store_op: 0u32,
+                                next_place: 0u32
+                            };
+                            let scanned: Step6HopScan = step6_scan_mentions_loop(
+                                blocks,
+                                insts,
+                                @facts.mention_entries[..facts.mention_len],
+                                @facts.deferred_locals[..],
+                                facts.deferred_len,
+                                owner_block,
+                                cur_producer,
+                                cur_store_op,
+                                cur_place,
+                                rng.start_index,
+                                rng.start_index + rng.count,
+                                init_acc
+                            );
+                            match scanned.sole_use_ok {
+                                false -> false,
+                                true ->
+                                    match scanned.has_next_hop {
+                                        true ->
+                                            match scanned.owner_term_mentions {
+                                                true -> false,
+                                                false ->
+                                                    step6_trace_hops(
+                                                        blocks,
+                                                        insts,
+                                                        facts,
+                                                        owner_block,
+                                                        scanned.next_producer_op,
+                                                        scanned.next_store_op,
+                                                        scanned.next_place,
+                                                        return_producer,
+                                                        return_place,
+                                                        remaining_hops - 1u64
+                                                    )
+                                            },
+                                        false -> cur_producer == return_producer && cur_place == return_place
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine step6_block_insts_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    owner_block: u32,
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    ret_bytes: u32,
+    ret_align: u16,
+    return_producer: u32,
+    return_place: u32,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx <= inst_len
+    terminates by inst_len - local_idx
+{
+    transition local_idx < inst_len {
+        false -> true,
+        true -> {
+            let row: PaInstruction = insts[inst_start + local_idx];
+            let is_rec: bool = row.has_result_place && match row.kind {
+                PaInstKind::EstablishRecord -> true,
+                _ -> false
+            };
+            match is_rec {
+                false ->
+                    step6_block_insts_loop(
+                        blocks,
+                        insts,
+                        owner_block,
+                        inst_start,
+                        inst_len,
+                        local_idx + 1u64,
+                        ret_bytes,
+                        ret_align,
+                        return_producer,
+                        return_place,
+                        facts
+                    ),
+                true -> {
+                    transition facts.mutated_len <= 128u64 && facts.mention_len <= 256u64 && facts.opaque_len <= 64u64 && facts.deferred_len <= 32u64 {
+                        false -> false,
+                        true -> {
+                            let eligible: bool = row.result_byte_size == ret_bytes && row.result_alignment == ret_align && !row.result_has_claims
+                                && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor && !bsearch_u32(
+                                @facts.mutated[..],
+                                facts.mutated_len,
+                                row.result_place_id,
+                                0u64,
+                                facts.mutated_len
+                            );
+                            match eligible {
+                                false ->
+                                    step6_block_insts_loop(
+                                        blocks,
+                                        insts,
+                                        owner_block,
+                                        inst_start,
+                                        inst_len,
+                                        local_idx + 1u64,
+                                        ret_bytes,
+                                        ret_align,
+                                        return_producer,
+                                        return_place,
+                                        facts
+                                    ),
+                                true ->
+                                    match step6_trace_hops(
+                                            blocks,
+                                            insts,
+                                            facts,
+                                            owner_block,
+                                            row.operation_id,
+                                            row.operation_id,
+                                            row.result_place_id,
+                                            return_producer,
+                                            return_place,
+                                            5u64
+                                        ) {
+                                        false ->
+                                            step6_block_insts_loop(
+                                                blocks,
+                                                insts,
+                                                owner_block,
+                                                inst_start,
+                                                inst_len,
+                                                local_idx + 1u64,
+                                                ret_bytes,
+                                                ret_align,
+                                                return_producer,
+                                                return_place,
+                                                facts
+                                            ),
+                                        true -> {
+                                            let r_idx: u64 = facts.direct_return_len;
+                                            transition r_idx < 32u64 {
+                                                true -> {
+                                                    facts.direct_indirect_return_records[r_idx] = OpPlacePair {
+                                                        operation_id: row.operation_id,
+                                                        place_id: row.result_place_id
+                                                    };
+                                                    facts.direct_return_len = r_idx + 1u64;
+                                                    step6_block_insts_loop(
+                                                        blocks,
+                                                        insts,
+                                                        owner_block,
+                                                        inst_start,
+                                                        inst_len,
+                                                        local_idx + 1u64,
+                                                        ret_bytes,
+                                                        ret_align,
+                                                        return_producer,
+                                                        return_place,
+                                                        facts
+                                                    )
+                                                },
+                                                false ->
+                                                    step6_block_insts_loop(
+                                                        blocks,
+                                                        insts,
+                                                        owner_block,
+                                                        inst_start,
+                                                        inst_len,
+                                                        local_idx + 1u64,
+                                                        ret_bytes,
+                                                        ret_align,
+                                                        return_producer,
+                                                        return_place,
+                                                        facts
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step6_blocks_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    ret_bytes: u32,
+    ret_align: u16,
+    block_idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    transition block_idx < blocks.length {
+        false -> true,
+        true -> {
+            transition block_idx <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let blk: PaBlock = blocks[block_idx];
+                    let is_ret_op: bool = blk.return_is_op_result && match blk.term_kind {
+                        PaTermKind::Return -> true,
+                        _ -> false
+                    };
+                    match is_ret_op && blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+                        true -> {
+                            _ = step6_block_insts_loop(
+                                blocks,
+                                insts,
+                                block_idx as u32,
+                                blk.inst_start,
+                                blk.inst_len,
+                                0u64,
+                                ret_bytes,
+                                ret_align,
+                                blk.return_producer_op,
+                                blk.return_place_id,
+                                facts
+                            );
+                        },
+                        false -> {}
+                    };
+                    step6_blocks_loop(blocks, insts, ret_bytes, ret_align, block_idx + 1u64, facts)
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Step 7: Same-block unmutated `StructuralLeafCopy` via PlaceMentionIndex
+// -----------------------------------------------------------------------------
+
+data MaxUseScan [copy] {
+    found: bool;
+    max_inst: u64;
+}
+
+machine find_max_use_in_mentions(
+    mentions: @[|pa|::PlaceMentionEntry],
+    start: u64,
+    end: u64,
+    def_inst: u32,
+    acc: MaxUseScan
+) -> MaxUseScan
+    requires start <= end && end <= mentions.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> acc,
+        true -> {
+            let m: |pa|::PlaceMentionEntry = mentions[start];
+            match m.inst_index > def_inst && m.inst_index != |pa|::TERMINATOR_MENTION_SITE {
+                false -> find_max_use_in_mentions(mentions, start + 1u64, end, def_inst, acc),
+                true -> {
+                    let u: u64 = m.inst_index as u64;
+                    let next_max: u64 = match !acc.found || u > acc.max_inst {
+                        true -> u,
+                        false -> acc.max_inst
+                    };
+                    find_max_use_in_mentions(mentions, start + 1u64, end, def_inst, MaxUseScan { found: true, max_inst: next_max })
+                }
+            }
+        }
+    }
+}
+
+machine find_max_use_in_opaque(
+    opaque: @[|pa|::OpaqueMentionSite],
+    opaque_len: u64,
+    owner_block: u32,
+    def_inst: u32,
+    idx: u64,
+    acc: MaxUseScan
+) -> MaxUseScan
+    requires opaque_len <= opaque.length
+    requires idx <= opaque_len
+    terminates by opaque_len - idx
+{
+    transition idx < opaque_len {
+        false -> acc,
+        true -> {
+            let s: |pa|::OpaqueMentionSite = opaque[idx];
+            match s.block_index == owner_block && s.inst_index > def_inst && s.inst_index != |pa|::TERMINATOR_MENTION_SITE {
+                false -> find_max_use_in_opaque(opaque, opaque_len, owner_block, def_inst, idx + 1u64, acc),
+                true -> {
+                    let u: u64 = s.inst_index as u64;
+                    let next_max: u64 = match !acc.found || u > acc.max_inst {
+                        true -> u,
+                        false -> acc.max_inst
+                    };
+                    find_max_use_in_opaque(opaque, opaque_len, owner_block, def_inst, idx + 1u64, MaxUseScan { found: true, max_inst: next_max })
+                }
+            }
+        }
+    }
+}
+
+machine any_intervening_mutation_loop(
+    insts: @[PaInstruction],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= insts.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> false,
+        true ->
+            match instruction_may_mutate_existing_memory(insts[start].kind) {
+                true -> true,
+                false -> any_intervening_mutation_loop(insts, start + 1u64, end)
+            }
+    }
+}
+
+machine call_args_owned_no_binding_loop(
+    args: @[PaCallArg],
+    start: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires start <= end && end <= args.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> true,
+        true -> {
+            let a: PaCallArg = args[start];
+            match a.place_id == target {
+                false -> call_args_owned_no_binding_loop(args, start + 1u64, end, target),
+                true -> {
+                    let owned: bool = match a.access {
+                        PaAccess::Owned -> true,
+                        _ -> false
+                    };
+                    match owned && !a.has_access_binding {
+                        false -> false,
+                        true -> call_args_owned_no_binding_loop(args, start + 1u64, end, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step7_block_insts_loop(
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    owner_block: u32,
+    inst_start: u64,
+    inst_len: u64,
+    local_idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires inst_start <= insts.length && inst_len <= insts.length - inst_start
+    requires local_idx <= inst_len
+    terminates by inst_len - local_idx
+{
+    transition local_idx < inst_len {
+        false -> true,
+        true -> {
+            transition local_idx <= 4294967295u64 && facts.mutated_len <= 128u64 && facts.mention_len <= 256u64 && facts.opaque_len <= 64u64 {
+                false -> false,
+                true -> {
+                    let row: PaInstruction = insts[inst_start + local_idx];
+                    let is_lc: bool = row.has_result_place && row.has_src_0 && match row.kind {
+                        PaInstKind::StructuralLeafCopy -> true,
+                        _ -> false
+                    };
+                    let pre_ok: bool = is_lc && row.result_byte_size > 0u32 && row.result_place_id != row.src_place_0 && row.is_ordinary_path
+                        && !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor
+                        && !bsearch_u32(@facts.mutated[..], facts.mutated_len, row.result_place_id, 0u64, facts.mutated_len);
+                    match pre_ok {
+                        false -> step7_block_insts_loop(insts, args, owner_block, inst_start, inst_len, local_idx + 1u64, facts),
+                        true -> {
+                            let def_u32: u32 = local_idx as u32;
+                            let escapes: bool = |pa|::place_escapes_same_block_window(
+                                @facts.mention_entries[..facts.mention_len],
+                                @facts.opaque_sites[..facts.opaque_len],
+                                row.result_place_id,
+                                owner_block,
+                                def_u32
+                            );
+                            match escapes {
+                                true -> step7_block_insts_loop(insts, args, owner_block, inst_start, inst_len, local_idx + 1u64, facts),
+                                false -> {
+                                    let rng: |pa|::MentionRange = |pa|::find_place_mention_range(
+                                        @facts.mention_entries[..facts.mention_len],
+                                        row.result_place_id
+                                    );
+                                    transition rng.start_index <= facts.mention_len && rng.count <= facts.mention_len - rng.start_index {
+                                        false -> false,
+                                        true -> {
+                                            let init_u: MaxUseScan = MaxUseScan { found: false, max_inst: 0u64 };
+                                            let u1: MaxUseScan = find_max_use_in_mentions(
+                                                @facts.mention_entries[..facts.mention_len],
+                                                rng.start_index,
+                                                rng.start_index + rng.count,
+                                                def_u32,
+                                                init_u
+                                            );
+                                            let u2: MaxUseScan = find_max_use_in_opaque(
+                                                @facts.opaque_sites[..],
+                                                facts.opaque_len,
+                                                owner_block,
+                                                def_u32,
+                                                0u64,
+                                                u1
+                                            );
+                                            match !u2.found {
+                                                true -> step7_block_insts_loop(insts, args, owner_block, inst_start, inst_len, local_idx + 1u64, facts),
+                                                false -> {
+                                                    transition u2.max_inst > local_idx && u2.max_inst < inst_len {
+                                                        false -> step7_block_insts_loop(insts, args, owner_block, inst_start, inst_len, local_idx + 1u64, facts),
+                                                        true -> {
+                                                            let s_from: u64 = inst_start + local_idx + 1u64;
+                                                            let s_to: u64 = inst_start + u2.max_inst;
+                                                            transition s_from <= s_to && s_to <= insts.length {
+                                                                false ->
+                                                                    step7_block_insts_loop(
+                                                                        insts,
+                                                                        args,
+                                                                        owner_block,
+                                                                        inst_start,
+                                                                        inst_len,
+                                                                        local_idx + 1u64,
+                                                                        facts
+                                                                    ),
+                                                                true -> {
+                                                                    let mut_between: bool = any_intervening_mutation_loop(insts, s_from, s_to);
+                                                                    match mut_between {
+                                                                        true ->
+                                                                            step7_block_insts_loop(
+                                                                                insts,
+                                                                                args,
+                                                                                owner_block,
+                                                                                inst_start,
+                                                                                inst_len,
+                                                                                local_idx + 1u64,
+                                                                                facts
+                                                                            ),
+                                                                        false -> {
+                                                                            let last_row: PaInstruction = insts[inst_start + u2.max_inst];
+                                                                            let last_safe: bool = match !instruction_may_mutate_existing_memory(last_row.kind) {
+                                                                                true -> true,
+                                                                                false ->
+                                                                                    match last_row.kind {
+                                                                                        PaInstKind::Call ->
+                                                                                            match last_row.arg_start <= args.length && last_row.arg_len <= args.length - last_row.arg_start {
+                                                                                                false -> false,
+                                                                                                true ->
+                                                                                                    call_args_owned_no_binding_loop(
+                                                                                                        args,
+                                                                                                        last_row.arg_start,
+                                                                                                        last_row.arg_start + last_row.arg_len,
+                                                                                                        row.result_place_id
+                                                                                                    )
+                                                                                            },
+                                                                                        _ -> false
+                                                                                    }
+                                                                            };
+                                                                            match last_safe {
+                                                                                false ->
+                                                                                    step7_block_insts_loop(
+                                                                                        insts,
+                                                                                        args,
+                                                                                        owner_block,
+                                                                                        inst_start,
+                                                                                        inst_len,
+                                                                                        local_idx + 1u64,
+                                                                                        facts
+                                                                                    ),
+                                                                                true -> {
+                                                                                    let s_idx: u64 = facts.same_block_leaf_len;
+                                                                                    transition s_idx < 32u64 {
+                                                                                        true -> {
+                                                                                            facts.same_block_unmutated_leaf_copies[s_idx] = OpPlacePair {
+                                                                                                operation_id: row.operation_id,
+                                                                                                place_id: row.result_place_id
+                                                                                            };
+                                                                                            facts.same_block_leaf_len = s_idx + 1u64;
+                                                                                            step7_block_insts_loop(
+                                                                                                insts,
+                                                                                                args,
+                                                                                                owner_block,
+                                                                                                inst_start,
+                                                                                                inst_len,
+                                                                                                local_idx + 1u64,
+                                                                                                facts
+                                                                                            )
+                                                                                        },
+                                                                                        false ->
+                                                                                            step7_block_insts_loop(
+                                                                                                insts,
+                                                                                                args,
+                                                                                                owner_block,
+                                                                                                inst_start,
+                                                                                                inst_len,
+                                                                                                local_idx + 1u64,
+                                                                                                facts
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step7_blocks_loop(
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_idx: u64,
+    facts: @mutable PlaceAliasingFacts
+) -> bool
+    requires block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    transition block_idx < blocks.length {
+        false -> true,
+        true -> {
+            transition block_idx <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let blk: PaBlock = blocks[block_idx];
+                    match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+                        true -> {
+                            _ = step7_block_insts_loop(insts, args, block_idx as u32, blk.inst_start, blk.inst_len, 0u64, facts);
+                        },
+                        false -> {}
+                    };
+                    step7_blocks_loop(blocks, insts, args, block_idx + 1u64, facts)
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Top-level `analyze_place_aliasing` driver (Steps 1-7)
+// -----------------------------------------------------------------------------
+
+machine sort_and_dedup_u32_checked(
+    arr: @mutable [u32],
+    len: u64
+) -> u64 {
+    transition len <= arr.length {
+        false -> len,
+        true -> {
+            _ = sort_u32_loop(arr, len, 0u64);
+            dedup_u32_loop(arr, len, 0u64, 0u64)
+        }
+    }
+}
+
+public machine analyze_place_aliasing(
+    fn_in: PaFunctionInput,
+    func_params: @[PaFuncParam],
+    blocks: @[PaBlock],
+    insts: @[PaInstruction],
+    args: @[PaCallArg],
+    block_params: @[u32],
+    term_places: @[u32],
+    term_mutated: @[u32],
+    term_home: @[u32]
+) -> PlaceAliasingFacts {
+    mutable facts: PlaceAliasingFacts = place_aliasing_facts_empty();
+    mutable sc: AnalyzeScratch;
+    sc.other_mutated_len = 0u64;
+    sc.stored_len = 0u64;
+    sc.pb_len = 0u64;
+    sc.has_local_establish = false;
+    sc.has_establish_record = false;
+    sc.has_leaf_copy = false;
+    sc.has_packed_op = false;
+    sc.walk_stamp = 0u32;
+
+    // Step 1: function structural parameters.
+    match fn_in.has_structural {
+        true -> {
+            _ = scan_func_params_loop(func_params, 0u64, @mutable facts, @mutable sc);
+        },
+        false -> {}
+    };
+
+    // Steps 2 & 3: block structural parameters, instructions, and terminators.
+    _ = scan_blocks_step2_3(blocks, insts, args, block_params, term_mutated, term_home, fn_in.return_placement_fragment_ok, 0u64, @mutable facts, @mutable sc);
+
+    // Sort & dedup Step 1-3 tables.
+    match facts.mutated_len <= 128u64 {
+        true -> {
+            _ = sort_u32_loop(@mutable facts.mutated[..], facts.mutated_len, 0u64);
+            facts.mutated_len = dedup_u32_loop(@mutable facts.mutated[..], facts.mutated_len, 0u64, 0u64);
+        },
+        false -> {}
+    };
+    match sc.other_mutated_len <= 128u64 {
+        true -> {
+            _ = sort_u32_loop(@mutable sc.other_mutated[..], sc.other_mutated_len, 0u64);
+            sc.other_mutated_len = dedup_u32_loop(@mutable sc.other_mutated[..], sc.other_mutated_len, 0u64, 0u64);
+        },
+        false -> {}
+    };
+    match sc.stored_len <= 128u64 {
+        true -> {
+            _ = sort_u32_loop(@mutable sc.stored_places[..], sc.stored_len, 0u64);
+        },
+        false -> {}
+    };
+    match sc.pb_len <= 128u64 {
+        true -> {
+            _ = sort_pb_loop(@mutable sc.pointer_backed[..], sc.pb_len, 0u64);
+        },
+        false -> {}
+    };
+
+    // Step 4: predecessor counts.
+    let need_preds: bool = (sc.has_local_establish && sc.stored_len > 0u64) || (sc.has_packed_op && blocks.length > 1u64);
+    match need_preds && blocks.length <= 32u64 {
+        true -> {
+            facts.pred_count_len = blocks.length;
+            _ = compute_pred_counts_loop(blocks, 0u64, @mutable facts);
+        },
+        false -> {}
+    };
+
+    // Step 5: deferred locals & dead pre-store zero-fills.
+    match sc.has_local_establish && sc.stored_len > 0u64 {
+        true -> {
+            _ = step5_blocks_loop(blocks, insts, args, 0u64, fn_in.has_structural, @mutable facts, @mutable sc);
+            match facts.deferred_len <= 32u64 {
+                true -> {
+                    _ = sort_deferred_loop(@mutable facts.deferred_locals[..], facts.deferred_len, 0u64);
+                    _ = add_deferred_homes_loop(facts.deferred_len, 0u64, @mutable facts);
+                },
+                false -> {}
+            };
+            match facts.overwritten_len <= 32u64 {
+                true -> {
+                    _ = sort_op_place_loop(@mutable facts.overwritten_before_read[..], facts.overwritten_len, 0u64);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    facts.needs_memory_home_len = sort_and_dedup_u32_checked(@mutable facts.needs_memory_home[..], facts.needs_memory_home_len);
+
+    // Build flat sorted PlaceMentionIndex when Step 6, Step 7, or packed queries need it.
+    let indirect_ret_eligible: bool = sc.has_establish_record && fn_in.has_structural && fn_in.has_indirect_return && fn_in.return_shape_byte_size > 0u32;
+    match indirect_ret_eligible || sc.has_leaf_copy || sc.has_packed_op {
+        true -> {
+            _ = build_mentions_blocks_loop(blocks, insts, args, term_places, 0u64, @mutable facts);
+            match facts.mention_len <= 256u64 {
+                true -> {
+                    _ = sort_mentions_loop(@mutable facts.mention_entries[..], facts.mention_len, 0u64);
+                    facts.mention_len = dedup_mentions_loop(@mutable facts.mention_entries[..], facts.mention_len, 0u64, 0u64);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    // Step 6: direct indirect-return EstablishRecord.
+    match indirect_ret_eligible {
+        true -> {
+            _ = step6_blocks_loop(blocks, insts, fn_in.return_shape_byte_size, fn_in.return_shape_alignment, 0u64, @mutable facts);
+            match facts.direct_return_len <= 32u64 {
+                true -> {
+                    _ = sort_op_place_loop(@mutable facts.direct_indirect_return_records[..], facts.direct_return_len, 0u64);
+                    facts.direct_return_len = dedup_op_place_loop(@mutable facts.direct_indirect_return_records[..], facts.direct_return_len, 0u64, 0u64);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    // Step 7: same-block unmutated StructuralLeafCopy.
+    match sc.has_leaf_copy {
+        true -> {
+            _ = step7_blocks_loop(blocks, insts, args, 0u64, @mutable facts);
+            match facts.same_block_leaf_len <= 32u64 {
+                true -> {
+                    _ = sort_op_place_loop(@mutable facts.same_block_unmutated_leaf_copies[..], facts.same_block_leaf_len, 0u64);
+                    facts.same_block_leaf_len = dedup_op_place_loop(@mutable facts.same_block_unmutated_leaf_copies[..], facts.same_block_leaf_len, 0u64, 0u64);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    facts
+}
+
+// -----------------------------------------------------------------------------
+// All 8 PlaceAliasingFacts query methods (lines 1428-1480)
+// -----------------------------------------------------------------------------
+
+public machine facts_is_direct_indirect_return_record(
+    facts: @PlaceAliasingFacts,
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    transition facts.direct_return_len <= 32u64 {
+        false -> false,
+        true ->
+            bsearch_op_place(
+                @facts.direct_indirect_return_records[..],
+                facts.direct_return_len,
+                OpPlacePair { operation_id: op_id, place_id: place_id },
+                0u64,
+                facts.direct_return_len
+            )
+    }
+}
+
+public machine facts_is_same_block_unmutated_leaf_copy(
+    facts: @PlaceAliasingFacts,
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    transition facts.same_block_leaf_len <= 32u64 {
+        false -> false,
+        true ->
+            bsearch_op_place(
+                @facts.same_block_unmutated_leaf_copies[..],
+                facts.same_block_leaf_len,
+                OpPlacePair { operation_id: op_id, place_id: place_id },
+                0u64,
+                facts.same_block_leaf_len
+            )
+    }
+}
+
+public machine facts_is_overwritten_before_read(
+    facts: @PlaceAliasingFacts,
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    transition facts.overwritten_len <= 32u64 {
+        false -> false,
+        true ->
+            bsearch_op_place(
+                @facts.overwritten_before_read[..],
+                facts.overwritten_len,
+                OpPlacePair { operation_id: op_id, place_id: place_id },
+                0u64,
+                facts.overwritten_len
+            )
+    }
+}
+
+public machine facts_is_immutable_result(
+    facts: @PlaceAliasingFacts,
+    place_id: u32
+) -> bool {
+    transition facts.mutated_len <= 128u64 {
+        false -> false,
+        true -> !bsearch_u32(@facts.mutated[..], facts.mutated_len, place_id, 0u64, facts.mutated_len)
+    }
+}
+
+public machine facts_is_fragment_eligible(
+    facts: @PlaceAliasingFacts,
+    place_id: u32
+) -> bool {
+    transition facts.mutated_len <= 128u64 && facts.needs_memory_home_len <= 128u64 {
+        false -> false,
+        true ->
+            !bsearch_u32(@facts.mutated[..], facts.mutated_len, place_id, 0u64, facts.mutated_len) && !bsearch_u32(
+                @facts.needs_memory_home[..],
+                facts.needs_memory_home_len,
+                place_id,
+                0u64,
+                facts.needs_memory_home_len
+            )
+    }
+}
+
+public machine facts_is_immutable_source(
+    facts: @PlaceAliasingFacts,
+    place_id: u32
+) -> bool {
+    transition facts.mutated_len <= 128u64 && facts.deferred_len <= 32u64 {
+        false -> false,
+        true ->
+            !bsearch_u32(@facts.mutated[..], facts.mutated_len, place_id, 0u64, facts.mutated_len) || bsearch_deferred(
+                @facts.deferred_locals[..],
+                facts.deferred_len,
+                place_id,
+                0u64,
+                facts.deferred_len
+            ).found
+    }
+}
+
+public machine facts_is_deferred_establish(
+    facts: @PlaceAliasingFacts,
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    transition facts.deferred_len <= 32u64 {
+        false -> false,
+        true -> {
+            let lk: DeferredLookup = bsearch_deferred(@facts.deferred_locals[..], facts.deferred_len, place_id, 0u64, facts.deferred_len);
+            lk.found && lk.entry.establish_op == op_id
+        }
+    }
+}
+
+public machine facts_is_deferred_store(
+    facts: @PlaceAliasingFacts,
+    op_id: u32,
+    dest_place: u32,
+    src_place: u32
+) -> bool {
+    transition facts.deferred_len <= 32u64 {
+        false -> false,
+        true -> {
+            let lk: DeferredLookup = bsearch_deferred(@facts.deferred_locals[..], facts.deferred_len, dest_place, 0u64, facts.deferred_len);
+            lk.found && lk.entry.store_op == op_id && lk.entry.source_place == src_place
+        }
+    }
+}

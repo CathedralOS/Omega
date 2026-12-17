@@ -1,5 +1,6 @@
 use local_vector_and_fragment_compatibility.omg as lvf;
 use place_aliasing.omg as pa;
+use place_aliasing_analysis.omg as paa;
 
 public trait PlaceAliasingTests {
     machine run()
@@ -415,4 +416,298 @@ public machine test_place_mention_index_range_and_same_block_containment()
     ];
     require_true(|pa|::find_place_mention_range(@unsorted_entries[..], 5u32).count == 0u64);
     require_true(|pa|::place_escapes_same_block_window(@unsorted_entries[..], @no_opaque[..], 5u32, 1u32, 2u32));
+}
+
+machine make_empty_pa_inst(
+) -> |paa|::PaInstruction {
+    |paa|::PaInstruction {
+        operation_id: 0u32,
+        kind: |paa|::PaInstKind::PureScalar,
+        result_place_id: 0u32,
+        has_result_place: false,
+        result_multiplicity: |paa|::PaMultiplicity::Unrestricted,
+        result_has_claims: false,
+        result_has_quals: false,
+        result_is_view_descriptor: false,
+        result_byte_size: 0u32,
+        result_alignment: 0u16,
+        src_place_0: 0u32,
+        has_src_0: false,
+        src_place_1: 0u32,
+        has_src_1: false,
+        src_place_2: 0u32,
+        has_src_2: false,
+        is_ordinary_path: true,
+        is_whole_ordinary_path: true,
+        byte_offset: 0u32,
+        has_indices: false,
+        is_streaming: false,
+        is_owned_result_dest: false,
+        is_field_none: true,
+        is_shared_reference: false,
+        direct_read_canonical: false,
+        direct_read_size: 0u32,
+        arg_start: 0u64,
+        arg_len: 0u64
+    }
+}
+
+machine make_empty_pa_block(
+    idx: u32,
+    is_entry: bool,
+    inst_start: u64,
+    inst_len: u64
+) -> |paa|::PaBlock {
+    |paa|::PaBlock {
+        block_index: idx,
+        is_entry_block: is_entry,
+        inst_start: inst_start,
+        inst_len: inst_len,
+        param_start: 0u64,
+        param_len: 0u64,
+        term_kind: |paa|::PaTermKind::Other,
+        plain_jump_target: |pa|::NONE_BLOCK,
+        target_0: |pa|::NONE_BLOCK,
+        target_1: |pa|::NONE_BLOCK,
+        return_is_op_result: false,
+        return_producer_op: 0u32,
+        return_place_id: 0u32,
+        return_needs_memory_home: false,
+        term_place_start: 0u64,
+        term_place_len: 0u64,
+        term_mutated_start: 0u64,
+        term_mutated_len: 0u64,
+        term_home_start: 0u64,
+        term_home_len: 0u64
+    }
+}
+
+public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_return()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
+        has_structural: true,
+        has_indirect_return: true,
+        return_shape_byte_size: 32u32,
+        return_shape_alignment: 8u16,
+        return_placement_fragment_ok: false
+    };
+    let params: [|paa|::PaFuncParam; 2] = [
+        |paa|::PaFuncParam {
+            place_id: 1u32,
+            access: |paa|::PaAccess::SharedBorrow,
+            multiplicity: |paa|::PaMultiplicity::Unrestricted,
+            is_view_descriptor: false,
+            byte_size: 32u32,
+            alignment: 8u16
+        },
+        |paa|::PaFuncParam {
+            place_id: 2u32,
+            access: |paa|::PaAccess::MutableBorrow,
+            multiplicity: |paa|::PaMultiplicity::Unrestricted,
+            is_view_descriptor: false,
+            byte_size: 32u32,
+            alignment: 8u16
+        }
+    ];
+
+    // Single block: EstablishLocal(op 10, place 3) -> EstablishRecord(op 11, place 4)
+    // -> StoreStructuralField(op 12, dest=3, src=4) -> Return(op 10, place 3).
+    mutable insts: [|paa|::PaInstruction; 3];
+    insts[0u64] = make_empty_pa_inst();
+    insts[0u64].operation_id = 10u32;
+    insts[0u64].kind = |paa|::PaInstKind::EstablishLocal;
+    insts[0u64].has_result_place = true;
+    insts[0u64].result_place_id = 3u32;
+    insts[0u64].result_byte_size = 32u32;
+    insts[0u64].result_alignment = 8u16;
+
+    insts[1u64] = make_empty_pa_inst();
+    insts[1u64].operation_id = 11u32;
+    insts[1u64].kind = |paa|::PaInstKind::EstablishRecord;
+    insts[1u64].has_result_place = true;
+    insts[1u64].result_place_id = 4u32;
+    insts[1u64].result_byte_size = 32u32;
+    insts[1u64].result_alignment = 8u16;
+
+    insts[2u64] = make_empty_pa_inst();
+    insts[2u64].operation_id = 12u32;
+    insts[2u64].kind = |paa|::PaInstKind::StoreStructuralField;
+    insts[2u64].has_result_place = true;
+    insts[2u64].result_place_id = 3u32;
+    insts[2u64].result_byte_size = 32u32;
+    insts[2u64].result_alignment = 8u16;
+    insts[2u64].has_src_0 = true;
+    insts[2u64].src_place_0 = 4u32;
+    insts[2u64].is_owned_result_dest = true;
+
+    mutable blocks: [|paa|::PaBlock; 1];
+    blocks[0u64] = make_empty_pa_block(0u32, true, 0u64, 3u64);
+    blocks[0u64].term_kind = |paa|::PaTermKind::Return;
+    blocks[0u64].return_is_op_result = true;
+    blocks[0u64].return_producer_op = 10u32;
+    blocks[0u64].return_place_id = 3u32;
+
+    let empty_args: [|paa|::PaCallArg; 0] = [];
+    let empty_u32: [u32; 0] = [];
+
+    let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(|paa|::facts_is_immutable_result(@facts, 1u32));
+    require_true(!|paa|::facts_is_immutable_result(@facts, 2u32));
+    require_true(|paa|::facts_is_deferred_establish(@facts, 10u32, 3u32));
+    require_true(|paa|::facts_is_deferred_store(@facts, 12u32, 3u32, 4u32));
+    require_true(|paa|::facts_is_immutable_source(@facts, 3u32));
+    require_true(!|paa|::facts_is_fragment_eligible(@facts, 3u32));
+    require_true(!|paa|::facts_is_fragment_eligible(@facts, 4u32));
+    require_true(|paa|::facts_is_direct_indirect_return_record(@facts, 11u32, 4u32));
+
+    // Negative twin: streaming store downgrades to overwritten_before_read and blocks direct indirect return through hop.
+    insts[2u64].is_streaming = true;
+    let facts_stream: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(!|paa|::facts_is_deferred_establish(@facts_stream, 10u32, 3u32));
+    require_true(|paa|::facts_is_overwritten_before_read(@facts_stream, 10u32, 3u32));
+    require_true(!|paa|::facts_is_direct_indirect_return_record(@facts_stream, 11u32, 4u32));
+}
+
+public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragment_eligibility()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
+        has_structural: true,
+        has_indirect_return: false,
+        return_shape_byte_size: 0u32,
+        return_shape_alignment: 0u16,
+        return_placement_fragment_ok: true
+    };
+    let params: [|paa|::PaFuncParam; 1] = [|paa|::PaFuncParam { place_id: 1u32, access: |paa|::PaAccess::SharedBorrow, multiplicity: |paa|::PaMultiplicity::Unrestricted, is_view_descriptor: false, byte_size: 16u32, alignment: 8u16 }];
+
+    // Inst 0: EstablishRecord(10) + Inst 1: canonical DirectScalarRead(10, off=4, sz=4) -> fragment eligible!
+    // Inst 2: EstablishRecord(11) + Inst 3: word-straddling DirectScalarRead(11, off=6, sz=4) -> needs memory home!
+    // Inst 4: StructuralLeafCopy(op 20, result=12, src=1) -> Inst 5: PureScalar -> Inst 6: Call(owned arg 12).
+    mutable insts: [|paa|::PaInstruction; 7];
+    insts[0u64] = make_empty_pa_inst();
+    insts[0u64].operation_id = 1u32;
+    insts[0u64].kind = |paa|::PaInstKind::EstablishRecord;
+    insts[0u64].has_result_place = true;
+    insts[0u64].result_place_id = 10u32;
+    insts[0u64].result_byte_size = 16u32;
+    insts[0u64].result_alignment = 8u16;
+
+    insts[1u64] = make_empty_pa_inst();
+    insts[1u64].operation_id = 2u32;
+    insts[1u64].kind = |paa|::PaInstKind::DirectScalarRead;
+    insts[1u64].has_src_0 = true;
+    insts[1u64].src_place_0 = 10u32;
+    insts[1u64].byte_offset = 4u32;
+    insts[1u64].direct_read_canonical = true;
+    insts[1u64].direct_read_size = 4u32;
+
+    insts[2u64] = make_empty_pa_inst();
+    insts[2u64].operation_id = 3u32;
+    insts[2u64].kind = |paa|::PaInstKind::EstablishRecord;
+    insts[2u64].has_result_place = true;
+    insts[2u64].result_place_id = 11u32;
+    insts[2u64].result_byte_size = 16u32;
+    insts[2u64].result_alignment = 8u16;
+
+    insts[3u64] = make_empty_pa_inst();
+    insts[3u64].operation_id = 4u32;
+    insts[3u64].kind = |paa|::PaInstKind::DirectScalarRead;
+    insts[3u64].has_src_0 = true;
+    insts[3u64].src_place_0 = 11u32;
+    insts[3u64].byte_offset = 6u32;
+    insts[3u64].direct_read_canonical = true;
+    insts[3u64].direct_read_size = 4u32;
+
+    insts[4u64] = make_empty_pa_inst();
+    insts[4u64].operation_id = 20u32;
+    insts[4u64].kind = |paa|::PaInstKind::StructuralLeafCopy;
+    insts[4u64].has_result_place = true;
+    insts[4u64].result_place_id = 12u32;
+    insts[4u64].result_byte_size = 16u32;
+    insts[4u64].result_alignment = 8u16;
+    insts[4u64].has_src_0 = true;
+    insts[4u64].src_place_0 = 1u32;
+
+    insts[5u64] = make_empty_pa_inst();
+    insts[5u64].operation_id = 21u32;
+    insts[5u64].kind = |paa|::PaInstKind::PureScalar;
+
+    insts[6u64] = make_empty_pa_inst();
+    insts[6u64].operation_id = 22u32;
+    insts[6u64].kind = |paa|::PaInstKind::Call;
+    insts[6u64].arg_start = 0u64;
+    insts[6u64].arg_len = 1u64;
+
+    mutable args: [|paa|::PaCallArg; 1] = [|paa|::PaCallArg { place_id: 12u32, access: |paa|::PaAccess::Owned, path_empty: true, indices_empty: true, source_byte_offset: 0u32, fragment_compatible: true, has_access_binding: false }];
+    let blocks: [|paa|::PaBlock; 1] = [make_empty_pa_block(0u32, true, 0u64, 7u64)];
+    let empty_u32: [u32; 0] = [];
+
+    let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(|paa|::facts_is_fragment_eligible(@facts, 10u32));
+    require_true(!|paa|::facts_is_fragment_eligible(@facts, 11u32));
+    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy(@facts, 20u32, 12u32));
+
+    // Negative twin 1: intervening mutation at inst 5 blocks same-block leaf copy aliasing.
+    insts[5u64].kind = |paa|::PaInstKind::OtherPlaceWrite;
+    let facts_mut: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(@facts_mut, 20u32, 12u32));
+
+    // Negative twin 2: access binding on owned call argument at last use blocks aliasing.
+    insts[5u64].kind = |paa|::PaInstKind::PureScalar;
+    args[0u64].has_access_binding = true;
+    let facts_bind: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(@facts_bind, 20u32, 12u32));
 }
