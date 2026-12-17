@@ -43,6 +43,19 @@ machine assert_true(
     }
 }
 
+machine verify_classifier(
+    declaration: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    let source: @[u8] = "// bundled core fixture\n";
+    let result: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", declaration, source, source);
+    assert_true(result.found && result.vocab.tag == |cv|::CV_INTEGER_CARRIER && result.vocab.sub == expected);
+    assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", declaration, "edited", source).found);
+    assert_true(!|bd|::classify_core_vocabulary("other.omg", declaration, source, source).found);
+}
+
 machine verify_service_vocab(
     v: |cv|::CoreVocabulary
 )
@@ -195,7 +208,12 @@ public machine test_core_vocabulary_rows_and_sources(
     assert_true(iq.found && iq.vocab.tag == |cv|::CV_INTEGER_MATH && iq.vocab.sub == |cv|::INT_MATH_QUOTIENT);
     let ir: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", "remainder", @src[..], @src[..]);
     assert_true(ir.found && ir.vocab.tag == |cv|::CV_INTEGER_MATH && ir.vocab.sub == |cv|::INT_MATH_REMAINDER);
-    assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", "is_integer", @src[..], @src[..]).found);
+    // Stage 04 selects the installed classifier contracts by declaration identity.
+    verify_classifier("is_integer", |cv|::INT_CARRIER_IS_INTEGER);
+    verify_classifier("is_signed_integer", |cv|::INT_CARRIER_IS_SIGNED);
+    verify_classifier("is_unsigned_integer", |cv|::INT_CARRIER_IS_UNSIGNED);
+    verify_classifier("is_fixed_width_integer", |cv|::INT_CARRIER_IS_FIXED);
+    assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", "is_signed", @src[..], @src[..]).found);
     assert_true(!|bd|::classify_core_vocabulary("numeric/integer.omg", "width_bits", @src[..], @src[..]).found);
 
     // Natural fuel lemma helper.

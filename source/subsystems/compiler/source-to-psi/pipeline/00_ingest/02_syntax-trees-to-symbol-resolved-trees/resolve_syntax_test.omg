@@ -83,6 +83,87 @@ public machine test_seed_builtins_and_domains()
     require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_TYPE) == |resolver|::SYMBOL_NONE);
 }
 
+public machine test_qualified_types_and_applied_cases_use_the_importers_file()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "|api|::Box::Item Ready |api|::fence";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
+    let record: u32 = |rside|::intern_name(@mutable resolved.names, "Box");
+    let item: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let ready: u32 = |rside|::intern_name(@mutable resolved.names, "Ready");
+    let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let other: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let carrier: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, module, record, true, 0, 0, 0);
+    let nested: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, carrier, item, false, 0, 0, 0);
+    let variant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, carrier, ready, false, 0, 0, 0);
+    let shadow: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, other, record, true, 0, 0, 0);
+    let fence: u32 = |rside|::intern_name(@mutable resolved.names, "fence");
+    let exported: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, module, fence, true, 1, 0, 0);
+    let hidden: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, other, fence, false, 1, 0, 0);
+    require_ok(exported != 0 && hidden != 0 && exported != hidden);
+    require_ok(nested != 0 && variant != 0 && shadow != 0 && shadow != carrier);
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 2;
+    resolved.file_aliases[0] = |rside|::FileAlias { importer: 7, name: alias, scope: other, .. };
+    resolved.file_aliases[1] = |rside|::FileAlias { importer: 0, name: alias, scope: module, .. };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
+    tables.type_references.names[0] = make_ident(7, 10);
+    tables.type_references.names[1] = make_ident(12, 16);
+    tables.type_references.used = 2;
+    let path: |types|::StaticName = |types|::StaticName { qualifier: make_ident(1, 4), path: make_span(0, 2), .. };
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: path };
+    tables.type_references.count = 1;
+    tables.expressions.path_members[0] = make_ident(17, 22);
+    tables.expressions.path_count = 1;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    tables.expressions.static_count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0, 10),
+        application: |exprs|::StaticSymbolApplication { member: make_handle(0), .. },
+        ..
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(23, 35), .. };
+    tables.expressions.count = 2;
+    mutable parameters: |machines|::ParameterPage;
+    mutable signatures: |machines|::MachinePage;
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == nested);
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == variant);
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved) == exported);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // The qualifier and every member must belong to the same captured source.
+    tables.type_references.names[1].source_span.source_id = 7;
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    tables.type_references.names[1] = make_ident(12, 16);
+    tables.type_references.used = 1;
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    tables.type_references.used = 2;
+
+    // The other file also exports Box, but neither member belongs to it.
+    resolved.file_aliases[1].scope = other;
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    resolved.file_aliases[1].same_instance = true;
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved) == hidden);
+    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    require_ok(|resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(0), root, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+}
+
 public machine test_case_path_and_parameter_share_a_spelling()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
@@ -301,6 +382,7 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
     |trees|::clear(@mutable tables);
     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
     mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
     tables.generics.lifetime_count = 2;
     tables.generics.lifetimes[0] = make_ident(5, 9);
     tables.generics.lifetimes[1] = make_ident(10, 16);
@@ -433,7 +515,9 @@ machine check_view(
 )
     crashes? Trap
 {
-    |resolver|::init_side_table(resolved);
+    // Every case starts with the same scalar types. Reuse the actual
+    // field slots so stale lifetime evidence would fail the next case.
+    let initial_count: u32 = resolved.symbol_count;
     let definition: |decl|::DataDefinition = |decl|::DataDefinition {
         name: make_ident(0, 4),
         generics: |decl|::GenericParameters { lifetime_parameters: binders, .. },
@@ -448,13 +532,15 @@ machine check_view(
     };
     require_ok(parent != 0);
     let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent, 0, |rside|::KIND_FIELD);
-    transition field > 0 && (field as u64) <= resolved.stored_view_owner.length {
+    match field > 0 && (field as u64) <= resolved.stored_view_owner.length {
         true -> {
             let actual: u32 = resolved.stored_view_owner[(field - 1) as u64];
             require_ok((expected && actual == owner) || (!expected && actual == 0));
         },
         false -> require_ok(false)
-    }
+    };
+    resolved.symbol_count = initial_count;
+    |rside|::rebuild_symbol_index(resolved);
 }
 
 public machine test_resolve_machine_parameters_locals_and_undeclared_identifier()

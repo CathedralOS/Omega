@@ -431,22 +431,6 @@ public machine record_refusal(
     }
 }
 
-machine clear_syms(
-    table: @mutable [u32],
-    index: u64
-)
-    requires index <= table.length
-    terminates by table.length - index
-{
-    transition index < table.length {
-        true -> {
-            table[index] = SYMBOL_NONE;
-            clear_syms(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
 machine file_scope(
     resolved: @ResolvedSyntaxSideTable,
     module_symbol: u32
@@ -1952,15 +1936,16 @@ public machine init_side_table(
         related_symbol: 0u32,
         ..
     };
-    clear_syms(@mutable resolved.static_syms[..], 0u64);
-    clear_syms(@mutable resolved.type_syms[..], 0u64);
-    clear_syms(@mutable resolved.local_syms[..], 0u64);
-    clear_syms(@mutable resolved.result_owner[..], 0u64);
-    clear_syms(@mutable resolved.expr_syms[..], 0u64);
-    mutable routes: [CallRoute; MAX_EXPR_SYMS];
-    resolved.call_routes = routes;
-    clear_syms(@mutable resolved.scalar_guarantee_owner[..], 0u64);
-    clear_syms(@mutable resolved.fact_syms[..], 0u64);
+    // SYMBOL_NONE is zero. Clear each page in bulk, including slots left
+    // over from a larger file, without a Psi transition per unused slot.
+    resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
+    resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
+    resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
+    resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
+    resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
+    resolved.scalar_guarantee_owner = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+    resolved.fact_syms = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);

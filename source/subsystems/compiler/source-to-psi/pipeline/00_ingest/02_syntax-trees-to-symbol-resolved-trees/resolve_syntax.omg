@@ -2897,7 +2897,7 @@ machine resolve_requirement_call(
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                     let selected_val: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
                     let conf_sym: u32 = match selected_val.symbol == SYMBOL_NONE {
-                        true -> lookup_lexical(resolved, scope, id, |rside|::NS_CONFORMANCE),
+                        true -> |declarations|::resolve_named_path(resolved, scope, id, name.source_span.source_id, |declarations|::PathRole::Conformance),
                         false -> SYMBOL_NONE
                     };
                     let selected: Candidate = match conf_sym != SYMBOL_NONE {
@@ -3339,9 +3339,20 @@ machine resolve_name_expression(
                                                 false,
                                                 resolved
                                             );
-                                            let found: u32 = match head_name != 0u32 && is_ok(resolved) {
-                                                true -> local_case(resolved, scope_symbol, head_name, leaf),
-                                                false -> SYMBOL_NONE
+                                            let start: u64 = name.source_span.span.start;
+                                            let found: u32 = match {
+                                                head_name == 0 || !is_ok(resolved) -> SYMBOL_NONE,
+                                                start < source.length && source[start] == 124u8 -> {
+                                                    let head: u32 = |declarations|::resolve_named_path(
+                                                        resolved,
+                                                        scope_symbol,
+                                                        head_name,
+                                                        name.source_span.source_id,
+                                                        |declarations|::PathRole::StaticType
+                                                    );
+                                                    |declarations|::membership_variant(resolved, head, leaf, |rside|::MAX_WALK_DEPTH)
+                                                },
+                                                _ -> local_case(resolved, scope_symbol, head_name, leaf)
                                             };
                                             transition found != SYMBOL_NONE {
                                                 true -> found,
@@ -5818,7 +5829,7 @@ machine resolve_access_policy(
                                         resolved.active_module,
                                         name,
                                         last.source_span.source_id,
-                                        |declarations|::PathRole::AccessPolicy
+                                        |declarations|::PathRole::Conformance
                                     ),
                                 false -> SYMBOL_NONE
                             };
@@ -5834,7 +5845,7 @@ machine resolve_access_policy(
                                                 resolved.active_module,
                                                 leaf_name,
                                                 last.source_span.source_id,
-                                                |declarations|::PathRole::AccessPolicy
+                                                |declarations|::PathRole::Conformance
                                             )
                                         },
                                         false -> SYMBOL_NONE
