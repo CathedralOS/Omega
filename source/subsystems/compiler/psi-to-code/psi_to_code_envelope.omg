@@ -12,6 +12,17 @@ use {frame_admission}/frame_admission.omg as ptn_sub_10;
 use {image_macho}/code_signature.omg as ptn_sub_11;
 use {image_pe}/emit_pe.omg as ptn_sub_12;
 use {native_image_elf}/dynamic_executable.omg as ptn_sub_13;
+use {selected_instruction_operations}/atomic.omg as ptn_sub_14;
+use {native_encoding_admission}/frame_address.omg as ptn_sub_15;
+use {selected_aegraph_dp_extract}/cost_model.omg as ptn_sub_16;
+use {allocate_ipra}/ipra.omg as ptn_sub_17;
+use {bound_framed_machine_to_image}/emit_image.omg as ptn_sub_18;
+use {native_driver_back_half_pipeline}/back_half_pipeline.omg as ptn_sub_19;
+use {native_front_half_pipeline}/front_half_pipeline.omg as ptn_sub_20;
+use {backend_calling_conventions}/vocabulary.omg as ptn_sub_21;
+use {backend_target_x86_64}/inspection.omg as ptn_sub_22;
+use {backend_target_aarch64}/inspection.omg as ptn_sub_23;
+use {backend_isa_alpha}/encoding.omg as ptn_sub_24;
 
 public const PTN_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -58,7 +69,55 @@ public machine validate_psi_to_code_envelope(
             _ = touch_u64(|ptn_sub_11|::CODE_DIRECTORY_HEADER_SIZE);
             _ = touch_u8(|ptn_sub_12|::PE_KIND_EXECUTABLE);
             _ = touch_u8(|ptn_sub_13|::DYN_EMIT_OK);
-            PsiToNativeEnvelopeResult { status: PTN_SUB_ENVELOPE_OK, checked_subpackages: 14u64 }
+            _ = touch_u8(|ptn_sub_14|::ATOMIC_WIDTH_BITS64);
+            _ = touch_u8(|ptn_sub_15|::FRAME_OK);
+            _ = touch_u8(|ptn_sub_16|::ARCH_AARCH64);
+            _ = touch_u32(|ptn_sub_17|::NO_CALLEE);
+            _ = touch_u32(|ptn_sub_18|::EMIT_OK);
+            _ = touch_u32(|ptn_sub_19|::BACK_HALF_OK);
+            _ = touch_u8(|ptn_sub_20|::FRONT_HALF_STAGE_NONE);
+            _ = touch_u8(|ptn_sub_21|::VAL_CLASS_INTEGER);
+            _ = touch_u64(|ptn_sub_22|::IMMEDIATE_PORT_READ_U8_WIDTH);
+            let empty_bytes: [u8; 0] = [];
+            _ = |ptn_sub_23|::floating_control_slots(@empty_bytes[..], @empty_bytes[..]);
+            _ = touch_u8(|ptn_sub_24|::INDIRECT_DISPATCH_TARGET_REG);
+            PsiToNativeEnvelopeResult { status: PTN_SUB_ENVELOPE_OK, checked_subpackages: 25u64 }
         }
     }
+}
+
+public machine backend_atomic_width_bytes(
+    width: u8
+) -> u8 {
+    |ptn_sub_14|::atomic_width_bytes(width)
+}
+
+public machine backend_frame_reserved_size_bytes(
+    size_bytes: u32,
+    alignment_bytes: u16,
+    abi_stack_alignment_bytes: u16
+) -> u64 {
+    |ptn_sub_15|::reserved_size_bytes(size_bytes, alignment_bytes, abi_stack_alignment_bytes)
+}
+
+public machine backend_ipra_unit_mask_contains(
+    unit_added: u16,
+    unit_queried: u16
+) -> bool {
+    let m: |ptn_sub_17|::UnitMask128 = |ptn_sub_17|::unit_mask_insert(|ptn_sub_17|::unit_mask_empty(), unit_added);
+    |ptn_sub_17|::unit_mask_contains(m, unit_queried)
+}
+
+public machine backend_x86_64_floating_control_slots_valid(
+    save: @[u8],
+    restore: @[u8]
+) -> bool {
+    |ptn_sub_22|::floating_control_slots(save, restore).some
+}
+
+public machine backend_aarch64_floating_control_slots_valid(
+    save: @[u8],
+    restore: @[u8]
+) -> bool {
+    |ptn_sub_23|::floating_control_slots(save, restore).some
 }
