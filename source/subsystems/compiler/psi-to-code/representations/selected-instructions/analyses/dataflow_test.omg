@@ -1059,3 +1059,40 @@ public machine test_wired_selected_analyses_subpackages(
     require_true(|ae|::recovery_victim_role_code(5u32, 5u32, false, 0u16, false, 0u16) == 1u8);
     require_true(|ae|::recovery_victim_role_code(5u32, 5u32, true, 2u16, false, 0u16) == 0u8);
 }
+
+public machine test_wired_all_direct_analyses_entrypoints(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    // 1. liveness_flow.omg (empty edge list has no edge use)
+    require_true(!|ae|::an_has_edge_use(@bufs.lf_edges[..], 0u64, @bufs.lf_subs[..], 1u32));
+
+    // 2. machine_effects.omg (mismatched target id fails closed)
+    mutable bad_spec: |me|::CatalogRootSpec;
+    bad_spec.target_id = 1u64;
+    bad_spec.catalog_target_id = 2u64;
+    require_true(|ae|::an_validate_catalog_roots(bad_spec) != 0u32);
+
+    // 3. register_writes.omg
+    let zero_cnt: |rw|::TraversalCounters = |ae|::an_zero_traversal_counters();
+    require_true(zero_cnt.status == |rw|::RW_OK && zero_cnt.write_count == 0u64);
+
+    // 4. tied_registers.omg (positive member vs fail-closed absent register)
+    bufs.tr_regs[0u64] = 10u32;
+    bufs.tr_regs[1u64] = 20u32;
+    require_true(|ae|::an_tied_contains(@bufs.tr_regs[..], 2u64, 20u32));
+    require_true(!|ae|::an_tied_contains(@bufs.tr_regs[..], 2u64, 30u32));
+
+    // 5. work_accounting.omg (zero usage within budget)
+    let zero_u: |wa|::WorkUsage = |ae|::an_zero_work_usage();
+    let budget: |wa|::WorkBudget = |wa|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_validation_steps: 10u64,
+        max_commits: 10u64,
+        max_iterations: 10u64
+    };
+    require_true(|ae|::an_work_within(zero_u, budget));
+}

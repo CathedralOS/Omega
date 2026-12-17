@@ -7,6 +7,7 @@ use signature.omg as sig;
 use selection.omg as sel;
 use direct.omg as dir;
 use admission.omg as adm;
+use numeric_intrinsics_entrypoints.omg as nie;
 
 public data Trap [copy] {}
 
@@ -633,4 +634,37 @@ public machine test_realization_signature_matches_all_operations()
     require_true(!|cat|::realization_signature_matches(r, @p1_bad_c[..], f64_s));
     r.operation = |cat|::OP_TRUNCATE_TO_INTEGER;
     require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], bad_c));
+}
+
+public machine test_wired_all_numeric_intrinsics_entrypoints()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+{
+    // 1. admission.omg (positive matching terminal identity vs fail-closed mismatch)
+    mutable id_a: |adm|::TerminalExecutionIdentity;
+    id_a.vocabulary_marker = 1u32;
+    mutable id_b: |adm|::TerminalExecutionIdentity;
+    id_b.vocabulary_marker = 2u32;
+    require_true(|nie|::ni_operations_for_artifact(id_a, id_a) == |adm|::ADMIT_OK);
+    require_true(|nie|::ni_operations_for_artifact(id_a, id_b) == |adm|::ADMIT_ERR_ANOTHER_ARTIFACT);
+
+    // 2. catalog.omg
+    let f64_ty: |cat|::CompilerNumericType = |nie|::ni_numeric_f64();
+    require_true(f64_ty.kind == |cat|::NUM_TYPE_F64);
+
+    // 3. direct.omg (positive x86_64 profile vs fail-closed arm64 profile)
+    require_true(|nie|::ni_profile_is_x86_64(|dir|::PROFILE_LINUX_X64));
+    require_true(!|nie|::ni_profile_is_x86_64(|dir|::PROFILE_LINUX_ARM64));
+
+    // 4. selection.omg (empty retained provider owners passes)
+    let empty_plans: [|sel|::PlanOwnerView; 0] = [];
+    let empty_rows: [|sel|::SelectedRowOwnerView; 0] = [];
+    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
+    let empty_reqs: [u64; 0] = [];
+    require_true(|nie|::ni_validate_retained_provider_owners(@empty_plans[..], @empty_rows[..], @empty_ext[..], @empty_reqs[..]) == 0u8);
+
+    // 5. signature.omg (fail-closed absent requirement in empty plan rows)
+    let empty_prows: [|sig|::PlanRowContract; 0] = [];
+    let empty_smeth: [|sig|::SchemaMethodContract; 0] = [];
+    require_true(!|nie|::ni_boundary_contract_matches_selected_schema(0u8, true, @empty_prows[..], @empty_smeth[..], 1u64));
 }

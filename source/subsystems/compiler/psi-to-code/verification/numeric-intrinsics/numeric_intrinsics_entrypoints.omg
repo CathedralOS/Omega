@@ -1,0 +1,50 @@
+// Unified entrypoints for all 5 `numeric_intrinsics` modules:
+// `admission`, `catalog`, `direct`, `selection`, and `signature`.
+
+use admission.omg as adm;
+use catalog.omg as cat;
+use direct.omg as dir;
+use selection.omg as sel;
+use signature.omg as sig;
+
+// 1. admission.omg
+public machine ni_operations_for_artifact(
+    admitted_terminal: |adm|::TerminalExecutionIdentity,
+    receiving_terminal: |adm|::TerminalExecutionIdentity
+) -> u8 {
+    |adm|::operations_for_artifact(admitted_terminal, receiving_terminal)
+}
+
+// 2. catalog.omg
+public machine ni_numeric_f64(
+) -> |cat|::CompilerNumericType {
+    |cat|::numeric_f64()
+}
+
+// 3. direct.omg
+public machine ni_profile_is_x86_64(
+    profile: u8
+) -> bool {
+    |dir|::profile_is_x86_64(profile)
+}
+
+// 4. selection.omg
+public machine ni_validate_retained_provider_owners(
+    plans: @[|sel|::PlanOwnerView],
+    rows: @[|sel|::SelectedRowOwnerView],
+    external_providers: @[|sel|::ExternalProviderRow],
+    retained_requirements: @[u64]
+) -> u8 {
+    |sel|::validate_retained_provider_owners(plans, rows, external_providers, retained_requirements)
+}
+
+// 5. signature.omg
+public machine ni_boundary_contract_matches_selected_schema(
+    boundary_completion: u8,
+    boundary_unconditional_termination: bool,
+    plan_rows: @[|sig|::PlanRowContract],
+    schema_methods: @[|sig|::SchemaMethodContract],
+    requirement_id: u64
+) -> bool {
+    |sig|::boundary_contract_matches_selected_schema(boundary_completion, boundary_unconditional_termination, plan_rows, schema_methods, requirement_id)
+}
