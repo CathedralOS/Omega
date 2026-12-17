@@ -160,38 +160,53 @@ fn insert_u32_slot(slots: &mut [u32], value: u32) -> bool {
     }
 }
 
+const EMPTY_INDEX_SLOT: u32 = u32::MAX;
+
 fn push_unique_indexed<T: Eq + Hash>(
     out: &mut Vec<T>,
-    index_slots: &mut Option<Vec<Option<usize>>>,
+    index_slots: &mut Option<Vec<u32>>,
     value: T,
 ) {
     if let Some(slots) = index_slots.as_mut() {
         if (out.len() + 1) * 10 >= slots.len() * 7 {
             let new_len = slots.len() * 2;
             let mask = new_len - 1;
-            let mut grown = vec![None; new_len];
+            let mut grown = vec![EMPTY_INDEX_SLOT; new_len];
             for (item_index, existing) in out.iter().enumerate() {
+                let item_slot =
+                    u32::try_from(item_index).expect("unique index table exceeded u32 limit");
+                assert!(
+                    item_slot != EMPTY_INDEX_SLOT,
+                    "unique index table exceeded u32 limit"
+                );
                 let mut slot_index = FnvKeyHasher::hash_of(existing) & mask;
-                while grown[slot_index].is_some() {
+                while grown[slot_index] != EMPTY_INDEX_SLOT {
                     slot_index = (slot_index + 1) & mask;
                 }
-                grown[slot_index] = Some(item_index);
+                grown[slot_index] = item_slot;
             }
             *slots = grown;
         }
         let mask = slots.len() - 1;
         let mut slot_index = FnvKeyHasher::hash_of(&value) & mask;
         loop {
-            match slots[slot_index] {
-                None => {
-                    let item_index = out.len();
-                    out.push(value);
-                    slots[slot_index] = Some(item_index);
-                    return;
-                }
-                Some(existing_index) if out[existing_index] == value => return,
-                Some(_) => slot_index = (slot_index + 1) & mask,
+            let existing_slot = slots[slot_index];
+            if existing_slot == EMPTY_INDEX_SLOT {
+                let item_index = out.len();
+                let item_slot =
+                    u32::try_from(item_index).expect("unique index table exceeded u32 limit");
+                assert!(
+                    item_slot != EMPTY_INDEX_SLOT,
+                    "unique index table exceeded u32 limit"
+                );
+                out.push(value);
+                slots[slot_index] = item_slot;
+                return;
             }
+            if out[existing_slot as usize] == value {
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
     if out.contains(&value) {
@@ -201,13 +216,19 @@ fn push_unique_indexed<T: Eq + Hash>(
     if out.len() > INLINE_SPILL_DEDUP_LIMIT {
         let slot_count = (out.len() * 2).next_power_of_two().max(64);
         let mask = slot_count - 1;
-        let mut slots = vec![None; slot_count];
+        let mut slots = vec![EMPTY_INDEX_SLOT; slot_count];
         for (item_index, existing) in out.iter().enumerate() {
+            let item_slot =
+                u32::try_from(item_index).expect("unique index table exceeded u32 limit");
+            assert!(
+                item_slot != EMPTY_INDEX_SLOT,
+                "unique index table exceeded u32 limit"
+            );
             let mut slot_index = FnvKeyHasher::hash_of(existing) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_INDEX_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(item_index);
+            slots[slot_index] = item_slot;
         }
         *index_slots = Some(slots);
     }
@@ -2627,8 +2648,8 @@ fn plan_same_slot_elisions(
             .as_deref()
             .is_some_and(|flags| flags[block_index])
     };
-    let mut elided_instruction_slots: Option<Vec<Option<usize>>> = None;
-    let mut binding_rewrite_slots: Option<Vec<Option<usize>>> = None;
+    let mut elided_instruction_slots: Option<Vec<u32>> = None;
+    let mut binding_rewrite_slots: Option<Vec<u32>> = None;
     let mut origin_index: Option<selected_instructions::compaction::OriginInstructionIndex> = None;
     let victim_rebound_at_block_start = function.virtual_register(victim).is_some_and(|reg| {
         matches!(
