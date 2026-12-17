@@ -33,6 +33,24 @@ public const HOST_ATOM_ERR_OWNED_PARAMETER: u8 = 1u8;
 public const HOST_ATOM_ERR_METADATA_MISMATCH: u8 = 2u8;
 public const HOST_ATOM_ERR_HOME_OVERLAP: u8 = 3u8;
 
+// Storage owner & case observation status codes (`case_membership.rs`).
+public const CASE_OWNER_OK: u8 = 0u8;
+public const CASE_OWNER_ERR_MALFORMED: u8 = 1u8;
+public const CASE_OWNER_ERR_WHOLE_BACKING_REQUIRED: u8 = 2u8;
+public const CASE_OWNER_ERR_TYPE_CONFLICT: u8 = 3u8;
+public const CASE_OWNER_ERR_NO_OWNER: u8 = 4u8;
+public const CASE_OWNER_ERR_PLACE_MISSING: u8 = 5u8;
+
+// Active field declaration namespace (`StructuralFieldNamespace`).
+public const FIELD_NS_MEMBER: u8 = 0u8;
+public const FIELD_NS_CASE_PAYLOAD: u8 = 1u8;
+
+// Case payload projection status codes (`case_payload_projection`).
+public const PAYLOAD_PROJ_OK: u8 = 0u8;
+public const PAYLOAD_PROJ_ERR_MALFORMED: u8 = 1u8;
+public const PAYLOAD_PROJ_ERR_NO_CASE_SEEN: u8 = 2u8;
+public const PAYLOAD_PROJ_ERR_DANGLING_CASE: u8 = 3u8;
+
 public data CaseDiscriminatorCheck [copy] {
     expected_case_id: u64;
     // StructuralCaseId is nonzero. Zero means the storage has no tag.
@@ -220,5 +238,430 @@ public machine validate_projected_host_atom_binding(
                     }
             }
         }
+    }
+}
+
+public data ProjectedQualificationRow [copy] {
+    domain_id: u64;
+    discriminator_start: u64;
+    discriminator_count: u64;
+}
+
+public data ActiveQualificationFilterResult [copy] {
+    status: u8;
+    kept_count: u64;
+}
+
+public data ReferenceStorageOwnerCandidate [copy] {
+    projection_active: bool;
+    access: u8;
+    projection_resolved: bool;
+    candidate_opaque_identity: u64;
+    target_starts_with_candidate_path: bool;
+    candidate_path_length: u64;
+    has_placed: bool;
+    has_byte_region: bool;
+    has_aggregate_view: bool;
+    has_encoded_primitive_loan: bool;
+    projection_matches_candidate: bool;
+    actual_storage_type_id: u64;
+}
+
+public data ReferenceOwnerSelection [copy] {
+    status: u8;
+    found: bool;
+    selected_index: u64;
+    actual_storage_type_id: u64;
+}
+
+public data DirectStorageOwnerCandidate [copy] {
+    opaque_identity: u64;
+    target_starts_with_owner_path: bool;
+    actual_storage_type_id: u64;
+}
+
+public data ActualStorageTypeResult [copy] {
+    status: u8;
+    storage_type_id: u64;
+}
+
+public data CasePayloadPathStep [copy] {
+    segment_kind: u8;
+    projection_resolved: bool;
+    is_sum_type: bool;
+    active_case_present: bool;
+    active_case_type_matches: bool;
+    active_case_id: u64;
+    expected_case_id: u64;
+    case_declared: bool;
+    is_record_or_mixed_shape: bool;
+    field_found: bool;
+    field_is_erased: bool;
+    field_is_structural: bool;
+    is_fixed_array: bool;
+    fixed_index: u64;
+    declared_array_length: u64;
+}
+
+public data ActiveFieldDeclOutcome [copy] {
+    status: u8;
+    field_namespace: u8;
+}
+
+public data ObserveCaseOutcome [copy] {
+    status: u8;
+    case_id: u64;
+}
+
+// Mirrors `case_membership.rs:589-608` (`active_projected_qualifications`):
+// in-place order-preserving compaction keeping rows whose case projections are
+// active, while failing closed on missing or undeclared case discriminators.
+public machine filter_active_projected_qualifications(
+    rows: @mutable [ProjectedQualificationRow],
+    count: u64,
+    discriminators: @[CaseDiscriminatorCheck]
+) -> ActiveQualificationFilterResult
+    requires count <= rows.length
+    reaches none
+{
+    scan_rows(rows, count, discriminators, 0u64, 0u64)
+
+    machine scan_rows(
+        rows: @mutable [ProjectedQualificationRow],
+        count: u64,
+        discriminators: @[CaseDiscriminatorCheck],
+        index: u64,
+        kept: u64
+    ) -> ActiveQualificationFilterResult
+        requires count <= rows.length && index <= count && kept <= index
+        terminates by count - index
+    {
+        transition index < count {
+            false -> ActiveQualificationFilterResult { status: CASE_PROJ_ACTIVE, kept_count: kept },
+            true -> {
+                let row: ProjectedQualificationRow = rows[index];
+                match row.discriminator_start <= discriminators.length && row.discriminator_count <= discriminators.length - row.discriminator_start {
+                    false -> ActiveQualificationFilterResult {
+                            status: CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
+                            kept_count: 0u64
+                        },
+                    true -> {
+                        let disc_slice: @[CaseDiscriminatorCheck] = @discriminators[row.discriminator_start..row.discriminator_start + row.discriminator_count];
+                        let verdict: u8 = evaluate_case_projection_discriminators(disc_slice);
+                        match verdict == CASE_PROJ_ACTIVE {
+                            true -> {
+                                match kept != index {
+                                    true -> {
+                                        let saved: ProjectedQualificationRow = rows[kept];
+                                        rows[kept] = row;
+                                        rows[index] = saved;
+                                    },
+                                    false -> {}
+                                };
+                                scan_rows(rows, count, discriminators, index + 1u64, kept + 1u64)
+                            },
+                            false ->
+                                match verdict == CASE_PROJ_INACTIVE {
+                                    true -> scan_rows(rows, count, discriminators, index + 1u64, kept),
+                                    false -> ActiveQualificationFilterResult { status: verdict, kept_count: 0u64 }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_membership.rs:151-246` (`live_reference_storage_owner`):
+// filters to active reading-borrow projections covering `target`, requires
+// exact whole-backing geometry, enforces actual storage type consensus, and
+// picks the shortest enclosing candidate path.
+public machine select_live_reference_storage_owner(
+    candidates: @[ReferenceStorageOwnerCandidate],
+    target_opaque_identity: u64
+) -> ReferenceOwnerSelection
+    reaches none
+{
+    scan(candidates, target_opaque_identity, 0u64, false, 0u64, 0u64, 0u64)
+
+    machine scan(
+        candidates: @[ReferenceStorageOwnerCandidate],
+        target_opaque_identity: u64,
+        index: u64,
+        has_selected: bool,
+        selected_index: u64,
+        selected_path_length: u64,
+        consensus_type_id: u64
+    ) -> ReferenceOwnerSelection
+        requires index <= candidates.length
+        terminates by candidates.length - index
+    {
+        transition index < candidates.length {
+            false ->
+                ReferenceOwnerSelection {
+                    status: CASE_OWNER_OK,
+                    found: has_selected,
+                    selected_index: selected_index,
+                    actual_storage_type_id: consensus_type_id
+                },
+            true -> {
+                let cand: ReferenceStorageOwnerCandidate = candidates[index];
+                let reading_borrow: bool = cand.access == ATOM_ACCESS_SHARED_BORROW || cand.access == ATOM_ACCESS_MUTABLE_BORROW;
+                let covers_target: bool = cand.projection_active && reading_borrow && cand.projection_resolved && cand.candidate_opaque_identity == target_opaque_identity
+                    && cand.target_starts_with_candidate_path;
+                match !covers_target {
+                    true -> scan(candidates, target_opaque_identity, index + 1u64, has_selected, selected_index, selected_path_length, consensus_type_id),
+                    false -> {
+                        let invalid_backing: bool = cand.has_placed || cand.has_byte_region || cand.has_aggregate_view || cand.has_encoded_primitive_loan
+                            || !cand.projection_matches_candidate;
+                        match invalid_backing {
+                            true ->
+                                ReferenceOwnerSelection {
+                                    status: CASE_OWNER_ERR_WHOLE_BACKING_REQUIRED,
+                                    found: false,
+                                    selected_index: 0u64,
+                                    actual_storage_type_id: 0u64
+                                },
+                            false ->
+                                match has_selected && consensus_type_id != cand.actual_storage_type_id {
+                                    true ->
+                                        ReferenceOwnerSelection {
+                                            status: CASE_OWNER_ERR_TYPE_CONFLICT,
+                                            found: false,
+                                            selected_index: 0u64,
+                                            actual_storage_type_id: 0u64
+                                        },
+                                    false ->
+                                        match !has_selected || cand.candidate_path_length < selected_path_length {
+                                            true ->
+                                                scan(
+                                                    candidates,
+                                                    target_opaque_identity,
+                                                    index + 1u64,
+                                                    true,
+                                                    index,
+                                                    cand.candidate_path_length,
+                                                    cand.actual_storage_type_id
+                                                ),
+                                            false ->
+                                                scan(
+                                                    candidates,
+                                                    target_opaque_identity,
+                                                    index + 1u64,
+                                                    has_selected,
+                                                    selected_index,
+                                                    selected_path_length,
+                                                    consensus_type_id
+                                                )
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_membership.rs:248-305` (`actual_storage_type_from_owner`):
+// checks activation-owner fast path, enforces consensus across direct owners,
+// and falls back to `select_live_reference_storage_owner`.
+public machine resolve_actual_storage_type_from_owners(
+    has_activation_owner: bool,
+    activation_owner_type_id: u64,
+    direct_owners: @[DirectStorageOwnerCandidate],
+    reference_candidates: @[ReferenceStorageOwnerCandidate],
+    target_opaque_identity: u64
+) -> ActualStorageTypeResult
+    reaches none
+{
+    match has_activation_owner {
+        true -> ActualStorageTypeResult {
+                status: CASE_OWNER_OK,
+                storage_type_id: activation_owner_type_id
+            },
+        false -> {
+            let direct: ActualStorageTypeResult = scan_direct(direct_owners, target_opaque_identity, 0u64, false, 0u64);
+            match direct.status == CASE_OWNER_ERR_NO_OWNER {
+                false -> direct,
+                true -> {
+                    let ref_sel: ReferenceOwnerSelection = select_live_reference_storage_owner(reference_candidates, target_opaque_identity);
+                    match ref_sel.status != CASE_OWNER_OK {
+                        true -> ActualStorageTypeResult { status: ref_sel.status, storage_type_id: 0u64 },
+                        false ->
+                            match !ref_sel.found {
+                                true -> ActualStorageTypeResult { status: CASE_OWNER_ERR_NO_OWNER, storage_type_id: 0u64 },
+                                false -> ActualStorageTypeResult {
+                                        status: CASE_OWNER_OK,
+                                        storage_type_id: ref_sel.actual_storage_type_id
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_direct(
+        owners: @[DirectStorageOwnerCandidate],
+        target_opaque_identity: u64,
+        index: u64,
+        has_actual: bool,
+        actual_type_id: u64
+    ) -> ActualStorageTypeResult
+        requires index <= owners.length
+        terminates by owners.length - index
+    {
+        transition index < owners.length {
+            false ->
+                match has_actual {
+                    true -> ActualStorageTypeResult { status: CASE_OWNER_OK, storage_type_id: actual_type_id },
+                    false -> ActualStorageTypeResult { status: CASE_OWNER_ERR_NO_OWNER, storage_type_id: 0u64 }
+                },
+            true -> {
+                let owner: DirectStorageOwnerCandidate = owners[index];
+                match owner.opaque_identity == target_opaque_identity && owner.target_starts_with_owner_path {
+                    false -> scan_direct(owners, target_opaque_identity, index + 1u64, has_actual, actual_type_id),
+                    true ->
+                        match has_actual && actual_type_id != owner.actual_storage_type_id {
+                            true -> ActualStorageTypeResult { status: CASE_OWNER_ERR_TYPE_CONFLICT, storage_type_id: 0u64 },
+                            false -> scan_direct(owners, target_opaque_identity, index + 1u64, true, owner.actual_storage_type_id)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_membership.rs:408-501` (`case_payload_projection`).
+public machine validate_case_payload_projection_steps(
+    steps: @[CasePayloadPathStep]
+) -> u8
+    reaches none
+{
+    walk(steps, 0u64, false, false)
+
+    machine walk(
+        steps: @[CasePayloadPathStep],
+        index: u64,
+        has_pending_case: bool,
+        saw_case: bool
+    ) -> u8
+        requires index <= steps.length
+        terminates by steps.length - index
+    {
+        transition index < steps.length {
+            false ->
+                match !saw_case {
+                    true -> PAYLOAD_PROJ_ERR_NO_CASE_SEEN,
+                    false ->
+                        match has_pending_case {
+                            true -> PAYLOAD_PROJ_ERR_DANGLING_CASE,
+                            false -> PAYLOAD_PROJ_OK
+                        }
+                },
+            true -> {
+                let step: CasePayloadPathStep = steps[index];
+                match step.segment_kind == SEGMENT_KIND_REFERENT {
+                    true ->
+                        match has_pending_case || !step.projection_resolved {
+                            true -> PAYLOAD_PROJ_ERR_MALFORMED,
+                            false -> walk(steps, index + 1u64, false, saw_case)
+                        },
+                    false ->
+                        match step.segment_kind == SEGMENT_KIND_CASE {
+                            true ->
+                                match has_pending_case || !step.is_sum_type || !step.active_case_present || !step.active_case_type_matches || step.active_case_id != step.expected_case_id
+                                        || !step.case_declared {
+                                    true -> PAYLOAD_PROJ_ERR_MALFORMED,
+                                    false -> walk(steps, index + 1u64, true, true)
+                                },
+                            false ->
+                                match step.segment_kind == SEGMENT_KIND_FIELD {
+                                    true ->
+                                        match (!has_pending_case && !step.is_record_or_mixed_shape) || !step.field_found || step.field_is_erased
+                                                || !step.field_is_structural {
+                                            true -> PAYLOAD_PROJ_ERR_MALFORMED,
+                                            false -> walk(steps, index + 1u64, false, saw_case)
+                                        },
+                                    false ->
+                                        match step.segment_kind == SEGMENT_KIND_FIXED_INDEX {
+                                            false -> PAYLOAD_PROJ_ERR_MALFORMED,
+                                            true ->
+                                                match has_pending_case || !step.is_fixed_array || step.fixed_index >= step.declared_array_length {
+                                                    true -> PAYLOAD_PROJ_ERR_MALFORMED,
+                                                    false -> walk(steps, index + 1u64, false, saw_case)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_membership.rs:84-106` (`active_field_declarations`).
+public machine validate_active_field_declarations(
+    has_case: bool,
+    is_sum_type: bool,
+    has_direct_fields: bool,
+    stored_case_present: bool,
+    stored_case_type_matches: bool,
+    stored_case_id: u64,
+    expected_case_id: u64,
+    case_declared: bool
+) -> ActiveFieldDeclOutcome
+    reaches none
+{
+    match has_case {
+        true ->
+            match is_sum_type && stored_case_present && stored_case_type_matches && stored_case_id == expected_case_id && case_declared {
+                true -> ActiveFieldDeclOutcome {
+                        status: CASE_OWNER_OK,
+                        field_namespace: FIELD_NS_CASE_PAYLOAD
+                    },
+                false -> ActiveFieldDeclOutcome {
+                        status: CASE_OWNER_ERR_MALFORMED,
+                        field_namespace: FIELD_NS_CASE_PAYLOAD
+                    }
+            },
+        false ->
+            match has_direct_fields {
+                true -> ActiveFieldDeclOutcome { status: CASE_OWNER_OK, field_namespace: FIELD_NS_MEMBER },
+                false -> ActiveFieldDeclOutcome {
+                        status: CASE_OWNER_ERR_MALFORMED,
+                        field_namespace: FIELD_NS_MEMBER
+                    }
+            }
+    }
+}
+
+// Mirrors `case_membership.rs:503-524` (`observe_structural_case`).
+public machine observe_structural_case_value(
+    place_exists: bool,
+    projection_resolved: bool,
+    case_present: bool,
+    case_type_matches: bool,
+    case_id: u64
+) -> ObserveCaseOutcome
+    reaches none
+{
+    match !place_exists {
+        true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_PLACE_MISSING, case_id: 0u64 },
+        false ->
+            match !projection_resolved {
+                true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_MALFORMED, case_id: 0u64 },
+                false ->
+                    match !case_present {
+                        true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_PLACE_MISSING, case_id: 0u64 },
+                        false ->
+                            match !case_type_matches {
+                                true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_MALFORMED, case_id: 0u64 },
+                                false -> ObserveCaseOutcome { status: CASE_OWNER_OK, case_id: case_id }
+                            }
+                    }
+            }
     }
 }
