@@ -1,0 +1,1630 @@
+// Machine-effect catalog admission validation and canonical constraint-key ordering.
+//
+// 1:1 Omega port of:
+// - `selected-instructions/src/effects/catalog/validation/validation.rs`
+// - `selected-instructions/src/effects/catalog/validation/applicability.rs`
+// - `selected-instructions/src/effects/catalog/validation/declaration.rs`
+// - `selected-instructions/src/effects/catalog/validation/encoded_effects.rs`
+// - `selected-instructions/src/effects/catalog/validation/encoded_memory.rs`
+// - `selected-instructions/src/effects/catalog/validation/encoded_packed_memory.rs`
+// - `selected-instructions/src/effects/catalog/constraint_keys.rs`
+
+use encoded_effects.omg as ee;
+
+public const CAT_MAX_OPERANDS: u64 = 16u64;
+public const CAT_MAX_UNITS: u64 = 16u64;
+public const CAT_MAX_ALTS: u64 = 8u64;
+public const CAT_MAX_KEYS: u64 = 32u64;
+
+// --- Validation status codes (1:1 with MachineEffectCatalogValidationError) ---
+public const CAT_OK: u8 = 0u8;
+public const CAT_ERR_BARRIER_MISMATCH: u8 = 1u8;
+public const CAT_ERR_EMPTY_ALTERNATIVES: u8 = 2u8;
+public const CAT_ERR_NON_CANONICAL_ALTERNATIVES: u8 = 3u8;
+public const CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH: u8 = 4u8;
+public const CAT_ERR_INVALID_APPLICABILITY: u8 = 5u8;
+public const CAT_ERR_INVALID_ENCODED_EFFECTS: u8 = 6u8;
+public const CAT_ERR_INVALID_SIZE_KNOWLEDGE: u8 = 7u8;
+
+// --- Architectures ---
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_X86_64: u8 = 2u8;
+public const ARCH_ALPHA: u8 = 3u8;
+public const ARCH_WASM32: u8 = 4u8;
+public const ARCH_WASM64: u8 = 5u8;
+
+// --- Operand access ---
+public const ACCESS_USE: u8 = 1u8;
+public const ACCESS_DEF: u8 = 2u8;
+public const ACCESS_USE_DEF: u8 = 3u8;
+
+// --- Constraint families ---
+public const CONSTR_FAMILY_INSTRUCTION: u8 = 0u8;
+public const CONSTR_FAMILY_CALL: u8 = 1u8;
+public const CONSTR_FAMILY_SYSTEM_CALL: u8 = 2u8;
+
+// --- Barriers ---
+public const BARRIER_NONE: u8 = 0u8;
+public const BARRIER_CONTROL_FLOW: u8 = 1u8;
+public const BARRIER_CALL: u8 = 2u8;
+public const BARRIER_EXTERNAL_EFFECT: u8 = 3u8;
+
+// --- Call effects ---
+public const CALL_NONE_V1: u8 = 0u8;
+public const CALL_INTERNAL_NORMAL_RETURN_V1: u8 = 1u8;
+public const CALL_INTERNAL_NO_NORMAL_V1: u8 = 2u8;
+public const CALL_EXTERNAL_NORMAL_RETURN_V1: u8 = 3u8;
+public const CALL_SUPERVISOR_NORMAL_RETURN_V1: u8 = 4u8;
+
+// --- Cleanup effects ---
+public const CLEANUP_NONE_V1: u8 = 0u8;
+
+// --- Applicability predicates ---
+public const APP_ALWAYS: u8 = 0u8;
+public const APP_RESULT_ALIASES_OPERAND: u8 = 1u8;
+public const APP_RESULT_ALIASES_AND_DISTINCT: u8 = 2u8;
+public const APP_RESULT_ALIASES_OPERANDS: u8 = 3u8;
+public const APP_RESULT_DISTINCT_FROM_OPERANDS: u8 = 4u8;
+public const APP_AT_LEAST_ONE_NOT_ALIAS_VIEW: u8 = 5u8;
+public const APP_OPTIMIZATION_SELECTED: u8 = 6u8;
+
+public const OPT_PHASE_OTHER: u8 = 0u8;
+public const OPT_PHASE_POST_ALLOCATION_MACHINE: u8 = 1u8;
+
+// --- Size knowledge ---
+public const SIZE_EXACT_BYTES: u8 = 0u8;
+public const SIZE_ENCODER_RESOLVED: u8 = 1u8;
+
+// --- Semantic kinds (grouped cleanly for exact catalog validation) ---
+public const SEM_ORDINARY_PURE: u16 = 1u16;
+public const SEM_COPY_I64: u16 = 2u16;
+public const SEM_COPY_FLOAT64: u16 = 3u16;
+public const SEM_PACKED_COPY_128_REG: u16 = 4u16;
+public const SEM_PACKED_COPY_256_REG: u16 = 5u16;
+public const SEM_PACKED_COPY_512_REG: u16 = 6u16;
+public const SEM_PACKED_EXTRACT_LOW_128: u16 = 7u16;
+public const SEM_FLOAT64_TO_VEC128: u16 = 8u16;
+public const SEM_VEC128_TO_FLOAT64: u16 = 9u16;
+public const SEM_EXACT_SUBTRACT_I64: u16 = 10u16;
+public const SEM_WRAPPING_SUBTRACT_I64: u16 = 11u16;
+public const SEM_TRAPPING_INTEGER: u16 = 12u16;
+public const SEM_FLOAT_RESULT_POLICY_TRAP: u16 = 13u16;
+public const SEM_FLOAT_RESULT_POLICY_SAT: u16 = 14u16;
+public const SEM_NEAREST_FLOAT_DIRECTED_ROUND: u16 = 15u16;
+public const SEM_NEAREST_FLOAT_TRAP_TRUNC: u16 = 16u16;
+public const SEM_CRASH: u16 = 17u16;
+public const SEM_PRIVILEGED_CRASH: u16 = 18u16;
+public const SEM_CONDITIONAL_BRANCH: u16 = 19u16;
+public const SEM_JUMP: u16 = 20u16;
+public const SEM_RETURN_SCALAR: u16 = 21u16;
+public const SEM_RETURN_AGGREGATE: u16 = 22u16;
+public const SEM_RETURN_UNIT: u16 = 23u16;
+public const SEM_CALL_SCALAR: u16 = 24u16;
+public const SEM_CALL_UNIT: u16 = 25u16;
+public const SEM_CALL_AGGREGATE: u16 = 26u16;
+public const SEM_INVOKE_NO_NORMAL: u16 = 27u16;
+public const SEM_TAIL_CALL: u16 = 28u16;
+public const SEM_NORMALIZED_FOREIGN_CALL: u16 = 29u16;
+public const SEM_HOSTED_WRITE_BYTE_I32: u16 = 30u16;
+public const SEM_HOSTED_EXIT_PROCESS_I32: u16 = 31u16;
+public const SEM_SAVE_FLOATING_CONTROL: u16 = 32u16;
+public const SEM_RESTORE_FLOATING_CONTROL: u16 = 33u16;
+public const SEM_PORT_WRITE: u16 = 34u16;
+public const SEM_ATOMIC_FENCE: u16 = 35u16;
+public const SEM_MEMORY_FENCE: u16 = 36u16;
+public const SEM_CPU_FEATURE_PROBE: u16 = 37u16;
+public const SEM_SYSTEM_REGISTER_READ: u16 = 38u16;
+public const SEM_SYSTEM_REGISTER_WRITE: u16 = 39u16;
+public const SEM_PRIV_INTERRUPT_RETURN: u16 = 40u16;
+public const SEM_PRIV_INTERRUPT_RETURN_FULL: u16 = 41u16;
+public const SEM_PRIV_SYSTEM_RETURN: u16 = 42u16;
+public const SEM_PRIV_SYSTEM_RETURN_FULL: u16 = 43u16;
+public const SEM_INSTALLED_INTERRUPT_CPU_CHECK: u16 = 44u16;
+public const SEM_INSTALLED_INTERRUPT_TASK_COMMIT: u16 = 45u16;
+public const SEM_INSTALLED_INTERRUPT_TABLE_PUB: u16 = 46u16;
+public const SEM_TASK_REGISTER_ACTIVATE: u16 = 47u16;
+public const SEM_CODE_SEGMENT_RELOAD: u16 = 48u16;
+public const SEM_DATA_SEGMENT_RELOAD: u16 = 49u16;
+public const SEM_GDT_LOAD: u16 = 50u16;
+public const SEM_GDT_STORE: u16 = 51u16;
+public const SEM_FX_STATE_RESTORE: u16 = 52u16;
+public const SEM_FX_STATE_SAVE: u16 = 53u16;
+public const SEM_LOAD8: u16 = 54u16;
+public const SEM_LOAD16: u16 = 55u16;
+public const SEM_LOAD32: u16 = 56u16;
+public const SEM_LOAD64: u16 = 57u16;
+public const SEM_LOAD64_PAIR: u16 = 58u16;
+public const SEM_LOAD_PACKED3: u16 = 59u16;
+public const SEM_LOAD_PACKED5: u16 = 60u16;
+public const SEM_LOAD_PACKED6: u16 = 61u16;
+public const SEM_LOAD_PACKED7: u16 = 62u16;
+public const SEM_STORE: u16 = 63u16;
+public const SEM_STORE64_PAIR: u16 = 64u16;
+public const SEM_STORE_PACKED: u16 = 65u16;
+public const SEM_STORE_INDEXED: u16 = 66u16;
+public const SEM_LOAD8_FRAME: u16 = 67u16;
+public const SEM_LOAD16_FRAME: u16 = 68u16;
+public const SEM_LOAD32_FRAME: u16 = 69u16;
+public const SEM_LOAD64_FRAME: u16 = 70u16;
+public const SEM_LOAD_FLOAT64_FRAME: u16 = 71u16;
+public const SEM_PACKED_LOAD_128_FRAME: u16 = 72u16;
+public const SEM_PACKED_LOAD_128_FRAME_PAIR: u16 = 73u16;
+public const SEM_STORE8_FRAME: u16 = 74u16;
+public const SEM_STORE16_FRAME: u16 = 75u16;
+public const SEM_STORE32_FRAME: u16 = 76u16;
+public const SEM_STORE64: u16 = 77u16;
+public const SEM_STORE_FLOAT64_FRAME: u16 = 78u16;
+public const SEM_PACKED_STORE_128_FRAME: u16 = 79u16;
+public const SEM_PACKED_STORE_128_FRAME_PAIR: u16 = 80u16;
+public const SEM_COPY_BYTES: u16 = 81u16;
+public const SEM_ZERO_BYTES: u16 = 82u16;
+public const SEM_LOAD_ENCODED_SCALAR: u16 = 83u16;
+public const SEM_STORE_ENCODED_SCALAR: u16 = 84u16;
+public const SEM_SCAN_BYTE_SEQUENCE: u16 = 85u16;
+public const SEM_COMPARE_BYTE_SEQUENCES: u16 = 86u16;
+public const SEM_PACKED_BINARY_16: u16 = 87u16;
+public const SEM_PACKED_TERNARY_16: u16 = 88u16;
+public const SEM_PACKED_UNARY_16_TO_16: u16 = 89u16;
+public const SEM_PACKED_LOAD_128: u16 = 90u16;
+public const SEM_PACKED_STORE_128: u16 = 91u16;
+
+public const AARCH64_CPU_PROBE_BYTES: u16 = 16u16;
+
+public data RegisterOperandConstraint [copy] {
+    operand: u16;
+    access: u8;
+    class: u8;
+    has_fixed_view: bool;
+    fixed_view: u16;
+    has_tied_to: bool;
+    tied_to: u16;
+    early_clobber: bool;
+}
+
+public data RegisterInstructionConstraint [copy] {
+    key_family: u8;
+    key_id: u32;
+    operands: [RegisterOperandConstraint; 16];
+    operand_count: u64;
+    implicit_uses: [u16; 16];
+    implicit_use_count: u64;
+    implicit_defs: [u16; 16];
+    implicit_def_count: u64;
+    clobbers: [u16; 16];
+    clobber_count: u64;
+}
+
+public data MachineAlternativeApplicability [copy] {
+    tag: u8;
+    op0: u16;
+    op1: u16;
+    op2: u16;
+    opt_phase: u8;
+}
+
+public data MachineSizeKnowledge [copy] {
+    tag: u8;
+    min_bytes: u32;
+    has_max_bytes: bool;
+    max_bytes: u32;
+}
+
+public data MachineAlternativeKey [copy] {
+    family: u16;
+    variant: u16;
+}
+
+public data MachineAlternative {
+    key: MachineAlternativeKey;
+    applicability: MachineAlternativeApplicability;
+    size: MachineSizeKnowledge;
+    encoded: |ee|::EncodedEffects;
+}
+
+public data MachineEffectDeclaration {
+    semantic: u16;
+    barrier: u8;
+    memory: u8;
+    trap: u8;
+    cleanup: u8;
+    call_kind: u8;
+    pre_call_stack_alignment: u32;
+    alternatives: [MachineAlternative; 8];
+    alternative_count: u64;
+}
+
+data LookupOperand [copy] {
+    found: bool;
+    op: RegisterOperandConstraint;
+}
+
+// --- Shared helpers ---
+
+machine is_power_of_two_u32(
+    v: u32
+) -> bool {
+    v > 0u32 && (v & (v - 1u32)) == 0u32
+}
+
+machine reads_access(
+    access: u8
+) -> bool {
+    access == ACCESS_USE || access == ACCESS_USE_DEF
+}
+
+machine writes_access(
+    access: u8
+) -> bool {
+    access == ACCESS_DEF || access == ACCESS_USE_DEF
+}
+
+machine lookup_operand(
+    constraint: @RegisterInstructionConstraint,
+    number: u16
+) -> LookupOperand {
+    match constraint.operand_count <= CAT_MAX_OPERANDS {
+        false -> {
+            mutable none: LookupOperand;
+            none
+        },
+        true -> scan(constraint, number, 0u64)
+    }
+
+    machine scan(
+        constraint: @RegisterInstructionConstraint,
+        number: u16,
+        idx: u64
+    ) -> LookupOperand
+        requires constraint.operand_count <= CAT_MAX_OPERANDS
+        requires idx <= constraint.operand_count
+        terminates by constraint.operand_count - idx
+    {
+        match idx < constraint.operand_count {
+            false -> {
+                mutable none: LookupOperand;
+                none
+            },
+            true ->
+                match constraint.operands[idx].operand == number {
+                    true -> LookupOperand { found: true, op: constraint.operands[idx] },
+                    false -> scan(constraint, number, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine u16_slice_eq(
+    a: @[u16; 16],
+    a_len: u64,
+    b: @[u16; 16],
+    b_len: u64
+) -> bool {
+    match a_len == b_len && a_len <= CAT_MAX_UNITS {
+        false -> false,
+        true -> loop (a, b, a_len, 0u64)
+    }
+
+    machine loop(
+        a: @[u16; 16],
+        b: @[u16; 16],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= CAT_MAX_UNITS
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true ->
+                match a[idx] == b[idx] {
+                    false -> false,
+                    true -> loop (a, b, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine u16_slice_contains(
+    a: @[u16; 16],
+    len: u64,
+    target: u16
+) -> bool {
+    match len <= CAT_MAX_UNITS {
+        false -> false,
+        true -> loop (a, len, target, 0u64)
+    }
+
+    machine loop(
+        a: @[u16; 16],
+        len: u64,
+        target: u16,
+        idx: u64
+    ) -> bool
+        requires len <= CAT_MAX_UNITS
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> false,
+            true ->
+                match a[idx] == target {
+                    true -> true,
+                    false -> loop (a, len, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine u16_slice_strictly_sorted(
+    a: @[u16; 16],
+    len: u64
+) -> bool {
+    match len <= CAT_MAX_UNITS {
+        false -> false,
+        true -> loop (a, len, 0u64)
+    }
+
+    machine loop(
+        a: @[u16; 16],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= CAT_MAX_UNITS
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx + 1u64 < len {
+            false -> true,
+            true ->
+                match a[idx] < a[idx + 1u64] {
+                    false -> false,
+                    true -> loop (a, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine u16_slice_is_iota(
+    a: @[u16; 16],
+    len: u64,
+    start: u64,
+    expected_len: u64
+) -> bool {
+    match len == expected_len && len <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
+        false -> false,
+        true -> loop (a, len, start, 0u64)
+    }
+
+    machine loop(
+        a: @[u16; 16],
+        len: u64,
+        start: u64,
+        idx: u64
+    ) -> bool
+        requires len <= CAT_MAX_UNITS
+        requires start <= CAT_MAX_UNITS
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true ->
+                match (a[idx] as u64) == start + idx {
+                    false -> false,
+                    true -> loop (a, len, start, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine implicit_roster_matches(
+    encoded: @|ee|::EncodedEffects,
+    constraint: @RegisterInstructionConstraint
+) -> bool {
+    u16_slice_eq(@encoded.implicit_unit_uses, encoded.use_unit_count, @constraint.implicit_uses, constraint.implicit_use_count) && u16_slice_eq(
+        @encoded.implicit_unit_defs,
+        encoded.def_unit_count,
+        @constraint.implicit_defs,
+        constraint.implicit_def_count
+    ) && u16_slice_eq(@encoded.implicit_unit_clobbers, encoded.clobber_unit_count, @constraint.clobbers, constraint.clobber_count)
+}
+
+machine positional_roster(
+    constraint: @RegisterInstructionConstraint,
+    inputs: u64,
+    total: u64
+) -> bool {
+    match constraint.operand_count == total && total <= CAT_MAX_OPERANDS {
+        false -> false,
+        true -> loop (constraint, inputs, total, 0u64)
+    }
+
+    machine loop(
+        constraint: @RegisterInstructionConstraint,
+        inputs: u64,
+        total: u64,
+        idx: u64
+    ) -> bool
+        requires total <= CAT_MAX_OPERANDS
+        requires idx <= total
+        terminates by total - idx
+    {
+        match idx < total {
+            false -> true,
+            true -> {
+                let op: RegisterOperandConstraint = constraint.operands[idx];
+                let is_input: bool = idx < inputs;
+                let exp_access: u8 = match is_input {
+                    true -> ACCESS_USE,
+                    false -> ACCESS_DEF
+                };
+                match (op.operand as u64) == idx && op.access == exp_access && op.early_clobber == !is_input && !op.has_fixed_view && !op.has_tied_to {
+                    false -> false,
+                    true -> loop (constraint, inputs, total, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine encoded_scalar_constraint(
+    constraint: @RegisterInstructionConstraint,
+    inputs: u64
+) -> bool {
+    constraint.implicit_use_count == 0u64 && constraint.implicit_def_count == 0u64 && constraint.clobber_count > 0u64 && positional_roster(
+        constraint,
+        inputs,
+        6u64
+    )
+}
+
+public machine has_policy_trap(
+    semantic: u16
+) -> bool {
+    semantic == SEM_TRAPPING_INTEGER || semantic == SEM_FLOAT_RESULT_POLICY_TRAP || semantic == SEM_NEAREST_FLOAT_TRAP_TRUNC
+}
+
+public machine touches_external_state(
+    semantic: u16
+) -> bool {
+    semantic >= SEM_SAVE_FLOATING_CONTROL && semantic <= SEM_FX_STATE_SAVE
+}
+
+machine is_copy_semantic(
+    semantic: u16
+) -> bool {
+    semantic >= SEM_COPY_I64 && semantic <= SEM_VEC128_TO_FLOAT64
+}
+
+machine is_fence_encoded_effect(
+    encoded: @|ee|::EncodedEffects,
+    mem_tag: u8
+) -> bool {
+    encoded.read_count == 0u64 && encoded.write_count == 0u64 && encoded.use_unit_count == 0u64 && encoded.def_unit_count == 0u64 && encoded.clobber_unit_count == 0u64
+        && encoded.memory.tag == mem_tag && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_NEVER && encoded.control.tag == |ee|::CTRL_FALL_THROUGH
+}
+
+// --- 1. Applicability validation (applicability.rs) ---
+
+public machine validate_applicability(
+    constraint: @RegisterInstructionConstraint,
+    applicability: MachineAlternativeApplicability
+) -> bool {
+    let t: u8 = applicability.tag;
+    match t == APP_ALWAYS {
+        true -> true,
+        false ->
+            match t == APP_RESULT_ALIASES_OPERAND {
+                true -> {
+                    let res: LookupOperand = lookup_operand(constraint, applicability.op0);
+                    let inp: LookupOperand = lookup_operand(constraint, applicability.op1);
+                    res.found && inp.found && res.op.operand != inp.op.operand && writes_access(res.op.access) && reads_access(inp.op.access)
+                        && res.op.class == inp.op.class
+                },
+                false ->
+                    match t == APP_RESULT_ALIASES_AND_DISTINCT || t == APP_RESULT_ALIASES_OPERANDS || t == APP_RESULT_DISTINCT_FROM_OPERANDS {
+                        true -> {
+                            let res: LookupOperand = lookup_operand(constraint, applicability.op0);
+                            let a: LookupOperand = lookup_operand(constraint, applicability.op1);
+                            let b: LookupOperand = lookup_operand(constraint, applicability.op2);
+                            res.found && a.found && b.found && res.op.operand != a.op.operand && res.op.operand != b.op.operand && a.op.operand != b.op.operand
+                                && writes_access(res.op.access) && reads_access(a.op.access) && reads_access(b.op.access) && res.op.class == a.op.class
+                                && res.op.class == b.op.class
+                        },
+                        false ->
+                            match t == APP_AT_LEAST_ONE_NOT_ALIAS_VIEW {
+                                true -> {
+                                    let l: LookupOperand = lookup_operand(constraint, applicability.op0);
+                                    let r: LookupOperand = lookup_operand(constraint, applicability.op1);
+                                    l.found && r.found && l.op.operand != r.op.operand && reads_access(l.op.access) && reads_access(r.op.access)
+                                        && l.op.class == r.op.class
+                                },
+                                false ->
+                                    match t == APP_OPTIMIZATION_SELECTED {
+                                        true -> applicability.opt_phase == OPT_PHASE_POST_ALLOCATION_MACHINE,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// --- 2. Size knowledge validation (declaration.rs) ---
+
+public machine validate_size_knowledge(
+    semantic: u16,
+    size: MachineSizeKnowledge
+) -> u8 {
+    match size.tag == SIZE_EXACT_BYTES {
+        true ->
+            match size.min_bytes == 0u32 {
+                true -> CAT_ERR_INVALID_SIZE_KNOWLEDGE,
+                false -> CAT_OK
+            },
+        false ->
+            match size.tag == SIZE_ENCODER_RESOLVED {
+                false -> CAT_ERR_INVALID_SIZE_KNOWLEDGE,
+                true ->
+                    match size.min_bytes == 0u32 {
+                        true ->
+                            match size.has_max_bytes && is_copy_semantic(semantic) {
+                                true -> CAT_OK,
+                                false -> CAT_ERR_INVALID_SIZE_KNOWLEDGE
+                            },
+                        false ->
+                            match size.has_max_bytes && size.max_bytes < size.min_bytes {
+                                true -> CAT_ERR_INVALID_SIZE_KNOWLEDGE,
+                                false -> CAT_OK
+                            }
+                    }
+            }
+    }
+}
+
+// --- 3. Declaration header validation (declaration.rs) ---
+
+machine expected_barrier_for_semantic(
+    semantic: u16
+) -> u8 {
+    match has_policy_trap(semantic) || semantic == SEM_HOSTED_WRITE_BYTE_I32 || semantic == SEM_HOSTED_EXIT_PROCESS_I32 || touches_external_state(semantic) {
+        true -> BARRIER_EXTERNAL_EFFECT,
+        false ->
+            match semantic >= SEM_CRASH && semantic <= SEM_RETURN_UNIT {
+                true -> BARRIER_CONTROL_FLOW,
+                false ->
+                    match semantic >= SEM_CALL_SCALAR && semantic <= SEM_NORMALIZED_FOREIGN_CALL {
+                        true -> BARRIER_CALL,
+                        false -> BARRIER_NONE
+                    }
+            }
+    }
+}
+
+machine expected_memory_for_semantic(
+    architecture: u8,
+    semantic: u16,
+    table_call: bool,
+    callback_writes: bool
+) -> u8 {
+    let temp_stack: bool = (architecture == ARCH_AARCH64 && semantic == SEM_CPU_FEATURE_PROBE) || (architecture == ARCH_X86_64 && (semantic == SEM_SYSTEM_REGISTER_READ
+        || semantic == SEM_SYSTEM_REGISTER_WRITE || semantic == SEM_NEAREST_FLOAT_DIRECTED_ROUND));
+    match callback_writes {
+        true -> |ee|::MEM_PRIVATE_CALLBACK_MAT,
+        false ->
+            match table_call {
+                true -> |ee|::MEM_READ_POINTER,
+                false ->
+                    match temp_stack {
+                        true -> |ee|::MEM_TEMP_STACK_STORAGE,
+                        false ->
+                            match semantic == SEM_GDT_LOAD || semantic == SEM_FX_STATE_RESTORE || semantic == SEM_PRIV_INTERRUPT_RETURN_FULL || semantic == SEM_PRIV_SYSTEM_RETURN_FULL
+                                    || (semantic >= SEM_LOAD8 && semantic <= SEM_LOAD_PACKED7) {
+                                true -> |ee|::MEM_READ_POINTER,
+                                false ->
+                                    match semantic == SEM_GDT_STORE || semantic == SEM_FX_STATE_SAVE || (semantic >= SEM_STORE && semantic <= SEM_STORE_INDEXED) {
+                                        true -> |ee|::MEM_WRITE_POINTER,
+                                        false ->
+                                            match semantic == SEM_INSTALLED_INTERRUPT_CPU_CHECK {
+                                                true -> |ee|::MEM_INSTALLED_INTERRUPT_CPU_CHECK,
+                                                false ->
+                                                    match semantic == SEM_INSTALLED_INTERRUPT_TASK_COMMIT {
+                                                        true -> |ee|::MEM_INSTALLED_INTERRUPT_TASK_COMMIT,
+                                                        false ->
+                                                            match semantic == SEM_INSTALLED_INTERRUPT_TABLE_PUB {
+                                                                true -> |ee|::MEM_INSTALLED_INTERRUPT_TABLE_PUB,
+                                                                false ->
+                                                                    match semantic == SEM_TASK_REGISTER_ACTIVATE {
+                                                                        true -> |ee|::MEM_TASK_REGISTER_ACTIVATE,
+                                                                        false ->
+                                                                            match semantic == SEM_CODE_SEGMENT_RELOAD || semantic == SEM_DATA_SEGMENT_RELOAD {
+                                                                                true -> |ee|::MEM_SEGMENT_DESCRIPTOR_RELOAD,
+                                                                                false -> expected_memory_rest(semantic)
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine expected_memory_rest(
+    semantic: u16
+) -> u8 {
+    match semantic == SEM_MEMORY_FENCE {
+        true -> |ee|::MEM_CATALOG_FENCE,
+        false ->
+            match semantic == SEM_ATOMIC_FENCE {
+                true -> |ee|::MEM_ATOMIC_FENCE,
+                false ->
+                    match semantic == SEM_HOSTED_WRITE_BYTE_I32 {
+                        true -> |ee|::MEM_HOSTED_WRITE_BYTE,
+                        false ->
+                            match semantic == SEM_SAVE_FLOATING_CONTROL || (semantic >= SEM_STORE8_FRAME && semantic <= SEM_PACKED_STORE_128_FRAME_PAIR) {
+                                true -> |ee|::MEM_WRITE_FRAME_STORAGE,
+                                false ->
+                                    match semantic == SEM_RESTORE_FLOATING_CONTROL || (semantic >= SEM_LOAD8_FRAME && semantic <= SEM_PACKED_LOAD_128_FRAME_PAIR) {
+                                        true -> |ee|::MEM_READ_FRAME_STORAGE,
+                                        false ->
+                                            match semantic == SEM_COPY_BYTES {
+                                                true -> |ee|::MEM_COPY_BYTES,
+                                                false ->
+                                                    match semantic == SEM_ZERO_BYTES {
+                                                        true -> |ee|::MEM_ZERO_BYTES,
+                                                        false ->
+                                                            match semantic == SEM_LOAD_ENCODED_SCALAR {
+                                                                true -> |ee|::MEM_READ_ENCODED_SCALAR,
+                                                                false ->
+                                                                    match semantic == SEM_STORE_ENCODED_SCALAR {
+                                                                        true -> |ee|::MEM_WRITE_ENCODED_SCALAR,
+                                                                        false ->
+                                                                            match semantic == SEM_SCAN_BYTE_SEQUENCE {
+                                                                                true -> |ee|::MEM_SCAN_BYTE_SEQUENCE,
+                                                                                false ->
+                                                                                    match semantic == SEM_COMPARE_BYTE_SEQUENCES {
+                                                                                        true -> |ee|::MEM_COMPARE_BYTE_SEQUENCES,
+                                                                                        false ->
+                                                                                            match semantic == SEM_PACKED_BINARY_16 {
+                                                                                                true -> |ee|::MEM_PACKED_BINARY_16,
+                                                                                                false ->
+                                                                                                    match semantic == SEM_PACKED_TERNARY_16 {
+                                                                                                        true -> |ee|::MEM_PACKED_TERNARY_16,
+                                                                                                        false ->
+                                                                                                            match semantic == SEM_PACKED_UNARY_16_TO_16 {
+                                                                                                                true -> |ee|::MEM_PACKED_UNARY_16_TO_16,
+                                                                                                                false ->
+                                                                                                                    match semantic == SEM_PACKED_LOAD_128 {
+                                                                                                                        true -> |ee|::MEM_PACKED_VECTOR_LOAD,
+                                                                                                                        false ->
+                                                                                                                            match semantic == SEM_PACKED_STORE_128 {
+                                                                                                                                true ->
+                                                                                                                                    |ee|::MEM_PACKED_VECTOR_STORE,
+                                                                                                                                false -> |ee|::MEM_NONE
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine expected_trap_for_semantic(
+    semantic: u16,
+    expected_memory: u8
+) -> u8 {
+    match has_policy_trap(semantic) {
+        true -> |ee|::TRAP_TRAPPING_INTEGER,
+        false ->
+            match semantic == SEM_CRASH {
+                true -> |ee|::TRAP_EXPLICIT_CRASH,
+                false ->
+                    match semantic == SEM_HOSTED_EXIT_PROCESS_I32 {
+                        true -> |ee|::TRAP_HOSTED_EXIT_RETURNED,
+                        false ->
+                            match semantic == SEM_HOSTED_WRITE_BYTE_I32 {
+                                true -> |ee|::TRAP_HOSTED_WRITE_FAILURE,
+                                false ->
+                                    match semantic == SEM_PRIVILEGED_CRASH || (semantic >= SEM_CALL_SCALAR && semantic <= SEM_NORMALIZED_FOREIGN_CALL)
+                                            || (semantic >= SEM_RETURN_SCALAR && semantic <= SEM_RETURN_UNIT) || (semantic >= SEM_PRIV_INTERRUPT_RETURN
+                                            && semantic <= SEM_FX_STATE_SAVE) || (semantic >= SEM_LOAD8 && semantic <= SEM_PACKED_STORE_128) || semantic == SEM_SAVE_FLOATING_CONTROL
+                                            || semantic == SEM_RESTORE_FLOATING_CONTROL || expected_memory == |ee|::MEM_TEMP_STACK_STORAGE {
+                                        true -> |ee|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                                        false -> |ee|::TRAP_NEVER
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine all_alts_are_table_call(
+    declaration: @MachineEffectDeclaration
+) -> bool {
+    match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
+        false -> false,
+        true -> loop (declaration, 0u64)
+    }
+
+    machine loop(
+        declaration: @MachineEffectDeclaration,
+        idx: u64
+    ) -> bool
+        requires declaration.alternative_count <= CAT_MAX_ALTS
+        requires idx <= declaration.alternative_count
+        terminates by declaration.alternative_count - idx
+    {
+        match idx < declaration.alternative_count {
+            false -> true,
+            true ->
+                match declaration.alternatives[idx].encoded.control.tag == |ee|::CTRL_INDIRECT_EXTERNAL_CALL && declaration.alternatives[idx].encoded.memory.tag == |ee|::MEM_READ_TABLE_FIELD {
+                    false -> false,
+                    true -> loop (declaration, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine all_alts_are_callback_writes(
+    declaration: @MachineEffectDeclaration
+) -> bool {
+    match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
+        false -> false,
+        true -> loop (declaration, 0u64)
+    }
+
+    machine loop(
+        declaration: @MachineEffectDeclaration,
+        idx: u64
+    ) -> bool
+        requires declaration.alternative_count <= CAT_MAX_ALTS
+        requires idx <= declaration.alternative_count
+        terminates by declaration.alternative_count - idx
+    {
+        match idx < declaration.alternative_count {
+            false -> true,
+            true ->
+                match declaration.alternatives[idx].encoded.memory.tag == |ee|::MEM_PRIVATE_CALLBACK_MAT {
+                    false -> false,
+                    true -> loop (declaration, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine all_alts_match_fence(
+    declaration: @MachineEffectDeclaration,
+    mem_tag: u8
+) -> bool {
+    match declaration.alternative_count <= CAT_MAX_ALTS {
+        false -> false,
+        true -> loop (declaration, mem_tag, 0u64)
+    }
+
+    machine loop(
+        declaration: @MachineEffectDeclaration,
+        mem_tag: u8,
+        idx: u64
+    ) -> bool
+        requires declaration.alternative_count <= CAT_MAX_ALTS
+        requires idx <= declaration.alternative_count
+        terminates by declaration.alternative_count - idx
+    {
+        match idx < declaration.alternative_count {
+            false -> true,
+            true ->
+                match is_fence_encoded_effect(@declaration.alternatives[idx].encoded, mem_tag) {
+                    false -> false,
+                    true -> loop (declaration, mem_tag, idx + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_declaration_header(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration
+) -> u8 {
+    let semantic: u16 = declaration.semantic;
+    match declaration.barrier == expected_barrier_for_semantic(semantic) {
+        false -> CAT_ERR_BARRIER_MISMATCH,
+        true ->
+            match semantic == SEM_PORT_WRITE && (architecture != ARCH_X86_64 || constraint.operand_count != 0u64 || constraint.implicit_use_count != 0u64
+                    || constraint.implicit_def_count != 0u64) {
+                true -> CAT_ERR_INVALID_ENCODED_EFFECTS,
+                false ->
+                    match semantic == SEM_ATOMIC_FENCE && (constraint.operand_count != 0u64 || constraint.implicit_use_count != 0u64 || constraint.implicit_def_count != 0u64
+                            || constraint.clobber_count != 0u64 || !all_alts_match_fence(declaration, |ee|::MEM_ATOMIC_FENCE)) {
+                        true -> CAT_ERR_BARRIER_MISMATCH,
+                        false ->
+                            match semantic == SEM_MEMORY_FENCE && (constraint.operand_count != 0u64 || constraint.implicit_use_count != 0u64 || constraint.implicit_def_count != 0u64
+                                    || constraint.clobber_count != 0u64 || !all_alts_match_fence(declaration, |ee|::MEM_CATALOG_FENCE)) {
+                                true -> CAT_ERR_BARRIER_MISMATCH,
+                                false -> {
+                                    let exp_mem: u8 = expected_memory_for_semantic(
+                                        architecture,
+                                        semantic,
+                                        all_alts_are_table_call(declaration),
+                                        all_alts_are_callback_writes(declaration)
+                                    );
+                                    let exp_trap: u8 = expected_trap_for_semantic(semantic, exp_mem);
+                                    match declaration.memory == exp_mem && declaration.trap == exp_trap && declaration.cleanup == CLEANUP_NONE_V1
+                                            && call_header_matches(semantic, constraint.key_family, declaration.call_kind, declaration.pre_call_stack_alignment) {
+                                        true -> CAT_OK,
+                                        false -> CAT_ERR_INVALID_ENCODED_EFFECTS
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine call_header_matches(
+        semantic: u16,
+        key_family: u8,
+        call_kind: u8,
+        align: u32
+    ) -> bool {
+        match semantic == SEM_INVOKE_NO_NORMAL || semantic == SEM_TAIL_CALL {
+            true -> call_kind == CALL_INTERNAL_NO_NORMAL_V1 && is_power_of_two_u32(align) && key_family == CONSTR_FAMILY_CALL,
+            false ->
+                match semantic == SEM_CALL_SCALAR || semantic == SEM_CALL_UNIT || semantic == SEM_CALL_AGGREGATE {
+                    true -> call_kind == CALL_INTERNAL_NORMAL_RETURN_V1 && is_power_of_two_u32(align),
+                    false ->
+                        match semantic == SEM_NORMALIZED_FOREIGN_CALL {
+                            true ->
+                                (call_kind == CALL_EXTERNAL_NORMAL_RETURN_V1 && is_power_of_two_u32(align) && key_family == CONSTR_FAMILY_CALL)
+                                    || (call_kind == CALL_SUPERVISOR_NORMAL_RETURN_V1 && key_family == CONSTR_FAMILY_SYSTEM_CALL),
+                            false -> call_kind == CALL_NONE_V1
+                        }
+                }
+        }
+    }
+}
+
+// --- 4. Encoded memory, stack, trap, and operand roster validation ---
+
+machine encoded_operands_match_constraint(
+    constraint: @RegisterInstructionConstraint,
+    semantic: u16,
+    applicability: MachineAlternativeApplicability,
+    encoded: @|ee|::EncodedEffects
+) -> bool {
+    match constraint.operand_count <= CAT_MAX_OPERANDS && constraint.clobber_count <= CAT_MAX_UNITS && encoded.read_count <= CAT_MAX_OPERANDS
+            && encoded.write_count <= CAT_MAX_OPERANDS && u16_slice_strictly_sorted(@encoded.external_operand_reads, encoded.read_count) && u16_slice_strictly_sorted(
+            @encoded.external_operand_writes,
+            encoded.write_count
+        ) && u16_slice_strictly_sorted(@encoded.implicit_unit_uses, encoded.use_unit_count) && u16_slice_strictly_sorted(
+            @encoded.implicit_unit_defs,
+            encoded.def_unit_count
+        ) && u16_slice_strictly_sorted(@encoded.implicit_unit_clobbers, encoded.clobber_unit_count) {
+        false -> false,
+        true -> {
+            mutable exp_writes: [u16; 16];
+            let exp_write_len: u64 = collect_writes(constraint, @mutable exp_writes, 0u64, 0u64);
+            mutable exp_reads: [u16; 16];
+            let exp_read_len: u64 = match semantic >= SEM_RETURN_SCALAR && semantic <= SEM_RETURN_UNIT {
+                true -> 0u64,
+                false -> {
+                    let drop_pair: bool = (semantic == SEM_EXACT_SUBTRACT_I64 || semantic == SEM_WRAPPING_SUBTRACT_I64) && applicability.tag == APP_RESULT_ALIASES_OPERANDS;
+                    collect_reads(constraint, drop_pair, applicability.op1, applicability.op2, @mutable exp_reads, 0u64, 0u64)
+                }
+            };
+            let clobbers_ok: bool = match applicability.tag == APP_OPTIMIZATION_SELECTED {
+                true -> all_in_slice(@constraint.clobbers, constraint.clobber_count, @encoded.implicit_unit_clobbers, encoded.clobber_unit_count, 0u64),
+                false -> u16_slice_eq(@encoded.implicit_unit_clobbers, encoded.clobber_unit_count, @constraint.clobbers, constraint.clobber_count)
+            };
+            u16_slice_eq(@encoded.external_operand_writes, encoded.write_count, @exp_writes, exp_write_len) && u16_slice_eq(
+                @encoded.external_operand_reads,
+                encoded.read_count,
+                @exp_reads,
+                exp_read_len
+            ) && u16_slice_eq(@encoded.implicit_unit_defs, encoded.def_unit_count, @constraint.implicit_defs, constraint.implicit_def_count) && clobbers_ok
+        }
+    }
+
+    machine collect_writes(
+        constraint: @RegisterInstructionConstraint,
+        out: @mutable [u16; 16],
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires constraint.operand_count <= CAT_MAX_OPERANDS
+        requires idx <= constraint.operand_count
+        requires out_len <= idx
+        terminates by constraint.operand_count - idx
+    {
+        match idx < constraint.operand_count {
+            false -> out_len,
+            true -> {
+                let op: RegisterOperandConstraint = constraint.operands[idx];
+                match writes_access(op.access) {
+                    true -> {
+                        out[out_len] = op.operand;
+                        collect_writes(constraint, out, idx + 1u64, out_len + 1u64)
+                    },
+                    false -> collect_writes(constraint, out, idx + 1u64, out_len)
+                }
+            }
+        }
+    }
+
+    machine collect_reads(
+        constraint: @RegisterInstructionConstraint,
+        drop_pair: bool,
+        drop_l: u16,
+        drop_r: u16,
+        out: @mutable [u16; 16],
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires constraint.operand_count <= CAT_MAX_OPERANDS
+        requires idx <= constraint.operand_count
+        requires out_len <= idx
+        terminates by constraint.operand_count - idx
+    {
+        match idx < constraint.operand_count {
+            false -> out_len,
+            true -> {
+                let op: RegisterOperandConstraint = constraint.operands[idx];
+                let keep: bool = reads_access(op.access) && (!drop_pair || (op.operand != drop_l && op.operand != drop_r));
+                match keep {
+                    true -> {
+                        out[out_len] = op.operand;
+                        collect_reads(constraint, drop_pair, drop_l, drop_r, out, idx + 1u64, out_len + 1u64)
+                    },
+                    false -> collect_reads(constraint, drop_pair, drop_l, drop_r, out, idx + 1u64, out_len)
+                }
+            }
+        }
+    }
+
+    machine all_in_slice(
+        need: @[u16; 16],
+        need_len: u64,
+        have: @[u16; 16],
+        have_len: u64,
+        idx: u64
+    ) -> bool
+        requires need_len <= CAT_MAX_UNITS
+        requires idx <= need_len
+        terminates by need_len - idx
+    {
+        match idx < need_len {
+            false -> true,
+            true ->
+                match u16_slice_contains(have, have_len, need[idx]) {
+                    false -> false,
+                    true -> all_in_slice(need, need_len, have, have_len, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine validate_encoded_memory_and_stack(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration,
+    encoded: @|ee|::EncodedEffects
+) -> bool {
+    let sem: u16 = declaration.semantic;
+    let m: u8 = encoded.memory.tag;
+    let s: u8 = encoded.stack.tag;
+    let tr: u8 = encoded.trap;
+    let c: u8 = encoded.control.tag;
+
+    // HostedExitProcessI32 & HostedWriteByteI32
+    match sem == SEM_HOSTED_EXIT_PROCESS_I32 {
+        true ->
+            m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_EXIT_RETURNED && c == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
+                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
+                && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
+        false ->
+            match sem == SEM_HOSTED_WRITE_BYTE_I32 {
+                true ->
+                    m == |ee|::MEM_HOSTED_WRITE_BYTE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_WRITE_FAILURE && c == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP
+                        && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
+                        && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
+                false ->
+                    match sem == SEM_COPY_BYTES {
+                        true ->
+                            m == |ee|::MEM_COPY_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && encoded.memory.u16_2 == 2u16
+                                && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+                                @encoded.external_operand_reads,
+                                encoded.read_count,
+                                0u64,
+                                3u64
+                            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 2u64) && positional_roster(
+                                constraint,
+                                3u64,
+                                5u64
+                            ) && implicit_roster_matches(encoded, constraint),
+                        false ->
+                            match sem == SEM_ZERO_BYTES {
+                                true ->
+                                    m == |ee|::MEM_ZERO_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED
+                                        && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+                                        @encoded.external_operand_reads,
+                                        encoded.read_count,
+                                        0u64,
+                                        2u64
+                                    ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 2u64, 1u64) && positional_roster(
+                                        constraint,
+                                        2u64,
+                                        3u64
+                                    ) && implicit_roster_matches(encoded, constraint),
+                                false ->
+                                    match sem == SEM_LOAD_ENCODED_SCALAR {
+                                        true ->
+                                            m == |ee|::MEM_READ_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16
+                                                && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH
+                                                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
+                                                @encoded.external_operand_writes,
+                                                encoded.write_count,
+                                                2u64,
+                                                4u64
+                                            ) && encoded_scalar_constraint(constraint, 2u64),
+                                        false ->
+                                            match sem == SEM_STORE_ENCODED_SCALAR {
+                                                true ->
+                                                    m == |ee|::MEM_WRITE_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16
+                                                        && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH
+                                                        && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64)
+                                                        && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 3u64)
+                                                        && encoded_scalar_constraint(constraint, 3u64),
+                                                false -> validate_encoded_memory_general(architecture, constraint, declaration, encoded)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_encoded_memory_general(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration,
+    encoded: @|ee|::EncodedEffects
+) -> bool {
+    let sem: u16 = declaration.semantic;
+    let m: u8 = encoded.memory.tag;
+    let s: u8 = encoded.stack.tag;
+    let tr: u8 = encoded.trap;
+    let c: u8 = encoded.control.tag;
+
+    match m == |ee|::MEM_TEMP_STACK_STORAGE && s == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer
+            && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE {
+        true ->
+            (architecture == ARCH_AARCH64 && sem == SEM_CPU_FEATURE_PROBE && encoded.stack.byte_count == AARCH64_CPU_PROBE_BYTES) || ((sem == SEM_SYSTEM_REGISTER_READ
+                || sem == SEM_SYSTEM_REGISTER_WRITE) && encoded.stack.byte_count == 8u16) || (sem == SEM_NEAREST_FLOAT_DIRECTED_ROUND && encoded.stack.byte_count == 16u16),
+        false ->
+            match m == |ee|::MEM_READ_ACTIVATION_STACK && s == |ee|::STACK_POP_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT {
+                true ->
+                    (sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT) && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count
+                        && encoded.stack.byte_count > 0u16,
+                false ->
+                    match m == |ee|::MEM_WRITE_RETURN_ADDRESS_BELOW_SP && s == |ee|::STACK_CALL_RETURN_LIFECYCLE && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT {
+                        true ->
+                            (sem >= SEM_CALL_SCALAR && sem <= SEM_NORMALIZED_FOREIGN_CALL && sem != SEM_TAIL_CALL) && encoded.memory.u16_0 == encoded.stack.stack_pointer
+                                && encoded.memory.u16_1 == encoded.stack.byte_count && encoded.stack.byte_count > 0u16,
+                        false ->
+                            match m == |ee|::MEM_READ_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_POINTER {
+                                true ->
+                                    u16_slice_contains(@encoded.external_operand_reads, encoded.read_count, encoded.memory.u16_0) && ((sem == SEM_LOAD8
+                                        && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16 && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32
+                                        && encoded.memory.u16_1 == 4u16) || (sem == SEM_LOAD64 && encoded.memory.u16_1 == 8u16) || (sem == SEM_LOAD64_PAIR
+                                        && encoded.memory.u16_1 == 16u16) || (sem == SEM_LOAD_PACKED3 && encoded.memory.u16_1 == 3u16) || (sem == SEM_LOAD_PACKED5
+                                        && encoded.memory.u16_1 == 5u16) || (sem == SEM_LOAD_PACKED6 && encoded.memory.u16_1 == 6u16) || (sem == SEM_LOAD_PACKED7
+                                        && encoded.memory.u16_1 == 7u16) || (sem == SEM_GDT_LOAD && encoded.memory.u16_1 == 10u16 && c == |ee|::CTRL_FALL_THROUGH)
+                                        || (sem == SEM_FX_STATE_RESTORE && encoded.memory.u16_1 == 512u16 && c == |ee|::CTRL_FALL_THROUGH)),
+                                false ->
+                                    match m == |ee|::MEM_WRITE_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                                            && declaration.memory == |ee|::MEM_WRITE_POINTER && encoded.memory.u16_0 == 0u16 {
+                                        true ->
+                                            (sem == SEM_STORE && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64)
+                                                && encoded.write_count == 0u64) || (sem == SEM_STORE_PACKED && u16_slice_is_iota(
+                                                @encoded.external_operand_reads,
+                                                encoded.read_count,
+                                                0u64,
+                                                2u64
+                                            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 2u64, 1u64)) || (sem == SEM_STORE64_PAIR
+                                                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64) && encoded.write_count == 0u64),
+                                        false ->
+                                            match m == |ee|::MEM_WRITE_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                                                    && declaration.memory == |ee|::MEM_WRITE_FRAME_STORAGE {
+                                                true ->
+                                                    (sem == SEM_SAVE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16))
+                                                        || (sem == SEM_STORE8_FRAME && encoded.memory.u16_1 == 1u16) || (sem == SEM_STORE16_FRAME
+                                                        && encoded.memory.u16_1 == 2u16) || (sem == SEM_STORE32_FRAME && encoded.memory.u16_1 == 4u16)
+                                                        || ((sem == SEM_STORE64 || sem == SEM_STORE_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16)
+                                                        || (sem == SEM_PACKED_STORE_128_FRAME && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_STORE_128_FRAME_PAIR
+                                                        && encoded.memory.u16_1 == 32u16),
+                                                false ->
+                                                    match m == |ee|::MEM_READ_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                                                            && declaration.memory == |ee|::MEM_READ_FRAME_STORAGE {
+                                                        true ->
+                                                            (sem == SEM_RESTORE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16))
+                                                                || (sem == SEM_LOAD8_FRAME && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16_FRAME
+                                                                && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32_FRAME && encoded.memory.u16_1 == 4u16)
+                                                                || ((sem == SEM_LOAD64_FRAME || sem == SEM_LOAD_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16)
+                                                                || (sem == SEM_PACKED_LOAD_128_FRAME && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_LOAD_128_FRAME_PAIR
+                                                                && encoded.memory.u16_1 == 32u16),
+                                                        false ->
+                                                            match m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_TRAPPING_INTEGER {
+                                                                true ->
+                                                                    has_policy_trap(sem) && declaration.memory == |ee|::MEM_NONE && declaration.trap == |ee|::TRAP_TRAPPING_INTEGER
+                                                                        && c == |ee|::CTRL_FALL_THROUGH_OR_TRAP,
+                                                                false ->
+                                                                    match (m == |ee|::MEM_CATALOG_FENCE && sem == SEM_MEMORY_FENCE) || (m == |ee|::MEM_ATOMIC_FENCE
+                                                                            && sem == SEM_ATOMIC_FENCE) {
+                                                                        true -> is_fence_encoded_effect(encoded, m) && constraint.operand_count == 0u64,
+                                                                        false ->
+                                                                            match m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && (tr == |ee|::TRAP_NEVER
+                                                                                    || tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT) && declaration.memory == |ee|::MEM_NONE {
+                                                                                // Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; never narrower.
+                                                                                true ->
+                                                                                    tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT || declaration.trap == |ee|::TRAP_NEVER,
+                                                                                false -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_encoded_effects(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration,
+    applicability: MachineAlternativeApplicability,
+    encoded: @|ee|::EncodedEffects
+) -> bool {
+    let sem: u16 = declaration.semantic;
+    // Crash & PrivilegedCrash special short-circuit rules (encoded_effects.rs lines 42..130).
+    match sem == SEM_PRIVILEGED_CRASH {
+        true ->
+            constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
+                @constraint.implicit_defs,
+                constraint.implicit_def_count,
+                @constraint.implicit_uses,
+                constraint.implicit_use_count
+            ) && constraint.clobber_count > 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64 && implicit_roster_matches(encoded, constraint)
+                && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                && encoded.control.tag == |ee|::CTRL_PRIVILEGED_STOP && applicability.tag == APP_ALWAYS,
+        false ->
+            match sem == SEM_CRASH {
+                true ->
+                    constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
+                        @constraint.implicit_defs,
+                        constraint.implicit_def_count,
+                        @constraint.implicit_uses,
+                        constraint.implicit_use_count
+                    ) && constraint.clobber_count == 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64 && implicit_roster_matches(
+                        encoded,
+                        constraint
+                    ) && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_EXPLICIT_CRASH
+                        && encoded.control.tag == |ee|::CTRL_CRASH && applicability.tag == APP_ALWAYS,
+                false ->
+                    match encoded_operands_match_constraint(constraint, sem, applicability, encoded) {
+                        false -> false,
+                        true -> {
+                            let trap_bijection_ok: bool = has_policy_trap(sem) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_TRAP) && (sem == SEM_INSTALLED_INTERRUPT_TASK_COMMIT) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_STOP)
+                                && has_policy_trap(sem) == (encoded.trap == |ee|::TRAP_TRAPPING_INTEGER);
+                            let ctrl_barrier_ok: bool = control_barrier_matches(sem, declaration.barrier, declaration.call_kind, encoded.control.tag);
+                            let ctrl_shape_ok: bool = match sem == SEM_CONDITIONAL_BRANCH {
+                                true -> encoded.control.tag == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH,
+                                false ->
+                                    match sem == SEM_JUMP {
+                                        true -> encoded.control.tag == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH,
+                                        false ->
+                                            match sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT {
+                                                true ->
+                                                    encoded.control.tag == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || encoded.control.tag == |ee|::CTRL_RETURN_INDIRECT_REGISTER,
+                                                false ->
+                                                    match sem == SEM_TAIL_CALL {
+                                                        true ->
+                                                            encoded.control.tag == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL && encoded.memory.tag == |ee|::MEM_NONE
+                                                                && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                                                                && constraint.operand_count <= CAT_MAX_OPERANDS && all_fixed_uses(constraint, 0u64),
+                                                        false ->
+                                                            match sem == SEM_SAVE_FLOATING_CONTROL || sem == SEM_RESTORE_FLOATING_CONTROL {
+                                                                true ->
+                                                                    constraint.operand_count == 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64
+                                                                        && implicit_roster_matches(encoded, constraint) && encoded.control.tag == |ee|::CTRL_FALL_THROUGH,
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            };
+                            trap_bijection_ok && ctrl_barrier_ok && ctrl_shape_ok && validate_encoded_memory_and_stack(
+                                architecture,
+                                constraint,
+                                declaration,
+                                encoded
+                            )
+                        }
+                    }
+            }
+    }
+
+    machine all_fixed_uses(
+        constraint: @RegisterInstructionConstraint,
+        idx: u64
+    ) -> bool
+        requires constraint.operand_count <= CAT_MAX_OPERANDS
+        requires idx <= constraint.operand_count
+        terminates by constraint.operand_count - idx
+    {
+        match idx < constraint.operand_count {
+            false -> true,
+            true ->
+                match constraint.operands[idx].access == ACCESS_USE && constraint.operands[idx].has_fixed_view {
+                    false -> false,
+                    true -> all_fixed_uses(constraint, idx + 1u64)
+                }
+        }
+    }
+
+    machine control_barrier_matches(
+        semantic: u16,
+        barrier: u8,
+        call_kind: u8,
+        ctrl: u8
+    ) -> bool {
+        match ctrl == |ee|::CTRL_CRASH || ctrl == |ee|::CTRL_PRIVILEGED_STOP {
+            true -> false,
+            false ->
+                match ctrl == |ee|::CTRL_FALL_THROUGH_OR_TRAP || ctrl == |ee|::CTRL_FALL_THROUGH_OR_STOP || ctrl == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
+                        || ctrl == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP {
+                    true -> barrier == BARRIER_EXTERNAL_EFFECT,
+                    false ->
+                        match ctrl == |ee|::CTRL_FALL_THROUGH {
+                            true ->
+                                match touches_external_state(semantic) {
+                                    true -> barrier == BARRIER_EXTERNAL_EFFECT,
+                                    false -> barrier == BARRIER_NONE
+                                },
+                            false ->
+                                match ctrl == |ee|::CTRL_DIRECT_RELATIVE_CALL || ctrl == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL || ctrl == |ee|::CTRL_INDIRECT_TABLE_CALL_OR_TRAP
+                                        || ctrl == |ee|::CTRL_INDIRECT_EXTERNAL_CALL {
+                                    true -> barrier == BARRIER_CALL,
+                                    false ->
+                                        match ctrl == |ee|::CTRL_SUPERVISOR_CALL {
+                                            true ->
+                                                semantic == SEM_NORMALIZED_FOREIGN_CALL && call_kind == CALL_SUPERVISOR_NORMAL_RETURN_V1 && barrier == BARRIER_CALL,
+                                            false ->
+                                                match ctrl == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH
+                                                        || ctrl == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || ctrl == |ee|::CTRL_RETURN_INDIRECT_REGISTER {
+                                                    true -> barrier == BARRIER_CONTROL_FLOW,
+                                                    false -> false
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// --- 5. Top-level declaration validation (validation.rs) ---
+
+machine alt_key_ge(
+    a: MachineAlternativeKey,
+    b: MachineAlternativeKey
+) -> bool {
+    a.family > b.family || (a.family == b.family && a.variant >= b.variant)
+}
+
+public machine validate_declaration(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration
+) -> u8 {
+    let hdr: u8 = validate_declaration_header(architecture, constraint, declaration);
+    match hdr == CAT_OK {
+        false -> hdr,
+        true ->
+            match declaration.alternative_count == 0u64 || declaration.alternative_count > CAT_MAX_ALTS {
+                true -> CAT_ERR_EMPTY_ALTERNATIVES,
+                false ->
+                    match check_canonical_keys(declaration, 0u64) {
+                        false -> CAT_ERR_NON_CANONICAL_ALTERNATIVES,
+                        true -> check_alternatives(architecture, constraint, declaration, 0u64)
+                    }
+            }
+    }
+
+    machine check_canonical_keys(
+        declaration: @MachineEffectDeclaration,
+        idx: u64
+    ) -> bool
+        requires declaration.alternative_count <= CAT_MAX_ALTS
+        requires idx <= declaration.alternative_count
+        terminates by declaration.alternative_count - idx
+    {
+        match idx + 1u64 < declaration.alternative_count {
+            false -> true,
+            true ->
+                match alt_key_ge(declaration.alternatives[idx].key, declaration.alternatives[idx + 1u64].key) {
+                    true -> false,
+                    false -> check_canonical_keys(declaration, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_alternatives(
+        architecture: u8,
+        constraint: @RegisterInstructionConstraint,
+        declaration: @MachineEffectDeclaration,
+        idx: u64
+    ) -> u8
+        requires declaration.alternative_count <= CAT_MAX_ALTS
+        requires idx <= declaration.alternative_count
+        terminates by declaration.alternative_count - idx
+    {
+        match idx < declaration.alternative_count {
+            false -> CAT_OK,
+            true -> {
+                let alt: @MachineAlternative = @declaration.alternatives[idx];
+                match alt.key.family == declaration.semantic {
+                    false -> CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH,
+                    true ->
+                        match validate_applicability(constraint, alt.applicability) {
+                            false -> CAT_ERR_INVALID_APPLICABILITY,
+                            true ->
+                                match validate_encoded_effects(architecture, constraint, declaration, alt.applicability, @alt.encoded) {
+                                    false -> CAT_ERR_INVALID_ENCODED_EFFECTS,
+                                    true -> {
+                                        let sz: u8 = validate_size_knowledge(declaration.semantic, alt.size);
+                                        match sz == CAT_OK {
+                                            false -> sz,
+                                            true -> check_alternatives(architecture, constraint, declaration, idx + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// --- 6. Constraint-key catalog helpers (constraint_keys.rs) ---
+
+public data KeyList {
+    keys: [u32; 32];
+    count: u64;
+}
+
+public data CallKeySets {
+    call_unit: [u32; 8];
+    call_unit_count: u64;
+    call_unit_mixed: [u32; 8];
+    call_unit_mixed_count: u64;
+    call_scalar: [u32; 8];
+    call_scalar_count: u64;
+    call_aggregate: [u32; 8];
+    call_aggregate_count: u64;
+    invoke_no_normal: [u32; 8];
+    invoke_no_normal_count: u64;
+    call_normalized_foreign: [u32; 8];
+    call_normalized_foreign_count: u64;
+    return_i64: u32;
+    return_float: [u32; 8];
+    return_float_count: u64;
+    return_aggregate: [u32; 8];
+    return_aggregate_count: u64;
+}
+
+machine key_list_contains(
+    list: @KeyList,
+    key: u32
+) -> bool {
+    match list.count <= CAT_MAX_KEYS {
+        false -> false,
+        true -> loop (list, key, 0u64)
+    }
+
+    machine loop(
+        list: @KeyList,
+        key: u32,
+        idx: u64
+    ) -> bool
+        requires list.count <= CAT_MAX_KEYS
+        requires idx <= list.count
+        terminates by list.count - idx
+    {
+        match idx < list.count {
+            false -> false,
+            true ->
+                match list.keys[idx] == key {
+                    true -> true,
+                    false -> loop (list, key, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine push_unique_key(
+    out: @mutable KeyList,
+    key: u32
+) {
+    match out.count < CAT_MAX_KEYS && !key_list_contains(out, key) {
+        true -> {
+            let n: u64 = out.count;
+            out.keys[n] = key;
+            out.count = n + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine push_key_raw(
+    out: @mutable KeyList,
+    key: u32
+) {
+    match out.count < CAT_MAX_KEYS {
+        true -> {
+            let n: u64 = out.count;
+            out.keys[n] = key;
+            out.count = n + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine append_unique_8(
+    src: @[u32; 8],
+    count: u64,
+    out: @mutable KeyList
+) {
+    match count <= 8u64 {
+        false -> {},
+        true -> {
+            _ = loop (src, count, out, 0u64);
+        }
+    }
+
+    machine loop(
+        src: @[u32; 8],
+        count: u64,
+        out: @mutable KeyList,
+        idx: u64
+    ) -> u8
+        requires count <= 8u64
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> 0u8,
+            true -> {
+                push_unique_key(out, src[idx]);
+                loop (src, count, out, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine append_raw_8(
+    src: @[u32; 8],
+    count: u64,
+    out: @mutable KeyList
+) {
+    match count <= 8u64 {
+        false -> {},
+        true -> {
+            _ = loop (src, count, out, 0u64);
+        }
+    }
+
+    machine loop(
+        src: @[u32; 8],
+        count: u64,
+        out: @mutable KeyList,
+        idx: u64
+    ) -> u8
+        requires count <= 8u64
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> 0u8,
+            true -> {
+                push_key_raw(out, src[idx]);
+                loop (src, count, out, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine ordinary_call_constraints(
+    sets: @CallKeySets,
+    out: @mutable KeyList
+) {
+    out.count = 0u64;
+    append_unique_8(@sets.call_unit, sets.call_unit_count, out);
+    append_unique_8(@sets.call_unit_mixed, sets.call_unit_mixed_count, out);
+    append_unique_8(@sets.call_scalar, sets.call_scalar_count, out);
+    append_unique_8(@sets.call_aggregate, sets.call_aggregate_count, out);
+}
+
+public machine declaration_keys_for_semantic(
+    sets: @CallKeySets,
+    semantic: u16,
+    out: @mutable KeyList
+) {
+    out.count = 0u64;
+    match semantic == SEM_RETURN_SCALAR {
+        true -> {
+            push_key_raw(out, sets.return_i64);
+            append_raw_8(@sets.return_float, sets.return_float_count, out);
+        },
+        false ->
+            match semantic == SEM_INVOKE_NO_NORMAL {
+                true -> append_raw_8(@sets.invoke_no_normal, sets.invoke_no_normal_count, out),
+                false ->
+                    match semantic == SEM_CALL_AGGREGATE {
+                        true -> append_raw_8(@sets.call_aggregate, sets.call_aggregate_count, out),
+                        false ->
+                            match semantic == SEM_RETURN_AGGREGATE {
+                                true -> append_raw_8(@sets.return_aggregate, sets.return_aggregate_count, out),
+                                false ->
+                                    match semantic == SEM_CALL_UNIT || semantic == SEM_TAIL_CALL {
+                                        true -> {
+                                            append_raw_8(@sets.call_unit, sets.call_unit_count, out);
+                                            append_raw_8(@sets.call_unit_mixed, sets.call_unit_mixed_count, out);
+                                        },
+                                        false ->
+                                            match semantic == SEM_NORMALIZED_FOREIGN_CALL {
+                                                true -> append_raw_8(@sets.call_normalized_foreign, sets.call_normalized_foreign_count, out),
+                                                false ->
+                                                    match semantic == SEM_CALL_SCALAR {
+                                                        true -> append_raw_8(@sets.call_scalar, sets.call_scalar_count, out),
+                                                        false -> {}
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine push_dedup_alias_key(
+    out: @mutable KeyList,
+    has_primary: bool,
+    primary_key: u32,
+    has_alias: bool,
+    alias_key: u32
+) {
+    match has_primary {
+        true -> push_key_raw(out, primary_key),
+        false -> {}
+    };
+    match has_alias && (!has_primary || alias_key != primary_key) {
+        true -> push_key_raw(out, alias_key),
+        false -> {}
+    }
+}

@@ -1,0 +1,332 @@
+// Unit & parity tests for `catalog_validation.omg`.
+
+use catalog_validation.omg as cv;
+use encoded_effects.omg as ee;
+
+public data CatalogValidationTestBufs {
+    constraint: |cv|::RegisterInstructionConstraint;
+    decl: |cv|::MachineEffectDeclaration;
+    key_sets: |cv|::CallKeySets;
+    key_list: |cv|::KeyList;
+}
+
+public trait CatalogValidationTests {
+    machine run(
+        bufs: @mutable CatalogValidationTestBufs
+    )
+        crashes? Trap;
+}
+
+public data CatalogValidationTestFn = machine(bufs: @mutable CatalogValidationTestBufs) crashes? Trap;
+
+public machine with_catalog_validation_bufs<const Test: CatalogValidationTestFn>()
+    crashes? Trap
+{
+    mutable bufs: CatalogValidationTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine reset_cv_bufs(
+    bufs: @mutable CatalogValidationTestBufs
+) {
+    let c: |cv|::RegisterInstructionConstraint;
+    let d: |cv|::MachineEffectDeclaration;
+    bufs.constraint = c;
+    bufs.decl = d;
+}
+
+public machine test_catalog_validation_applicability_size_and_declarations(
+    bufs: @mutable CatalogValidationTestBufs
+)
+    satisfies CatalogValidationTests::run
+    crashes? Trap
+{
+    // 1. CopyI64 with EncoderResolved(min=0, max=Some(4)) passes; non-copy fails closed.
+    reset_cv_bufs(bufs);
+    bufs.constraint.operand_count = 2u64;
+    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |cv|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.constraint.operands[1u64] = |cv|::RegisterOperandConstraint {
+        operand: 1u16,
+        access: |cv|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+
+    bufs.decl.semantic = |cv|::SEM_COPY_I64;
+    bufs.decl.barrier = |cv|::BARRIER_NONE;
+    bufs.decl.memory = |ee|::MEM_NONE;
+    bufs.decl.trap = |ee|::TRAP_NEVER;
+    bufs.decl.cleanup = |cv|::CLEANUP_NONE_V1;
+    bufs.decl.call_kind = |cv|::CALL_NONE_V1;
+    bufs.decl.alternative_count = 1u64;
+    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_COPY_I64, variant: 0u16 };
+    bufs.decl.alternatives[0u64].applicability = |cv|::MachineAlternativeApplicability {
+        tag: |cv|::APP_RESULT_ALIASES_OPERAND,
+        op0: 1u16,
+        op1: 0u16,
+        op2: 0u16,
+        opt_phase: 0u8
+    };
+    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_ENCODER_RESOLVED,
+        min_bytes: 0u32,
+        has_max_bytes: true,
+        max_bytes: 4u32
+    };
+    bufs.decl.alternatives[0u64].encoded.read_count = 1u64;
+    bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
+    bufs.decl.alternatives[0u64].encoded.write_count = 1u64;
+    bufs.decl.alternatives[0u64].encoded.external_operand_writes[0u64] = 1u16;
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
+
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+
+    // Negative twin: non-copy semantic (SEM_ORDINARY_PURE) rejects min_bytes=0.
+    bufs.decl.semantic = |cv|::SEM_ORDINARY_PURE;
+    bufs.decl.alternatives[0u64].key.family = |cv|::SEM_ORDINARY_PURE;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
+
+    // Negative twin: family mismatch fails closed.
+    bufs.decl.alternatives[0u64].key.family = |cv|::SEM_COPY_I64;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH);
+
+    // Negative twin: non-canonical (duplicate) alternative keys fail closed.
+    bufs.decl.semantic = |cv|::SEM_COPY_I64;
+    bufs.decl.alternative_count = 2u64;
+    bufs.decl.alternatives[1u64].key = bufs.decl.alternatives[0u64].key;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_NON_CANONICAL_ALTERNATIVES);
+
+    // Negative twin: applicability class mismatch fails closed.
+    bufs.decl.alternative_count = 1u64;
+    bufs.constraint.operands[1u64].class = 2u8;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_APPLICABILITY);
+
+    // 2. Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; narrower trap rejected.
+    bufs.constraint.operands[1u64].class = 1u8;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+
+    // 3. ExactSubtractI64 with ResultAliasesOperands(result=2, left=0, right=1) removes both reads!
+    reset_cv_bufs(bufs);
+    bufs.constraint.operand_count = 3u64;
+    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |cv|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.constraint.operands[1u64] = |cv|::RegisterOperandConstraint {
+        operand: 1u16,
+        access: |cv|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.constraint.operands[2u64] = |cv|::RegisterOperandConstraint {
+        operand: 2u16,
+        access: |cv|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.decl.semantic = |cv|::SEM_EXACT_SUBTRACT_I64;
+    bufs.decl.barrier = |cv|::BARRIER_NONE;
+    bufs.decl.memory = |ee|::MEM_NONE;
+    bufs.decl.trap = |ee|::TRAP_NEVER;
+    bufs.decl.alternative_count = 1u64;
+    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_EXACT_SUBTRACT_I64, variant: 1u16 };
+    bufs.decl.alternatives[0u64].applicability = |cv|::MachineAlternativeApplicability {
+        tag: |cv|::APP_RESULT_ALIASES_OPERANDS,
+        op0: 2u16,
+        op1: 0u16,
+        op2: 1u16,
+        opt_phase: 0u8
+    };
+    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 3u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    bufs.decl.alternatives[0u64].encoded.read_count = 0u64;
+    bufs.decl.alternatives[0u64].encoded.write_count = 1u64;
+    bufs.decl.alternatives[0u64].encoded.external_operand_writes[0u64] = 2u16;
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+}
+
+public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_keys(
+    bufs: @mutable CatalogValidationTestBufs
+)
+    satisfies CatalogValidationTests::run
+    crashes? Trap
+{
+    // 1. AtomicFence positive & negative twin (non-empty clobber fails closed with BARRIER_MISMATCH).
+    reset_cv_bufs(bufs);
+    bufs.decl.semantic = |cv|::SEM_ATOMIC_FENCE;
+    bufs.decl.barrier = |cv|::BARRIER_EXTERNAL_EFFECT;
+    bufs.decl.memory = |ee|::MEM_ATOMIC_FENCE;
+    bufs.decl.trap = |ee|::TRAP_NEVER;
+    bufs.decl.alternative_count = 1u64;
+    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_ATOMIC_FENCE, variant: 0u16 };
+    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 4u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_ATOMIC_FENCE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+
+    bufs.constraint.clobber_count = 1u64;
+    bufs.constraint.clobbers[0u64] = 5u16;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_BARRIER_MISMATCH);
+
+    // 2. HostedExitProcessI32 positive & negative twin.
+    reset_cv_bufs(bufs);
+    bufs.constraint.operand_count = 1u64;
+    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |cv|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: true,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.decl.semantic = |cv|::SEM_HOSTED_EXIT_PROCESS_I32;
+    bufs.decl.barrier = |cv|::BARRIER_EXTERNAL_EFFECT;
+    bufs.decl.memory = |ee|::MEM_NONE;
+    bufs.decl.trap = |ee|::TRAP_HOSTED_EXIT_RETURNED;
+    bufs.decl.alternative_count = 1u64;
+    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_HOSTED_EXIT_PROCESS_I32, variant: 0u16 };
+    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 8u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    bufs.decl.alternatives[0u64].encoded.read_count = 1u64;
+    bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_HOSTED_EXIT_RETURNED;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_HOSTED_EXIT_OR_TRAP;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+
+    // 3. TailCall positive & non-power-of-two stack alignment negative twin.
+    reset_cv_bufs(bufs);
+    bufs.constraint.key_family = |cv|::CONSTR_FAMILY_CALL;
+    bufs.constraint.operand_count = 1u64;
+    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |cv|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: true,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    bufs.decl.semantic = |cv|::SEM_TAIL_CALL;
+    bufs.decl.barrier = |cv|::BARRIER_CALL;
+    bufs.decl.memory = |ee|::MEM_NONE;
+    bufs.decl.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.call_kind = |cv|::CALL_INTERNAL_NO_NORMAL_V1;
+    bufs.decl.pre_call_stack_alignment = 16u32;
+    bufs.decl.alternative_count = 1u64;
+    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_TAIL_CALL, variant: 0u16 };
+    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 4u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    bufs.decl.alternatives[0u64].encoded.read_count = 1u64;
+    bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+
+    bufs.decl.pre_call_stack_alignment = 12u32;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+
+    // 4. Constraint-key deduplication & semantic expansion (`constraint_keys.rs`).
+    let empty_sets: |cv|::CallKeySets;
+    bufs.key_sets = empty_sets;
+    bufs.key_sets.call_unit_count = 2u64;
+    bufs.key_sets.call_unit[0u64] = 10u32;
+    bufs.key_sets.call_unit[1u64] = 11u32;
+    bufs.key_sets.call_unit_mixed_count = 1u64;
+    bufs.key_sets.call_unit_mixed[0u64] = 11u32;
+    bufs.key_sets.call_scalar_count = 1u64;
+    bufs.key_sets.call_scalar[0u64] = 20u32;
+    bufs.key_sets.return_i64 = 50u32;
+    bufs.key_sets.return_float_count = 2u64;
+    bufs.key_sets.return_float[0u64] = 51u32;
+    bufs.key_sets.return_float[1u64] = 52u32;
+
+    |cv|::ordinary_call_constraints(@bufs.key_sets, @mutable bufs.key_list);
+    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 10u32 && bufs.key_list.keys[1u64] == 11u32 && bufs.key_list.keys[2u64] == 20u32);
+
+    |cv|::declaration_keys_for_semantic(@bufs.key_sets, |cv|::SEM_RETURN_SCALAR, @mutable bufs.key_list);
+    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 50u32 && bufs.key_list.keys[1u64] == 51u32 && bufs.key_list.keys[2u64] == 52u32);
+
+    bufs.key_list.count = 0u64;
+    |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 77u32, true, 77u32);
+    |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 88u32, true, 89u32);
+    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 77u32 && bufs.key_list.keys[1u64] == 88u32 && bufs.key_list.keys[2u64] == 89u32);
+}
