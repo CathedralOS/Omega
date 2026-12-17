@@ -16,18 +16,18 @@ use legalized_operations::{
     LegalizedScalarInstruction, LegalizedScalarInstructionKind as Operation,
     LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
     LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
-    LegalizedStructuralCaseSuccessor,
+    LegalizedStructuralCaseSuccessor, native_geometry::NativeGeometry,
 };
 use semantic_vocabulary::{
-    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, MachineDescriptorId,
-    PlaceId, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+    BlockId, ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerType, IntegerValue,
+    MachineDescriptorId, PlaceId, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
 use target_vocabulary::{BoundaryExecutionBinding, NativeCallTarget};
 use terminal_psi::{
-    ByteSequenceCarrier, ByteSequencePredicate, CrashCause, ElementViewRegion,
-    RecordFieldInitializer, RecordFieldValue, StructuralAccess, StructuralFieldDeclaration,
-    StructuralFieldType, StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
-    control_flow::ByteSequenceOperand,
+    AtomicAccessEvent, AtomicReadModifyWrite, ByteSequenceCarrier, ByteSequencePredicate,
+    CrashCause, ElementViewRegion, RecordFieldInitializer, RecordFieldValue, StorageLocationQuery,
+    StructuralAccess, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralRecordStorage, StructuralTypeShape, control_flow::ByteSequenceOperand,
 };
 
 use super::{
@@ -138,6 +138,7 @@ struct Selector<'a> {
     machine: MachineId,
     descriptors: &'a [(MachineDescriptorId, MachineId)],
     resolver: Option<StructuralLayoutResolver<'a>>,
+    native_geometry: Option<NativeGeometry<'a>>,
     result_passing: AlphaResultPassing,
     sret_slot: Option<usize>,
     locals: Vec<(PlaceId, usize)>,
@@ -392,6 +393,8 @@ fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarT
         StructuralFieldType::Scalar(_)
             | StructuralFieldType::BoundedInteger(_)
             | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
     );
     if !is_plain_scalar {
         return None;
@@ -934,6 +937,20 @@ pub(crate) fn select_with_descriptors(
     }
     value_types.sort_unstable_by_key(|&(id, _)| id);
     value_types.dedup_by_key(|(id, _)| *id);
+    let native_geometry = function
+        .structural
+        .as_ref()
+        .map(|contract| -> Result<_, String> {
+            let decls = contract.structural_types.as_slice();
+            let inputs = contract.structural_types.storage_inputs();
+            NativeGeometry::with_storage_inputs(
+                decls,
+                inputs,
+                target::NativeTarget::alpha_bootstrap(),
+            )
+            .map_err(|err| format!("invalid Alpha native geometry: {err:?}"))
+        })
+        .transpose()?;
     let structural_geometry = function
         .structural
         .as_ref()
@@ -1203,7 +1220,11 @@ pub(crate) fn select_with_descriptors(
                     &mut record_fields,
                 )?;
             }
-            Operation::EstablishCase { result, layout, .. } => {
+            Operation::EstablishCase { result, layout, .. }
+            | Operation::AtomicAccess {
+                outcome: Some((result, layout)),
+                ..
+            } => {
                 let byte_size = usize::try_from(layout.shape.byte_size)
                     .map_err(|_| "Alpha local sum exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
@@ -1515,6 +1536,7 @@ pub(crate) fn select_with_descriptors(
         machine: function.machine,
         descriptors,
         resolver: structural_geometry.map(|(resolver, _)| resolver),
+        native_geometry,
         result_passing,
         sret_slot,
         locals,
@@ -2367,6 +2389,44 @@ impl<'a> Selector<'a> {
             Operation::Call(call) => {
                 self.call(call, instruction.result.as_ref().map(|r| r.value), next)?
             }
+            Operation::ObserveStorageLocation {
+                query,
+                source,
+                path,
+                indices,
+            } => {
+                let def = definition()?;
+                self.observe_storage_location(
+                    *query,
+                    *source,
+                    path,
+                    indices,
+                    def.value,
+                    def.scalar_type,
+                )?;
+            }
+            Operation::AtomicFence { .. } => {
+                if instruction.result.is_some() {
+                    return Err("Alpha atomic fence cannot produce a scalar result".into());
+                }
+                // AlphaBootstrapV5 is strictly single-threaded and sequentially consistent.
+            }
+            Operation::AtomicAccess {
+                location,
+                scalar_type,
+                field_byte_offset,
+                event,
+                outcome,
+            } => {
+                self.atomic_access(
+                    location,
+                    *scalar_type,
+                    *field_byte_offset,
+                    *event,
+                    outcome.as_ref(),
+                    instruction.result.as_ref().map(|r| r.value),
+                )?;
+            }
             op => {
                 let (operator, wrapping, left, right) = match op {
                     Operation::ExactBinary {
@@ -2406,6 +2466,247 @@ impl<'a> Selector<'a> {
                     *left,
                     *right,
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn observe_storage_location(
+        &mut self,
+        query: StorageLocationQuery,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        result_value: ValueId,
+        result_type: ClosedScalarType,
+    ) -> Result<(), String> {
+        if !query.admits_result(result_type.as_checking()) {
+            return Err(format!(
+                "invalid Alpha storage location query {query:?} result {result_type:?}"
+            ));
+        }
+        if self.scalar_ref_descriptors.binary_search(&source).is_ok() {
+            if !path.is_empty() || !indices.is_empty() {
+                return Err(
+                    "Alpha storage location query cannot project past a borrowed scalar reference"
+                        .into(),
+                );
+            }
+            self.local_address(source)?;
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+        } else {
+            self.resolve_local_path(source, path, indices)?;
+        }
+        match query {
+            StorageLocationQuery::Address => {
+                self.code
+                    .push(Instruction::Mov(Value(result_value), SCRATCH));
+            }
+            StorageLocationQuery::Alignment => {
+                let root_type = self.place_type(source)?;
+                let geometry = self
+                    .native_geometry
+                    .as_ref()
+                    .ok_or("missing native geometry for Alpha alignment query")?;
+                let limit = geometry
+                    .location_alignment_limit(root_type, path)
+                    .ok_or("missing Alpha storage location alignment limit")?;
+                self.code.extend([
+                    Instruction::Mov(TEMP7, SCRATCH),
+                    Instruction::Imm(TEMP6, limit),
+                ]);
+                self.bitwise_regs(integer::BitwiseOp::Or, TEMP7, TEMP7, TEMP6);
+                self.code
+                    .extend([Instruction::Imm(TEMP6, 0), Instruction::Sub(TEMP6, TEMP7)]);
+                self.bitwise_regs(integer::BitwiseOp::And, Value(result_value), TEMP7, TEMP6);
+            }
+        }
+        Ok(())
+    }
+
+    fn atomic_access(
+        &mut self,
+        location: &terminal_psi::StructuralArgument,
+        scalar_type: ClosedIntegerType,
+        field_byte_offset: u32,
+        event: AtomicAccessEvent,
+        outcome: Option<&(
+            terminal_psi::StructuralOperationResult,
+            ConventionalSumLayout,
+        )>,
+        result_value: Option<ValueId>,
+    ) -> Result<(), String> {
+        let bits = integer::width(scalar_type.as_checking())?;
+        let byte_size = match bits {
+            8 => 1u8,
+            16 => 2u8,
+            32 => 4u8,
+            64 => 8u8,
+            _ => return Err(format!("unsupported Alpha atomic width {bits}")),
+        };
+        let signed = scalar_type.as_checking().sign() == IntegerSign::Signed;
+        if event.observes_resident() && location.access == StructuralAccess::WriteOnlyBorrow {
+            return Err("Alpha atomic observation cannot read a write-only borrow".into());
+        }
+        if result_value.is_some()
+            != (event.observes_resident() && event.single_attempt_custody().is_none())
+        {
+            return Err("Alpha atomic access scalar result presence mismatch".into());
+        }
+        if event.single_attempt_custody().is_some() != outcome.is_some() {
+            return Err("Alpha atomic access outcome presence mismatch".into());
+        }
+        let projected = self.resolve_local_path(location.place, &location.path, &[])?;
+        if let Some(static_offset) = projected.static_offset
+            && static_offset != field_byte_offset
+        {
+            return Err("Alpha atomic access field offset mismatch".into());
+        }
+        // Keep the resolved cell address in TEMP7 across load/store/bitwise helpers.
+        self.code.push(Instruction::Mov(TEMP7, SCRATCH));
+        match event {
+            AtomicAccessEvent::Load { .. } => {
+                let dst = result_value.ok_or("missing Alpha atomic load result")?;
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.load_le_bytes_to(Value(dst), byte_size, signed)?;
+            }
+            AtomicAccessEvent::Store { value, .. } => {
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.store_le_bytes(Value(value), byte_size)?;
+            }
+            AtomicAccessEvent::Swap { value, .. } => {
+                let dst = result_value.ok_or("missing Alpha atomic swap result")?;
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.load_le_bytes_to(TEMP6, byte_size, signed)?;
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.store_le_bytes(Value(value), byte_size)?;
+                self.code.push(Instruction::Mov(Value(dst), TEMP6));
+            }
+            AtomicAccessEvent::ReadModifyWrite {
+                operation, operand, ..
+            } => {
+                let dst = result_value.ok_or("missing Alpha atomic RMW result")?;
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.load_le_bytes_to(TEMP6, byte_size, signed)?;
+                match operation {
+                    AtomicReadModifyWrite::FetchAdd => {
+                        self.code.extend([
+                            Instruction::Mov(SCRATCH, TEMP6),
+                            Instruction::Add(SCRATCH, Value(operand)),
+                        ]);
+                        if bits < 64 {
+                            self.wrap(bits, signed);
+                        }
+                        self.code.push(Instruction::Mov(TEMP5, SCRATCH));
+                    }
+                    AtomicReadModifyWrite::FetchSub => {
+                        self.code.extend([
+                            Instruction::Mov(SCRATCH, TEMP6),
+                            Instruction::Sub(SCRATCH, Value(operand)),
+                        ]);
+                        if bits < 64 {
+                            self.wrap(bits, signed);
+                        }
+                        self.code.push(Instruction::Mov(TEMP5, SCRATCH));
+                    }
+                    AtomicReadModifyWrite::FetchAnd => {
+                        self.bitwise_regs(integer::BitwiseOp::And, TEMP5, TEMP6, Value(operand));
+                    }
+                    AtomicReadModifyWrite::FetchOr => {
+                        self.bitwise_regs(integer::BitwiseOp::Or, TEMP5, TEMP6, Value(operand));
+                    }
+                    AtomicReadModifyWrite::FetchXor => {
+                        self.bitwise_regs(integer::BitwiseOp::Xor, TEMP5, TEMP6, Value(operand));
+                    }
+                }
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.store_le_bytes(TEMP5, byte_size)?;
+                self.code.push(Instruction::Mov(Value(dst), TEMP6));
+            }
+            AtomicAccessEvent::CompareExchange {
+                expected,
+                replacement,
+                ..
+            } => {
+                let dst = result_value.ok_or("missing Alpha atomic compare_exchange result")?;
+                let write = self.label();
+                let done = self.label();
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.load_le_bytes_to(TEMP6, byte_size, signed)?;
+                self.code.extend([
+                    Instruction::Mov(SCRATCH, Value(expected)),
+                    Instruction::JumpEqual(TEMP6, SCRATCH, write),
+                    Instruction::Jump(done),
+                    Instruction::Label(write),
+                    Instruction::Mov(SCRATCH, TEMP7),
+                ]);
+                self.store_le_bytes(Value(replacement), byte_size)?;
+                self.code.extend([
+                    Instruction::Label(done),
+                    Instruction::Mov(Value(dst), TEMP6),
+                ]);
+            }
+            AtomicAccessEvent::CompareExchangeOnce {
+                expected,
+                replacement,
+                ..
+            } => {
+                let Some((outcome_result, layout)) = outcome else {
+                    return Err("missing Alpha compare_exchange_once outcome".into());
+                };
+                if layout.cases.len() < 3
+                    || layout.cases[0].fields.is_empty()
+                    || layout.cases[2].fields != layout.cases[0].fields
+                {
+                    return Err("invalid Alpha compare_exchange_once outcome layout".into());
+                }
+                let observing = layout.cases[1].fields.is_empty();
+                if !observing && layout.cases[1].fields != layout.cases[0].fields {
+                    return Err(
+                        "invalid Alpha non-observing compare_exchange_once outcome layout".into(),
+                    );
+                }
+                let payload = &layout.cases[0].fields[0];
+                let payload_bytes = u8::try_from(payload.shape.byte_size)
+                    .map_err(|_| "Alpha atomic outcome payload exceeds byte width")?;
+                let tag_bytes = u8::try_from(layout.tag_shape.byte_size)
+                    .map_err(|_| "Alpha atomic outcome tag exceeds byte width")?;
+                let exchanged = self.label();
+                let done = self.label();
+                self.code.push(Instruction::Mov(SCRATCH, TEMP7));
+                self.load_le_bytes_to(TEMP6, byte_size, signed)?;
+                self.code.extend([
+                    Instruction::Mov(SCRATCH, Value(expected)),
+                    Instruction::JumpEqual(TEMP6, SCRATCH, exchanged),
+                    Instruction::Imm(TEMP5, 0),
+                ]);
+                if !observing {
+                    self.code.push(Instruction::Mov(TEMP6, Value(replacement)));
+                }
+                self.code.extend([
+                    Instruction::Jump(done),
+                    Instruction::Label(exchanged),
+                    Instruction::Mov(SCRATCH, TEMP7),
+                ]);
+                self.store_le_bytes(Value(replacement), byte_size)?;
+                self.code
+                    .extend([Instruction::Imm(TEMP5, 1), Instruction::Label(done)]);
+                self.raw_local_slot_address(outcome_result.place)?;
+                if payload.byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(payload.byte_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                self.store_le_bytes(TEMP6, payload_bytes)?;
+                self.raw_local_slot_address(outcome_result.place)?;
+                if layout.tag_byte_offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.tag_byte_offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                self.store_le_bytes(TEMP5, tag_bytes)?;
             }
         }
         Ok(())
@@ -2918,10 +3219,17 @@ impl<'a> Selector<'a> {
         if leaf_scalar.is_none()
             && let Some(ty) = current_type
             && let Ok(decl) = resolver.declaration(ty)
-            && let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape
-            && let Ok(closed) = ClosedScalarType::try_from(scalar)
         {
-            leaf_scalar = Some(closed);
+            let scalar = match decl.shape {
+                StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+                StructuralTypeShape::AtomicCell(cell) => Some(cell.scalar_type()),
+                _ => None,
+            };
+            if let Some(scalar) = scalar
+                && let Ok(closed) = ClosedScalarType::try_from(scalar)
+            {
+                leaf_scalar = Some(closed);
+            }
         }
         Ok(ProjectedPath {
             leaf_type: current_type,

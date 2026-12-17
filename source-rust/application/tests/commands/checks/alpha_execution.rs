@@ -135,6 +135,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
         ("alpha-byte-and-view-fields", BYTE_AND_VIEW_FIELDS, false),
         ("alpha-wide-arguments", WIDE_ARGUMENTS, false),
         ("alpha-indirect-calls", INDIRECT_CALLS, false),
+        ("alpha-atomics-and-location", ATOMICS_AND_LOCATION, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -1162,5 +1163,155 @@ machine main() crashes? Trap {
     let packed: WideResult = step(@mutable counter, 25);
     expect(counter.total == 125 && counter.steps == 3);
     expect(packed.lo == 125 && packed.mid == 3 && packed.hi == 1253);
+}
+"#;
+
+const ATOMICS_AND_LOCATION: &str = r#"
+use {omega}/language/core/memory/layout.omg;
+
+data Cells {
+    b: AtomicBool;
+    u8c: AtomicU8;
+    u16c: AtomicU16;
+    u32c: AtomicU32;
+    u64c: AtomicU64;
+    i8c: AtomicI8;
+    i16c: AtomicI16;
+    i32c: AtomicI32;
+    i64c: AtomicI64;
+}
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine word_alignment(value: @u64) -> u64
+    ensures result == align_of(value)
+{
+    align_of(value)
+}
+
+machine bump_borrowed(cells: @Cells) -> u64 {
+    let before: u64 = cells.u64c.fetch_add(11u64, ReceivePublish);
+    before
+}
+
+machine main() crashes? Trap {
+    mutable c: Cells;
+
+    // Storage location alignment query on borrowed scalar and record.
+    let word: u64 = 42u64;
+    expect(word_alignment(@word) >= 8u64);
+    expect(align_of(@c) >= 8u64);
+
+    // AtomicBool: store, swap, compare_exchange, compare_exchange_once (hit + miss), try_exchange_once.
+    c.b.store(false, Publish);
+    let b_swapped: bool = c.b.swap(true, ReceivePublish);
+    let b_loaded_1: bool = c.b.load(Receive);
+    expect(!b_swapped && b_loaded_1);
+
+    let b_cas_1: |layout|::AtomicCompareExchangeOutcome<bool> =
+        c.b.compare_exchange(true, false, GlobalOrder, Receive);
+    let b_cas_hit: bool = match b_cas_1 {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
+    };
+    let b_loaded_2: bool = c.b.load(Receive);
+    expect(b_cas_hit && !b_loaded_2);
+
+    let b_cas_2: |layout|::AtomicCompareExchangeOutcome<bool> =
+        c.b.compare_exchange(true, true, GlobalOrder, Receive);
+    let b_cas_miss: bool = match b_cas_2 {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> !observed
+    };
+    expect(b_cas_miss);
+
+    let b_once_1: |layout|::AtomicCompareExchangeOnceOutcome<bool> =
+        c.b.compare_exchange_once(false, true, ReceivePublish, Receive);
+    let b_once_hit: bool = match b_once_1 {
+        |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
+        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
+        |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
+    };
+    let b_loaded_3: bool = c.b.load(Receive);
+    expect(b_once_hit && b_loaded_3);
+
+    let b_once_2: |layout|::AtomicCompareExchangeOnceOutcome<bool> =
+        c.b.compare_exchange_once(false, false, ReceivePublish, Receive);
+    let b_once_miss: bool = match b_once_2 {
+        |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> false,
+        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed,
+        |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
+    };
+    expect(b_once_miss);
+
+    // Unsigned 8/16/32/64 atomics + try_exchange_once (non-observing hit + miss).
+    c.u8c.store(5u8, NoOrdering);
+    let u8_p1: u8 = c.u8c.fetch_add(3u8, ReceivePublish);
+    let u8_p2: u8 = c.u8c.fetch_and(0x0au8, ReceivePublish);
+    let u8_now: u8 = c.u8c.load(Receive);
+    expect(u8_p1 == 5u8 && u8_p2 == 8u8 && u8_now == 8u8);
+
+    c.u16c.store(100u16, NoOrdering);
+    let u16_p1: u16 = c.u16c.fetch_or(7u16, ReceivePublish);
+    let u16_now: u16 = c.u16c.load(Receive);
+    expect(u16_p1 == 100u16 && u16_now == 103u16);
+
+    c.u32c.store(40u32, Publish);
+    let u32_p1: u32 = c.u32c.fetch_sub(10u32, ReceivePublish);
+    let u32_now: u32 = c.u32c.load(Receive);
+    expect(u32_p1 == 40u32 && u32_now == 30u32);
+
+    c.u64c.store(0xffu64, Publish);
+    let u64_p1: u64 = c.u64c.fetch_xor(0x0fu64, GlobalOrder);
+    let u64_mid: u64 = c.u64c.load(GlobalOrder);
+    let u64_borrowed: u64 = bump_borrowed(@c);
+    let u64_after: u64 = c.u64c.load(Receive);
+    expect(u64_p1 == 0xffu64 && u64_mid == 0xf0u64 && u64_borrowed == 0xf0u64 && u64_after == 0xfbu64);
+
+    let try_res_1: |layout|::AtomicTryExchangeOnceOutcome<u64> =
+        c.u64c.try_exchange_once(0xfbu64, 777u64, GlobalOrder, Receive);
+    let try_hit: u64 = match try_res_1 {
+        |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } -> displaced,
+        |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } -> 0u64,
+        |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } -> 0u64
+    };
+    let u64_after_try_1: u64 = c.u64c.load(Receive);
+    expect(try_hit == 0xfbu64 && u64_after_try_1 == 777u64);
+
+    let try_res_2: |layout|::AtomicTryExchangeOnceOutcome<u64> =
+        c.u64c.try_exchange_once(1u64, 888u64, GlobalOrder, Receive);
+    let try_miss: u64 = match try_res_2 {
+        |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } -> 0u64,
+        |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } -> proposed,
+        |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } -> 0u64
+    };
+    let u64_after_try_2: u64 = c.u64c.load(Receive);
+    expect(try_miss == 888u64 && u64_after_try_2 == 777u64);
+
+    // Signed 8/16/32/64 atomics (including negative wrap and sign extension).
+    c.i8c.store(10i8, Publish);
+    let i8_p1: i8 = c.i8c.fetch_sub(15i8, ReceivePublish);
+    let i8_now: i8 = c.i8c.load(Receive);
+    expect(i8_p1 == 10i8 && i8_now == -5i8);
+
+    c.i16c.store(-20i16, Publish);
+    let i16_p1: i16 = c.i16c.fetch_add(25i16, ReceivePublish);
+    let i16_now: i16 = c.i16c.load(Receive);
+    expect(i16_p1 == -20i16 && i16_now == 5i16);
+
+    c.i32c.store(-100i32, Publish);
+    let i32_p1: i32 = c.i32c.swap(250i32, ReceivePublish);
+    let i32_now: i32 = c.i32c.load(Receive);
+    expect(i32_p1 == -100i32 && i32_now == 250i32);
+
+    c.i64c.store(-1000i64, Publish);
+    let i64_p1: i64 = c.i64c.fetch_add(1500i64, GlobalOrder);
+    let i64_now: i64 = c.i64c.load(GlobalOrder);
+    expect(i64_p1 == -1000i64 && i64_now == 500i64);
 }
 "#;
