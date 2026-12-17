@@ -1930,11 +1930,6 @@ impl<'input> SideTableTyper<'input> {
             .map(|(_, _, sym, sig)| (*sym, *sig))
     }
 
-    fn lookup_top_level_machine(&self, machine_name: &str, source_id: SourceId) -> Option<TypeId> {
-        self.lookup_top_level_machine_with_symbol(machine_name, source_id)
-            .map(|(_, sig)| sig)
-    }
-
     fn lookup_variant_by_owner_and_name(
         &self,
         owner_symbol: u32,
@@ -8588,9 +8583,9 @@ impl<'input> SideTableTyper<'input> {
             self.lookup_local(Some(symbol), local_name)
                 .map(|entry| entry.type_id)
                 .or_else(|| {
-                    // Unqualified sibling state transition targets (e.g. `open(pcm, frames)` inside
-                    // a machine body) shadow top-level or imported machines of the same name.
-                    (!call.target_is_static && !qualified)
+                    // Plain names also use static call syntax. A nested machine
+                    // is visible here only when no owner qualifies the call.
+                    (!qualified)
                         .then(|| {
                             self.active_machine_states
                                 .iter()
@@ -8606,7 +8601,7 @@ impl<'input> SideTableTyper<'input> {
                     self.active_generic_params
                         .iter()
                         .rev()
-                        .find(|param| param.is_const && param.param_name == callee_name)
+                        .find(|param| param.is_const && param.param_name == local_name)
                         .and_then(|param| param.const_type)
                 })
                 .or_else(|| {
@@ -8673,18 +8668,6 @@ impl<'input> SideTableTyper<'input> {
                             generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
                     }
                     Some(sig)
-                })
-                .or_else(|| {
-                    // Sibling state transition target (e.g. `loop_state(x, y)`)
-                    self.active_machine_states
-                        .iter()
-                        .rev()
-                        .find(|(name, _)| name == callee_name)
-                        .map(|(_, sig)| *sig)
-                })
-                .or_else(|| {
-                    // Top-level machine signature fallback (e.g. `machine entry() -> i32`)
-                    self.lookup_top_level_machine(callee_name, span.source_id)
                 })
         } else if call.target_is_static
             && let Some(owner) = owner_symbol
