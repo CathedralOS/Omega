@@ -20,14 +20,26 @@ pub struct SideTableAdmittedProductDeclarations {
     pub service_descriptions: Vec<(String, SymbolId)>,
 }
 
-fn find_unique_boundary_trait_in_syntax(
-    syntax: &SyntaxTrees,
+/// A source number and a lowered service number are both local to one assembly.
+/// Identify the boundary by the admitted source revision and declaration span.
+pub(in super::super) fn boundary_key(
+    file: &source_admission::SourceFile,
+    span: source_text::SourceSpan,
+) -> Result<[u8; 32], String> {
+    let mut entry = source_admission::source_identity::canonical_source_entry(file)?;
+    entry.extend_from_slice(&(span.span.start as u64).to_le_bytes());
+    entry.extend_from_slice(&(span.span.end as u64).to_le_bytes());
+    Ok(source_provenance::source_content_digest(&entry))
+}
+
+pub(in super::super) fn find_unique_boundary_trait_in_syntax<'syntax>(
+    syntax: &'syntax SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
     occurrence: source_text::SourceSpan,
     path: &str,
-) -> Option<(SymbolId, String)> {
+) -> Option<(SymbolId, &'syntax syntax_trees::item::TraitDefinition)> {
     let scope =
         super::declaration_lookup::SideTableProductScope::new(sources, resolved, occurrence, path);
     let mut matches = syntax
@@ -51,7 +63,7 @@ fn find_unique_boundary_trait_in_syntax(
                 return None;
             }
             let symbol = resolved.item_symbol(dense_index, handle)?;
-            Some((symbol, name.to_owned()))
+            Some((symbol, definition))
         });
     match (matches.next(), matches.next()) {
         (Some(found), None) => Some(found),

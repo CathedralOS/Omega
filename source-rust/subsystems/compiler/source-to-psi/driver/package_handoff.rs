@@ -9,7 +9,7 @@ pub struct PackageHandoffDeclarations {
     pub providers: Vec<RetainedProviderSelection>,
     pub native: Vec<CapturedNativeDeclaration>,
     pub intents: Vec<CapturedNativeIntent>,
-    pub deferred_services: Vec<(String, Vec<String>)>,
+    pub deferred_services: Vec<(String, [u8; 32])>,
 }
 
 /// The providers selected for one immediate interpreted product. Keep overrides

@@ -504,10 +504,10 @@ pub fn write_build_handoff(
         write_slice_with(
             handoff.deferred_services(),
             output,
-            |(path, identities), output| {
+            |(path, declaration), output| {
                 output.record(|output| {
                     path.write(output)?;
-                    identities.write(output)
+                    declaration.write(output)
                 })
             },
         )
@@ -534,8 +534,8 @@ pub fn read_build_handoff<Context>(
         let deferred_services = read_vec_with(input, |input| {
             input.record(|input| {
                 let path = String::read(input)?;
-                let identities = Vec::<String>::read(input)?;
-                Ok((path, identities))
+                let declaration = <[u8; 32]>::read(input)?;
+                Ok((path, declaration))
             })
         })?;
         let handoff = PackageBuildHandoff::from_source_consumption(
