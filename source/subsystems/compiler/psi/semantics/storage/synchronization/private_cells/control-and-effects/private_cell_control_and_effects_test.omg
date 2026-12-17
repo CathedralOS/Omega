@@ -1,6 +1,7 @@
 use control_coverage_and_frontier.omg as ccf;
 use flat_sync_tables.omg as fst;
 use normal_effects_and_cas_attempt.omg as neca;
+use private_cell_control_and_effects_entrypoints.omg as ep;
 
 public trait PrivateCellControlAndEffectsTests {
     machine run()
@@ -434,4 +435,103 @@ public machine test_flat_sync_tables_fail_closed_on_unsorted_and_overflow()
     inc_ovf.rows[0u64].indegree = 1000000u64;
     assert_true(!|fst|::incoming_add_edge(@mutable inc_ovf, 5u64));
     assert_true(inc_ovf.rows[0u64].indegree == 1000000u64);
+}
+
+public machine test_wired_all_private_cell_control_and_effects_entrypoints()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    // control_coverage_and_frontier: popcount, coverage_join, frame_pos_cmp, frontier_queue_decision
+    assert_true(|ep|::popcount_u32_mask(0b1011u64) == 3u64);
+    let cov_a: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 1u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 2u64,
+        returned_mask: 1u64
+    };
+    let cov_b: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 1u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 2u64,
+        returned_mask: 2u64
+    };
+    let cov_j: |ccf|::CoverageSpec = |ep|::coverage_join(cov_a, cov_b);
+    assert_true(cov_j.kind == |ccf|::COV_ALL);
+
+    let fp1: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 1u64,
+        block_rank: 2u64,
+        operation: 0u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    let fp2: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 1u64,
+        block_rank: 3u64,
+        operation: 0u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    assert_true(|ep|::frame_pos_cmp(fp1, fp2) == |ccf|::CMP_LT);
+    assert_true(|ep|::frame_pos_cmp(fp2, fp1) == |ccf|::CMP_GT);
+    assert_true(|ep|::frontier_queue_decision(true, true, true, false, 0u64, false, false) == |ccf|::FRONTIER_DONE);
+    assert_true(|ep|::frontier_queue_decision(false, false, false, true, 0u64, true, false) == |ccf|::FRONTIER_DROP);
+
+    // flat_sync_tables: frontier_queue, frontier_pop_first, stable_words_record, incoming_add_edge
+    mutable fr: |fst|::DescendingFrontier;
+    assert_true(|ep|::frontier_queue(@mutable fr, 40u64, 3u64) == |fst|::FRONTIER_QUEUED);
+    let pop1: |fst|::FrontierPop = |ep|::frontier_pop_first(@mutable fr);
+    assert_true(pop1.found && pop1.coord == 40u64 && pop1.payload_mask == 3u64);
+    let pop2: |fst|::FrontierPop = |ep|::frontier_pop_first(@mutable fr);
+    assert_true(!pop2.found);
+
+    mutable sw: |fst|::FlatStableWords;
+    let skey: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 2u64,
+        scalar_ty: 1u64,
+        has_mask: false,
+        mask_val: 0u64
+    };
+    assert_true(|ep|::stable_words_record(@mutable sw, skey) == 0u64);
+    assert_true(sw.counts[0u64] == 1u64);
+
+    mutable inc: |fst|::FlatIncomingTable;
+    assert_true(|ep|::incoming_add_edge(@mutable inc, 9u64));
+    assert_true(inc.len == 1u64 && inc.rows[0u64].indegree == 1u64);
+
+    // normal_effects_and_cas_attempt: effect_requires_progress, assume_decision, append_call_budget_step, compare_witness_branch, attempt_case_resident_kind
+    assert_true(|ep|::effect_requires_progress(|neca|::EFF_ACQUIRE));
+    assert_true(!|ep|::effect_requires_progress(|neca|::EFF_OBSERVE));
+
+    let g1: |neca|::GuardDecision = |neca|::GuardDecision {
+        selector_id: 5u64,
+        answer: true,
+        is_literal: false,
+        literal_answer: false
+    };
+    let g_conflict: |neca|::GuardDecision = |neca|::GuardDecision {
+        selector_id: 5u64,
+        answer: false,
+        is_literal: false,
+        literal_answer: false
+    };
+    let guards: [|neca|::GuardDecision; 1] = [g1];
+    assert_true(|ep|::assume_decision(@guards[..], g1) == |neca|::ASSUME_ALREADY_HELD);
+    assert_true(|ep|::assume_decision(@guards[..], g_conflict) == |neca|::ASSUME_CONFLICT);
+    assert_true(|ep|::append_call_budget_step(10u64, 4u64, 2u64, 20u64) == 14u64);
+    assert_true(|ep|::append_call_budget_step(10u64, 15u64, 4u64, 20u64) == 14u64);
+    assert_true(|ep|::append_call_budget_step(10u64, 15u64, 15u64, 20u64) == 21u64);
+
+    let cbr: |neca|::CompareBranchRes = |ep|::compare_witness_branch(true, true, 7u64, true, 7u64);
+    assert_true(cbr.goes_matched && !cbr.goes_mismatched);
+    assert_true(|ep|::attempt_case_resident_kind(|neca|::OUTCOME_EXCHANGED, true, false) == |neca|::RES_COMMITTED);
+    assert_true(|ep|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, false, false) == |neca|::RES_SKIP);
 }

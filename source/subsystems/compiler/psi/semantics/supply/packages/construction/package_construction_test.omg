@@ -3,6 +3,7 @@
 use construction.omg as cons;
 use owned.omg as own;
 use store.omg as st;
+use package_construction_entrypoints.omg as ep;
 
 public trait PsiSemanticsPackageConstructionTests {
     machine run()
@@ -282,4 +283,71 @@ public machine package_owned_origin_tracing_test()
     let cyc_edges: [|own|::ReachingEdge; 1] = [|own|::ReachingEdge { place: 30u64, cut_pos: 5u64, unique_source: true, source_kind: |own|::SOURCE_MOVE, next_place: 30u64, next_cut: 5u64, opening_index: 0u32, producer_op: 0u64 }];
     let tr_cyc: |own|::OriginTraceResult = |own|::trace_owner_origin(@cyc_edges[..], 30u64, 5u64, @mutable seen_p[..], @mutable seen_c[..], 16u64);
     assert_true(!tr_cyc.found);
+}
+
+public machine test_wired_all_package_construction_entrypoints()
+    satisfies PsiSemanticsPackageConstructionTests::run
+    crashes? Trap
+{
+    // construction: witness tuple & construction fields (positive + fail-closed)
+    let witnesses: [u64; 1] = [10u64];
+    let resolved: [bool; 1] = [true];
+    let abstract_types: [u64; 1] = [0u64];
+    let openings: [|cons|::OpeningWitnessRow; 1] = [|cons|::OpeningWitnessRow { machine_id: 1u64, witness_type: 99u64 }];
+    let wt_ok: |cons|::WitnessCheckResult = |ep|::validate_witness_tuple(1u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
+    assert_true(wt_ok.status == |cons|::CONS_OK);
+    let wt_bad: |cons|::WitnessCheckResult = |ep|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
+    assert_true(wt_bad.status == |cons|::CONS_ERR_WITNESS_TUPLE);
+
+    let decls: [|cons|::DeclaredFieldRow; 1] = [|cons|::DeclaredFieldRow { field_id: 1u64, is_erased: false, uses_repacked_witness: false, nominal_uses_witness: false }];
+    let supplied_ok: [|cons|::SuppliedInitRow; 1] = [|cons|::SuppliedInitRow { field_id: 1u64, kind: |cons|::INIT_SCALAR, access: 0u8, path_empty: true, has_producer_type: true, substitution_admits: true, has_opening_origin: false, contributor_has_witness: false, same_storage_version: true }];
+    assert_true(|ep|::validate_construction_fields(@decls[..], @supplied_ok[..], false) == |cons|::CONS_OK);
+    let supplied_bad: [|cons|::SuppliedInitRow; 1] = [|cons|::SuppliedInitRow { field_id: 2u64, kind: |cons|::INIT_SCALAR, access: 0u8, path_empty: true, has_producer_type: true, substitution_admits: true, has_opening_origin: false, contributor_has_witness: false, same_storage_version: true }];
+    assert_true(|ep|::validate_construction_fields(@decls[..], @supplied_bad[..], false) == |cons|::CONS_ERR_FIELD_MISMATCH);
+
+    // owned: classify_owner_write_op & trace_owner_origin (positive + fail-closed)
+    let write_op: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
+        is_opening_producer: true,
+        opening_index: 4u32,
+        producer_op: 77u64,
+        op_kind: |own|::OP_CALL_MACHINE,
+        arg_access: |own|::ACCESS_OWNED,
+        arg_path_empty: true,
+        arg_place: 1u64,
+        dest_place: 2u64,
+        dest_and_input_same_type: true
+    };
+    let wres: |own|::OwnerWriteResult = |ep|::classify_owner_write_op(write_op);
+    assert_true(wres.kind == |own|::SOURCE_OPENING && wres.opening_index == 4u32);
+
+    let edges: [|own|::ReachingEdge; 1] = [|own|::ReachingEdge { place: 10u64, cut_pos: 1u64, unique_source: true, source_kind: |own|::SOURCE_OPENING, next_place: 0u64, next_cut: 0u64, opening_index: 4u32, producer_op: 77u64 }];
+    mutable seen_p: [u64; 4];
+    mutable seen_c: [u64; 4];
+    let tr_ok: |own|::OriginTraceResult = |ep|::trace_owner_origin(@edges[..], 10u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
+    assert_true(tr_ok.found && tr_ok.opening_index == 4u32);
+    let tr_miss: |own|::OriginTraceResult = |ep|::trace_owner_origin(@edges[..], 99u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
+    assert_true(!tr_miss.found);
+
+    // store: validate_checked_store (positive + fail-closed)
+    mutable st_inp: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
+        op_kind: |st|::STORE_OP_STRUCTURAL,
+        structural_value_owned_whole: true,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: true,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: |st|::PROJ_DESCRIPTOR,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: true,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+    assert_true(|ep|::validate_checked_store(st_inp) == |st|::STORE_OK);
+    st_inp.op_kind = |st|::STORE_OP_OTHER;
+    assert_true(|ep|::validate_checked_store(st_inp) == |st|::STORE_ERR_OP_KIND);
 }

@@ -1,6 +1,7 @@
 use body_services.omg as bs;
 use domain_issuance.omg as di;
 use external_completions.omg as ec;
+use supply_contracts_entrypoints.omg as ep;
 
 public trait PsiSemanticsSupplyContractsTests {
     machine run()
@@ -329,4 +330,81 @@ public machine external_completion_argument_forwarding_and_faults_test()
         args2_len: 0u64
     };
     expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
+}
+
+public machine test_wired_all_supply_contracts_entrypoints()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    // body_services: valid hierarchy & reach propagation vs cycle rejection
+    mutable svcs: [|bs|::ServiceDeclRow; 2];
+    svcs[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 };
+    svcs[1u64] = |bs|::ServiceDeclRow { service_id: 2u32, parents_mask: 1u64 };
+    expect(|ep|::validate_service_hierarchy(@svcs[..], 2u64) == |bs|::BS_OK);
+    expect(|ep|::validate_service_contract_mask(@svcs[..], 2u64, 3u64) == |bs|::BS_OK);
+    expect(|ep|::validate_service_contract_mask(@svcs[..], 2u64, 2u64) == |bs|::BS_ERR_MISSING_PARENT);
+
+    mutable edges: [|bs|::CallEdgeRow; 1];
+    edges[0u64] = |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 };
+    mutable reach_rows: [u64; 2];
+    reach_rows[0u64] = 0u64;
+    reach_rows[1u64] = 1u64;
+    expect(|ep|::propagate_body_service_reaches(@edges[..], 1u64, @mutable reach_rows[..], 2u64) == |bs|::BS_OK);
+    expect(reach_rows[0u64] == 1u64);
+
+    svcs[0u64].parents_mask = 2u64;
+    expect(|ep|::validate_service_hierarchy(@svcs[..], 2u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+
+    // domain_issuance: exact route authorization vs exclusion
+    let decl: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
+        machine_id: 10u32,
+        has_declaration: true,
+        callable_identity: 100u32,
+        callable_evidence_identity: 100u32,
+        semantic_declaration_id: 5u32,
+        has_specialization: false,
+        template_callable_identity: 0u32,
+        template_callable_nonempty: false,
+        template_semantic_declaration_id: 0u32
+    };
+    mutable routes: [|di|::IssuanceRouteRow; 1];
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_EXACT_MACHINE,
+        issuer_declaration_id: 5u32,
+        target_identity: 100u32
+    };
+    mutable confs: [|di|::ConformanceRow; 1];
+    mutable cands: [|di|::ProviderCandidateRow; 1];
+    expect(|ep|::issuer_route_authorizes(decl, routes[0u64], @confs[..], 0u64, @cands[..], 0u64));
+    expect(!|ep|::excludes_machine(decl, @routes[..], 1u64, @confs[..], 0u64, @cands[..], 0u64));
+    routes[0u64].target_identity = 999u32;
+    expect(!|ep|::issuer_route_authorizes(decl, routes[0u64], @confs[..], 0u64, @cands[..], 0u64));
+    expect(|ep|::excludes_machine(decl, @routes[..], 1u64, @confs[..], 0u64, @cands[..], 0u64));
+
+    // external_completions: valid forwarding vs return fault
+    mutable formals: [u32; 1];
+    formals[0u64] = 10u32;
+    mutable block_params: [u32; 1];
+    mutable edge_args: [u32; 1];
+    edge_args[0u64] = 10u32;
+    mutable blocks: [|ec|::ExtBlockRow; 1];
+    blocks[0u64] = |ec|::ExtBlockRow {
+        block_id: 0u32,
+        params_start: 0u64,
+        params_len: 0u64,
+        term_kind: |ec|::TERM_EXTERNAL_COMPLETION,
+        ext_kind: 1u8,
+        has_struct_args: false,
+        target1: 0u32,
+        args1_start: 0u64,
+        args1_len: 1u64,
+        target2: 0u32,
+        args2_start: 0u64,
+        args2_len: 0u64
+    };
+    let rec: |ec|::ReceivedResult = |ep|::received_value(@formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..], 10u32);
+    expect(rec.found && rec.value_id == 10u32);
+    expect(|ep|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..]) == |ec|::EXT_OK);
+    blocks[0u64].term_kind = |ec|::TERM_RETURN;
+    expect(|ep|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
 }

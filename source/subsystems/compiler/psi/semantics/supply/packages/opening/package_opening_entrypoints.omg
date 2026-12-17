@@ -1,0 +1,83 @@
+// Unified package facade wiring package opening projections/invocations,
+// subject observation & requirement rebinding, and version preservation.
+
+use opening.omg as op;
+use subjects_requirements.omg as sr;
+use versions.omg as ver;
+
+public machine structural_access_covers(
+    available: u8,
+    requested: u8
+) -> bool {
+    |op|::structural_access_covers(available, requested)
+}
+
+public machine validate_package_projection(
+    inp: |op|::ProjectionCheckInput
+) -> |op|::ProjectionCheckResult {
+    |op|::validate_package_projection(inp)
+}
+
+public machine subject_reference_prefix_matches(
+    required_match: u8,
+    arg_access: u8,
+    same_storage: bool,
+    copies_value: bool
+) -> bool {
+    |op|::subject_reference_prefix_matches(required_match, arg_access, same_storage, copies_value)
+}
+
+public machine validate_opened_invocation_arg(
+    row: |op|::OpenedInvocationArg
+) -> |op|::InvocationArgResult {
+    |op|::validate_opened_invocation_arg(row)
+}
+
+public machine observations_same_value(
+    a: |sr|::ObservationPoint,
+    b: |sr|::ObservationPoint
+) -> bool {
+    |sr|::observations_same_value(a, b)
+}
+
+public machine observations_related(
+    left: @[|sr|::ObservationPoint],
+    right: @[|sr|::ObservationPoint],
+    requires_copy: bool
+) -> bool {
+    |sr|::observations_related(left, right, requires_copy)
+}
+
+public machine requirements_same_with_rebind(
+    public_clauses: @[|sr|::ClauseFieldRef],
+    actual_clauses: @[|sr|::ClauseFieldRef],
+    fields: @[u64],
+    supplied: @[u64],
+    used_scratch: @mutable [bool]
+) -> bool
+    requires actual_clauses.length <= used_scratch.length
+{
+    |sr|::requirements_same_with_rebind(public_clauses, actual_clauses, fields, supplied, used_scratch)
+}
+
+public machine same_block_between_preserves_version(
+    same_block: bool,
+    read_ordinal: u32,
+    use_ordinal: u32,
+    between: @[|ver|::BetweenOpRow]
+) -> bool {
+    |ver|::same_block_between_preserves_version(same_block, read_ordinal, use_ordinal, between)
+}
+
+public machine preserves_package_witness_op(
+    op: |ver|::WitnessPreserveOp
+) -> bool {
+    |ver|::preserves_package_witness_op(op)
+}
+
+public machine primitive_output_storage_ok(
+    outer_shape: u8,
+    leaf_kind: u8
+) -> bool {
+    |ver|::primitive_output_storage_ok(outer_shape, leaf_kind)
+}

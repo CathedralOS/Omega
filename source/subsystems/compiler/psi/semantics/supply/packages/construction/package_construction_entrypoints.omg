@@ -1,0 +1,50 @@
+// Unified package facade wiring package construction witness/field validation,
+// owner origin tracing, and checked store validation into one entrypoint.
+
+use construction.omg as cons;
+use owned.omg as own;
+use store.omg as st;
+
+public machine validate_witness_tuple(
+    schema_witness_count: u64,
+    witnesses: @[u64],
+    witness_resolved: @[bool],
+    abstract_types: @[u64],
+    openings: @[|cons|::OpeningWitnessRow],
+    machine_id: u64
+) -> |cons|::WitnessCheckResult
+    requires witnesses.length == witness_resolved.length
+{
+    |cons|::validate_witness_tuple(schema_witness_count, witnesses, witness_resolved, abstract_types, openings, machine_id)
+}
+
+public machine validate_construction_fields(
+    decls: @[|cons|::DeclaredFieldRow],
+    supplied: @[|cons|::SuppliedInitRow],
+    has_repacked: bool
+) -> u8 {
+    |cons|::validate_construction_fields(decls, supplied, has_repacked)
+}
+
+public machine classify_owner_write_op(
+    op: |own|::OwnerWriteOp
+) -> |own|::OwnerWriteResult {
+    |own|::classify_owner_write_op(op)
+}
+
+public machine trace_owner_origin(
+    edges: @[|own|::ReachingEdge],
+    start_place: u64,
+    start_cut: u64,
+    seen_places: @mutable [u64],
+    seen_cuts: @mutable [u64],
+    budget: u64
+) -> |own|::OriginTraceResult {
+    |own|::trace_owner_origin(edges, start_place, start_cut, seen_places, seen_cuts, budget)
+}
+
+public machine validate_checked_store(
+    inp: |st|::CheckedStoreInput
+) -> u8 {
+    |st|::validate_checked_store(inp)
+}

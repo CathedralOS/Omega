@@ -1,6 +1,7 @@
 use claims_and_alias_tables.omg as cat;
 use structural_locals_and_referents.omg as slr;
 use write_frames_validation.omg as wf;
+use borrowed_storage_write_frames_entrypoints.omg as ep;
 
 public trait BorrowedStorageWriteFramesTests {
     machine run()
@@ -595,4 +596,67 @@ public machine test_pack_callee_scalar_spans()
         @mutable flat_scalar_ids[..],
         @mutable site_spans[..]
     ) == |wf|::PACK_SCALAR_SPANS_FAILED);
+}
+
+public machine test_wired_all_borrowed_storage_write_frames_entrypoints()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    // claims_and_alias_tables: catalogue_register, catalogue_matches_return, alias_expand_insert
+    mutable cm: |cat|::CatalogueMatcher;
+    assert_true(|ep|::catalogue_register(@mutable cm, 11u64, true));
+    let good_bindings: [|cat|::ReturnBindingRow; 1] = [|cat|::ReturnBindingRow { claim_id: 1u64, path_id: 11u64 }];
+    let bad_bindings: [|cat|::ReturnBindingRow; 1] = [|cat|::ReturnBindingRow { claim_id: 1u64, path_id: 99u64 }];
+    assert_true(|ep|::catalogue_matches_return(@cm, @good_bindings[..]));
+    assert_true(!|ep|::catalogue_matches_return(@cm, @bad_bindings[..]));
+
+    mutable aset: |cat|::AliasExpandSet;
+    let akey: |cat|::AliasExpandKey = |cat|::AliasExpandKey { place_id: 3u64, proj_id: 7u64 };
+    assert_true(|ep|::alias_expand_insert(@mutable aset, akey));
+    assert_true(!|ep|::alias_expand_insert(@mutable aset, akey));
+
+    // structural_locals_and_referents: validate_vacant_structural_local, type_may_reach_sum, carried_writable_referents
+    mutable decls: [|slr|::TypeDeclRow; 1];
+    decls[0u64] = |slr|::TypeDeclRow {
+        type_id: 1u64,
+        shape_kind: 0u64,
+        ref_or_elem_access: 0u64,
+        has_ref_or_elem_access: false,
+        target_type: 0u64,
+        array_has_literal_len: false,
+        array_literal_len: 0u64,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    let proj_empty: [|slr|::ProjectedQualRow; 0] = [];
+    let loc_ok: |slr|::LocalCheckResult = |ep|::validate_vacant_structural_local(@decls[..], 1u64, false, false, @proj_empty[..]);
+    assert_true(loc_ok.ok);
+    let loc_bad: |slr|::LocalCheckResult = |ep|::validate_vacant_structural_local(@decls[..], 1u64, true, false, @proj_empty[..]);
+    assert_true(!loc_bad.ok);
+    assert_true(!|ep|::type_may_reach_sum(@decls[..], 1u64));
+    let carried: |slr|::CarriedWritableSummary = |ep|::carried_writable_referents(@decls[..], 1u64, 0u64, false);
+    assert_true(carried.finite && carried.exact_count == 0u64);
+
+    // write_frames_validation: translate_storage_location, translate_native_formal, validate_write_frames_summary, count_initial_ready_sccs
+    let sparams: [u64; 2] = [10u64, 20u64];
+    let segs: [u64; 0] = [];
+    let sloc_ok: |wf|::FormalOrdinalResult = |ep|::translate_storage_location(@sparams[..], 20u64, @segs[..]);
+    assert_true(sloc_ok.ok && sloc_ok.ordinal == 1u64);
+    let sloc_bad: |wf|::FormalOrdinalResult = |ep|::translate_storage_location(@sparams[..], 99u64, @segs[..]);
+    assert_true(!sloc_bad.ok);
+
+    let sc_ids: [u64; 1] = [50u64];
+    let nfrm_ok: |wf|::FormalOrdinalResult = |ep|::translate_native_formal(2u64, @sc_ids[..], 50u64);
+    assert_true(nfrm_ok.ok && nfrm_ok.ordinal == 2u64);
+    let nfrm_bad: |wf|::FormalOrdinalResult = |ep|::translate_native_formal(2u64, @sc_ids[..], 77u64);
+    assert_true(!nfrm_bad.ok);
+
+    let wf_rows: [|wf|::MachineWriteFrameCheckRow; 1] = [|wf|::MachineWriteFrameCheckRow { machine_id: 1u64, has_published_writes: true, published_fingerprint: 42u64, has_inferred_writes: true, inferred_fingerprint: 42u64 }];
+    let wf_ok: |wf|::WriteFrameValidationResult = |ep|::validate_write_frames_summary(false, @wf_rows[..]);
+    assert_true(wf_ok.ok);
+    let wf_bad: |wf|::WriteFrameValidationResult = |ep|::validate_write_frames_summary(true, @wf_rows[..]);
+    assert_true(!wf_bad.ok);
+
+    let rem: [u64; 3] = [0u64, 2u64, 0u64];
+    assert_true(|ep|::count_initial_ready_sccs(@rem[..], 3u64) == 2u64);
 }

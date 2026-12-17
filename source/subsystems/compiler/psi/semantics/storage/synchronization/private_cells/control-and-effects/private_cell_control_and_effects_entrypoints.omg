@@ -1,0 +1,119 @@
+// Unified package facade wiring private-cell control coverage & frontiers,
+// flat sync tables, and normal effects / CAS attempt partitioning.
+
+use control_coverage_and_frontier.omg as ccf;
+use flat_sync_tables.omg as fst;
+use normal_effects_and_cas_attempt.omg as neca;
+
+public machine popcount_u32_mask(
+    bits: u64
+) -> u64 {
+    |ccf|::popcount_u32_mask(bits)
+}
+
+public machine coverage_join(
+    a: |ccf|::CoverageSpec,
+    b: |ccf|::CoverageSpec
+) -> |ccf|::CoverageSpec {
+    |ccf|::coverage_join(a, b)
+}
+
+public machine frame_pos_cmp(
+    a: |ccf|::FramePos,
+    b: |ccf|::FramePos
+) -> u64 {
+    |ccf|::frame_pos_cmp(a, b)
+}
+
+public machine frontier_queue_decision(
+    stack_empty: bool,
+    is_certain: bool,
+    pending_empty: bool,
+    at_block_entry: bool,
+    linear_steps: u64,
+    already_visited: bool,
+    pending_has_key: bool
+) -> u64 {
+    |ccf|::frontier_queue_decision(stack_empty, is_certain, pending_empty, at_block_entry, linear_steps, already_visited, pending_has_key)
+}
+
+public machine frontier_queue(
+    fr: @mutable |fst|::DescendingFrontier,
+    coord: u64,
+    payload_mask: u64
+) -> u8
+    reaches none
+{
+    |fst|::frontier_queue(fr, coord, payload_mask)
+}
+
+public machine frontier_pop_first(
+    fr: @mutable |fst|::DescendingFrontier
+) -> |fst|::FrontierPop
+    reaches none
+{
+    |fst|::frontier_pop_first(fr)
+}
+
+public machine stable_words_record(
+    sw: @mutable |fst|::FlatStableWords,
+    key: |fst|::StableWordKey
+) -> u64
+    reaches none
+{
+    |fst|::stable_words_record(sw, key)
+}
+
+public machine incoming_add_edge(
+    tbl: @mutable |fst|::FlatIncomingTable,
+    block_id: u64
+) -> bool
+    reaches none
+{
+    |fst|::incoming_add_edge(tbl, block_id)
+}
+
+public machine effect_requires_progress(
+    kind: u64
+) -> bool {
+    |neca|::effect_requires_progress(kind)
+}
+
+public machine assume_decision(
+    guards: @[|neca|::GuardDecision],
+    incoming: |neca|::GuardDecision
+) -> u64 {
+    |neca|::assume_decision(guards, incoming)
+}
+
+public machine append_call_budget_step(
+    running_size: u64,
+    raw_path_size: u64,
+    compacted_path_size: u64,
+    limit: u64
+) -> u64
+    requires running_size <= 1000000u64
+    requires raw_path_size <= 1000000u64
+    requires compacted_path_size <= 1000000u64
+    requires limit <= 1000000u64
+{
+    |neca|::append_call_budget_step(running_size, raw_path_size, compacted_path_size, limit)
+}
+
+public machine compare_witness_branch(
+    has_expected: bool,
+    expected_is_lit: bool,
+    expected_val: u64,
+    observed_is_lit: bool,
+    observed_val: u64
+) -> |neca|::CompareBranchRes {
+    |neca|::compare_witness_branch(has_expected, expected_is_lit, expected_val, observed_is_lit, observed_val)
+}
+
+public machine attempt_case_resident_kind(
+    outcome_case: u64,
+    has_matched: bool,
+    has_mismatched: bool
+) -> u64 {
+    |neca|::attempt_case_resident_kind(outcome_case, has_matched, has_mismatched)
+}
