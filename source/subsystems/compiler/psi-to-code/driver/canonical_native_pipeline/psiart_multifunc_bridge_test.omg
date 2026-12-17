@@ -11,6 +11,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -429,7 +430,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(compile_helper(bufs));
     require_ok(bufs.publish_scratch.obligation_owners[0] == 1);
     require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 2);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_OWNED;
     require_ok(!compile_helper(bufs));
     bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_OWNED;
@@ -594,8 +596,10 @@ public machine test_two_shared_record_inputs_bind_independent_field_ranges(
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 1 && bufs.bridge_workspace.input_program.arguments.values[3] == 2);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 4);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 3);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 5);
+    // ValueId 1 is a projection of the second record. Its register is
+    // 3, not the colliding first field, and the read emits no copy.
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 3);
 
     bufs.publish_input.structural_params[1].access = |selectors|::ACCESS_OWNED;
     require_ok(!compile_helper(bufs));
@@ -4520,7 +4524,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.blocks,
         0,
         2,
-        0,
+        |inputs|::Span { .. },
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..1027],
         @mutable args[..]
@@ -4544,7 +4548,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.blocks,
         0,
         1,
-        0,
+        |inputs|::Span { .. },
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..2],
         @mutable args[..0]
@@ -4581,18 +4585,50 @@ public machine test_dense_value_capacity_and_invalid_references(
     seed(@mutable params[..], 0);
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     args[0] = 3146 + (last - 1) * 256;
-    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..last], @mutable ops[..0], @mutable args[..]);
+    let fit: bool = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        0,
+        |inputs|::Span { .. },
+        @mutable params[..last],
+        @mutable ops[..0],
+        @mutable args[..]
+    );
     require_ok(fit && params[last - 1].id == last && args[0] == last);
     seed(@mutable params[..], 0);
-    let full: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
+    let full: bool = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        0,
+        |inputs|::Span { .. },
+        @mutable params[..],
+        @mutable ops[..0],
+        @mutable args[..0]
+    );
     require_ok(!full);
     params[0].id = 3146;
     params[1].id = 3146;
-    let duplicate: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
+    let duplicate: bool = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        0,
+        |inputs|::Span { .. },
+        @mutable params[..2],
+        @mutable ops[..0],
+        @mutable args[..0]
+    );
     require_ok(!duplicate);
     params[0].id = 3146;
     args[0] = 3402;
-    let missing: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
+    let missing: bool = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        0,
+        |inputs|::Span { .. },
+        @mutable params[..1],
+        @mutable ops[..0],
+        @mutable args[..]
+    );
     require_ok(!missing);
 
     machine seed(
@@ -4610,4 +4646,56 @@ public machine test_dense_value_capacity_and_invalid_references(
             false -> {}
         }
     }
+}
+
+public machine test_shared_field_aliases_keep_their_abi_positions_and_required_loads(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    mutable params: [|scalar_body|::ScalarValue; 1];
+    mutable args: [u64; 5] = [33, 44, 55, 66, 77];
+    mutable ops: [|scalar_body|::ScalarOperation; 5];
+    // The span starts after another machine's parameter. Place 1 is
+    // owned and place 2 occupies the remaining 63 scalar positions.
+    bufs.publish_input.blocks.records.count = 3;
+    bufs.publish_input.blocks.records.rows[1] = |inputs|::Input { place: 1, count: 1, access: |selectors|::ACCESS_OWNED, .. };
+    bufs.publish_input.blocks.records.rows[2] = |inputs|::Input {
+        place: 2,
+        count: 63,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let span: |inputs|::Span = |inputs|::Span { first: 1, count: 2, fields: 64, loans: 1 };
+    ops[0] = |scalar_body|::ScalarOperation {
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result: |scalar_body|::ScalarValue { id: 33, scalar_type: |scalar_body|::signed_type(64) },
+        left: 2,
+        constant: 62,
+        ..
+    };
+    ops[1] = ops[0];
+    ops[1].result.id = 44;
+    ops[1].constant = 0;
+    ops[2] = ops[0];
+    ops[2].result.id = 55;
+    ops[2].constant = 1;
+    ops[2].result.scalar_type = |scalar_body|::signed_type(8);
+    ops[3] = ops[1];
+    ops[3].result.id = 66;
+    ops[3].left = 1;
+    ops[4] = ops[0];
+    ops[4].result.id = 77;
+    ops[4].obligation = 1;
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 5,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 33 },
+        ..
+    };
+    require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, @mutable params[..0], @mutable ops[..], @mutable args[..]));
+    require_ok(bufs.publish_input.blocks.rows[0].op_count == 3);
+    require_ok(args[0] == 64 && args[1] == 2 && args[2] == 65 && args[3] == 66 && args[4] == 67);
+    require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);
 }

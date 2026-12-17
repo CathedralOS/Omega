@@ -90,13 +90,31 @@ machine results(
     }
 }
 
+// Flattened record parameters occupy the first ABI positions even
+// though the source machine has no scalar ValueIds for them.
+machine incoming(
+    types: @mutable ValueTypeTable,
+    fields: @[|body|::ScalarType],
+    i: u64
+) -> bool
+    requires i <= fields.length
+    terminates by fields.length - i
+{
+    transition {
+        i == fields.length -> true,
+        !insert(types, |body|::ScalarValue { id: i + 1, scalar_type: fields[i] }) -> false,
+        _ -> incoming(types, fields, i + 1)
+    }
+}
+
 public machine index(
     types: @mutable ValueTypeTable,
+    fields: @[|body|::ScalarType],
     params: @[|body|::ScalarValue],
     block_rows: @[|body|::ScalarBlock],
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool {
     $types = ValueTypeTable { .. };
-    parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0) && results(types, ops, 0)
+    incoming(types, fields, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0) && results(types, ops, 0)
 }
