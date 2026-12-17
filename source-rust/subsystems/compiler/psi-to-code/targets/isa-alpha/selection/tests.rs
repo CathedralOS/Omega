@@ -6119,3 +6119,473 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         .is_err()
     );
 }
+
+#[test]
+fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, IeeeFloatIntegerCarrier as Carrier,
+        IeeeFloatToIntegerDomain as Domain, NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let carrier_closed = |carrier: Carrier| {
+        ClosedScalarType::try_from(ScalarType::Integer(carrier.integer_type())).unwrap()
+    };
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    // 1. ConvertFormat: f32 -> f64 (widening).
+    let f32_to_f64_samples: &[(u64, u32)] = &[
+        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        (
+            (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
+            (-0.0f32).to_bits(),
+        ),
+        (u64::from(1u32), 1u32),
+        (
+            (0xCAFE_BABEu64 << 32) | u64::from(0x8000_0001u32),
+            0x8000_0001u32,
+        ),
+        (u64::from(0x0040_0000u32), 0x0040_0000u32),
+        (u64::from(0x007f_ffffu32), 0x007f_ffffu32),
+        (u64::from(0x807f_ffffu32), 0x807f_ffffu32),
+        (
+            u64::from(f32::MIN_POSITIVE.to_bits()),
+            f32::MIN_POSITIVE.to_bits(),
+        ),
+        (
+            u64::from((-f32::MIN_POSITIVE).to_bits()),
+            (-f32::MIN_POSITIVE).to_bits(),
+        ),
+        (u64::from(1.5f32.to_bits()), 1.5f32.to_bits()),
+        (u64::from((-3.25f32).to_bits()), (-3.25f32).to_bits()),
+        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
+        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
+        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
+        (
+            u64::from(f32::NEG_INFINITY.to_bits()),
+            f32::NEG_INFINITY.to_bits(),
+        ),
+        (u64::from(0x7fc0_1234u32), 0x7fc0_1234u32),
+        (u64::from(0xff80_0001u32), 0xff80_0001u32),
+    ];
+    {
+        let mut s = selector();
+        s.value_types = vec![(v(1), f32_closed), (v(2), f64_closed)];
+        s.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
+            &[v(1)],
+        )
+        .unwrap();
+        for &(raw, bits) in f32_to_f64_samples {
+            let actual =
+                eval_selected_with_locals(&s.code, &[(v(1), raw), (v(2), 0)], v(2), 1).unwrap();
+            let f = f32::from_bits(bits);
+            if f.is_nan() {
+                assert!(
+                    f64::from_bits(actual).is_nan(),
+                    "f32->f64 NaN lost for {bits:#x}"
+                );
+            } else {
+                assert_eq!(
+                    actual,
+                    (f as f64).to_bits(),
+                    "f32->f64 mismatch for {bits:#x}"
+                );
+            }
+        }
+    }
+
+    // 2. ConvertFormat: f64 -> f32 (narrowing with round-to-nearest-even, subnormal & Inf carries).
+    let f64_to_f32_samples: &[u64] = &[
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,                     // f64 subnormal -> +0.0f32
+        0x8000_0000_0000_0001u64, // -f64 subnormal -> -0.0f32
+        0x368f_ffff_ffff_ffffu64, // just below 2^-150 -> +0.0f32
+        0x3690_0000_0000_0000u64, // exact 2^-150 tie to even 0 -> +0.0f32
+        0x3690_0000_0000_0001u64, // just above 2^-150 -> +min subnormal (1)
+        0xb690_0000_0000_0001u64, // negative just above 2^-150 -> -min subnormal
+        0x36a8_0000_0000_0000u64, // 1.5 * 2^-149 tie to even 2 -> 0x0000_0002
+        0x36b4_0000_0000_0000u64, // 2.5 * 2^-149 tie to even 2 -> 0x0000_0002
+        0x36bc_0000_0000_0000u64, // 3.5 * 2^-149 tie to even 4 -> 0x0000_0004
+        0x380f_ffff_dfff_ffffu64, // subnormal just below max_subnormal tie
+        0x380f_ffff_e000_0000u64, // subnormal tie to min_normal (0x0080_0000)
+        0xb80f_ffff_e000_0000u64, // negative subnormal tie to -min_normal
+        (f32::MIN_POSITIVE as f64).to_bits(),
+        0x3ff0_0000_1000_0000u64, // 1.0 + 0.5 ulp (even LSB -> stays 1.0)
+        0x3ff0_0000_1000_0001u64, // 1.0 + >0.5 ulp -> rounds up
+        0x3ff0_0000_3000_0000u64, // (1.0 + 1 ulp) + 0.5 ulp (odd LSB -> rounds up)
+        0x47ef_ffff_e000_0000u64, // f32::MAX exact
+        0x47ef_ffff_efff_ffffu64, // just below f32::MAX + 0.5 ulp -> f32::MAX
+        0x47ef_ffff_f000_0000u64, // f32::MAX + 0.5 ulp (odd LSB) -> +Inf!
+        0xc7ef_ffff_f000_0000u64, // -f32::MAX - 0.5 ulp -> -Inf!
+        f64::MAX.to_bits(),
+        (-f64::MAX).to_bits(),
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_1234u64,
+        0xfff0_0000_0000_0001u64,
+    ];
+    {
+        let mut s = selector();
+        s.value_types = vec![(v(1), f64_closed), (v(2), f32_closed)];
+        s.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary32, Op::ConvertFormat),
+            &[v(1)],
+        )
+        .unwrap();
+        for &bits in f64_to_f32_samples {
+            let actual =
+                eval_selected_with_locals(&s.code, &[(v(1), bits), (v(2), 0)], v(2), 1).unwrap();
+            let d = f64::from_bits(bits);
+            if d.is_nan() {
+                assert!(actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan());
+            } else {
+                assert_eq!(
+                    actual,
+                    u64::from((d as f32).to_bits()),
+                    "f64->f32 mismatch for {bits:#x}"
+                );
+            }
+        }
+    }
+
+    // 3. FromInteger across all 8 integer carriers -> f32 and f64.
+    let i8_vals: &[i64] = &[i8::MIN as i64, -1, 0, 1, 42, i8::MAX as i64];
+    let i16_vals: &[i64] = &[i16::MIN as i64, -1025, -1, 0, 1, i16::MAX as i64];
+    let i32_vals: &[i64] = &[
+        i32::MIN as i64,
+        -16_777_219, // tie to even -16_777_220 in f32
+        -16_777_217, // tie to even -16_777_216 in f32
+        -16_777_216,
+        -1,
+        0,
+        1,
+        16_777_216,
+        16_777_217, // tie to even 16_777_216 in f32
+        16_777_219, // tie to even 16_777_220 in f32
+        i32::MAX as i64,
+    ];
+    let i64_vals: &[i64] = &[
+        i64::MIN,
+        i64::MIN + 1,
+        -(1i64 << 53) - 3, // odd tie in f64
+        -(1i64 << 53) - 1, // even tie in f64
+        -(1i64 << 53),
+        -16_777_217,
+        -1,
+        0,
+        1,
+        3,
+        16_777_217,
+        (1i64 << 53),
+        (1i64 << 53) + 1, // tie to even 2^53 in f64
+        (1i64 << 53) + 3, // tie to even 2^53 + 4 in f64
+        i64::MAX - 1024,
+        i64::MAX,
+    ];
+    let u8_vals: &[u64] = &[0, 1, 127, 128, 255];
+    let u16_vals: &[u64] = &[0, 1, 32768, 65535];
+    let u32_vals: &[u64] = &[0, 1, 16_777_216, 16_777_217, 16_777_219, u32::MAX as u64];
+    let u64_vals: &[u64] = &[
+        0,
+        1,
+        16_777_217,
+        (1u64 << 53) + 1,
+        (1u64 << 53) + 3,
+        (1u64 << 63) - 1,
+        1u64 << 63,
+        (1u64 << 63) + 1024,         // f64 tie to even 2^63
+        (1u64 << 63) + 1025,         // f64 rounds up
+        (1u64 << 63) + 3072,         // f64 tie to even 2^63 + 4096
+        (1u64 << 63) + (1u64 << 39), // f32 tie to even 2^63
+        (1u64 << 63) + (3u64 << 39), // f32 tie to even 2^63 + 2^41
+        u64::MAX,
+    ];
+    for carrier in Carrier::ALL {
+        let src_ty = carrier_closed(carrier);
+        for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+            let mut s = selector();
+            s.value_types = vec![(v(1), src_ty), (v(2), ClosedScalarType::IeeeFloat(format))];
+            s.nearest_ieee_float_arithmetic(v(2), real(format, Op::FromInteger(carrier)), &[v(1)])
+                .unwrap();
+            if carrier.is_signed() {
+                let vals = match carrier {
+                    Carrier::I8 => i8_vals,
+                    Carrier::I16 => i16_vals,
+                    Carrier::I32 => i32_vals,
+                    Carrier::I64 => i64_vals,
+                    _ => unreachable!(),
+                };
+                for &x in vals {
+                    let expected = match format {
+                        IeeeFloatFormat::Binary32 => u64::from((x as f32).to_bits()),
+                        IeeeFloatFormat::Binary64 => (x as f64).to_bits(),
+                    };
+                    assert_eq!(
+                        eval_selected_with_locals(&s.code, &[(v(1), x as u64), (v(2), 0)], v(2), 1)
+                            .unwrap(),
+                        expected,
+                        "FromInteger({carrier:?}) -> {format:?} mismatch for {x}"
+                    );
+                }
+            } else {
+                let vals = match carrier {
+                    Carrier::U8 => u8_vals,
+                    Carrier::U16 => u16_vals,
+                    Carrier::U32 => u32_vals,
+                    Carrier::U64 => u64_vals,
+                    _ => unreachable!(),
+                };
+                for &x in vals {
+                    let expected = match format {
+                        IeeeFloatFormat::Binary32 => u64::from((x as f32).to_bits()),
+                        IeeeFloatFormat::Binary64 => (x as f64).to_bits(),
+                    };
+                    assert_eq!(
+                        eval_selected_with_locals(&s.code, &[(v(1), x), (v(2), 0)], v(2), 1)
+                            .unwrap(),
+                        expected,
+                        "FromInteger({carrier:?}) -> {format:?} mismatch for {x}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 4. TruncateToInteger across all 8 carriers x f32/f64 x Exact/Trapping/Saturating.
+    let trunc_f64_samples: &[f64] = &[
+        0.0,
+        -0.0,
+        0.5,
+        -0.5,
+        -0.999_999_999_999_999_9,
+        -1.0,
+        1.75,
+        -1.75,
+        127.999_9,
+        128.0,
+        -128.0,
+        -128.999_9,
+        -129.0,
+        255.999_9,
+        256.0,
+        32_767.9,
+        32_768.0,
+        -32_768.9,
+        -32_769.0,
+        65_535.9,
+        65_536.0,
+        2_147_483_647.9,
+        2_147_483_648.0,
+        -2_147_483_648.999_9,
+        -2_147_483_649.0,
+        4_294_967_295.9,
+        4_294_967_296.0,
+        9_223_372_036_854_774_784.0,  // 2^63 - 1024
+        9_223_372_036_854_775_808.0,  // +2^63
+        -9_223_372_036_854_775_808.0, // -2^63 exact
+        -9_223_372_036_854_777_856.0, // next f64 below -2^63
+        18_446_744_073_709_549_568.0, // 2^64 - 2048
+        18_446_744_073_709_551_616.0, // +2^64
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    let trunc_f32_samples: &[f32] = &[
+        0.0,
+        -0.0,
+        -0.999_999_94,
+        -1.0,
+        127.9,
+        128.0,
+        -128.5,
+        -129.0,
+        255.9,
+        256.0,
+        -32_768.75,
+        -32_769.0,
+        -2_147_483_648.0,
+        -2_147_483_904.0,
+        2_147_483_520.0,
+        2_147_483_648.0,
+        4_294_967_040.0,
+        4_294_967_296.0,
+        -9_223_372_036_854_775_808.0,
+        -9_223_373_136_366_403_584.0,
+        9_223_371_487_098_961_920.0,
+        9_223_372_036_854_775_808.0,
+        18_446_742_974_197_923_840.0,
+        18_446_744_073_709_551_616.0,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
+
+    let expected_trunc = |x: f64, carrier: Carrier, domain: Domain| -> Option<u64> {
+        let bits = carrier.bits();
+        let signed = carrier.is_signed();
+        let min_i128: i128 = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let max_i128: i128 = if signed {
+            (1i128 << (bits - 1)) - 1
+        } else {
+            (1i128 << bits) - 1
+        };
+        let min_u64: u64 = min_i128 as i64 as u64;
+        let max_u64: u64 = max_i128 as u64;
+        if x.is_nan() {
+            return (domain == Domain::Saturating).then_some(0);
+        }
+        if x.is_infinite() {
+            return (domain == Domain::Saturating).then_some(if x.is_sign_negative() {
+                min_u64
+            } else {
+                max_u64
+            });
+        }
+        let t = x.trunc();
+        if t < (min_i128 as f64) {
+            return (domain == Domain::Saturating).then_some(min_u64);
+        }
+        // Notice: `max_i128 as f64` rounds UP to 2^(bits-1) or 2^bits for 64-bit;
+        // compare strictly against `max_i128 + 1` which IS an exact power of two!
+        let upper_excl = (max_i128 + 1) as f64;
+        if t >= upper_excl {
+            return (domain == Domain::Saturating).then_some(max_u64);
+        }
+        let val = t as i128;
+        Some(if signed {
+            (val as i64) as u64
+        } else {
+            val as u64
+        })
+    };
+
+    for carrier in Carrier::ALL {
+        let dst_ty = carrier_closed(carrier);
+        for domain in [Domain::Exact, Domain::Trapping, Domain::Saturating] {
+            let mut s64 = selector();
+            s64.value_types = vec![(v(1), f64_closed), (v(2), dst_ty)];
+            s64.nearest_ieee_float_arithmetic(
+                v(2),
+                real(
+                    IeeeFloatFormat::Binary64,
+                    Op::TruncateToInteger {
+                        target: carrier,
+                        domain,
+                    },
+                ),
+                &[v(1)],
+            )
+            .unwrap();
+            for &x in trunc_f64_samples {
+                let res = eval_selected_with_locals(
+                    &s64.code,
+                    &[(v(1), x.to_bits()), (v(2), 99)],
+                    v(2),
+                    1,
+                );
+                match expected_trunc(x, carrier, domain) {
+                    Some(exp) => assert_eq!(
+                        res.unwrap(),
+                        exp,
+                        "f64 trunc->{carrier:?} ({domain:?}) mismatch for {x}"
+                    ),
+                    None => assert!(
+                        res.is_err(),
+                        "f64 trunc->{carrier:?} ({domain:?}) should trap for {x}, got {res:?}"
+                    ),
+                }
+            }
+
+            let mut s32 = selector();
+            s32.value_types = vec![(v(1), f32_closed), (v(2), dst_ty)];
+            s32.nearest_ieee_float_arithmetic(
+                v(2),
+                real(
+                    IeeeFloatFormat::Binary32,
+                    Op::TruncateToInteger {
+                        target: carrier,
+                        domain,
+                    },
+                ),
+                &[v(1)],
+            )
+            .unwrap();
+            for &x in trunc_f32_samples {
+                let raw = (0xABCDu64 << 32) | u64::from(x.to_bits());
+                let res = eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 99)], v(2), 1);
+                match expected_trunc(x as f64, carrier, domain) {
+                    Some(exp) => assert_eq!(
+                        res.unwrap(),
+                        exp,
+                        "f32 trunc->{carrier:?} ({domain:?}) mismatch for {x}"
+                    ),
+                    None => assert!(
+                        res.is_err(),
+                        "f32 trunc->{carrier:?} ({domain:?}) should trap for {x}, got {res:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    // 5. Fail-closed type & arity checks for ConvertFormat, FromInteger, TruncateToInteger.
+    let mut bad = selector();
+    bad.value_types = vec![
+        (v(1), f32_closed),
+        (v(2), f64_closed),
+        (v(3), carrier_closed(Carrier::I32)),
+        (v(4), carrier_closed(Carrier::U32)),
+    ];
+    // ConvertFormat source/result mismatch.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
+            &[v(2)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(1),
+            real(IeeeFloatFormat::Binary64, Op::ConvertFormat),
+            &[v(1)]
+        )
+        .is_err()
+    );
+    // FromInteger carrier mismatch.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(2),
+            real(IeeeFloatFormat::Binary64, Op::FromInteger(Carrier::I32)),
+            &[v(4)]
+        )
+        .is_err()
+    );
+    // TruncateToInteger target mismatch.
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(3),
+            real(
+                IeeeFloatFormat::Binary64,
+                Op::TruncateToInteger {
+                    target: Carrier::U32,
+                    domain: Domain::Saturating,
+                }
+            ),
+            &[v(2)]
+        )
+        .is_err()
+    );
+}

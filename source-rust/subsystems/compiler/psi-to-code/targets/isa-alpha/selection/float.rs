@@ -1,0 +1,1182 @@
+use calling_conventions::ConventionalSumLayout;
+use semantic_vocabulary::{
+    ClosedScalarType, IeeeFloatComparisonOperation as Relation, IeeeFloatFormat, IntegerSign,
+    PlaceId, StructuralTypeId,
+};
+use target_vocabulary::{
+    IeeeFloatArithmeticOperation as Op, IeeeFloatIntegerCarrier, IeeeFloatToIntegerDomain,
+    NearestIeeeFloatArithmeticRealization,
+};
+
+use super::{
+    AUXILIARY, Instruction, RIGHT_SCRATCH, Register, SCRATCH, Selector, TEMP1, TEMP2, TEMP3, TEMP4,
+    TEMP5, TEMP6, TEMP7, Value, ValueId,
+};
+
+impl Selector<'_> {
+    pub(super) fn emit_split_ieee_float(
+        &mut self,
+        src: Register,
+        format: IeeeFloatFormat,
+        sign_dst: Register,
+        abs_dst: Register,
+        masked_dst: Option<Register>,
+    ) {
+        match format {
+            IeeeFloatFormat::Binary32 => {
+                let fix_neg = self.label();
+                let nonneg = self.label();
+                let split_done = self.label();
+                self.code.extend([
+                    Instruction::Mov(SCRATCH, src),
+                    Instruction::Imm(AUXILIARY, 0),
+                    Instruction::JumpLess(SCRATCH, AUXILIARY, fix_neg),
+                    Instruction::Jump(nonneg),
+                    Instruction::Label(fix_neg),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Label(nonneg),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
+                    Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+                ]);
+                if let Some(masked) = masked_dst {
+                    self.code.push(Instruction::Mov(masked, SCRATCH));
+                }
+                self.code.extend([
+                    Instruction::Imm(sign_dst, 0),
+                    Instruction::Mov(abs_dst, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 0x8000_0000u64),
+                    Instruction::JumpLess(SCRATCH, RIGHT_SCRATCH, split_done),
+                    Instruction::Imm(sign_dst, 1),
+                    Instruction::Sub(abs_dst, RIGHT_SCRATCH),
+                    Instruction::Label(split_done),
+                ]);
+            }
+            IeeeFloatFormat::Binary64 => {
+                let is_neg = self.label();
+                let split_done = self.label();
+                if let Some(masked) = masked_dst {
+                    self.code.push(Instruction::Mov(masked, src));
+                }
+                self.code.extend([
+                    Instruction::Imm(sign_dst, 0),
+                    Instruction::Mov(abs_dst, src),
+                    Instruction::Imm(AUXILIARY, 0),
+                    Instruction::JumpLess(src, AUXILIARY, is_neg),
+                    Instruction::Jump(split_done),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(sign_dst, 1),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+                    Instruction::Add(abs_dst, RIGHT_SCRATCH),
+                    Instruction::Label(split_done),
+                ]);
+            }
+        }
+    }
+
+    // IEEE 754 round-to-nearest-even increment on non-negative `dst`, given
+    // non-negative `rem` and positive `half`. Clobbers only `SCRATCH` and
+    // `RIGHT_SCRATCH`.
+    fn emit_round_nearest_even(&mut self, dst: Register, rem: Register, half: Register) {
+        let tie = self.label();
+        let round_up = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::JumpLess(half, rem, round_up),
+            Instruction::JumpEqual(rem, half, tie),
+            Instruction::Jump(done),
+            Instruction::Label(tie),
+            Instruction::Mov(SCRATCH, dst),
+            Instruction::Imm(RIGHT_SCRATCH, 2),
+            Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+            Instruction::JumpZero(SCRATCH, done),
+            Instruction::Label(round_up),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(dst, SCRATCH),
+            Instruction::Label(done),
+        ]);
+    }
+
+    pub(super) fn emit_ieee_float_compare_split(
+        &mut self,
+        destination: Register,
+        comparison: Relation,
+        format: IeeeFloatFormat,
+        mut left_sign: Register,
+        mut left_abs: Register,
+        mut right_sign: Register,
+        mut right_abs: Register,
+    ) {
+        if matches!(comparison, Relation::Greater | Relation::GreaterOrEqual) {
+            std::mem::swap(&mut left_sign, &mut right_sign);
+            std::mem::swap(&mut left_abs, &mut right_abs);
+        }
+        let inf = match format {
+            IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        let unordered = self.label();
+        let equal_label = self.label();
+        let done = self.label();
+        // Either operand NaN (`inf < abs`) -> unordered.
+        self.code.extend([
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(SCRATCH, left_abs, unordered),
+            Instruction::JumpLess(SCRATCH, right_abs, unordered),
+        ]);
+        // Both ordered: check `-0.0 == +0.0` or identical `(sign, abs)`.
+        let check_right_zero = self.label();
+        let check_same = self.label();
+        let same_sign = self.label();
+        let not_equal = self.label();
+        self.code.extend([
+            Instruction::JumpZero(left_abs, check_right_zero),
+            Instruction::Jump(check_same),
+            Instruction::Label(check_right_zero),
+            Instruction::JumpZero(right_abs, equal_label),
+            Instruction::Label(check_same),
+            Instruction::JumpEqual(left_sign, right_sign, same_sign),
+            Instruction::Jump(not_equal),
+            Instruction::Label(same_sign),
+            Instruction::JumpEqual(left_abs, right_abs, equal_label),
+            Instruction::Label(not_equal),
+        ]);
+        match comparison {
+            Relation::Equal => {
+                self.code.extend([
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::NotEqual => {
+                self.code.extend([
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::Less
+            | Relation::LessOrEqual
+            | Relation::Greater
+            | Relation::GreaterOrEqual => {
+                let non_strict =
+                    matches!(comparison, Relation::LessOrEqual | Relation::GreaterOrEqual);
+                let same_sign_ord = self.label();
+                let both_pos = self.label();
+                let is_less = self.label();
+                self.code.extend([
+                    Instruction::JumpEqual(left_sign, right_sign, same_sign_ord),
+                    // Opposite signs and not both zero: left < right iff left_sign == 1.
+                    Instruction::Mov(destination, left_sign),
+                    Instruction::Jump(done),
+                    Instruction::Label(same_sign_ord),
+                    Instruction::JumpZero(left_sign, both_pos),
+                    // Both negative: left < right iff right_abs < left_abs.
+                    Instruction::JumpLess(right_abs, left_abs, is_less),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(both_pos),
+                    // Both positive: left < right iff left_abs < right_abs.
+                    Instruction::JumpLess(left_abs, right_abs, is_less),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_less),
+                    Instruction::Imm(destination, 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(destination, u64::from(non_strict)),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(destination, 0),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+    }
+
+    pub(super) fn ieee_float_compare(
+        &mut self,
+        destination: ValueId,
+        comparison: Relation,
+        format: IeeeFloatFormat,
+        left: ValueId,
+        right: ValueId,
+    ) -> Result<(), String> {
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        for operand in [left, right] {
+            if let Ok(idx) = self
+                .value_types
+                .binary_search_by_key(&operand, |&(id, _)| id)
+                && self.value_types[idx].1 != expected_float
+            {
+                return Err("Alpha IeeeFloatCompare operand type mismatch".into());
+            }
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&destination, |&(id, _)| id)
+            && self.value_types[idx].1 != ClosedScalarType::Boolean
+        {
+            return Err("Alpha IeeeFloatCompare result must be Boolean".into());
+        }
+        self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, None);
+        self.emit_ieee_float_compare_split(
+            Value(destination),
+            comparison,
+            format,
+            TEMP1,
+            TEMP2,
+            TEMP3,
+            TEMP4,
+        );
+        Ok(())
+    }
+
+    fn emit_ieee_float_classify_word(
+        &mut self,
+        format: IeeeFloatFormat,
+        argument: ValueId,
+        destination: Register,
+    ) {
+        let (min_normal, inf) = match format {
+            IeeeFloatFormat::Binary32 => (0x0080_0000u64, 0x7f80_0000u64),
+            IeeeFloatFormat::Binary64 => (0x0010_0000_0000_0000u64, 0x7ff0_0000_0000_0000u64),
+        };
+        // TEMP3 = sign (0 or 1), TEMP4 = abs_bits (0 <= abs_bits <= 0x7fff_ffff_ffff_ffff).
+        self.emit_split_ieee_float(Value(argument), format, TEMP3, TEMP4, None);
+        let is_zero = self.label();
+        let is_subnormal = self.label();
+        let is_normal = self.label();
+        let is_inf = self.label();
+        let pack_signed = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::JumpZero(TEMP4, is_zero),
+            Instruction::Imm(SCRATCH, min_normal),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_subnormal),
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_normal),
+            Instruction::JumpEqual(TEMP4, SCRATCH, is_inf),
+            // NaN: tag 0, upper 32 bits 0 (no sign payload).
+            Instruction::Imm(destination, 0),
+            Instruction::Jump(done),
+            Instruction::Label(is_zero),
+            Instruction::Imm(destination, 4),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_subnormal),
+            Instruction::Imm(destination, 3),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_normal),
+            Instruction::Imm(destination, 2),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_inf),
+            Instruction::Imm(destination, 1),
+            Instruction::Label(pack_signed),
+            Instruction::Imm(SCRATCH, 1u64 << 32),
+            Instruction::Mul(TEMP3, SCRATCH),
+            Instruction::Add(destination, TEMP3),
+            Instruction::Label(done),
+        ]);
+    }
+
+    pub(super) fn ieee_float_classify(
+        &mut self,
+        destination: PlaceId,
+        result_type: StructuralTypeId,
+        format: IeeeFloatFormat,
+        argument: ValueId,
+        layout: &ConventionalSumLayout,
+    ) -> Result<(), String> {
+        let valid_layout = layout.shape == calling_conventions::ValueShape::integer(8, 4)
+            && layout.tag_byte_offset == 0
+            && layout.tag_shape == calling_conventions::ValueShape::integer(4, 4)
+            && layout.has_ordinal_case_tags()
+            && layout.cases.len() == 5
+            && layout.cases[0].fields.is_empty()
+            && layout.cases[1..].iter().all(|case| {
+                matches!(
+                    case.fields.as_slice(),
+                    [field]
+                        if field.byte_offset == 4
+                            && field.shape == calling_conventions::ValueShape::integer(1, 1)
+                )
+            });
+        if !valid_layout {
+            return Err("Alpha IeeeFloatClassify layout does not match fixed 5-case ABI".into());
+        }
+        if let Some(resolver) = self.resolver.as_ref() {
+            let decl = resolver
+                .declaration(result_type)
+                .map_err(|err| format!("unknown Alpha IeeeFloatClassify type: {err:?}"))?;
+            if target_vocabulary::conventional_float_class_layout(decl).as_ref() != Some(layout) {
+                return Err("Alpha IeeeFloatClassify declaration does not match FloatClass".into());
+            }
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&argument, |&(id, _)| id)
+            && self.value_types[idx].1 != ClosedScalarType::IeeeFloat(format)
+        {
+            return Err("Alpha IeeeFloatClassify argument type mismatch".into());
+        }
+        self.emit_ieee_float_classify_word(format, argument, TEMP5);
+        self.store_place_u64(destination, 0, TEMP5)
+    }
+
+    pub(super) fn float_result_policy(
+        &mut self,
+        destination: ValueId,
+        format: IeeeFloatFormat,
+        policy: terminal_psi::FloatResultPolicy,
+    ) -> Result<(), String> {
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        let raw_result = policy.raw_result();
+        for value in [raw_result, destination] {
+            if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+                && self.value_types[idx].1 != expected_float
+            {
+                return Err("Alpha FloatResultPolicy float operand/result type mismatch".into());
+            }
+        }
+        let inf = match format {
+            IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        // TEMP3 = sign, TEMP4 = abs, TEMP5 = masked raw bits.
+        self.emit_split_ieee_float(Value(raw_result), format, TEMP3, TEMP4, Some(TEMP5));
+        match policy {
+            terminal_psi::FloatResultPolicy::Trapping { .. } => {
+                let finite = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, inf),
+                    Instruction::JumpLess(TEMP4, SCRATCH, finite),
+                    Instruction::Trap,
+                    Instruction::Label(finite),
+                    Instruction::Mov(Value(destination), TEMP5),
+                ]);
+            }
+            terminal_psi::FloatResultPolicy::Saturating { eligible, .. } => {
+                if let Ok(idx) = self
+                    .value_types
+                    .binary_search_by_key(&eligible, |&(id, _)| id)
+                    && self.value_types[idx].1 != ClosedScalarType::Boolean
+                {
+                    return Err(
+                        "Alpha FloatResultPolicy saturating eligibility must be Boolean".into(),
+                    );
+                }
+                let check_inf = self.label();
+                let saturate = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::JumpZero(Value(eligible), done),
+                    Instruction::Label(check_inf),
+                    Instruction::Imm(SCRATCH, inf),
+                    Instruction::JumpEqual(TEMP4, SCRATCH, saturate),
+                    Instruction::Jump(done),
+                    Instruction::Label(saturate),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Sub(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_scalar_type(
+        &self,
+        value: ValueId,
+        expected: ClosedScalarType,
+        msg: &str,
+    ) -> Result<(), String> {
+        if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+            && self.value_types[idx].1 != expected
+        {
+            return Err(msg.to_string());
+        }
+        Ok(())
+    }
+
+    fn check_integer_carrier_type(
+        &self,
+        value: ValueId,
+        carrier: IeeeFloatIntegerCarrier,
+        msg: &str,
+    ) -> Result<(), String> {
+        let expected_sign = if carrier.is_signed() {
+            IntegerSign::Signed
+        } else {
+            IntegerSign::Unsigned
+        };
+        if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id) {
+            let matches = matches!(
+                self.value_types[idx].1,
+                ClosedScalarType::Integer(int)
+                    if int.sign() == expected_sign && int.bits() == carrier.bits()
+            );
+            if !matches {
+                return Err(msg.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_convert_format(
+        &mut self,
+        destination: ValueId,
+        target_format: IeeeFloatFormat,
+        argument: ValueId,
+    ) {
+        match target_format {
+            // Widen `f32 -> f64`.
+            IeeeFloatFormat::Binary64 => {
+                self.emit_split_ieee_float(
+                    Value(argument),
+                    IeeeFloatFormat::Binary32,
+                    TEMP1,
+                    TEMP2,
+                    None,
+                );
+                let is_zero = self.label();
+                let is_subnormal = self.label();
+                let is_normal = self.label();
+                let is_inf = self.label();
+                let quiet_nan = self.label();
+                let build_nan = self.label();
+                let sub_loop = self.label();
+                let sub_step = self.label();
+                let sub_done = self.label();
+                let apply_sign = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(TEMP2, is_zero),
+                    Instruction::Imm(SCRATCH, 0x0080_0000u64),
+                    Instruction::JumpLess(TEMP2, SCRATCH, is_subnormal),
+                    Instruction::Imm(SCRATCH, 0x7f80_0000u64),
+                    Instruction::JumpLess(TEMP2, SCRATCH, is_normal),
+                    Instruction::JumpEqual(TEMP2, SCRATCH, is_inf),
+                    // NaN: quiet sNaN payloads and widen fraction by 29 bits.
+                    Instruction::Mov(TEMP4, TEMP2),
+                    Instruction::Sub(TEMP4, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 0x0040_0000u64),
+                    Instruction::JumpLess(TEMP4, RIGHT_SCRATCH, quiet_nan),
+                    Instruction::Jump(build_nan),
+                    Instruction::Label(quiet_nan),
+                    Instruction::Add(TEMP4, RIGHT_SCRATCH),
+                    Instruction::Label(build_nan),
+                    Instruction::Imm(SCRATCH, 1u64 << 29),
+                    Instruction::Mul(TEMP4, SCRATCH),
+                    Instruction::Imm(TEMP5, 0x7ff0_0000_0000_0000u64),
+                    Instruction::Add(TEMP5, TEMP4),
+                    Instruction::Jump(apply_sign),
+                    Instruction::Label(is_inf),
+                    Instruction::Imm(TEMP5, 0x7ff0_0000_0000_0000u64),
+                    Instruction::Jump(apply_sign),
+                    Instruction::Label(is_zero),
+                    Instruction::Imm(TEMP5, 0),
+                    Instruction::Jump(apply_sign),
+                    Instruction::Label(is_normal),
+                    Instruction::Mov(TEMP5, TEMP2),
+                    Instruction::Imm(SCRATCH, 1u64 << 29),
+                    Instruction::Mul(TEMP5, SCRATCH),
+                    Instruction::Imm(SCRATCH, 896u64 << 52),
+                    Instruction::Add(TEMP5, SCRATCH),
+                    Instruction::Jump(apply_sign),
+                    // Subnormal f32 -> normal f64.
+                    Instruction::Label(is_subnormal),
+                    Instruction::Imm(TEMP3, 897),
+                    Instruction::Mov(TEMP4, TEMP2),
+                    Instruction::Imm(AUXILIARY, 0x0080_0000u64),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Label(sub_loop),
+                    Instruction::JumpLess(TEMP4, AUXILIARY, sub_step),
+                    Instruction::Jump(sub_done),
+                    Instruction::Label(sub_step),
+                    Instruction::Add(TEMP4, TEMP4),
+                    Instruction::Sub(TEMP3, RIGHT_SCRATCH),
+                    Instruction::Jump(sub_loop),
+                    Instruction::Label(sub_done),
+                    Instruction::Sub(TEMP4, AUXILIARY),
+                    Instruction::Imm(SCRATCH, 1u64 << 29),
+                    Instruction::Mul(TEMP4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 1u64 << 52),
+                    Instruction::Mul(TEMP3, SCRATCH),
+                    Instruction::Mov(TEMP5, TEMP3),
+                    Instruction::Add(TEMP5, TEMP4),
+                    Instruction::Label(apply_sign),
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::JumpZero(TEMP1, done),
+                    Instruction::Imm(SCRATCH, 1u64 << 63),
+                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
+            // Narrow `f64 -> f32` with IEEE 754 round-to-nearest-even.
+            IeeeFloatFormat::Binary32 => {
+                self.emit_split_ieee_float(
+                    Value(argument),
+                    IeeeFloatFormat::Binary64,
+                    TEMP1,
+                    TEMP2,
+                    None,
+                );
+                let is_zero = self.label();
+                let is_nonfinite = self.label();
+                let is_inf = self.label();
+                let quiet_nan = self.label();
+                let build_nan = self.label();
+                let is_subnormal = self.label();
+                let sub_loop = self.label();
+                let sub_done = self.label();
+                let apply_sign = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(TEMP2, is_zero),
+                    Instruction::Mov(TEMP3, TEMP2),
+                    Instruction::Imm(SCRATCH, 1u64 << 52),
+                    Instruction::Div(TEMP3, SCRATCH),
+                    Instruction::Mov(TEMP4, TEMP2),
+                    Instruction::Mod(TEMP4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 2047),
+                    Instruction::JumpEqual(TEMP3, SCRATCH, is_nonfinite),
+                    Instruction::Imm(SCRATCH, 1150),
+                    Instruction::JumpLess(SCRATCH, TEMP3, is_inf),
+                    Instruction::Imm(SCRATCH, 873),
+                    Instruction::JumpLess(TEMP3, SCRATCH, is_zero),
+                    Instruction::Imm(SCRATCH, 897),
+                    Instruction::JumpLess(TEMP3, SCRATCH, is_subnormal),
+                    // Normal f32 (`897 <= exp64 <= 1150`).
+                    Instruction::Imm(SCRATCH, 896),
+                    Instruction::Sub(TEMP3, SCRATCH),
+                    Instruction::Imm(SCRATCH, 1u64 << 23),
+                    Instruction::Mul(TEMP3, SCRATCH),
+                    Instruction::Imm(SCRATCH, 1u64 << 29),
+                    Instruction::Mov(TEMP5, TEMP4),
+                    Instruction::Div(TEMP5, SCRATCH),
+                    Instruction::Add(TEMP5, TEMP3),
+                    Instruction::Mov(TEMP6, TEMP4),
+                    Instruction::Mod(TEMP6, SCRATCH),
+                    Instruction::Imm(TEMP7, 1u64 << 28),
+                ]);
+                self.emit_round_nearest_even(TEMP5, TEMP6, TEMP7);
+                self.code.extend([
+                    Instruction::Jump(apply_sign),
+                    // Subnormal f32 (`873 <= exp64 <= 896`, divisor = 2^(926 - exp64)).
+                    Instruction::Label(is_subnormal),
+                    Instruction::Imm(SCRATCH, 1u64 << 52),
+                    Instruction::Add(TEMP4, SCRATCH),
+                    Instruction::Imm(TEMP6, 1u64 << 30),
+                    Instruction::Imm(TEMP7, 896),
+                    Instruction::Sub(TEMP7, TEMP3),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Label(sub_loop),
+                    Instruction::JumpZero(TEMP7, sub_done),
+                    Instruction::Add(TEMP6, TEMP6),
+                    Instruction::Sub(TEMP7, RIGHT_SCRATCH),
+                    Instruction::Jump(sub_loop),
+                    Instruction::Label(sub_done),
+                    Instruction::Mov(TEMP5, TEMP4),
+                    Instruction::Div(TEMP5, TEMP6),
+                    Instruction::Mod(TEMP4, TEMP6),
+                    Instruction::Mov(TEMP7, TEMP6),
+                    Instruction::Imm(SCRATCH, 2),
+                    Instruction::Div(TEMP7, SCRATCH),
+                ]);
+                self.emit_round_nearest_even(TEMP5, TEMP4, TEMP7);
+                self.code.extend([
+                    Instruction::Jump(apply_sign),
+                    // Inf / NaN.
+                    Instruction::Label(is_nonfinite),
+                    Instruction::JumpZero(TEMP4, is_inf),
+                    Instruction::Imm(SCRATCH, 1u64 << 29),
+                    Instruction::Div(TEMP4, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 0x0040_0000u64),
+                    Instruction::JumpLess(TEMP4, RIGHT_SCRATCH, quiet_nan),
+                    Instruction::Jump(build_nan),
+                    Instruction::Label(quiet_nan),
+                    Instruction::Add(TEMP4, RIGHT_SCRATCH),
+                    Instruction::Label(build_nan),
+                    Instruction::Imm(TEMP5, 0x7f80_0000u64),
+                    Instruction::Add(TEMP5, TEMP4),
+                    Instruction::Jump(apply_sign),
+                    Instruction::Label(is_inf),
+                    Instruction::Imm(TEMP5, 0x7f80_0000u64),
+                    Instruction::Jump(apply_sign),
+                    Instruction::Label(is_zero),
+                    Instruction::Imm(TEMP5, 0),
+                    Instruction::Label(apply_sign),
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::JumpZero(TEMP1, done),
+                    Instruction::Imm(SCRATCH, 0x8000_0000u64),
+                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+    }
+
+    fn emit_from_integer(
+        &mut self,
+        destination: ValueId,
+        format: IeeeFloatFormat,
+        source: IeeeFloatIntegerCarrier,
+        argument: ValueId,
+    ) {
+        let (prec, bias, sign_bit, i64_min_bits) = match format {
+            IeeeFloatFormat::Binary32 => (23u32, 127u64, 0x8000_0000u64, 0xdf00_0000u64),
+            IeeeFloatFormat::Binary64 => (52u32, 1023u64, 1u64 << 63, 0xc3e0_0000_0000_0000u64),
+        };
+        let implicit = 1u64 << prec;
+        let two_implicit = implicit << 1;
+
+        let is_zero = self.label();
+        let have_mag = self.label();
+        let exact_path = self.label();
+        let exact_loop = self.label();
+        let exact_step = self.label();
+        let exact_done = self.label();
+        let round_loop = self.label();
+        let round_done = self.label();
+        let apply_sign = self.label();
+        let done = self.label();
+
+        self.code.extend([
+            Instruction::Mov(TEMP2, Value(argument)),
+            Instruction::Imm(TEMP1, 0),
+            Instruction::JumpZero(TEMP2, is_zero),
+        ]);
+        if source.is_signed() {
+            let is_neg = self.label();
+            let is_i64_min = self.label();
+            self.code.extend([
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::JumpLess(TEMP2, SCRATCH, is_neg),
+                Instruction::Jump(have_mag),
+                Instruction::Label(is_neg),
+                Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+                Instruction::JumpEqual(TEMP2, RIGHT_SCRATCH, is_i64_min),
+                Instruction::Imm(TEMP1, 1),
+                Instruction::Sub(SCRATCH, TEMP2),
+                Instruction::Mov(TEMP2, SCRATCH),
+                Instruction::Jump(have_mag),
+                Instruction::Label(is_i64_min),
+                Instruction::Imm(Value(destination), i64_min_bits),
+                Instruction::Jump(done),
+            ]);
+        } else if source.bits() == 64 {
+            let u64_high = self.label();
+            let shift = 63 - prec;
+            let div = 1u64 << shift;
+            let half = 1u64 << (shift - 1);
+            let base_exp = (bias + 63) << prec;
+            self.code.extend([
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::JumpLess(TEMP2, SCRATCH, u64_high),
+                Instruction::Jump(have_mag),
+                Instruction::Label(u64_high),
+                // `TEMP2 = 2^63 + low63` -> `low63 = TEMP2 + (1 << 63)` in `[0, 2^63 - 1]`.
+                Instruction::Imm(SCRATCH, 1u64 << 63),
+                Instruction::Add(TEMP2, SCRATCH),
+                Instruction::Imm(SCRATCH, div),
+                Instruction::Mov(TEMP5, TEMP2),
+                Instruction::Div(TEMP5, SCRATCH),
+                Instruction::Imm(RIGHT_SCRATCH, base_exp),
+                Instruction::Add(TEMP5, RIGHT_SCRATCH),
+                Instruction::Mov(TEMP6, TEMP2),
+                Instruction::Mod(TEMP6, SCRATCH),
+                Instruction::Imm(TEMP7, half),
+            ]);
+            self.emit_round_nearest_even(TEMP5, TEMP6, TEMP7);
+            self.code.extend([
+                Instruction::Mov(Value(destination), TEMP5),
+                Instruction::Jump(done),
+            ]);
+        }
+        // Positive magnitude `1 <= TEMP2 <= 2^63 - 1`, `TEMP1` in `{0, 1}`.
+        self.code.extend([
+            Instruction::Label(have_mag),
+            Instruction::Imm(AUXILIARY, two_implicit),
+            Instruction::JumpLess(TEMP2, AUXILIARY, exact_path),
+            // `TEMP2 >= 2 * implicit`: shift right and round to nearest even.
+            Instruction::Mov(TEMP4, TEMP2),
+            Instruction::Imm(TEMP3, bias + u64::from(prec)),
+            Instruction::Imm(TEMP6, 1),
+            Instruction::Imm(RIGHT_SCRATCH, 2),
+            Instruction::Imm(TEMP7, 1),
+            Instruction::Label(round_loop),
+            Instruction::JumpLess(TEMP4, AUXILIARY, round_done),
+            Instruction::Div(TEMP4, RIGHT_SCRATCH),
+            Instruction::Add(TEMP6, TEMP6),
+            Instruction::Add(TEMP3, TEMP7),
+            Instruction::Jump(round_loop),
+            Instruction::Label(round_done),
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::Sub(TEMP4, SCRATCH),
+            Instruction::Mul(TEMP3, SCRATCH),
+            Instruction::Mov(TEMP5, TEMP3),
+            Instruction::Add(TEMP5, TEMP4),
+            Instruction::Mov(TEMP4, TEMP2),
+            Instruction::Mod(TEMP4, TEMP6),
+            Instruction::Mov(TEMP7, TEMP6),
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Div(TEMP7, SCRATCH),
+        ]);
+        self.emit_round_nearest_even(TEMP5, TEMP4, TEMP7);
+        self.code.extend([
+            Instruction::Jump(apply_sign),
+            // `1 <= TEMP2 < 2 * implicit`: exact left normalization.
+            Instruction::Label(exact_path),
+            Instruction::Imm(TEMP3, bias + u64::from(prec)),
+            Instruction::Imm(AUXILIARY, implicit),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(exact_loop),
+            Instruction::JumpLess(TEMP2, AUXILIARY, exact_step),
+            Instruction::Jump(exact_done),
+            Instruction::Label(exact_step),
+            Instruction::Add(TEMP2, TEMP2),
+            Instruction::Sub(TEMP3, RIGHT_SCRATCH),
+            Instruction::Jump(exact_loop),
+            Instruction::Label(exact_done),
+            Instruction::Sub(TEMP2, AUXILIARY),
+            Instruction::Mul(TEMP3, AUXILIARY),
+            Instruction::Mov(TEMP5, TEMP3),
+            Instruction::Add(TEMP5, TEMP2),
+            Instruction::Label(apply_sign),
+            Instruction::Mov(Value(destination), TEMP5),
+            Instruction::JumpZero(TEMP1, done),
+            Instruction::Imm(SCRATCH, sign_bit),
+            Instruction::Add(Value(destination), SCRATCH),
+            Instruction::Jump(done),
+            Instruction::Label(is_zero),
+            Instruction::Imm(Value(destination), 0),
+            Instruction::Label(done),
+        ]);
+    }
+
+    fn emit_truncate_to_integer(
+        &mut self,
+        destination: ValueId,
+        format: IeeeFloatFormat,
+        target: IeeeFloatIntegerCarrier,
+        domain: IeeeFloatToIntegerDomain,
+        argument: ValueId,
+    ) {
+        let (prec, bias, inf_exp) = match format {
+            IeeeFloatFormat::Binary32 => (23u32, 127u64, 255u64),
+            IeeeFloatFormat::Binary64 => (52u32, 1023u64, 2047u64),
+        };
+        let implicit = 1u64 << prec;
+        let signed = target.is_signed();
+        let bits = target.bits();
+        let saturating = domain == IeeeFloatToIntegerDomain::Saturating;
+        let min_val: u64 = if signed {
+            (-1i64 << (bits - 1)) as u64
+        } else {
+            0
+        };
+        let max_val: u64 = if signed {
+            (1u64 << (bits - 1)) - 1
+        } else if bits == 64 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
+
+        self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+        let is_nonfinite = self.label();
+        let is_inf = self.label();
+        let is_zero = self.label();
+        let underflow = self.label();
+        let overflow = self.label();
+        let in_range = self.label();
+        let shift_left = self.label();
+        let shl_loop = self.label();
+        let shr_loop = self.label();
+        let have_mag = self.label();
+        let apply_sign = self.label();
+        let done = self.label();
+
+        self.code.extend([
+            Instruction::Mov(TEMP3, TEMP2),
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::Div(TEMP3, SCRATCH),
+            Instruction::Mov(TEMP4, TEMP2),
+            Instruction::Mod(TEMP4, SCRATCH),
+            Instruction::Imm(SCRATCH, inf_exp),
+            Instruction::JumpEqual(TEMP3, SCRATCH, is_nonfinite),
+            // `|x| < 1.0` truncates to exact `0` for every signed and unsigned carrier.
+            Instruction::Imm(SCRATCH, bias),
+            Instruction::JumpLess(TEMP3, SCRATCH, is_zero),
+            Instruction::Sub(TEMP3, SCRATCH),
+        ]);
+        if !signed {
+            // Unsigned: `|x| >= 1.0` with negative sign is `<= -1` (underflow);
+            // positive `e >= bits` is `>= 2^bits` (overflow).
+            let pos_unsigned = self.label();
+            self.code.extend([
+                Instruction::JumpZero(TEMP1, pos_unsigned),
+                Instruction::Jump(underflow),
+                Instruction::Label(pos_unsigned),
+                Instruction::Imm(SCRATCH, u64::from(bits - 1)),
+                Instruction::JumpLess(SCRATCH, TEMP3, overflow),
+                Instruction::Jump(in_range),
+            ]);
+        } else {
+            let limit = u64::from(bits - 1);
+            let exact_min = self.label();
+            self.code.extend([
+                Instruction::Imm(SCRATCH, limit),
+                Instruction::JumpLess(TEMP3, SCRATCH, in_range),
+                // `e >= bits - 1`: positive always overflows `2^(bits-1) - 1`.
+                Instruction::JumpZero(TEMP1, overflow),
+                // Negative `e > bits - 1` always underflows `-2^(bits-1)`.
+                Instruction::JumpLess(SCRATCH, TEMP3, underflow),
+            ]);
+            // Negative `e == bits - 1`: truncates to exact `min_val` iff the
+            // fractional tail contributes `< 1`.
+            if u32::from(bits - 1) <= prec {
+                let frac_limit = 1u64 << (prec - u32::from(bits - 1));
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, frac_limit),
+                    Instruction::JumpLess(TEMP4, SCRATCH, exact_min),
+                    Instruction::Jump(underflow),
+                ]);
+            } else {
+                self.code.extend([
+                    Instruction::JumpZero(TEMP4, exact_min),
+                    Instruction::Jump(underflow),
+                ]);
+            }
+            self.code.extend([
+                Instruction::Label(exact_min),
+                Instruction::Imm(Value(destination), min_val),
+                Instruction::Jump(done),
+            ]);
+        }
+
+        // In-range magnitude extraction (`0 <= e <= 63`).
+        self.code.extend([
+            Instruction::Label(in_range),
+            Instruction::Imm(SCRATCH, implicit),
+            Instruction::Add(TEMP4, SCRATCH),
+            Instruction::Imm(SCRATCH, u64::from(prec)),
+            Instruction::JumpLess(SCRATCH, TEMP3, shift_left),
+            // `e <= prec`: divide `sig` by `2^(prec - e)`.
+            Instruction::Mov(TEMP5, SCRATCH),
+            Instruction::Sub(TEMP5, TEMP3),
+            Instruction::Imm(TEMP6, 1),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(shr_loop),
+            Instruction::JumpZero(TEMP5, have_mag),
+            Instruction::Add(TEMP6, TEMP6),
+            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
+            Instruction::Jump(shr_loop),
+            // `e > prec`: double `sig` `(e - prec)` times (wrapping u64 bit 63 is exact for u64).
+            Instruction::Label(shift_left),
+            Instruction::Mov(TEMP5, TEMP3),
+            Instruction::Sub(TEMP5, SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(shl_loop),
+            Instruction::JumpZero(TEMP5, apply_sign),
+            Instruction::Add(TEMP4, TEMP4),
+            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
+            Instruction::Jump(shl_loop),
+            Instruction::Label(have_mag),
+            Instruction::Div(TEMP4, TEMP6),
+            Instruction::Label(apply_sign),
+        ]);
+        if signed {
+            self.code.extend([
+                Instruction::Mov(Value(destination), TEMP4),
+                Instruction::JumpZero(TEMP1, done),
+                Instruction::Imm(Value(destination), 0),
+                Instruction::Sub(Value(destination), TEMP4),
+                Instruction::Jump(done),
+            ]);
+        } else {
+            self.code.extend([
+                Instruction::Mov(Value(destination), TEMP4),
+                Instruction::Jump(done),
+            ]);
+        }
+
+        // Non-finite, zero, underflow, and overflow handlers.
+        self.code.push(Instruction::Label(is_nonfinite));
+        if saturating {
+            self.code.extend([
+                Instruction::JumpZero(TEMP4, is_inf),
+                // NaN saturates to `0`.
+                Instruction::Imm(Value(destination), 0),
+                Instruction::Jump(done),
+                Instruction::Label(is_inf),
+                Instruction::JumpZero(TEMP1, overflow),
+                Instruction::Label(underflow),
+                Instruction::Imm(Value(destination), min_val),
+                Instruction::Jump(done),
+                Instruction::Label(overflow),
+                Instruction::Imm(Value(destination), max_val),
+                Instruction::Jump(done),
+            ]);
+        } else {
+            self.code.extend([
+                Instruction::Label(is_inf),
+                Instruction::Label(underflow),
+                Instruction::Label(overflow),
+                Instruction::Trap,
+            ]);
+        }
+        self.code.extend([
+            Instruction::Label(is_zero),
+            Instruction::Imm(Value(destination), 0),
+            Instruction::Label(done),
+        ]);
+    }
+
+    pub(super) fn nearest_ieee_float_arithmetic(
+        &mut self,
+        destination: ValueId,
+        realization: NearestIeeeFloatArithmeticRealization,
+        arguments: &[ValueId],
+    ) -> Result<(), String> {
+        if realization.x86_scalar_fma.is_some() {
+            return Err("Alpha does not support x86 scalar FMA providers".into());
+        }
+        let format = realization.format;
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        let (min_normal, inf, sign_bit) = match format {
+            IeeeFloatFormat::Binary32 => (0x0080_0000u64, 0x7f80_0000u64, 0x8000_0000u64),
+            IeeeFloatFormat::Binary64 => (
+                0x0010_0000_0000_0000u64,
+                0x7ff0_0000_0000_0000u64,
+                1u64 << 63,
+            ),
+        };
+        match realization.operation {
+            Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float predicate requires 1 argument".into());
+                };
+                self.check_scalar_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float predicate argument type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    ClosedScalarType::Boolean,
+                    "Alpha IEEE float predicate result must be Boolean",
+                )?;
+                self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+                let is_true = self.label();
+                let is_false = self.label();
+                let done = self.label();
+                match realization.operation {
+                    Op::IsNan => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(SCRATCH, TEMP2, is_true),
+                        ]);
+                    }
+                    Op::IsInfinite => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpEqual(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsFinite => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsNormal => {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, min_normal),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_false),
+                            Instruction::Imm(SCRATCH, inf),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    Op::IsSubnormal => {
+                        self.code.extend([
+                            Instruction::JumpZero(TEMP2, is_false),
+                            Instruction::Imm(SCRATCH, min_normal),
+                            Instruction::JumpLess(TEMP2, SCRATCH, is_true),
+                        ]);
+                    }
+                    _ => unreachable!(),
+                }
+                self.code.extend([
+                    Instruction::Label(is_false),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_true),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Negate => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float negate requires 1 argument".into());
+                };
+                self.check_scalar_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float negate argument type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float negate result type mismatch",
+                )?;
+                self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+                let set_neg = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP2),
+                    Instruction::JumpZero(TEMP1, set_neg),
+                    Instruction::Jump(done),
+                    Instruction::Label(set_neg),
+                    Instruction::Imm(SCRATCH, sign_bit),
+                    Instruction::Add(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Minimum | Op::Maximum => {
+                let [left, right] = *arguments else {
+                    return Err("Alpha IEEE float min/max requires 2 arguments".into());
+                };
+                self.check_scalar_type(
+                    left,
+                    expected_float,
+                    "Alpha IEEE float min/max left operand type mismatch",
+                )?;
+                self.check_scalar_type(
+                    right,
+                    expected_float,
+                    "Alpha IEEE float min/max right operand type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float min/max result type mismatch",
+                )?;
+                self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, Some(TEMP5));
+                self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, Some(TEMP6));
+                let relation = if realization.operation == Op::Minimum {
+                    Relation::Less
+                } else {
+                    Relation::Greater
+                };
+                self.emit_ieee_float_compare_split(
+                    TEMP7, relation, format, TEMP1, TEMP2, TEMP3, TEMP4,
+                );
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP6),
+                    Instruction::JumpZero(TEMP7, done),
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            Op::Compare(relation) => {
+                let [left, right] = *arguments else {
+                    return Err("Alpha IEEE float compare requires 2 arguments".into());
+                };
+                self.ieee_float_compare(destination, relation, format, left, right)
+            }
+            Op::Classify => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float classify requires 1 argument".into());
+                };
+                self.check_scalar_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float classify argument type mismatch",
+                )?;
+                self.check_integer_carrier_type(
+                    destination,
+                    IeeeFloatIntegerCarrier::U64,
+                    "Alpha IEEE float classify scalar result must be u64",
+                )?;
+                self.emit_ieee_float_classify_word(format, argument, Value(destination));
+                Ok(())
+            }
+            Op::ConvertFormat => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float convert requires 1 argument".into());
+                };
+                let source_format = match format {
+                    IeeeFloatFormat::Binary32 => IeeeFloatFormat::Binary64,
+                    IeeeFloatFormat::Binary64 => IeeeFloatFormat::Binary32,
+                };
+                self.check_scalar_type(
+                    argument,
+                    ClosedScalarType::IeeeFloat(source_format),
+                    "Alpha IEEE float convert source type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float convert result type mismatch",
+                )?;
+                self.emit_convert_format(destination, format, argument);
+                Ok(())
+            }
+            Op::FromInteger(source) => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float from-integer requires 1 argument".into());
+                };
+                self.check_integer_carrier_type(
+                    argument,
+                    source,
+                    "Alpha IEEE float from-integer argument type mismatch",
+                )?;
+                self.check_scalar_type(
+                    destination,
+                    expected_float,
+                    "Alpha IEEE float from-integer result type mismatch",
+                )?;
+                self.emit_from_integer(destination, format, source, argument);
+                Ok(())
+            }
+            Op::TruncateToInteger { target, domain } => {
+                let [argument] = *arguments else {
+                    return Err("Alpha IEEE float truncate-to-integer requires 1 argument".into());
+                };
+                self.check_scalar_type(
+                    argument,
+                    expected_float,
+                    "Alpha IEEE float truncate-to-integer argument type mismatch",
+                )?;
+                self.check_integer_carrier_type(
+                    destination,
+                    target,
+                    "Alpha IEEE float truncate-to-integer result type mismatch",
+                )?;
+                self.emit_truncate_to_integer(destination, format, target, domain, argument);
+                Ok(())
+            }
+            other => Err(format!(
+                "unsupported Alpha NearestIeeeFloatArithmetic operation {other:?}"
+            )),
+        }
+    }
+}
