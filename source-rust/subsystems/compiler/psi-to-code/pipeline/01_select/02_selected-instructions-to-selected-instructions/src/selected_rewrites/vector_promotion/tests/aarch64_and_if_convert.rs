@@ -13016,7 +13016,10 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
             );
             assert_eq!(
                 insts[5].kind,
-                SelectedInstructionKind::PackedStore128Pair { byte_offset: 0 }
+                SelectedInstructionKind::PackedStore128Pair {
+                    byte_offset: 0,
+                    streaming: false
+                }
             );
             // 4. Aliasing external store prevented pairing of Load64(24) and Load64(32)
             assert_eq!(
@@ -13238,7 +13241,10 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
         kinds,
         vec![
             SelectedInstructionKind::PackedLoad128Pair { byte_offset: 16 },
-            SelectedInstructionKind::PackedStore128Pair { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore128Pair {
+                byte_offset: 0,
+                streaming: false
+            },
             SelectedInstructionKind::PackedStore128FramePair {
                 slot,
                 byte_offset: 0,
