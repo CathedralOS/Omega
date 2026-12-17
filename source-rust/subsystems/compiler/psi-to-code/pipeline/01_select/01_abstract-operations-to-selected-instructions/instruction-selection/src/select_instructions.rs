@@ -42,6 +42,10 @@ pub fn select_instructions(
         .target_rules
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
+    bound.allow_auto_vectorize = program
+        .target_rules
+        .selections()
+        .contains(optimization_core::Optimization::AutoVectorize);
     bound.scaled_loads = true;
     if target.target.architecture == target::Architecture::X86_64 {
         let features = semantic.admission.x86_features();

@@ -140,6 +140,8 @@ fn validate_frame_protocol_application(
         &fixture_controls(source, physical),
         None,
         None,
+        true,
+        false,
         candidate,
     )
 }
@@ -672,7 +674,7 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             let branch = &application.fragments.functions[0].blocks[0].instructions[0];
             check_published_branch_bytes(
                 &application.fragments,
-                &super::prepare_branch_origins(&source, &fixture_controls(&source, physical))
+                &super::prepare_branch_origins(&source, &fixture_controls(&source, physical), true)
                     .unwrap(),
                 source.entry,
                 branch,
@@ -1165,7 +1167,7 @@ fn placed_cbnz_preserves_the_encoded_register_and_backward_target() {
     let application =
         apply_frame_protocol_to_fragments(&source, &aarch64_protocol(source.entry), physical)
             .unwrap();
-    let origins = super::prepare_branch_origins(&source, &controls).unwrap();
+    let origins = super::prepare_branch_origins(&source, &controls, true).unwrap();
     let function = application.fragments.function(source.entry).unwrap();
     let placed = &function.blocks[1].instructions[0];
     let displacement =
@@ -1187,7 +1189,7 @@ fn current_branch_readback_refuses_changed_targets_bytes_and_rosters() {
         apply_and_decode_aarch64_branch(&source, &AARCH64_CONDITIONALS[0], false);
     let physical = isa_aarch64::validated_aarch64_physical_register_model();
     let origins =
-        super::prepare_branch_origins(&source, &fixture_controls(&source, physical)).unwrap();
+        super::prepare_branch_origins(&source, &fixture_controls(&source, physical), true).unwrap();
     let fragments = &application.fragments;
     let original = fragments.functions[0]
         .instructions()

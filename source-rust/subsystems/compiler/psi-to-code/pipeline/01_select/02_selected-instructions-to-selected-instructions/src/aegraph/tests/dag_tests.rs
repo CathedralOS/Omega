@@ -923,20 +923,62 @@ fn byte_extension_program(
 
 #[test]
 fn baseline_graph_uses_selected_ranges_only_when_the_word_fits() {
-    use selected_instructions::SelectedInstructionKind as Kind;
+    use crate::selected_rewrites::structural_rewrites::checks;
+    use optimization_core::{Optimization, OptimizationSelections};
+    use selected_instructions::{SelectedInstructionKind as Kind, StagedOptimizedCustodyCore};
 
     let target = NativeTarget::linux_x64();
-    let normalize = |copy_input, ranges| {
-        let (mut program, environment) = byte_extension_program(target, copy_input, ranges);
+    let required = [Kind::ZeroExtendU8, Kind::BitwiseNotI64];
+
+    // Empty selection must NOT run implicit aegraph extraction, leaving the
+    // redundant ZeroExtendU8 untouched even when the word fits in 0..=255.
+    for copy_input in [false, true] {
+        let input = u32::from(copy_input);
+        let (mut program, environment) =
+            byte_extension_program(target, copy_input, selected_input_range(input, 255));
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut program,
             &environment,
-            &optimization_core::OptimizationSelections::default(),
+            &OptimizationSelections::default(),
         )
         .unwrap();
         let normalized = program.plan.function(program.plan.entry).unwrap();
         selected_instructions::verify_selected_function_invariants(normalized).unwrap();
-        normalized.blocks[0]
+        let kinds = normalized.blocks[0]
+            .instructions
+            .iter()
+            .map(|row| row.kind)
+            .collect::<Vec<_>>();
+        let expected_untouched: &[Kind] = if copy_input {
+            &[Kind::CopyI64, Kind::ZeroExtendU8, Kind::BitwiseNotI64]
+        } else {
+            &required
+        };
+        assert_eq!(kinds, expected_untouched);
+    }
+
+    // Explicit graph selection uses selected ranges only when the word fits.
+    let selections =
+        OptimizationSelections::new([Optimization::SelectedBoundedExactExtraction]).unwrap();
+    let run_graph = |copy_input, ranges| {
+        let (program, environment) = byte_extension_program(target, copy_input, ranges);
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target,
+            entry: program.plan.entry,
+            selection: optimization_core::OptimizationSelectionIdentity::from_bytes([4; 32]),
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let run = checks::run_structural_rewrites(&program, custody, &environment, &selections)
+            .unwrap()
+            .unwrap();
+        let output = run.output();
+        let rewritten = output.function(output.entry).unwrap();
+        selected_instructions::verify_selected_function_invariants(rewritten).unwrap();
+        rewritten.blocks[0]
             .instructions
             .iter()
             .map(|row| row.kind)
@@ -944,20 +986,19 @@ fn baseline_graph_uses_selected_ranges_only_when_the_word_fits() {
     };
     // The canonical copy of a call result can carry a word bound even
     // when the raw return register has none. Both paths must respect 256.
-    let required = [Kind::ZeroExtendU8, Kind::BitwiseNotI64];
     for copy_input in [false, true] {
         let input = u32::from(copy_input);
         assert_eq!(
-            normalize(copy_input, selected_input_range(input, 256)),
+            run_graph(copy_input, selected_input_range(input, 256)),
             required
         );
         assert_eq!(
-            normalize(copy_input, selected_input_range(input, 255)),
+            run_graph(copy_input, selected_input_range(input, 255)),
             [Kind::BitwiseNotI64]
         );
     }
     // A bound only on the extension's result says nothing about its input.
-    assert_eq!(normalize(false, selected_input_range(1, 255)), required);
+    assert_eq!(run_graph(false, selected_input_range(1, 255)), required);
 }
 
 #[test]
@@ -1066,34 +1107,72 @@ fn neighboring_extensions(
 
 #[test]
 fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
-    use selected_instructions::SelectedInstructionKind as Kind;
+    use crate::selected_rewrites::structural_rewrites::checks;
+    use optimization_core::{Optimization, OptimizationSelections};
+    use selected_instructions::{SelectedInstructionKind as Kind, StagedOptimizedCustodyCore};
 
+    let selections =
+        OptimizationSelections::new([Optimization::SelectedBoundedExactExtraction]).unwrap();
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         let (mut program, environment) = neighboring_extensions(target);
         let original = std::sync::Arc::clone(&program.plan);
+        // Empty selection skips aegraph, so both functions remain unchanged and
+        // keep their selected value ranges.
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut program,
             &environment,
-            &optimization_core::OptimizationSelections::default(),
+            &OptimizationSelections::default(),
         )
         .unwrap();
-        let rewritten = &program.plan.functions[0];
+        assert_eq!(
+            program.plan.functions[0].blocks[0].instructions.len(),
+            2,
+            "baseline addressing must not run implicit aegraph"
+        );
+        assert_eq!(
+            program
+                .plan
+                .contracts
+                .selected_value_ranges(program.plan.functions[0].machine),
+            Some(&selected_input_range(0, 255))
+        );
+        assert_eq!(
+            program.plan.contracts.selected_value_ranges(original.entry),
+            Some(&selected_input_range(0, 256))
+        );
+
+        // Explicit graph selection rewrites only function 0, dropping its ranges
+        // while keeping the unchanged entry function's ranges intact.
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target,
+            entry: program.plan.entry,
+            selection: optimization_core::OptimizationSelectionIdentity::from_bytes([5; 32]),
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let run = checks::run_structural_rewrites(&program, custody, &environment, &selections)
+            .unwrap()
+            .unwrap();
+        let output = run.output();
+        let rewritten = &output.functions[0];
         assert!(
             matches!(&rewritten.blocks[0].instructions[..], [row] if row.kind == Kind::BitwiseNotI64)
         );
         assert!(
-            program
-                .plan
+            output
                 .contracts
                 .selected_value_ranges(rewritten.machine)
                 .is_none()
         );
         assert_eq!(
-            program.plan.function(original.entry),
+            output.function(original.entry),
             original.function(original.entry)
         );
         assert_eq!(
-            program.plan.contracts.selected_value_ranges(original.entry),
+            output.contracts.selected_value_ranges(original.entry),
             Some(&selected_input_range(0, 256))
         );
     }

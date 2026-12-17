@@ -324,6 +324,14 @@ impl OptimizedMachineLayout {
             thread_direct_branches: self.threading.is_some(),
             relax_conditional_branches: self.relaxation.is_some(),
             elide_fallthrough_jumps: self.elision.is_some(),
+            pgo_block_layout: self
+                .selections
+                .selections()
+                .contains(optimization_core::Optimization::PgoBlockLayout),
+            post_alloc_peephole: self
+                .selections
+                .selections()
+                .contains(optimization_core::Optimization::PostAllocPeephole),
         }
     }
 

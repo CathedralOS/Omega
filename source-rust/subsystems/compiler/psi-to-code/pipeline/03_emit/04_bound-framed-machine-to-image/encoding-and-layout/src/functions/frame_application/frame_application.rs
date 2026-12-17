@@ -52,7 +52,15 @@ pub(crate) fn validate_function_fragment_frame_application(
     )
     .map_err(Realization)?;
     validate_resolved_function_fragments(program, staged.unframed()).map_err(Source)?;
-    let branches = prepare_branch_origins(staged.unframed(), &program.control_alternatives)?;
+    let selections = program.context.publication.selections();
+    let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
+    let run_post_alloc_peephole =
+        selections.contains(optimization_core::Optimization::PostAllocPeephole);
+    let branches = prepare_branch_origins(
+        staged.unframed(),
+        &program.control_alternatives,
+        run_pgo_layout,
+    )?;
     let expected = capture_placed_body_evidence(
         program,
         &staged.placed_body().code().frame_application,
@@ -68,6 +76,8 @@ pub(crate) fn validate_function_fragment_frame_application(
         &program.control_alternatives,
         Some(&program.frame),
         Some(&program.context.contracts),
+        run_pgo_layout,
+        run_post_alloc_peephole,
         staged.application(),
     )
 }
@@ -118,23 +128,34 @@ pub(super) fn capture_placed_body_evidence(
 pub(super) fn prepare_branch_origins(
     fragments: &FunctionFragmentEmissionPlan,
     controls: &[EncodedControlIndex],
+    run_pgo_layout: bool,
 ) -> Result<Vec<FunctionFrameBranchOrigins>, FunctionFragmentFrameApplicationError> {
     if fragments.functions.len() != controls.len() {
         return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
     }
-    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+    let pgo_profile = if run_pgo_layout {
+        crate::pgo_layout::PgoProfile::from_env()
+    } else {
+        crate::pgo_layout::PgoProfile::empty()
+    };
     fragments
         .functions
         .iter()
         .zip(controls)
         .map(|(function, controls)| {
-            let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
-                function,
-                fragments.target.architecture,
-                controls,
-                &pgo_profile,
-            )?;
-            Ok(branch_origins(&reordered, &resolved_controls))
+            if run_pgo_layout {
+                let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
+                    function,
+                    fragments.target.architecture,
+                    controls,
+                    &pgo_profile,
+                )?;
+                Ok(branch_origins(&reordered, &resolved_controls))
+            } else {
+                let resolved_controls =
+                    crate::pgo_layout::ResolvedControls::unchanged(controls.clone());
+                Ok(branch_origins(function, &resolved_controls))
+            }
         })
         .collect()
 }

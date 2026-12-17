@@ -50,6 +50,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     pub(crate) x86_wide_compare_exchange: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) allow_opportunistic_vector_registers: bool,
+    pub(crate) allow_auto_vectorize: bool,
 }
 
 impl<'input> BoundExecutionPlan<'input> {
@@ -88,6 +89,7 @@ impl<'input> BoundExecutionPlan<'input> {
             x86_wide_compare_exchange: false,
             allow_vector128_copy: true,
             allow_opportunistic_vector_registers: true,
+            allow_auto_vectorize: false,
         })
     }
 

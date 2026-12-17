@@ -57,7 +57,7 @@ particular blocks.
 | --- | --- | --- |
 | [Plan publication](optimize_selected_instructions.rs) after SIMD, addressing or a structural rewrite | An unchanged function keeps its table even when another function disappears or the list is rebuilt. | A changed or removed body loses its selected table. Reintroducing the body cannot restore that table. |
 | [Packed promotion](src/selected_rewrites/vector_promotion/vector_promotion.rs) before its internal graph pass | [Entry matching](src/aegraph/analysis/entry_ranges.rs) checks the complete parameter declaration apart from the compacted register number. | A different source value, type or ABI view prevents a match. This remap excludes instruction results and block refinements. |
-| [Graph extraction](src/aegraph/mod.rs) | Both baseline and explicit bounded search can use the selected ranges still valid at graph entry. A guard can narrow a single-definition word inside its own block. | Function-wide propagation runs before block refinements. Leaving the block restores the previous bound. |
+| [Graph extraction](src/aegraph/mod.rs) | Explicit graph selection (`SelectedBoundedExactExtraction`, `SelectedPlacementRevisiting`, `SelectedExtendedSearchBudget`, `SelectedRegionLookback`, or `SelectedPackedVectorPromotion`) can use the selected ranges still valid at graph entry. An empty selection does not run graph extraction. A guard can narrow a single-definition word inside its own block. | Function-wide propagation runs before block refinements. Leaving the block restores the previous bound. |
 
 The [regressions](src/aegraph/tests/dag_tests.rs) distinguish three ways a byte
 extension can disappear incorrectly. A proof on the extension's output says

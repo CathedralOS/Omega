@@ -1,12 +1,15 @@
 use super::*;
 use machine_code::{FunctionTargetFrameLayout, TargetFrameLayoutPlan};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
     controls: &[EncodedControlIndex],
     frame_plan: Option<&TargetFrameLayoutPlan>,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    run_pgo_layout: bool,
+    run_post_alloc_peephole: bool,
     candidate: &FunctionFragmentFrameApplication,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if source.target != protocol.target {
@@ -20,7 +23,11 @@ pub(crate) fn validate_frame_protocol_application(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+    let pgo_profile = if run_pgo_layout {
+        crate::pgo_layout::PgoProfile::from_env()
+    } else {
+        crate::pgo_layout::PgoProfile::empty()
+    };
     let mut frame_by_machine: Vec<_> = frame_plan
         .map(|plan| {
             plan.functions
@@ -74,6 +81,8 @@ pub(crate) fn validate_frame_protocol_application(
             &pgo_profile,
             frame_layout,
             is_checked_assembly,
+            run_pgo_layout,
+            run_post_alloc_peephole,
         )?;
     }
     if protocol.functions.len() != source.functions.len() {
@@ -141,10 +150,18 @@ fn validate_function(
     pgo_profile: &crate::pgo_layout::PgoProfile,
     frame_layout: Option<&FunctionTargetFrameLayout>,
     is_checked_assembly: bool,
+    run_pgo_layout: bool,
+    run_post_alloc_peephole: bool,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let (reordered, resolved_controls) =
-        crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?;
-    let source = if is_checked_assembly {
+    let (reordered, resolved_controls) = if run_pgo_layout {
+        crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?
+    } else {
+        (
+            source.clone(),
+            crate::pgo_layout::ResolvedControls::unchanged(controls.clone()),
+        )
+    };
+    let source = if !run_post_alloc_peephole || is_checked_assembly {
         reordered
     } else {
         crate::post_alloc_opt::replay_optimized_source(

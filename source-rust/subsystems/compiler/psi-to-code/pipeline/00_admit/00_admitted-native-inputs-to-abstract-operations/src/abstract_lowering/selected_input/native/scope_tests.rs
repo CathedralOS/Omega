@@ -132,6 +132,7 @@ fn abstract_call_keeps_the_suspension_site_supplied_by_psi() {
             None,
             None,
             None,
+            false,
         )
         .unwrap();
         assert!(matches!(
@@ -159,6 +160,7 @@ fn prepare_at(
         &[],
         &NativeExecutionSelection {
             x86_features: target::X86FeatureSet::EMPTY,
+            fuse_loops: false,
             scope: None,
             scalar_applications: None,
             providers: &[],
@@ -224,6 +226,7 @@ fn unit_identity_binds_admitted_values_and_target_even_when_the_body_is_identica
             &[],
             &NativeExecutionSelection {
                 x86_features: target::X86FeatureSet::EMPTY,
+                fuse_loops: false,
                 scope: None,
                 scalar_applications: Some(crate::abstract_lowering::NativeScalarApplications {
                     completed: &completed,

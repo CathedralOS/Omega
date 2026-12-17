@@ -6,7 +6,9 @@ vocabulary and the Omega catalog. Qualification saves the same comparison in
 credit for execution, semantic preservation, or optimality.
 The [optimization contract](../../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion)
 defines selection and promotion. All names are experimental. An empty
-selection retains baseline graph extraction and placement. See the
+selection runs no optional optimization passes (including graph extraction,
+loop fusion, auto-vectorization, PGO block layout, and post-allocation
+peepholes). See the
 [native search inventory](../../psi-to-code/optimization_inventory.md).
 There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 
@@ -84,6 +86,10 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedPlacementRevisiting` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedPlacementRevisiting` | Required |
 | `SelectedExtendedSearchBudget` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedExtendedSearchBudget` | Required |
 | `SelectedRegionLookback` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedRegionLookback` | Required |
+| `LoopFusion` | TargetOperations | Target-independent | Experimental | `--disable-optimization LoopFusion` | Required |
+| `AutoVectorize` | TargetOperations | Target-independent | Experimental | `--disable-optimization AutoVectorize` | Required |
+| `PgoBlockLayout` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PgoBlockLayout` | Required |
+| `PostAllocPeephole` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PostAllocPeephole` | Required |
 <!-- exact-rule-inventory:end -->
 
 Rows follow numeric tag order. The eight historical names marked `No executor`
