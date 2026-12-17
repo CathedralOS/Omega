@@ -21,7 +21,7 @@ public machine append_entry_identities(
 ) -> u64
     requires used <= reserved.length
     requires roots.length <= reserved.length - used
-    ensures result == used + roots.length
+    ensures used <= reserved.length && roots.length <= reserved.length - used && result == used + roots.length
     ensures result <= reserved.length
 {
     copy_root_identities(reserved, used, roots, 0u64);
