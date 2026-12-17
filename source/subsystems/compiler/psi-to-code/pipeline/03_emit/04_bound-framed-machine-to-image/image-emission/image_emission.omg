@@ -30,6 +30,12 @@ use {image_emission_runtime_scalar_custody}/runtime_scalar_custody.omg as ie_rsc
 use {image_emission_stack_and_custody}/stack_and_custody.omg as ie_sc;
 use {image_emission_stack_demand}/stack_demand.omg as ie_sd;
 use {image_emission_structural_validation}/structural_validation.omg as ie_sv;
+use attribution_and_receipts.omg as ie_ar;
+use callback_stack.omg as ie_cs;
+use final_image_targets.omg as ie_fit;
+use final_image_validation.omg as ie_fiv;
+use terminal_image_validation.omg as ie_tiv;
+use unwind_check.omg as ie_uw;
 
 public const IE_OK: u64 = 0u64;
 public const IE_ERR_TRANSPORT: u64 = 1u64;
@@ -416,4 +422,116 @@ public machine validate_stage04_image_emission_envelope(
             }
         }
     }
+}
+
+public machine ie_validate_attributions_canonical(
+    rows: @[|ie_ar|::SemanticAttributionRow],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    |ie_ar|::validate_attributions_canonical(rows, len)
+}
+
+public machine ie_dedup_callbacks(
+    input: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires out.length >= input.length
+    ensures result <= input.length
+{
+    |ie_cs|::dedup_callbacks(input, out)
+}
+
+public machine ie_validate_code_descriptor_targets(
+    addresses: @[|ie_fit|::CodeDescriptorAddressRow],
+    descriptors: @[|ie_fit|::CodeDescriptorRow],
+    cells: @[|ie_fit|::CodeDescriptorCellRow],
+    functions: @[|ie_fit|::ObjectFunctionRow],
+    ns_text_offset: u64,
+    ns_data_offset: u64,
+    text_address: u64,
+    data_address: u64,
+    final_text: @[u8],
+    final_data: @[u8]
+) -> u8 {
+    |ie_fit|::validate_code_descriptor_targets(
+        addresses,
+        descriptors,
+        cells,
+        functions,
+        ns_text_offset,
+        ns_data_offset,
+        text_address,
+        data_address,
+        final_text,
+        final_data
+    )
+}
+
+public machine ie_decode_x86_relative_target(
+    text_address: u64,
+    final_text: @[u8],
+    relocation_offset: u64
+) -> |ie_fiv|::TargetAddrResult {
+    |ie_fiv|::decode_x86_relative_target(text_address, final_text, relocation_offset)
+}
+
+public machine ie_validate_terminal_image(
+    input: @|ie_tiv|::TerminalImageValidationInput,
+    symbol_kinds: @[u8],
+    relocations: @[|ie_fit|::ObjectRelocationRow],
+    placed_regions: @[|ie_tiv|::PlacedExecutableRegionRow],
+    root_functions: @[|ie_fit|::ObjectFunctionRow],
+    private_functions: @[|ie_tiv|::PrivateFunctionValidationRow],
+    private_helpers: @[|ie_tiv|::PrivateHelperRow],
+    namespaces: @[|ie_tiv|::NamespaceTargetsSlice],
+    cd_addrs: @[|ie_fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|ie_fit|::CodeDescriptorRow],
+    cd_cells: @[|ie_fit|::CodeDescriptorCellRow],
+    nl_layouts: @[|ie_fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|ie_fit|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|ie_fit|::ByteLiteralAddressRow],
+    cb_calls: @[|ie_fit|::CallbackForeignCallRow],
+    cb_addrs: @[|ie_fit|::CallbackAddressRow],
+    all_fns: @[|ie_fit|::ObjectFunctionRow],
+    object_text: @[u8],
+    final_text: @[u8],
+    final_data: @[u8],
+    import_seen_scratch: @mutable [u8]
+) -> |ie_tiv|::TerminalImageValidationResult {
+    |ie_tiv|::validate_terminal_image(
+        input,
+        symbol_kinds,
+        relocations,
+        placed_regions,
+        root_functions,
+        private_functions,
+        private_helpers,
+        namespaces,
+        cd_addrs,
+        cd_descs,
+        cd_cells,
+        nl_layouts,
+        nl_reg_offsets,
+        nl_reg_lengths,
+        nl_addrs,
+        bl_addrs,
+        cb_calls,
+        cb_addrs,
+        all_fns,
+        object_text,
+        final_text,
+        final_data,
+        import_seen_scratch
+    )
+}
+
+public machine ie_compute_pe_text_rva(
+    text_address: u64,
+    image_base: u64
+) -> |ie_uw|::PeTextRvaResult {
+    |ie_uw|::compute_pe_text_rva(text_address, image_base)
 }

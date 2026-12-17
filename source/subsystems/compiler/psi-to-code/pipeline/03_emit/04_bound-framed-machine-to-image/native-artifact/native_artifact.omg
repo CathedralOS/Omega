@@ -14,6 +14,20 @@ use {native_artifact_physical_hashing_and_projection}/physical_hashing_and_proje
 use {native_artifact_provider_custody}/provider_custody.omg as prov_cust;
 use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
 use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
+use {wire}/hashes/digest_encoder.omg as na_de;
+use alpha.omg as na_alpha;
+use artifact_identity_v20.omg as na_aid;
+use component_description.omg as na_cd;
+use evidence.omg as na_ev;
+use fragment_and_receipt_publication.omg as na_frp;
+use hosted_builtins_and_settlement_identity.omg as na_hbsi;
+use native_artifact_replay.omg as na_nar;
+use package_publication.omg as na_pkgpub;
+use package_wasm_and_dynamic_elf.omg as na_pwd;
+use provider_execution.omg as na_pe;
+use provider_settlements.omg as na_ps;
+use publication_and_identities.omg as na_pi;
+use runtime_layout.omg as na_rl;
 
 public const ARTIFACT_OK: u64 = 0u64;
 public const ARTIFACT_ERR_ABI_MISMATCH: u64 = 1u64;
@@ -214,4 +228,95 @@ public machine admit_and_validate_native_artifact(
             }
         }
     }
+}
+
+public machine na_alpha_tape_file_name(
+) -> [u8; 18] {
+    |na_alpha|::alpha_tape_file_name()
+}
+
+public machine na_foreign_call_custody_digest(
+    enc: @mutable |na_de|::DomainDigestEncoder,
+    calls: @[|na_aid|::ForeignCallCustodyRow],
+    byte_pool: @[u8]
+) -> [u8; 32] {
+    |na_aid|::foreign_call_custody_digest(enc, calls, byte_pool)
+}
+
+public machine na_component_references_requirement(
+    called_requirements: @[u64],
+    candidates: @[|na_cd|::ProviderCandidateRow],
+    provider_type_id: u64,
+    requirement_id: u64
+) -> bool {
+    |na_cd|::component_references_requirement(called_requirements, candidates, provider_type_id, requirement_id)
+}
+
+public machine na_settlement_key_eq(
+    a: |na_ev|::SettlementKey,
+    b: |na_ev|::SettlementKey
+) -> bool {
+    |na_ev|::settlement_key_eq(a, b)
+}
+
+public machine na_is_local_single_component_filename(
+    name: @[u8]
+) -> bool {
+    |na_frp|::is_local_single_component_filename(name)
+}
+
+public machine na_hosted_builtin_supports_target(
+    target: |na_hbsi|::TargetIdentityDescriptor
+) -> bool {
+    |na_hbsi|::hosted_builtin_supports_target(target)
+}
+
+public machine na_terminal_psi_id_eq(
+    a: |na_nar|::TerminalPsiId,
+    b: |na_nar|::TerminalPsiId
+) -> bool {
+    |na_nar|::terminal_psi_id_eq(a, b)
+}
+
+public machine na_package_root_basename_matches(
+    package_root: @[u8],
+    application_name: @[u8]
+) -> bool {
+    |na_pkgpub|::package_root_basename_matches(package_root, application_name)
+}
+
+public machine na_validate_wasm_artifact_contents(
+    is_wasm_profile: bool,
+    is_wasi_p2_component: bool,
+    file_name: @[u8],
+    wasm_bytes: @[u8]
+) -> u8 {
+    |na_pwd|::validate_wasm_artifact_contents(is_wasm_profile, is_wasi_p2_component, file_name, wasm_bytes)
+}
+
+public machine na_req_spans_eq(
+    a: |na_pe|::ReqSpan,
+    b: |na_pe|::ReqSpan,
+    bytes: @[u8]
+) -> bool {
+    |na_pe|::req_spans_eq(a, b, bytes)
+}
+
+public machine na_is_supported_inplace_realization(
+    realization_kind: u8
+) -> bool {
+    |na_ps|::is_supported_inplace_realization(realization_kind)
+}
+
+public machine na_bytes32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |na_pi|::bytes32_eq(a, b)
+}
+
+public machine na_validate_unique_root_descriptors(
+    rows: @[|na_rl|::RootDescriptorKey]
+) -> bool {
+    |na_rl|::validate_unique_root_descriptors(rows)
 }

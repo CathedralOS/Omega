@@ -16,6 +16,7 @@ use loader_fixups.omg as mfix;
 use loader_mapping.omg as mmap;
 use emit_macho.omg as memit;
 use shared_component.omg as msc;
+use image_macho_entrypoints.omg as m_ep;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;
@@ -2143,4 +2144,64 @@ public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
     bufs.arm64_out[1u64] = 0u8;
     bufs.arm64_out[2u64] = 0u8;
     bufs.arm64_out[3u64] = 0u8;
+}
+
+public machine test_wired_all_image_macho_entrypoints(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. code_signature + exports + load_commands + plan + rebases
+    assert_true(|m_ep|::macho_align_up(17u64, 16u64) == 32u64);
+    assert_true(|m_ep|::macho_uleb128_encoded_len(0u64) == 1u64);
+    assert_true(|m_ep|::macho_uleb128_encoded_len(128u64) == 2u64);
+    assert_true(|m_ep|::macho_alignment_power(16u64) == 4u32);
+    assert_true(|m_ep|::macho_dylib_cmd_size(12u64) == 40u64);
+    mutable uleb_buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let uleb_end: u64 = |m_ep|::macho_write_uleb128(@mutable uleb_buf[..], 0u64, 128u64);
+    assert_true(uleb_end == 2u64 && uleb_buf[0u64] == 0x80u8 && uleb_buf[1u64] == 0x01u8);
+
+    // 2. isa
+    let isa_ok: u8 = |m_ep|::macho_isa_for_format(|tp|::FMT_MACHO, |tp|::ARCH_AARCH64);
+    let isa_bad: u8 = |m_ep|::macho_isa_for_format(|tp|::FMT_ELF, |tp|::ARCH_AARCH64);
+    assert_true(isa_ok == |misa|::MACHO_ISA_AARCH64 && isa_bad != |misa|::MACHO_ISA_AARCH64);
+
+    // 3. emit_macho + imports
+    let empty_syms: [|memit|::SymtabSymbolInput; 0] = [];
+    let sym_res: |memit|::SymtabBuildResult = |m_ep|::macho_build_symtab(
+        "",
+        @empty_syms[..],
+        false,
+        0x100000000u64,
+        0u64,
+        0u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(sym_res.status == |memit|::EMIT_OK && sym_res.nlist_len == 0u64);
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    let empty_libs: [|mimp|::TextSpan; 0] = [];
+    let dylib_res: |mimp|::DylibPlanResult = |m_ep|::macho_plan_dylib_roster(
+        libsys,
+        |mimp|::TextSpan { start: 0u64, len: libsys.length },
+        @empty_libs[..],
+        @mutable bufs.dylib_roster[..]
+    );
+    assert_true(dylib_res.status == |mimp|::IMPORT_OK && dylib_res.dylib_count == 1u64);
+
+    // 4. loader_fixups + loader_mapping + shared_component
+    let bad_img: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_bytes: [u8; 0] = [];
+    let empty_ptrs: [|mfix|::MachoRebasePointer; 0] = [];
+    let empty_imps: [|mfix|::MachoImportPointer; 0] = [];
+    assert_true(|m_ep|::macho_validate_loader_fixups(@bad_img[..], @empty_bytes[..], "", @empty_ptrs[..], @empty_imps[..], 2u8, @mutable bufs.fixup_scratch) != |mfix|::FIXUP_OK);
+    let lay: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        text_address: 0x100000000u64,
+        data_address: 0u64,
+        bss_address: 0u64
+    };
+    assert_true(|m_ep|::macho_validate_executable_mapping(@bad_img[..], lay, @empty_bytes[..], @empty_bytes[..], 0u64, |misa|::MACHO_ISA_AARCH64) != |mmap|::MAP_OK);
+    let empty_exports: [|msc|::MachoComponentExportInput; 0] = [];
+    assert_true(|m_ep|::macho_validate_component_exports("", @empty_exports[..], 16u64) != |msc|::SC_OK);
 }

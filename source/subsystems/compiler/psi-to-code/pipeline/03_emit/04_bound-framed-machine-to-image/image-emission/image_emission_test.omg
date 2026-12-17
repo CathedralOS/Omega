@@ -1971,3 +1971,95 @@ public machine test_validate_terminal_image_end_to_end(
     );
     require_ok(r_bl.status == |tiv|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |fit|::FIT_ERR_ADDRESS_MISMATCH);
 }
+
+public machine test_wired_all_image_emission_direct_modules(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // 1. attribution_and_receipts
+    let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
+    require_ok(|ie|::ie_validate_attributions_canonical(@empty_attr[..], 0u64));
+
+    // 2. callback_stack
+    let cb_in: [u64; 3] = [7u64, 7u64, 11u64];
+    mutable cb_out: [u64; 3] = [0u64, 0u64, 0u64];
+    let cb_n: u64 = |ie|::ie_dedup_callbacks(@cb_in[..], @mutable cb_out[..]);
+    require_ok(cb_n == 2u64 && cb_out[0u64] == 7u64 && cb_out[1u64] == 11u64);
+
+    // 3. final_image_targets
+    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
+    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
+    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
+    let empty_fns: [|fit|::ObjectFunctionRow; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+    require_ok(|ie|::ie_validate_code_descriptor_targets(
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_fns[..],
+        0u64,
+        0u64,
+        0x1000u64,
+        0x2000u64,
+        @empty_bytes[..],
+        @empty_bytes[..]
+    ) == |fit|::FIT_OK);
+
+    // 4. final_image_validation
+    let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
+    let tgt_ok: |fiv|::TargetAddrResult = |ie|::ie_decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
+    require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
+    require_ok(|ie|::ie_decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
+
+    // 5. terminal_image_validation (non-ordinary root fails closed with TIV_ERR_NOT_ORDINARY_ROOT)
+    mutable inp: |tiv|::TerminalImageValidationInput;
+    inp.is_ordinary_image_root = false;
+    let empty_relocs: [|fit|::ObjectRelocationRow; 0] = [];
+    let empty_placed: [|tiv|::PlacedExecutableRegionRow; 0] = [];
+    let empty_priv_fns: [|tiv|::PrivateFunctionValidationRow; 0] = [];
+    let empty_priv_helpers: [|tiv|::PrivateHelperRow; 0] = [];
+    let empty_ns: [|tiv|::NamespaceTargetsSlice; 0] = [];
+    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
+    let empty_bl_addrs: [|fit|::ByteLiteralAddressRow; 0] = [];
+    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
+    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
+    mutable seen: [u8; 1] = [0u8];
+    let tiv_res: |tiv|::TerminalImageValidationResult = |ie|::ie_validate_terminal_image(
+        @inp,
+        @empty_bytes[..],
+        @empty_relocs[..],
+        @empty_placed[..],
+        @empty_fns[..],
+        @empty_priv_fns[..],
+        @empty_priv_helpers[..],
+        @empty_ns[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @empty_bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @empty_fns[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable seen[..]
+    );
+    require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
+
+    // 6. unwind_check
+    let rva_ok: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x140001000u64, 0x140000000u64);
+    require_ok(rva_ok.status == |uw|::UW_OK && rva_ok.text_rva == 0x1000u32);
+    let rva_bad: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x1000u64, 0x140000000u64);
+    require_ok(rva_bad.status != |uw|::UW_OK);
+    let _touch_bufs: u64 = bufs.dedup_out.length;
+    require_ok(_touch_bufs > 0u64);
+}

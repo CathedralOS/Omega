@@ -1,0 +1,124 @@
+// Canonical entrypoint facade for `image_macho`, wiring all 11 direct Mach-O
+// modules (`code_signature`, `emit_macho`, `exports`, `imports`, `isa`,
+// `load_commands`, `loader_fixups`, `loader_mapping`, `plan`, `rebases`, and
+// `shared_component`).
+
+use code_signature.omg as im_cs;
+use emit_macho.omg as im_emit;
+use exports.omg as im_exp;
+use imports.omg as im_imp;
+use isa.omg as im_isa;
+use load_commands.omg as im_lc;
+use loader_fixups.omg as im_fix;
+use loader_mapping.omg as im_map;
+use plan.omg as im_plan;
+use rebases.omg as im_reb;
+use shared_component.omg as im_sc;
+
+public machine macho_align_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    ensures result >= value && result <= value + alignment
+{
+    |im_cs|::align_up(value, alignment)
+}
+
+public machine macho_build_symtab(
+    pool: @[u8],
+    symbols: @[|im_emit|::SymtabSymbolInput],
+    has_data: bool,
+    text_address: u64,
+    data_address: u64,
+    bss_address: u64,
+    out_nlists: @mutable [u8],
+    out_strtab: @mutable [u8]
+) -> |im_emit|::SymtabBuildResult
+    ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length
+{
+    |im_emit|::build_macho_symtab(pool, symbols, has_data, text_address, data_address, bss_address, out_nlists, out_strtab)
+}
+
+public machine macho_uleb128_encoded_len(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 10u64
+{
+    |im_exp|::uleb128_encoded_len(value)
+}
+
+public machine macho_plan_dylib_roster(
+    pool: @[u8],
+    libsystem_span: |im_imp|::TextSpan,
+    import_libraries: @[|im_imp|::TextSpan],
+    out_dylibs: @mutable [|im_imp|::TextSpan]
+) -> |im_imp|::DylibPlanResult
+    requires out_dylibs.length >= 15u64
+    ensures result.dylib_count <= 15u64
+{
+    |im_imp|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
+}
+
+public machine macho_isa_for_format(
+    object_format: u8,
+    architecture: u8
+) -> u8 {
+    |im_isa|::macho_isa_from_format(object_format, architecture)
+}
+
+public machine macho_alignment_power(
+    alignment: u64
+) -> u32 {
+    |im_lc|::alignment_power(alignment)
+}
+
+public machine macho_validate_loader_fixups(
+    bytes: @[u8],
+    final_data: @[u8],
+    pool: @[u8],
+    fixup_pointers: @[|im_fix|::MachoRebasePointer],
+    imports: @[|im_fix|::MachoImportPointer],
+    expected_data_segment: u8,
+    scratch: @mutable |im_fix|::FixupValidateScratch
+) -> u8 {
+    |im_fix|::validate_macho_loader_fixups_for_segment(bytes, final_data, pool, fixup_pointers, imports, expected_data_segment, scratch)
+}
+
+public machine macho_validate_executable_mapping(
+    bytes: @[u8],
+    layout: |im_map|::FinalImageLayout,
+    final_text: @[u8],
+    final_data: @[u8],
+    bss_bytes: u64,
+    isa: u8
+) -> u8 {
+    |im_map|::validate_macho_executable_mapping(bytes, layout, final_text, final_data, bss_bytes, isa)
+}
+
+public machine macho_dylib_cmd_size(
+    path_len: u64
+) -> u64
+    requires path_len <= 4096u64
+{
+    |im_plan|::macho_dylib_command_size(path_len)
+}
+
+public machine macho_write_uleb128(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    |im_reb|::write_uleb128(out, pos, value)
+}
+
+public machine macho_validate_component_exports(
+    pool: @[u8],
+    exports: @[|im_sc|::MachoComponentExportInput],
+    text_len: u64
+) -> u8 {
+    |im_sc|::validate_component_exports(pool, exports, text_len)
+}
