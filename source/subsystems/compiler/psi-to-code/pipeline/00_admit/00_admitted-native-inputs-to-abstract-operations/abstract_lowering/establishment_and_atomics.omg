@@ -339,3 +339,167 @@ public machine collapse_residency_edge(
         _ -> dedup_and_check_unknown_loop(facts, 0u64, 0u64, REACHING_INITIAL, 0u32)
     }
 }
+
+// =========================================================================
+// atomic_events.rs — event admission, residency split, and latest_write
+// =========================================================================
+
+public const ATOMIC_EVENT_LOAD: u8 = 0u8;
+public const ATOMIC_EVENT_STORE: u8 = 1u8;
+public const ATOMIC_EVENT_RMW: u8 = 2u8;
+public const ATOMIC_EVENT_SWAP: u8 = 3u8;
+public const ATOMIC_EVENT_CAS: u8 = 4u8;
+public const ATOMIC_EVENT_CAS_ONCE: u8 = 5u8;
+
+public const ATOMIC_ADMIT_OK: u8 = 0u8;
+public const ATOMIC_ADMIT_UNSUPPORTED_ROOT: u8 = 1u8;
+public const ATOMIC_ADMIT_MALFORMED: u8 = 2u8;
+
+public data AtomicAccessAdmitCheck [copy] {
+    has_root_type: bool;
+    has_leaf_scalar: bool;
+    leaf_scalar_id: u32;
+    event_kind: u8;
+    result_is_unit: bool;
+    result_is_scalar: bool;
+    result_scalar_id: u32;
+    result_is_plain_once_structural: bool;
+    once_outcome_cases_match: bool;
+    ordering_is_legal: bool;
+    custody_is_consistent: bool;
+}
+
+public data ResidencyEdgeSplit [copy] {
+    ok: bool;
+    has_reads_from: bool;
+    has_modification_after: bool;
+    edge: ResidencyEdgeSummary;
+}
+
+// 1:1 mirror of `atomic_events.rs::lower` event/result/ordering/custody admission.
+public machine admit_atomic_access_event(
+    check: AtomicAccessAdmitCheck
+) -> u8 {
+    match !check.has_root_type {
+        true -> ATOMIC_ADMIT_UNSUPPORTED_ROOT,
+        false ->
+            match !check.has_leaf_scalar {
+                true -> ATOMIC_ADMIT_MALFORMED,
+                false -> {
+                    let result_ok: bool = match check.event_kind {
+                        0u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
+                        1u8 -> check.result_is_unit,
+                        2u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
+                        3u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
+                        4u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
+                        5u8 -> check.result_is_plain_once_structural && check.once_outcome_cases_match,
+                        _ -> false
+                    };
+                    match result_ok && check.ordering_is_legal && check.custody_is_consistent {
+                        true -> ATOMIC_ADMIT_OK,
+                        false -> ATOMIC_ADMIT_MALFORMED
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 mirror of `atomic_events.rs::lower` lines 129-171 residency edge split.
+public machine split_atomic_residency_edges(
+    observes_resident: bool,
+    joins_modification_order: bool,
+    facts: @[ReachingFact]
+) -> ResidencyEdgeSplit {
+    let summary: ResidencyEdgeSummary = collapse_residency_edge(observes_resident || joins_modification_order, facts);
+    match summary.edge_kind == EDGE_ERROR {
+        true -> ResidencyEdgeSplit {
+                ok: false,
+                has_reads_from: false,
+                has_modification_after: false,
+                edge: summary
+            },
+        false ->
+            match summary.edge_kind == EDGE_NONE {
+                true -> ResidencyEdgeSplit {
+                        ok: true,
+                        has_reads_from: false,
+                        has_modification_after: false,
+                        edge: summary
+                    },
+                false -> ResidencyEdgeSplit {
+                        ok: true,
+                        has_reads_from: observes_resident,
+                        has_modification_after: joins_modification_order,
+                        edge: summary
+                    }
+            }
+    }
+}
+
+public const OP_CLASS_ATOMIC_ACCESS: u8 = 0u8;
+public const OP_CLASS_SCALAR_FIELD_STORE: u8 = 1u8;
+public const OP_CLASS_PURE_READ_OR_COPY: u8 = 2u8;
+public const OP_CLASS_OTHER: u8 = 3u8;
+
+public const LATEST_WRITE_NONE: u8 = 0u8;
+public const LATEST_WRITE_ATOMIC: u8 = 1u8;
+public const LATEST_WRITE_EFFECT: u8 = 2u8;
+public const LATEST_WRITE_UNKNOWN: u8 = 3u8;
+
+public data LatestWriteCheck [copy] {
+    op_id: u32;
+    op_class: u8;
+    produces_target_root: bool;
+    same_root: bool;
+    same_fields: bool;
+    modifies_resident: bool;
+    may_alias_other_root: bool;
+    target_has_referent: bool;
+    other_has_referent: bool;
+    store_target_resolved: bool;
+    fields_may_intersect: bool;
+    lends_or_aliases_root: bool;
+}
+
+public data LatestWriteOutcome [copy] {
+    kind: u8;
+    op_id: u32;
+}
+
+// 1:1 mirror of `atomic_events.rs::latest_write` interference classifier.
+public machine classify_latest_write(
+    check: LatestWriteCheck
+) -> LatestWriteOutcome {
+    match check.produces_target_root {
+        true -> LatestWriteOutcome { kind: LATEST_WRITE_EFFECT, op_id: check.op_id },
+        false ->
+            match check.op_class {
+                0u8 ->
+                    match check.same_root && check.same_fields && check.modifies_resident {
+                        true -> LatestWriteOutcome { kind: LATEST_WRITE_ATOMIC, op_id: check.op_id },
+                        false ->
+                            match check.modifies_resident && ((!check.same_root && check.may_alias_other_root) || (check.same_root && (check.target_has_referent
+                                    || check.other_has_referent))) {
+                                true -> LatestWriteOutcome { kind: LATEST_WRITE_EFFECT, op_id: check.op_id },
+                                false -> LatestWriteOutcome { kind: LATEST_WRITE_NONE, op_id: 0u32 }
+                            }
+                    },
+                1u8 ->
+                    match !check.store_target_resolved {
+                        true -> LatestWriteOutcome { kind: LATEST_WRITE_UNKNOWN, op_id: 0u32 },
+                        false ->
+                            match (!check.same_root && check.may_alias_other_root) || (check.same_root && (check.target_has_referent || check.other_has_referent
+                                    || check.fields_may_intersect)) {
+                                true -> LatestWriteOutcome { kind: LATEST_WRITE_EFFECT, op_id: check.op_id },
+                                false -> LatestWriteOutcome { kind: LATEST_WRITE_NONE, op_id: 0u32 }
+                            }
+                    },
+                2u8 -> LatestWriteOutcome { kind: LATEST_WRITE_NONE, op_id: 0u32 },
+                _ ->
+                    match check.lends_or_aliases_root {
+                        true -> LatestWriteOutcome { kind: LATEST_WRITE_EFFECT, op_id: check.op_id },
+                        false -> LatestWriteOutcome { kind: LATEST_WRITE_NONE, op_id: 0u32 }
+                    }
+            }
+    }
+}

@@ -188,3 +188,151 @@ public machine test_wired_abstract_lowering_subpackages()
     require_ok(|le|::al_access_admits_referent(1u8, 2u8));
     require_ok(!|le|::al_access_admits_referent(2u8, 1u8));
 }
+
+public machine test_atomic_access_event_admission_and_residency_edge_split()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    let base: |ea|::AtomicAccessAdmitCheck = |ea|::AtomicAccessAdmitCheck {
+        has_root_type: true,
+        has_leaf_scalar: true,
+        leaf_scalar_id: 8u32,
+        event_kind: |ea|::ATOMIC_EVENT_LOAD,
+        result_is_unit: false,
+        result_is_scalar: true,
+        result_scalar_id: 8u32,
+        result_is_plain_once_structural: false,
+        once_outcome_cases_match: false,
+        ordering_is_legal: true,
+        custody_is_consistent: true
+    };
+    require_ok(|ea|::admit_atomic_access_event(base) == |ea|::ATOMIC_ADMIT_OK);
+
+    // Missing root type reports UNSUPPORTED_ROOT; missing leaf or bad ordering/custody reports MALFORMED.
+    mutable missing_root: |ea|::AtomicAccessAdmitCheck = base;
+    missing_root.has_root_type = false;
+    require_ok(|ea|::admit_atomic_access_event(missing_root) == |ea|::ATOMIC_ADMIT_UNSUPPORTED_ROOT);
+
+    mutable bad_scalar: |ea|::AtomicAccessAdmitCheck = base;
+    bad_scalar.result_scalar_id = 4u32;
+    require_ok(|ea|::admit_atomic_access_event(bad_scalar) == |ea|::ATOMIC_ADMIT_MALFORMED);
+
+    mutable bad_order: |ea|::AtomicAccessAdmitCheck = base;
+    bad_order.ordering_is_legal = false;
+    require_ok(|ea|::admit_atomic_access_event(bad_order) == |ea|::ATOMIC_ADMIT_MALFORMED);
+
+    // Store requires Unit result.
+    mutable store_ok: |ea|::AtomicAccessAdmitCheck = base;
+    store_ok.event_kind = |ea|::ATOMIC_EVENT_STORE;
+    store_ok.result_is_unit = true;
+    store_ok.result_is_scalar = false;
+    require_ok(|ea|::admit_atomic_access_event(store_ok) == |ea|::ATOMIC_ADMIT_OK);
+    store_ok.result_is_unit = false;
+    require_ok(|ea|::admit_atomic_access_event(store_ok) == |ea|::ATOMIC_ADMIT_MALFORMED);
+
+    // CompareExchangeOnce requires plain structural outcome + matching cases + consistent custody.
+    mutable cas_once: |ea|::AtomicAccessAdmitCheck = base;
+    cas_once.event_kind = |ea|::ATOMIC_EVENT_CAS_ONCE;
+    cas_once.result_is_scalar = false;
+    cas_once.result_is_plain_once_structural = true;
+    cas_once.once_outcome_cases_match = true;
+    require_ok(|ea|::admit_atomic_access_event(cas_once) == |ea|::ATOMIC_ADMIT_OK);
+    cas_once.custody_is_consistent = false;
+    require_ok(|ea|::admit_atomic_access_event(cas_once) == |ea|::ATOMIC_ADMIT_MALFORMED);
+    cas_once.custody_is_consistent = true;
+    cas_once.once_outcome_cases_match = false;
+    require_ok(|ea|::admit_atomic_access_event(cas_once) == |ea|::ATOMIC_ADMIT_MALFORMED);
+
+    // Unknown event kind fails closed.
+    mutable bad_kind: |ea|::AtomicAccessAdmitCheck = base;
+    bad_kind.event_kind = 99u8;
+    require_ok(|ea|::admit_atomic_access_event(bad_kind) == |ea|::ATOMIC_ADMIT_MALFORMED);
+
+    // Residency edge split mirrors reads_from / modification_after assignment.
+    let single_write: [|ea|::ReachingFact; 1] = [|ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 42u32 }];
+    let s_neither: |ea|::ResidencyEdgeSplit = |ea|::split_atomic_residency_edges(false, false, @single_write[..]);
+    let s_load: |ea|::ResidencyEdgeSplit = |ea|::split_atomic_residency_edges(true, false, @single_write[..]);
+    let s_store: |ea|::ResidencyEdgeSplit = |ea|::split_atomic_residency_edges(false, true, @single_write[..]);
+    let s_rmw: |ea|::ResidencyEdgeSplit = |ea|::split_atomic_residency_edges(true, true, @single_write[..]);
+    let empty: [|ea|::ReachingFact; 0] = [];
+    let s_err: |ea|::ResidencyEdgeSplit = |ea|::split_atomic_residency_edges(true, false, @empty[..]);
+    require_ok(s_neither.ok && !s_neither.has_reads_from && !s_neither.has_modification_after && s_neither.edge.edge_kind == |ea|::EDGE_NONE);
+    require_ok(s_load.ok && s_load.has_reads_from && !s_load.has_modification_after && s_load.edge.edge_kind == |ea|::EDGE_WRITE && s_load.edge.single_op_id == 42u32);
+    require_ok(s_store.ok && !s_store.has_reads_from && s_store.has_modification_after && s_store.edge.edge_kind == |ea|::EDGE_WRITE);
+    require_ok(s_rmw.ok && s_rmw.has_reads_from && s_rmw.has_modification_after && s_rmw.edge.edge_kind == |ea|::EDGE_WRITE);
+    require_ok(!s_err.ok && !s_err.has_reads_from && !s_err.has_modification_after && s_err.edge.edge_kind == |ea|::EDGE_ERROR);
+}
+
+public machine test_atomic_latest_write_interference_classification()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    let zero: |ea|::LatestWriteCheck = |ea|::LatestWriteCheck {
+        op_id: 10u32,
+        op_class: |ea|::OP_CLASS_ATOMIC_ACCESS,
+        produces_target_root: false,
+        same_root: false,
+        same_fields: false,
+        modifies_resident: false,
+        may_alias_other_root: false,
+        target_has_referent: false,
+        other_has_referent: false,
+        store_target_resolved: true,
+        fields_may_intersect: false,
+        lends_or_aliases_root: false
+    };
+
+    // Producer of target root immediately yields Effect.
+    mutable producer: |ea|::LatestWriteCheck = zero;
+    producer.op_id = 11u32;
+    producer.produces_target_root = true;
+    let r_prod: |ea|::LatestWriteOutcome = |ea|::classify_latest_write(producer);
+    require_ok(r_prod.kind == |ea|::LATEST_WRITE_EFFECT && r_prod.op_id == 11u32);
+
+    // Modifying atomic on exact same root + fields yields Atomic; non-modifying load yields None.
+    mutable same_atomic: |ea|::LatestWriteCheck = zero;
+    same_atomic.op_id = 22u32;
+    same_atomic.same_root = true;
+    same_atomic.same_fields = true;
+    same_atomic.modifies_resident = true;
+    let r_atom: |ea|::LatestWriteOutcome = |ea|::classify_latest_write(same_atomic);
+    require_ok(r_atom.kind == |ea|::LATEST_WRITE_ATOMIC && r_atom.op_id == 22u32);
+    same_atomic.modifies_resident = false;
+    require_ok(|ea|::classify_latest_write(same_atomic).kind == |ea|::LATEST_WRITE_NONE);
+
+    // Modifying atomic on aliasing other root or same root through referent yields Effect.
+    mutable alias_atomic: |ea|::LatestWriteCheck = zero;
+    alias_atomic.op_id = 33u32;
+    alias_atomic.modifies_resident = true;
+    alias_atomic.may_alias_other_root = true;
+    let r_alias: |ea|::LatestWriteOutcome = |ea|::classify_latest_write(alias_atomic);
+    require_ok(r_alias.kind == |ea|::LATEST_WRITE_EFFECT && r_alias.op_id == 33u32);
+
+    // Scalar field store: unresolved target -> Unknown; disjoint same root -> None; intersecting -> Effect.
+    mutable fstore: |ea|::LatestWriteCheck = zero;
+    fstore.op_id = 44u32;
+    fstore.op_class = |ea|::OP_CLASS_SCALAR_FIELD_STORE;
+    fstore.same_root = true;
+    fstore.store_target_resolved = false;
+    require_ok(|ea|::classify_latest_write(fstore).kind == |ea|::LATEST_WRITE_UNKNOWN);
+    fstore.store_target_resolved = true;
+    require_ok(|ea|::classify_latest_write(fstore).kind == |ea|::LATEST_WRITE_NONE);
+    fstore.fields_may_intersect = true;
+    let r_fstore: |ea|::LatestWriteOutcome = |ea|::classify_latest_write(fstore);
+    require_ok(r_fstore.kind == |ea|::LATEST_WRITE_EFFECT && r_fstore.op_id == 44u32);
+
+    // Pure reads/copies never interfere; other lending ops yield Effect.
+    mutable pure_read: |ea|::LatestWriteCheck = zero;
+    pure_read.op_class = |ea|::OP_CLASS_PURE_READ_OR_COPY;
+    pure_read.lends_or_aliases_root = true;
+    require_ok(|ea|::classify_latest_write(pure_read).kind == |ea|::LATEST_WRITE_NONE);
+
+    mutable lending: |ea|::LatestWriteCheck = zero;
+    lending.op_id = 55u32;
+    lending.op_class = |ea|::OP_CLASS_OTHER;
+    lending.lends_or_aliases_root = true;
+    let r_lend: |ea|::LatestWriteOutcome = |ea|::classify_latest_write(lending);
+    require_ok(r_lend.kind == |ea|::LATEST_WRITE_EFFECT && r_lend.op_id == 55u32);
+    lending.lends_or_aliases_root = false;
+    require_ok(|ea|::classify_latest_write(lending).kind == |ea|::LATEST_WRITE_NONE);
+}
