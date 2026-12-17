@@ -1,0 +1,16 @@
+// Top-level package entrypoints wiring typed_trees_envelope (and transitively
+// typed_trees_entrypoints and all typed-trees modules) through one boundary.
+
+use typed_trees_envelope.omg as env;
+
+public machine typed_trees_envelope_ready(
+) -> bool {
+    |env|::typed_trees_envelope_ready()
+}
+
+public machine validate_typed_trees_envelope(
+    lhs_symbol: u64,
+    rhs_symbol: u64
+) -> |env|::TypedTreesEnvelopeResult {
+    |env|::validate_typed_trees_envelope(lhs_symbol, rhs_symbol)
+}

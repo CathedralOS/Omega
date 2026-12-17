@@ -1,0 +1,35 @@
+// Canonical package entrypoints wiring ingest, representations_envelope,
+// and source_to_psi_representations through one package boundary.
+
+use ingest.omg;
+use validation/representations_envelope.omg as rep_env;
+use validation/source_to_psi_representations.omg as s2p_rep;
+
+public machine representations_token_cursor_new(
+    end: u64
+) -> |ingest|::TokenCursor {
+    |ingest|::TokenCursor {
+        pos: 0u64,
+        end: end,
+        tokens_yielded: 0u32,
+        err: false,
+        err_pos: 0u64,
+        has_peek: false,
+        peek_kind: 0u16,
+        peek_start: 0u64,
+        peek_len: 0u64,
+        peek_next_pos: 0u64
+    }
+}
+
+public machine representations_is_valid_type_handle(
+    arena_index: u32,
+    generation: u32
+) -> bool {
+    |rep_env|::representations_is_valid_type_handle(arena_index, generation)
+}
+
+public machine representations_ready(
+) -> bool {
+    |s2p_rep|::source_to_psi_representations_ready()
+}

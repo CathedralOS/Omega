@@ -6,6 +6,7 @@ use {call_inlining}/copied_calls_audit.omg as ci_cca;
 use {call_inlining}/inlining_policy.omg as ci_ip;
 use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
 use selected_rewrites.omg as sr;
+use selected_rewrites_entrypoints.omg as sr_ep;
 use aegraph/aegraph_ranges.omg as ranges;
 use {operation_evidence}/value_ranges.omg as evidence;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -779,4 +780,5 @@ public machine test_selected_rewrites_cases()
     test_wired_stage02_structural_progress_and_call_inlining_facades();
     test_wired_stage02_direct_modules();
     test_stage02_wired_vector_promotion_facade();
+    require_ok(|sr_ep|::stage02_selected_address_mode_admitted(0u8, 8u32, 8u32));
 }

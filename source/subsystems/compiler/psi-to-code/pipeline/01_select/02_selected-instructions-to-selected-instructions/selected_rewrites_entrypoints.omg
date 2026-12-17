@@ -1,0 +1,14 @@
+// Canonical package entrypoints wiring selected_rewrites and all
+// aegraph/progress/analysis sibling modules through one package boundary.
+
+use selected_rewrites.omg as sr;
+
+public machine stage02_selected_address_mode_admitted(
+    arch: u8,
+    combined: u32,
+    scale: u32
+) -> bool
+    requires scale > 0u32
+{
+    |sr|::stage02_address_mode_admitted(arch, combined, scale)
+}

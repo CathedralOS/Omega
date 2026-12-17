@@ -1,5 +1,6 @@
 use typed_trees_envelope.omg as env;
 use typed_trees_entrypoints.omg as tte;
+use typed_trees_package_entrypoints.omg as tt_pkg_ep;
 use callables/calling_vocabulary.omg as cv;
 use definitions/domains/domain_aliases.omg as da;
 use definitions/machine_parameter_scope.omg as mps;
@@ -156,4 +157,9 @@ public machine test_wired_all_typed_trees_entrypoints()
     require_ok(|tte|::tte_to_set_insert(@mutable sym_set, 9u32) == 0u8);
     require_ok(|tte|::tte_to_set_contains(@sym_set, 9u32));
     require_ok(!|tte|::tte_to_set_contains(@sym_set, 10u32));
+
+    // Top-level package entrypoints wiring typed_trees_envelope.
+    require_ok(|tt_pkg_ep|::typed_trees_envelope_ready());
+    let env_ok: |env|::TypedTreesEnvelopeResult = |tt_pkg_ep|::validate_typed_trees_envelope(1u64, 2u64);
+    require_ok(env_ok.status == |env|::TT_OK && env_ok.checked_subpackages == 7u64);
 }
