@@ -825,7 +825,7 @@ machine call_result(
     let base: u64 = operation.result_value_id;
     transition {
         count <= 1 -> note_vreg_defined(state, base, false, false, 0),
-        plan.count != count || !|record|::unpack(plan, out, raw, base) -> false,
+        raw >= MAX_TRACKED_VREGS || plan.count != count || !|record|::unpack(plan, out, raw, base) -> false,
         _ -> {
             match plan.low_count < count && out.vreg_count <= raw + 1 {
                 true -> {
@@ -1342,16 +1342,18 @@ machine select_single_operation(
                                                                                                         true -> state.highest_vreg,
                                                                                                         false -> operation.result_value_id
                                                                                                     };
-                                                                                                    let emitted: bool = |word|::append(
+                                                                                                    let upper: u64 = match plan.low_count < plan.count {
+                                                                                                        true -> raw +| 1,
+                                                                                                        false -> 0
+                                                                                                    };
+                                                                                                    let emitted: bool = upper < MAX_TRACKED_VREGS
+                                                                                                        && |word|::append(
                                                                                                         out_selected,
                                                                                                         |selected_ir|::SelectedInstructionEntry {
                                                                                                             opcode: call_opcode,
                                                                                                             register_class: operation.register_class,
                                                                                                             destination_vreg: raw,
-                                                                                                            high_result_vreg: match plan.low_count < plan.count {
-                                                                                                                true -> raw + 1,
-                                                                                                                false -> 0
-                                                                                                            },
+                                                                                                            high_result_vreg: upper,
                                                                                                             call_target_id: operation.call_target_id,
                                                                                                             arguments: |selected_ir|::CallArgumentSpan {
                                                                                                                 start: first,
