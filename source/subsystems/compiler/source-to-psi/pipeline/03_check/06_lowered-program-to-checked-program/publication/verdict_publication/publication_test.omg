@@ -4,6 +4,7 @@
 
 use advisories_and_math.omg as am;
 use verdict_publication.omg as vp;
+use verdict_publication_entrypoints.omg as ep;
 
 public trait Stage06PublicationTests {
     machine run()
@@ -640,4 +641,41 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
     assert_true(ordered_blocks[1u64] == 64u64);
     assert_true(ordered_blocks[2u64] == 65u64);
     assert_true(ordered_blocks[3u64] == 130u64);
+}
+
+public machine test_verdict_publication_entrypoints_wiring()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    let adv: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_WARNING,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 2u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let err_diag: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: true,
+        span_id: 3u64,
+        message_id: 4u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let part: [|am|::DiagnosticSummary; 2] = [adv, err_diag];
+    mutable out: [|am|::DiagnosticSummary; 4] = [adv, adv, adv, adv];
+    let after_first: u64 = |ep|::publication_append_part_advisories(@part[..], @mutable out[..], 0u64);
+    assert_true(after_first == 2u64);
+    assert_true(|ep|::publication_append_part_advisories(@part[..], @mutable out[..], after_first) == 2u64);
+    assert_true(|ep|::publication_classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |vp|::PROV_GOAL_FORM);
+    assert_true(|ep|::publication_classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |vp|::PROV_NONE);
+    assert_true(|ep|::publication_reclassifies_as_optimization_recheck_defect(err_diag));
+    assert_true(!|ep|::publication_reclassifies_as_optimization_recheck_defect(adv));
+
+    let s0: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 };
+    let s1: |vp|::UniformArgSlot = |ep|::publication_merge_uniform_arg_slot(s0, true, 42u64);
+    assert_true(s1.state == |vp|::UNIFORM_ARG_SINGLE && s1.value_id == 42u64);
+    let s2: |vp|::UniformArgSlot = |ep|::publication_merge_uniform_arg_slot(s1, true, 43u64);
+    assert_true(s2.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
 }

@@ -1,0 +1,34 @@
+// Unified package entrypoints for Stage 06 verdict publication, advisory
+// aggregation, and mathematical carrier publishing.
+
+use advisories_and_math.omg as am;
+use verdict_publication.omg as vp;
+
+public machine publication_append_part_advisories(
+    part: @[|am|::DiagnosticSummary],
+    out: @mutable [|am|::DiagnosticSummary],
+    out_len: u64
+) -> u64 {
+    |am|::append_part_advisories(part, out, out_len)
+}
+
+public machine publication_classify_goal_form_provision(
+    cause: u64,
+    has_obligation: bool
+) -> u64 {
+    |vp|::classify_goal_form_provision(cause, has_obligation)
+}
+
+public machine publication_reclassifies_as_optimization_recheck_defect(
+    diag: |am|::DiagnosticSummary
+) -> bool {
+    |vp|::reclassifies_as_optimization_recheck_defect(diag)
+}
+
+public machine publication_merge_uniform_arg_slot(
+    current_slot: |vp|::UniformArgSlot,
+    has_arg: bool,
+    incoming_value_id: u64
+) -> |vp|::UniformArgSlot {
+    |vp|::merge_uniform_arg_slot(current_slot, has_arg, incoming_value_id)
+}

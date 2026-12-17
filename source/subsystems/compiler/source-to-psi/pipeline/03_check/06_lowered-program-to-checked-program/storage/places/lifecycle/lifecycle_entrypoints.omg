@@ -1,0 +1,41 @@
+// Unified package entrypoints for Stage 06 storage lifecycle cleanup,
+// touch/effect classification, and owned-cleanup refusal routing.
+
+use cleanup.omg as cln;
+use effects.omg as eff;
+use owned_cleanup.omg as owned;
+
+public machine lifecycle_cleanup_write_ends(
+    asked: u64,
+    watched: |cln|::BackingPlace,
+    written: |cln|::BackingPlace,
+    segments: @[|cln|::PathSeg]
+) -> bool {
+    |cln|::cleanup_write_ends(asked, watched, written, segments)
+}
+
+public machine lifecycle_classify_operation_touch(
+    input: |eff|::OperationTouchInput,
+    op_has_invocation: @[bool]
+) -> |eff|::OperationTouchDecision {
+    |eff|::classify_operation_touch(input, op_has_invocation)
+}
+
+public machine lifecycle_classify_cleanup_action_touch(
+    input: |eff|::CleanupActionTouchInput
+) -> |eff|::OperationTouchDecision {
+    |eff|::classify_cleanup_action_touch(input)
+}
+
+public machine lifecycle_descriptor_graph_refusal_reason(
+    error_kind: u64,
+    detail_code: u64
+) -> u64 {
+    |owned|::descriptor_graph_refusal_reason(error_kind, detail_code)
+}
+
+public machine lifecycle_storage_family_refusal_reason(
+    detail_code: u64
+) -> u64 {
+    |owned|::storage_family_refusal_reason(detail_code)
+}

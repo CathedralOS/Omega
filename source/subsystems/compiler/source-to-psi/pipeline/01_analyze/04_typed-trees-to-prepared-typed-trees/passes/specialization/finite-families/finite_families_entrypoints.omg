@@ -1,0 +1,26 @@
+// Unified package entrypoints for Stage 04 finite-family specialization and
+// dispatch lowering.
+
+use finite_families.omg as ff;
+use dispatch_and_lowering.omg as dl;
+
+public machine finite_families_identity_key_hash(
+    bytes: @[u8]
+) -> u64 {
+    |ff|::identity_key_hash(bytes)
+}
+
+public machine finite_families_plan_dispatch_lifetime_merge(
+    free_lifetime_count: u64,
+    declared_lifetime_count: u64
+) -> |dl|::DispatchLifetimeMergePlan {
+    |dl|::plan_dispatch_lifetime_merge(free_lifetime_count, declared_lifetime_count)
+}
+
+public machine finite_families_can_rewrite_machine_value_entry(
+    is_machine_value: bool,
+    has_callable_contract: bool,
+    is_lowered_family: bool
+) -> bool {
+    |dl|::can_rewrite_machine_value_entry(is_machine_value, has_callable_contract, is_lowered_family)
+}

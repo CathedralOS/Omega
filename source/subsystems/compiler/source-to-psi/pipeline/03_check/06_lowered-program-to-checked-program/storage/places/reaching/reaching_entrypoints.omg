@@ -1,0 +1,34 @@
+// Unified package entrypoints for Stage 06 storage reaching-definition
+// lattice, equation solver predicates, and provenance lookups.
+
+use lattice_and_solver.omg as lat;
+use provenance.omg as prov;
+
+public machine reaching_reached_merge(
+    left: |lat|::Reached,
+    right: |lat|::Reached
+) -> |lat|::Reached {
+    |lat|::reached_merge(left, right)
+}
+
+public machine reaching_boundary_merge(
+    left: |lat|::BoundaryDepth,
+    right: |lat|::BoundaryDepth
+) -> |lat|::BoundaryDepth {
+    |lat|::boundary_merge(left, right)
+}
+
+public machine reaching_named_case_lookup(
+    names: @[|prov|::CaseNameEntry],
+    place_id: u64,
+    after_op: u64
+) -> |lat|::Reached {
+    |prov|::named_case_lookup(names, place_id, after_op)
+}
+
+public machine reaching_current_extent(
+    producer_owner_block: u64,
+    crossed_entries: @[bool]
+) -> bool {
+    |prov|::current_extent(producer_owner_block, crossed_entries)
+}

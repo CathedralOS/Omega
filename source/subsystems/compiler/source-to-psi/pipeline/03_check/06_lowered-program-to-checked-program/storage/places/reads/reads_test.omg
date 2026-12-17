@@ -3,6 +3,7 @@
 
 use selectors_and_extents.omg as sel;
 use observations.omg as obs;
+use reads_entrypoints.omg as ep;
 
 public trait StorageReadsTests {
     machine run()
@@ -482,4 +483,62 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         @mutable pending[..],
         32u64
     ));
+}
+
+public machine test_reads_entrypoints_wiring()
+    satisfies StorageReadsTests::run
+    crashes? Trap
+{
+    let single_leaf: |sel|::ValueOriginInfo = |sel|::ValueOriginInfo {
+        origin_kind: |sel|::ORIGIN_MACHINE_PARAM,
+        owner_block: 0u64,
+        in_cycle: false,
+        has_expanded_expr: false,
+        expanded_is_literal: false,
+        expanded_literal: 0u64,
+        expanded_is_value: false,
+        expanded_value_id: 0u64,
+        expanded_expr_hash: 0u64,
+        expanded_leaves_single_activation: false
+    };
+    let cycle_leaf: |sel|::ValueOriginInfo = |sel|::ValueOriginInfo {
+        origin_kind: |sel|::ORIGIN_OPERATION,
+        owner_block: 1u64,
+        in_cycle: true,
+        has_expanded_expr: false,
+        expanded_is_literal: false,
+        expanded_literal: 0u64,
+        expanded_is_value: false,
+        expanded_value_id: 0u64,
+        expanded_expr_hash: 0u64,
+        expanded_leaves_single_activation: false
+    };
+    assert_true(|ep|::reads_is_single_activation_leaf(single_leaf));
+    assert_true(!|ep|::reads_is_single_activation_leaf(cycle_leaf));
+
+    let c1: |sel|::ReadCoordinate = |sel|::ReadCoordinate { kind: |sel|::SEG_FIELD, payload: 2u64 };
+    let c2: |sel|::ReadCoordinate = |sel|::ReadCoordinate { kind: |sel|::SEG_FIELD, payload: 3u64 };
+    assert_true(|ep|::reads_coordinate_eq(c1, c1));
+    assert_true(!|ep|::reads_coordinate_eq(c1, c2));
+
+    let place_read: |obs|::ReadSourceInput = |obs|::ReadSourceInput {
+        has_read_leaf: true,
+        has_indexed_view: false,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    };
+    let empty_read: |obs|::ReadSourceInput = |obs|::ReadSourceInput {
+        has_read_leaf: false,
+        has_indexed_view: false,
+        view_is_store: false,
+        view_is_wide_byte: false,
+        is_provider_referent: false,
+        view_has_provider_origin: false,
+        view_has_nonempty_payload_origins: false
+    };
+    assert_true(|ep|::reads_classify_recordable_read(place_read) == |obs|::READ_SRC_PLACE);
+    assert_true(|ep|::reads_classify_recordable_read(empty_read) == |obs|::READ_SRC_NONE);
 }
