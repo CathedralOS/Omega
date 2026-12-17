@@ -48,7 +48,7 @@ machine require_true(
     }
 }
 
-machine test_inline_fast_path_zero_spill(
+public machine test_inline_fast_path_zero_spill(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -85,7 +85,7 @@ machine test_inline_fast_path_zero_spill(
     require_true(pool.used_limbs == 0u64 && pool.spill_count == 0u64 && !pool.capacity_exceeded);
 }
 
-machine test_spill_boundary_demotion_and_fail_closed_interop(
+public machine test_spill_boundary_demotion_and_fail_closed_interop(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -181,7 +181,7 @@ machine test_spill_boundary_demotion_and_fail_closed_interop(
     require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_canonical_words(false, @bad_words[..], @mutable bufs.storage[..], @mutable pool)));
 }
 
-machine test_spilled_mul_and_div(
+public machine test_spilled_mul_and_div(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -206,7 +206,7 @@ machine test_spilled_mul_and_div(
     require_true(div2.ok && |bn|::bi_eq(div2.q, factor_b) && |bs|::bi_is_inline(div2.r) && |bn|::bi_eq(div2.r, rem_val));
 }
 
-machine test_spilled_gcd(
+public machine test_spilled_gcd(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -227,7 +227,7 @@ machine test_spilled_gcd(
     require_true(|bs|::bi_spill_eq(gcd_3_5, p1200, @bufs.storage[..]));
 }
 
-machine test_spilled_pow10_and_decimal(
+public machine test_spilled_pow10_and_decimal(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -269,7 +269,7 @@ machine test_spilled_pow10_and_decimal(
     }
 }
 
-machine test_growable_spill_slice_migration(
+public machine test_growable_spill_slice_migration(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
@@ -300,7 +300,7 @@ machine test_growable_spill_slice_migration(
     require_true(|bs|::bi_spill_bit_length(p2048, @bufs.storage[..]) == 2049u64);
 }
 
-machine test_spilled_rational_and_f64_subnormal_round_trip(
+public machine test_spilled_rational_and_f64_subnormal_round_trip(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run

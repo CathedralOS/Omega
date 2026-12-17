@@ -76,7 +76,7 @@ machine bytes_equal(
     }
 }
 
-machine test_bigint_ring_shifts_bitwise_and_narrowing(
+public machine test_bigint_ring_shifts_bitwise_and_narrowing(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
@@ -156,7 +156,7 @@ machine test_bigint_ring_shifts_bitwise_and_narrowing(
     require_true(|bo|::bi_bitwise(|bn|::bi_from_u64(1u64), |bn|::bi_from_u64(2u64), 3u8).overflow != 0);
 }
 
-machine test_bigint_decimal_and_radix_round_trips(
+public machine test_bigint_decimal_and_radix_round_trips(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
@@ -208,7 +208,7 @@ machine test_bigint_decimal_and_radix_round_trips(
     ));
 }
 
-machine test_rational_exact_arithmetic_and_display(
+public machine test_rational_exact_arithmetic_and_display(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
@@ -249,7 +249,7 @@ machine test_rational_exact_arithmetic_and_display(
     require_true(rdec.ok && bytes_equal(@bufs.out[..], rdec.out_len, "5/4"));
 }
 
-machine test_rational_ieee_rounding_and_exact_float(
+public machine test_rational_ieee_rounding_and_exact_float(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
@@ -305,7 +305,7 @@ machine test_rational_ieee_rounding_and_exact_float(
     require_true(|bn|::ef_equal_value(ef_z.value, ef_nz.value));
 }
 
-machine test_canonical_words_u128_parts_and_same_den_fast_paths(
+public machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
@@ -431,7 +431,7 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 2u8), |bn|::bi_from_u64(6u64)));
 }
 
-machine test_shifted_magnitude_comparison(
+public machine test_shifted_magnitude_comparison(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
