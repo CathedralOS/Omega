@@ -22,6 +22,7 @@ enum Scope<'a> {
     Data(
         &'a PackageReviewNominalIdentity,
         &'a DataDefinition,
+        syntax_trees::item::ItemHandle,
         &'a SourceMap,
     ),
     Callable(&'a State, PackageReviewContractKind, &'a SourceMap),
@@ -31,9 +32,10 @@ pub(super) fn invariants(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     identity: &PackageReviewNominalIdentity,
+    owner: syntax_trees::item::ItemHandle,
     data: &DataDefinition,
 ) -> Result<Vec<Fact>, Vec<Diagnostic>> {
-    let scope = Scope::Data(identity, data, files);
+    let scope = Scope::Data(identity, data, owner, files);
     let mut facts = declarations
         .syntax
         .ast
@@ -120,7 +122,7 @@ impl Scope<'_> {
         };
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
-        if let (Scope::Data(_, _, files), ExpressionNode::Call(call)) =
+        if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
             (self, ast.expressions.expression(*handle))
         {
             return self.predicate_call(declarations, files, *handle, call);
@@ -139,6 +141,49 @@ impl Scope<'_> {
             return Err(unavailable("the complete predicate tree"));
         }
         let syntax = &declarations.syntax;
+        if let (Scope::Data(identity, data, owner, _), ExpressionNode::Membership(test)) =
+            (self, syntax.ast.expressions.expression(handle))
+        {
+            let incomplete = || unavailable("the resolved case of the invariant subject");
+            let ast = &syntax.ast;
+            let ExpressionNode::Name {
+                members,
+                application: None,
+            } = ast.expressions.expression(test.value)
+            else {
+                return Err(incomplete());
+            };
+            if !matches!(ast.expressions.identifier_path_members(*members), [subject] if subject.as_str(ast) == "self")
+                || !test.domain_arguments.is_empty()
+            {
+                return Err(incomplete());
+            }
+            let (parent, ordinal) = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, handle)
+                .and_then(|symbol| syntax.resolved.variant_owner(symbol))
+                .ok_or_else(incomplete)?;
+            if syntax.resolved.item_symbol(&syntax.dense_index, *owner) != Some(parent) {
+                return Err(incomplete());
+            }
+            let variant = ast
+                .items
+                .data_members(data.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    _ => None,
+                })
+                .nth(ordinal as usize)
+                .ok_or_else(incomplete)?;
+            let mut case = (*identity).clone();
+            case.path.push_str("::");
+            case.path.push_str(variant.name.as_str(ast));
+            return Ok(Expression::CaseMembership {
+                subject: Box::new(Expression::DomainSubject),
+                case,
+            });
+        }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
             if matches!(
                 syntax.ast.expressions.expression(handle),
@@ -487,34 +532,48 @@ impl Scope<'_> {
             _ => return Err(unavailable("a checked predicate operand")),
         };
         match self {
-            Scope::Data(identity, data, _) => {
+            Scope::Data(identity, data, _, _) => {
                 let field_name = match member {
                     Some((Some("self"), field)) => Some(field),
                     None => name(handle),
                     _ => None,
                 }
                 .ok_or_else(|| unavailable("the invariant receiver"))?;
-                let mut fields =
-                    ast.items
-                        .data_members(data.members)
-                        .iter()
-                        .filter_map(|declaration| match declaration {
-                            DataMember::Field(field) if field.name.as_str(ast) == field_name => {
-                                Some(field)
-                            }
-                            _ => None,
-                        });
-                let (Some(field), None) = (fields.next(), fields.next()) else {
+                // An unqualified field needs one owner across the entire sum.
+                // A repeated payload name requires separate refinement evidence.
+                let mut fields = ast
+                    .items
+                    .data_members(data.members)
+                    .iter()
+                    .flat_map(|declaration| {
+                        let (case, fields) = match declaration {
+                            DataMember::Field(field) => (None, std::slice::from_ref(field)),
+                            DataMember::Variant(variant) => (
+                                Some(variant.name.as_str(ast)),
+                                ast.items.data_payload_fields(variant.payload),
+                            ),
+                            DataMember::Retired(_) => (None, &[][..]),
+                        };
+                        fields.iter().map(move |field| (case, field))
+                    })
+                    .filter(|(_, field)| field.name.as_str(ast) == field_name);
+                let (Some((case, field)), None) = (fields.next(), fields.next()) else {
                     return Err(unavailable("the invariant field on its exact owner"));
                 };
-                let mut member = (*identity).clone();
+                let case_variant = case.map(|name| {
+                    let mut variant = (*identity).clone();
+                    variant.path.push_str("::");
+                    variant.path.push_str(name);
+                    variant
+                });
+                let mut member = case_variant.as_ref().unwrap_or(identity).clone();
                 member.path.push_str("::");
                 member.path.push_str(field_name);
                 Ok((
                     Expression::Member {
                         receiver: Box::new(Expression::DomainSubject),
                         member,
-                        case_variant: None,
+                        case_variant,
                     },
                     comparison_scalar(declarations, field.type_reference)?,
                 ))

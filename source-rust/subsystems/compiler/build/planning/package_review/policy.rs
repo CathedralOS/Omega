@@ -207,7 +207,7 @@ pub(super) fn project(
                     cleanups.push((owner, symbol, data.is_public.then_some(public_data.len())));
                 }
                 if data.is_public {
-                    public_data.push(data_shape(declarations, files, identity, data)?);
+                    public_data.push(data_shape(declarations, files, identity, handle, data)?);
                 }
             }
             Item::Const(value) if !value.declaration.is_public => {}
@@ -600,6 +600,7 @@ fn data_shape(
     declarations: &PackageDeclarations,
     files: &source_compiler::representations::source_inputs::SourceMap,
     identity: PackageReviewNominalIdentity,
+    owner: syntax_trees::item::ItemHandle,
     definition: &syntax_trees::item::DataDefinition,
 ) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
     use syntax_trees::item::{DataField, DataMember};
@@ -614,7 +615,8 @@ fn data_shape(
             identity.path
         )));
     }
-    let invariants = super::contracts::invariants(declarations, files, &identity, definition)?;
+    let invariants =
+        super::contracts::invariants(declarations, files, &identity, owner, definition)?;
     let syntax = &declarations.syntax.ast;
     let field = |field: &DataField| {
         if field.mathematical_type.is_some() {
