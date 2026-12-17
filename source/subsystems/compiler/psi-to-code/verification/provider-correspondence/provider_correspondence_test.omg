@@ -3,6 +3,9 @@
 // and root-grant plan matching.
 
 use {compiler_foundation}/graphs/reach.omg;
+use {backend_direct_boundaries}/scoped_selection.omg as db_scoped;
+use {backend_direct_boundaries}/bindings.omg as db_bindings;
+use {backend_direct_boundaries}/schemas.omg as db_schemas;
 use scoped_selection.omg as ss;
 use installation_reach.omg as ir;
 use provider_grants.omg as pg;
@@ -10,6 +13,7 @@ use provider_grants.omg as pg;
 public data CorrespondenceBufs {
     ws: |reach|::ReachWorkspace;
     scratch_deps: [u32; 64];
+    scoped_scratch: |db_scoped|::ScopedSelectionScratch;
 }
 
 public trait ProviderCorrespondenceTests {
@@ -305,4 +309,132 @@ public machine test_later_owner_wins_but_third_plan_cannot_choose_between_publis
         @mutable buffers.scratch_deps[..]
     );
     require_true(foreign.status == |reach|::REACH_ERR_UNRESOLVED && foreign.unresolved_count == 1);
+}
+
+public machine test_direct_boundaries_selection_and_terminal_binding(
+    buffers: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+{
+    mutable empty_b: [|db_schemas|::BoundaryDeclInput; 1];
+    mutable empty_s: [|db_schemas|::ServiceDeclInput; 1];
+    mutable empty_u64: [u64; 1];
+    mutable empty_ts: [|db_bindings|::TerminalServiceSchemaSpec; 1];
+    mutable empty_sm: [|db_bindings|::SchemaMethodEntry; 1];
+    mutable empty_ca: [|db_bindings|::CallingAppEntry; 1];
+    mutable empty_abi: [|db_bindings|::CallingAbiSpec; 1];
+    mutable empty_fe: [|db_bindings|::FloatTargetEntry; 1];
+    mutable empty_leaves: [|db_bindings|::DirectBoundaryLeafSpec; 1];
+
+    // Positive: matching receipt tags attach cleanly (`SCOPED_OK`).
+    let ok_outcome: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        @empty_b[0u64..0u64],
+        @empty_s[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_ts[0u64..0u64],
+        @empty_sm[0u64..0u64],
+        @empty_ca[0u64..0u64],
+        @empty_abi[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_fe[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_leaves[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable buffers.scoped_scratch
+    );
+    require_true(ok_outcome.status == |db_scoped|::SCOPED_OK && ok_outcome.attachment_status == |db_scoped|::SCOPED_OK && ok_outcome.receipt.selected_direct_count == 0u64);
+
+    // Negative 1: mismatched module/source/leaves/reach attachment tags fail closed (`SCOPED_ERR_ATTACHMENT_MISMATCH`).
+    let bad_attach: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        11u64,
+        20u64,
+        30u64,
+        40u64,
+        @empty_b[0u64..0u64],
+        @empty_s[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_ts[0u64..0u64],
+        @empty_sm[0u64..0u64],
+        @empty_ca[0u64..0u64],
+        @empty_abi[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_fe[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_leaves[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable buffers.scoped_scratch
+    );
+    require_true(bad_attach.status == |db_scoped|::SCOPED_ERR_ATTACHMENT_MISMATCH && bad_attach.attachment_status == |db_scoped|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+
+    // Negative 2: extra nominee over zero leaves fails closed (`SCOPED_ERR_NOMINEES_EXTRA`).
+    let extra_nom: [u64; 1] = [0u64];
+    let extra_outcome: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        @empty_b[0u64..0u64],
+        @empty_s[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_ts[0u64..0u64],
+        @empty_sm[0u64..0u64],
+        @empty_ca[0u64..0u64],
+        @empty_abi[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_fe[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_leaves[0u64..0u64],
+        @extra_nom[..],
+        @mutable buffers.scoped_scratch
+    );
+    require_true(extra_outcome.status == |db_scoped|::SCOPED_ERR_NOMINEES_EXTRA);
+
+    // Direct terminal binding: absent receiving declaration returns `DB_OK` with `bound == false`.
+    mutable leaf: |db_bindings|::DirectBoundaryLeafSpec;
+    let unbound: |db_bindings|::BindToTerminalResult = |ss|::bind_direct_boundary_leaf(
+        @mutable leaf,
+        @empty_b[0u64..0u64],
+        @empty_s[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_ts[0u64..0u64],
+        @empty_sm[0u64..0u64],
+        @empty_ca[0u64..0u64],
+        @empty_abi[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @empty_fe[0u64..0u64],
+        @mutable buffers.scoped_scratch.sch_scratch
+    );
+    require_true(unbound.status == |db_bindings|::DB_OK && !unbound.bound);
 }

@@ -7,6 +7,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "provider_correspondence" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "direct-boundaries" }));
     _ = builder.tests.group::<|test|::ProviderCorrespondenceTests::run, |test|::with_correspondence_bufs>();
     _ = builder.tests.group::<|mod_test|::CorrespondenceModulesTests::run, |mod_test|::with_correspondence_modules_bufs>();
 }
