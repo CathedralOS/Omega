@@ -1,0 +1,41 @@
+data Empty
+    requires false
+{
+}
+
+machine stop(
+) -> Empty
+    crashes Trap
+{
+    crash Trap;
+}
+
+machine done() {
+}
+
+machine choose(
+    flag: bool
+) -> bool
+    crashes? Trap
+{
+    match flag {
+        true -> done(),
+        false -> stop()
+    };
+    match flag {
+        false -> stop(),
+        true -> done()
+    };
+    let selected: u32 = match flag {
+        false -> stop(),
+        true -> 19u32
+    };
+    selected == 19u32
+}
+
+machine main(
+) -> bool
+    crashes? Trap
+{
+    choose(true)
+}
