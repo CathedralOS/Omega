@@ -5,6 +5,7 @@
 use proposal_encode.omg as pe;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
+use {package_manager_transaction_review_and_state}/source_review_render.omg as tx_srr;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as tx_rev;
 
 public data TxBudgetSummary [copy] {
@@ -99,4 +100,16 @@ public machine tx_recover_restricted_build_decisions(
     accepted_out: @mutable [[u8; 32]]
 ) -> |tx_grants|::RecoverDecisionsOutcome {
     |tx_grants|::recover_review_decisions(rows, description_pool, edited, accepted_out)
+}
+
+public machine tx_assemble_source_review(
+    rows: @[|tx_srr|::SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool,
+    output_path: @[u8],
+    document_byte_limit: u64,
+    document_out: @mutable [u8],
+    report_out: @mutable [u8]
+) -> |tx_srr|::SourceReviewAssemblyOutcome {
+    |tx_srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
 }

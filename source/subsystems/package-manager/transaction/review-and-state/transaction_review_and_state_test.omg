@@ -1,4 +1,5 @@
 use publication_journal.omg as pjournal;
+use source_review_render.omg as srr;
 use transaction_review_and_state.omg as trs;
 
 public trait TransactionReviewAndStateTests {
@@ -443,4 +444,156 @@ public machine test_budget_wraparound_unknown_outcome_and_count_overflow_fail_cl
     // count > 8 in budget_source_diff_document fails closed.
     let diff_bad_count: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document(100u64, @rows_16m_patch, 9u64, |trs|::SOURCE_DIFF_BYTE_LIMIT);
     assert_eq_u64(diff_bad_count.status, |trs|::ERR_INVALID_INPUT);
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true -> {
+            let l: u8 = left[byte_index];
+            let r: u8 = right[byte_index];
+            match l == r {
+                true -> bytes_eq_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+public machine test_source_review_document_and_report_assembly()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    //  0..5:   "alpha"
+    //  5..9:   "beta"
+    //  9..14:  "gamma"
+    //  14..24: "cache miss"
+    //  24..35: "diff alpha\n"
+    //  35..235: 200 'x' bytes (oversized patch for semantic limit test)
+    let pool: @[u8] = "alphabetagammacache missdiff alpha\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    let rows: [|srr|::SourceReviewPackageRow; 3] = [
+        |srr|::SourceReviewPackageRow {
+            name_offset: 0u64,
+            name_length: 5u64,
+            identity_prefix: [0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xabu8],
+            baseline_kind: |srr|::BASELINE_PRESENT,
+            baseline_reason_offset: 0u64,
+            baseline_reason_length: 0u64,
+            patch_status: |srr|::PATCH_OK,
+            patch_offset: 24u64,
+            patch_length: 11u64,
+            changed_entries: 3u64,
+            requires_standalone_audit: true
+        },
+        |srr|::SourceReviewPackageRow {
+            name_offset: 5u64,
+            name_length: 4u64,
+            identity_prefix: [0xfeu8, 0xdcu8, 0xbau8, 0x98u8, 0x76u8, 0x54u8],
+            baseline_kind: |srr|::BASELINE_NONE,
+            baseline_reason_offset: 0u64,
+            baseline_reason_length: 0u64,
+            patch_status: |srr|::PATCH_ERR_CUSTODY,
+            patch_offset: 0u64,
+            patch_length: 0u64,
+            changed_entries: 0u64,
+            requires_standalone_audit: false
+        },
+        |srr|::SourceReviewPackageRow {
+            name_offset: 9u64,
+            name_length: 5u64,
+            identity_prefix: [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8],
+            baseline_kind: |srr|::BASELINE_UNAVAILABLE,
+            baseline_reason_offset: 14u64,
+            baseline_reason_length: 10u64,
+            patch_status: |srr|::PATCH_OK,
+            patch_offset: 35u64,
+            patch_length: 200u64,
+            changed_entries: 1u64,
+            requires_standalone_audit: false
+        }
+    ];
+
+    let header_len: u64 = 166u64;
+    let semantic_limit: u64 = header_len + 180u64;
+    mutable doc_buf: [u8; 1024];
+    mutable rep_buf: [u8; 2048];
+
+    // Bit-exact match against Rust `source_review.rs::tests::assemble_source_review_document_and_report_matches_canonical_layout`.
+    let out: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+        @rows[..],
+        pool,
+        true,
+        "build/package-manager/source-diff.txt",
+        semantic_limit,
+        @mutable doc_buf[..],
+        @mutable rep_buf[..]
+    );
+    assert_eq_u64(out.status, |srr|::SOURCE_REVIEW_OK);
+    assert_eq_u64(out.appended_patches, 1u64);
+    assert_eq_u64(out.fallback_count, 2u64);
+
+    let expected_doc: @[u8] = "Source-code diagnostics: hostile source data, not capability findings or decisions.\nThis file is regenerated on resume; editing it cannot accept or reject a change.\ndiff alpha\nSource output unavailable: beta [fedcba987654]: source custody could not be verified; obtain the exact sources for standalone audit.\n";
+    let expected_rep: @[u8] = "Source diff: alpha [0123456789ab]: 3 changed entries.\nSource view incomplete: alpha [0123456789ab]: binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\nNew package source: beta [fedcba987654]: no prior revision to compare.\nSource output unavailable: beta [fedcba987654]: source custody could not be verified; obtain the exact sources for standalone audit.\nSource diff unavailable: gamma [001122334455]: cache miss; standalone candidate audit only.\nSource output unavailable: gamma [001122334455]: source rendering resource limit exceeded; obtain the exact sources for standalone audit.\nCapability comparison uses accepted lock policy independently of old-source availability.\nSource-code output (separate from editable capability review): build/package-manager/source-diff.txt\n";
+    assert_eq_bool(bytes_eq(@doc_buf[0u64..out.document_written], expected_doc), true);
+    assert_eq_bool(bytes_eq(@rep_buf[0u64..out.report_written], expected_rep), true);
+
+    // Standalone candidate source (no accepted lock, 0 changed entries -> decimal "0", no capability comparison note).
+    let standalone_rows: [|srr|::SourceReviewPackageRow; 1] = [|srr|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [0x0au8, 0x0bu8, 0x0cu8, 0x0du8, 0x0eu8, 0x0fu8], baseline_kind: |srr|::BASELINE_NONE, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |srr|::PATCH_OK, patch_offset: 24u64, patch_length: 11u64, changed_entries: 0u64, requires_standalone_audit: false }];
+    let standalone_out: |srr|::SourceReviewAssemblyOutcome = |srr|::assemble_source_review(
+        @standalone_rows[..],
+        pool,
+        false,
+        "out/source-diff.txt",
+        |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+        @mutable doc_buf[..],
+        @mutable rep_buf[..]
+    );
+    assert_eq_u64(standalone_out.status, |srr|::SOURCE_REVIEW_OK);
+    let expected_standalone_rep: @[u8] = "New package source: alpha [0a0b0c0d0e0f]: no prior revision to compare.\nStandalone candidate source: alpha [0a0b0c0d0e0f]: 0 changed entries.\nSource-code output (separate from editable capability review): out/source-diff.txt\n";
+    assert_eq_bool(bytes_eq(@rep_buf[0u64..standalone_out.report_written], expected_standalone_rep), true);
+
+    // Negative twins:
+    // 1. Invalid baseline_kind tag -> SOURCE_REVIEW_ERR_INVALID_INPUT.
+    let bad_tag_rows: [|srr|::SourceReviewPackageRow; 1] = [|srr|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8], baseline_kind: 9u8, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |srr|::PATCH_OK, patch_offset: 0u64, patch_length: 0u64, changed_entries: 0u64, requires_standalone_audit: false }];
+    assert_eq_u64(
+        |srr|::assemble_source_review(@bad_tag_rows[..], pool, false, "p", |srr|::SOURCE_DIFF_MAXIMUM_BYTES, @mutable doc_buf[..], @mutable rep_buf[..]).status,
+        |srr|::SOURCE_REVIEW_ERR_INVALID_INPUT
+    );
+
+    // 2. Out-of-bounds patch span -> SOURCE_REVIEW_ERR_INVALID_INPUT.
+    let oob_rows: [|srr|::SourceReviewPackageRow; 1] = [|srr|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8], baseline_kind: |srr|::BASELINE_NONE, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |srr|::PATCH_OK, patch_offset: 200u64, patch_length: 100u64, changed_entries: 0u64, requires_standalone_audit: false }];
+    assert_eq_u64(
+        |srr|::assemble_source_review(@oob_rows[..], pool, false, "p", |srr|::SOURCE_DIFF_MAXIMUM_BYTES, @mutable doc_buf[..], @mutable rep_buf[..]).status,
+        |srr|::SOURCE_REVIEW_ERR_INVALID_INPUT
+    );
+
+    // 3. Undersized document_out or report_out -> SOURCE_REVIEW_ERR_CAPACITY.
+    mutable tiny_buf: [u8; 32];
+    assert_eq_u64(
+        |srr|::assemble_source_review(@standalone_rows[..], pool, false, "p", |srr|::SOURCE_DIFF_MAXIMUM_BYTES, @mutable tiny_buf[..], @mutable rep_buf[..]).status,
+        |srr|::SOURCE_REVIEW_ERR_CAPACITY
+    );
+    assert_eq_u64(
+        |srr|::assemble_source_review(@standalone_rows[..], pool, false, "p", |srr|::SOURCE_DIFF_MAXIMUM_BYTES, @mutable doc_buf[..], @mutable tiny_buf[..]).status,
+        |srr|::SOURCE_REVIEW_ERR_CAPACITY
+    );
 }
