@@ -54,6 +54,30 @@ fn build(product: &str, configuration: &str) -> (bool, String) {
 }
 
 #[test]
+fn bound_and_discarded_group_receipts_both_register() {
+    let configuration = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "mixed_receipts" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Checks::live>();
+    let muted: TestGroup = builder.tests.group::<|app|::Checks::muted>();
+    muted.disabled = true;
+}"#;
+    let (success, output) = build(PRODUCT, configuration);
+    assert!(success, "{output}");
+    assert!(
+        output.contains("group `Checks::muted` (target `linux_x86_64`): disabled"),
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "test `still_runs` in group `Checks::live` (target `linux_x86_64`): passed on Psi"
+        ),
+        "{output}"
+    );
+}
+
+#[test]
 fn independent_groups_keep_their_last_evaluated_settings() {
     let (success, output) = build(PRODUCT, BUILD);
     assert!(success, "{output}");
