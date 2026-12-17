@@ -409,9 +409,10 @@ fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarT
     }
     let closed = ClosedScalarType::try_from(field.field_type.scalar_type()?).ok()?;
     let supported = match closed {
-        ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => true,
+        ClosedScalarType::Boolean
+        | ClosedScalarType::Callable(_)
+        | ClosedScalarType::IeeeFloat(_) => true,
         ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
-        _ => false,
     };
     supported.then_some(closed)
 }
@@ -841,9 +842,10 @@ fn resolve_local_element_view_with_access(
             let closed = ClosedScalarType::try_from(scalar)
                 .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
             let supported = match closed {
-                ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => true,
+                ClosedScalarType::Boolean
+                | ClosedScalarType::Callable(_)
+                | ClosedScalarType::IeeeFloat(_) => true,
                 ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
-                _ => false,
             };
             if !supported {
                 return Err(format!("unsupported Alpha element view scalar {closed:?}"));
@@ -912,11 +914,12 @@ pub(crate) fn select_with_descriptors(
     function.visit_closed_types(|kind| {
         if valid.is_ok() {
             valid = match kind {
-                ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => Ok(()),
+                ClosedScalarType::Boolean
+                | ClosedScalarType::Callable(_)
+                | ClosedScalarType::IeeeFloat(_) => Ok(()),
                 ClosedScalarType::Integer(integer) => {
                     integer::width(integer.as_checking()).map(|_| ())
                 }
-                _ => Err(format!("unsupported Alpha scalar type {kind:?}")),
             };
         }
     });
@@ -1590,9 +1593,10 @@ pub(crate) fn select_with_descriptors(
                 )?;
             }
             Operation::SplitActivationClaim { result, layout, .. }
-            | Operation::MergeActivationClaim { result, layout, .. } => {
+            | Operation::MergeActivationClaim { result, layout, .. }
+            | Operation::IeeeFloatClassify { result, layout, .. } => {
                 let byte_size = usize::try_from(layout.shape.byte_size)
-                    .map_err(|_| "Alpha activation claim division exceeds frame geometry")?;
+                    .map_err(|_| "Alpha structural sum exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
                 place_types.push((result.place, result.structural_type));
                 register_local_structural_metadata(
@@ -2698,6 +2702,32 @@ impl<'a> Selector<'a> {
                 self.divide_activation_claim(result.place, lower.place, layout, false)?;
             }
             Operation::ReleaseActivationClaim { .. } | Operation::ReleaseReference { .. } => {}
+            Operation::IeeeFloatCompare {
+                comparison,
+                format,
+                left,
+                right,
+            } => {
+                self.ieee_float_compare(result()?, *comparison, *format, *left, *right)?;
+            }
+            Operation::IeeeFloatClassify {
+                format,
+                argument,
+                result,
+                layout,
+                ..
+            } => {
+                self.ieee_float_classify(
+                    result.place,
+                    result.structural_type,
+                    *format,
+                    *argument,
+                    layout,
+                )?;
+            }
+            Operation::FloatResultPolicy { format, policy } => {
+                self.float_result_policy(result()?, *format, *policy)?;
+            }
             Operation::PrimitiveLocalStore { destination, value } => {
                 if self
                     .readonly_param_places
@@ -7057,6 +7087,339 @@ impl<'a> Selector<'a> {
                 .ok_or("Alpha activation claim division field offset overflow")?;
             self.store_place_u64(destination, field.byte_offset, TEMP5)?;
             self.store_place_u64(destination, len_offset, TEMP6)?;
+        }
+        Ok(())
+    }
+
+    fn emit_split_ieee_float(
+        &mut self,
+        src: Register,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        sign_dst: Register,
+        abs_dst: Register,
+        masked_dst: Option<Register>,
+    ) {
+        match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => {
+                let fix_neg = self.label();
+                let nonneg = self.label();
+                let split_done = self.label();
+                self.code.extend([
+                    Instruction::Mov(SCRATCH, src),
+                    Instruction::Imm(AUXILIARY, 0),
+                    Instruction::JumpLess(SCRATCH, AUXILIARY, fix_neg),
+                    Instruction::Jump(nonneg),
+                    Instruction::Label(fix_neg),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Label(nonneg),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
+                    Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
+                ]);
+                if let Some(masked) = masked_dst {
+                    self.code.push(Instruction::Mov(masked, SCRATCH));
+                }
+                self.code.extend([
+                    Instruction::Imm(sign_dst, 0),
+                    Instruction::Mov(abs_dst, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 0x8000_0000u64),
+                    Instruction::JumpLess(SCRATCH, RIGHT_SCRATCH, split_done),
+                    Instruction::Imm(sign_dst, 1),
+                    Instruction::Sub(abs_dst, RIGHT_SCRATCH),
+                    Instruction::Label(split_done),
+                ]);
+            }
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => {
+                let is_neg = self.label();
+                let split_done = self.label();
+                if let Some(masked) = masked_dst {
+                    self.code.push(Instruction::Mov(masked, src));
+                }
+                self.code.extend([
+                    Instruction::Imm(sign_dst, 0),
+                    Instruction::Mov(abs_dst, src),
+                    Instruction::Imm(AUXILIARY, 0),
+                    Instruction::JumpLess(src, AUXILIARY, is_neg),
+                    Instruction::Jump(split_done),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(sign_dst, 1),
+                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 63),
+                    Instruction::Add(abs_dst, RIGHT_SCRATCH),
+                    Instruction::Label(split_done),
+                ]);
+            }
+        }
+    }
+
+    fn ieee_float_compare(
+        &mut self,
+        destination: ValueId,
+        comparison: semantic_vocabulary::IeeeFloatComparisonOperation,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        mut left: ValueId,
+        mut right: ValueId,
+    ) -> Result<(), String> {
+        use semantic_vocabulary::IeeeFloatComparisonOperation as Relation;
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        for operand in [left, right] {
+            if let Ok(idx) = self
+                .value_types
+                .binary_search_by_key(&operand, |&(id, _)| id)
+                && self.value_types[idx].1 != expected_float
+            {
+                return Err("Alpha IeeeFloatCompare operand type mismatch".into());
+            }
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&destination, |&(id, _)| id)
+            && self.value_types[idx].1 != ClosedScalarType::Boolean
+        {
+            return Err("Alpha IeeeFloatCompare result must be Boolean".into());
+        }
+        if matches!(comparison, Relation::Greater | Relation::GreaterOrEqual) {
+            std::mem::swap(&mut left, &mut right);
+        }
+        let inf = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(Value(right), format, TEMP3, TEMP4, None);
+
+        let unordered = self.label();
+        let equal_label = self.label();
+        let done = self.label();
+        // Either operand NaN (`inf < abs`) -> unordered.
+        self.code.extend([
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(SCRATCH, TEMP2, unordered),
+            Instruction::JumpLess(SCRATCH, TEMP4, unordered),
+        ]);
+        // Both ordered: check `-0.0 == +0.0` or identical `(sign, abs)`.
+        let check_right_zero = self.label();
+        let check_same = self.label();
+        let same_sign = self.label();
+        let not_equal = self.label();
+        self.code.extend([
+            Instruction::JumpZero(TEMP2, check_right_zero),
+            Instruction::Jump(check_same),
+            Instruction::Label(check_right_zero),
+            Instruction::JumpZero(TEMP4, equal_label),
+            Instruction::Label(check_same),
+            Instruction::JumpEqual(TEMP1, TEMP3, same_sign),
+            Instruction::Jump(not_equal),
+            Instruction::Label(same_sign),
+            Instruction::JumpEqual(TEMP2, TEMP4, equal_label),
+            Instruction::Label(not_equal),
+        ]);
+        match comparison {
+            Relation::Equal => {
+                self.code.extend([
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::NotEqual => {
+                self.code.extend([
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Label(done),
+                ]);
+            }
+            Relation::Less
+            | Relation::LessOrEqual
+            | Relation::Greater
+            | Relation::GreaterOrEqual => {
+                let non_strict =
+                    matches!(comparison, Relation::LessOrEqual | Relation::GreaterOrEqual);
+                let same_sign_ord = self.label();
+                let both_pos = self.label();
+                let is_less = self.label();
+                self.code.extend([
+                    Instruction::JumpEqual(TEMP1, TEMP3, same_sign_ord),
+                    // Opposite signs and not both zero: left < right iff left_sign == 1.
+                    Instruction::Mov(Value(destination), TEMP1),
+                    Instruction::Jump(done),
+                    Instruction::Label(same_sign_ord),
+                    Instruction::JumpZero(TEMP1, both_pos),
+                    // Both negative: left < right iff right_abs < left_abs.
+                    Instruction::JumpLess(TEMP4, TEMP2, is_less),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(both_pos),
+                    // Both positive: left < right iff left_abs < right_abs.
+                    Instruction::JumpLess(TEMP2, TEMP4, is_less),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_less),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(equal_label),
+                    Instruction::Imm(Value(destination), u64::from(non_strict)),
+                    Instruction::Jump(done),
+                    Instruction::Label(unordered),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+        Ok(())
+    }
+
+    fn ieee_float_classify(
+        &mut self,
+        destination: PlaceId,
+        result_type: StructuralTypeId,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        argument: ValueId,
+        layout: &ConventionalSumLayout,
+    ) -> Result<(), String> {
+        let valid_layout = layout.shape == calling_conventions::ValueShape::integer(8, 4)
+            && layout.tag_byte_offset == 0
+            && layout.tag_shape == calling_conventions::ValueShape::integer(4, 4)
+            && layout.has_ordinal_case_tags()
+            && layout.cases.len() == 5
+            && layout.cases[0].fields.is_empty()
+            && layout.cases[1..].iter().all(|case| {
+                matches!(
+                    case.fields.as_slice(),
+                    [field]
+                        if field.byte_offset == 4
+                            && field.shape == calling_conventions::ValueShape::integer(1, 1)
+                )
+            });
+        if !valid_layout {
+            return Err("Alpha IeeeFloatClassify layout does not match fixed 5-case ABI".into());
+        }
+        if let Some(resolver) = self.resolver.as_ref() {
+            let decl = resolver
+                .declaration(result_type)
+                .map_err(|err| format!("unknown Alpha IeeeFloatClassify type: {err:?}"))?;
+            if target_vocabulary::conventional_float_class_layout(decl).as_ref() != Some(layout) {
+                return Err("Alpha IeeeFloatClassify declaration does not match FloatClass".into());
+            }
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&argument, |&(id, _)| id)
+            && self.value_types[idx].1 != ClosedScalarType::IeeeFloat(format)
+        {
+            return Err("Alpha IeeeFloatClassify argument type mismatch".into());
+        }
+        let (min_normal, inf) = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => (0x0080_0000u64, 0x7f80_0000u64),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => {
+                (0x0010_0000_0000_0000u64, 0x7ff0_0000_0000_0000u64)
+            }
+        };
+        // TEMP3 = sign (0 or 1), TEMP4 = abs_bits (0 <= abs_bits <= 0x7fff_ffff_ffff_ffff).
+        self.emit_split_ieee_float(Value(argument), format, TEMP3, TEMP4, None);
+        let is_zero = self.label();
+        let is_subnormal = self.label();
+        let is_normal = self.label();
+        let is_inf = self.label();
+        let pack_signed = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::JumpZero(TEMP4, is_zero),
+            Instruction::Imm(SCRATCH, min_normal),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_subnormal),
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(TEMP4, SCRATCH, is_normal),
+            Instruction::JumpEqual(TEMP4, SCRATCH, is_inf),
+            // NaN: tag 0, upper 32 bits 0 (no sign payload).
+            Instruction::Imm(TEMP5, 0),
+            Instruction::Jump(done),
+            Instruction::Label(is_zero),
+            Instruction::Imm(TEMP5, 4),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_subnormal),
+            Instruction::Imm(TEMP5, 3),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_normal),
+            Instruction::Imm(TEMP5, 2),
+            Instruction::Jump(pack_signed),
+            Instruction::Label(is_inf),
+            Instruction::Imm(TEMP5, 1),
+            Instruction::Label(pack_signed),
+            Instruction::Imm(SCRATCH, 1u64 << 32),
+            Instruction::Mul(TEMP3, SCRATCH),
+            Instruction::Add(TEMP5, TEMP3),
+            Instruction::Label(done),
+        ]);
+        self.store_place_u64(destination, 0, TEMP5)
+    }
+
+    fn float_result_policy(
+        &mut self,
+        destination: ValueId,
+        format: semantic_vocabulary::IeeeFloatFormat,
+        policy: terminal_psi::FloatResultPolicy,
+    ) -> Result<(), String> {
+        let expected_float = ClosedScalarType::IeeeFloat(format);
+        let raw_result = policy.raw_result();
+        for value in [raw_result, destination] {
+            if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+                && self.value_types[idx].1 != expected_float
+            {
+                return Err("Alpha FloatResultPolicy float operand/result type mismatch".into());
+            }
+        }
+        let inf = match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        // TEMP3 = sign, TEMP4 = abs, TEMP5 = masked raw bits.
+        self.emit_split_ieee_float(Value(raw_result), format, TEMP3, TEMP4, Some(TEMP5));
+        match policy {
+            terminal_psi::FloatResultPolicy::Trapping { .. } => {
+                let finite = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, inf),
+                    Instruction::JumpLess(TEMP4, SCRATCH, finite),
+                    Instruction::Trap,
+                    Instruction::Label(finite),
+                    Instruction::Mov(Value(destination), TEMP5),
+                ]);
+            }
+            terminal_psi::FloatResultPolicy::Saturating { eligible, .. } => {
+                if let Ok(idx) = self
+                    .value_types
+                    .binary_search_by_key(&eligible, |&(id, _)| id)
+                    && self.value_types[idx].1 != ClosedScalarType::Boolean
+                {
+                    return Err(
+                        "Alpha FloatResultPolicy saturating eligibility must be Boolean".into(),
+                    );
+                }
+                let check_inf = self.label();
+                let saturate = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(Value(destination), TEMP5),
+                    Instruction::JumpZero(Value(eligible), done),
+                    Instruction::Label(check_inf),
+                    Instruction::Imm(SCRATCH, inf),
+                    Instruction::JumpEqual(TEMP4, SCRATCH, saturate),
+                    Instruction::Jump(done),
+                    Instruction::Label(saturate),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Sub(Value(destination), SCRATCH),
+                    Instruction::Label(done),
+                ]);
+            }
         }
         Ok(())
     }

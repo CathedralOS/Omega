@@ -5396,3 +5396,371 @@ fn storage_and_access_references_execute_on_alpha_vm() {
             .is_err()
     );
 }
+
+#[test]
+fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
+    use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
+    use semantic_vocabulary::{
+        IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, StructuralTypeId,
+    };
+    use terminal_psi::FloatResultPolicy;
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let u64_closed = ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+    ))
+    .unwrap();
+    let class_ty = StructuralTypeId::new(1).unwrap();
+
+    let class_layout = ConventionalSumLayout {
+        shape: ValueShape::integer(8, 4),
+        tag_byte_offset: 0,
+        tag_shape: ValueShape::integer(4, 4),
+        case_tag_values: None,
+        common_fields: vec![],
+        payload_byte_offset: 4,
+        cases: vec![
+            ConventionalSumCaseLayout { fields: vec![] },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(1, 1),
+                    byte_offset: 4,
+                }],
+            },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(1, 1),
+                    byte_offset: 4,
+                }],
+            },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(1, 1),
+                    byte_offset: 4,
+                }],
+            },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(1, 1),
+                    byte_offset: 4,
+                }],
+            },
+        ],
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+
+    // 1. IeeeFloatCompare across all 6 relations for Binary32 (including dirty upper bits) and Binary64.
+    let f32_samples: &[f32] = &[
+        f32::NEG_INFINITY,
+        -f32::MAX,
+        -1.5,
+        -f32::MIN_POSITIVE,
+        -f32::from_bits(1),
+        -0.0,
+        0.0,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        1.5,
+        f32::MAX,
+        f32::INFINITY,
+        f32::from_bits(0x7fc0_0001),
+        f32::from_bits(0xffc0_0001),
+    ];
+    let rels = [
+        Rel::Equal,
+        Rel::NotEqual,
+        Rel::Less,
+        Rel::LessOrEqual,
+        Rel::Greater,
+        Rel::GreaterOrEqual,
+    ];
+    for rel in rels {
+        let mut sel = selector();
+        sel.value_types = vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), ClosedScalarType::Boolean),
+        ];
+        sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary32, v(1), v(2))
+            .unwrap();
+        for &a in f32_samples {
+            for &b in f32_samples {
+                let expected = u64::from(match rel {
+                    Rel::Equal => a == b,
+                    Rel::NotEqual => a != b,
+                    Rel::Less => a < b,
+                    Rel::LessOrEqual => a <= b,
+                    Rel::Greater => a > b,
+                    Rel::GreaterOrEqual => a >= b,
+                });
+                // Dirty upper 32 bits on `a` to verify Binary32 masking.
+                let a_bits = (0xDEAD_BEEFu64 << 32) | u64::from(a.to_bits());
+                let b_bits = u64::from(b.to_bits());
+                let actual = eval_selected_with_locals(
+                    &sel.code,
+                    &[(v(1), a_bits), (v(2), b_bits), (v(3), 9)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                assert_eq!(actual, expected, "f32 {rel:?} mismatch for {a} vs {b}");
+            }
+        }
+    }
+
+    let f64_samples: &[f64] = &[
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        -1.5,
+        -f64::MIN_POSITIVE,
+        -f64::from_bits(1),
+        -0.0,
+        0.0,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        1.5,
+        f64::MAX,
+        f64::INFINITY,
+        f64::from_bits(0x7ff8_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0001),
+    ];
+    for rel in rels {
+        let mut sel = selector();
+        sel.value_types = vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), ClosedScalarType::Boolean),
+        ];
+        sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary64, v(1), v(2))
+            .unwrap();
+        for &a in f64_samples {
+            for &b in f64_samples {
+                let expected = u64::from(match rel {
+                    Rel::Equal => a == b,
+                    Rel::NotEqual => a != b,
+                    Rel::Less => a < b,
+                    Rel::LessOrEqual => a <= b,
+                    Rel::Greater => a > b,
+                    Rel::GreaterOrEqual => a >= b,
+                });
+                let actual = eval_selected_with_locals(
+                    &sel.code,
+                    &[(v(1), a.to_bits()), (v(2), b.to_bits()), (v(3), 9)],
+                    v(3),
+                    1,
+                )
+                .unwrap();
+                assert_eq!(actual, expected, "f64 {rel:?} mismatch for {a} vs {b}");
+            }
+        }
+    }
+
+    // 2. IeeeFloatClassify across all 5 classes + sign bit for Binary32 and Binary64.
+    let f32_classify_cases: &[(u64, u64)] = &[
+        (u64::from(0x7fc0_0001u32), 0), // +qNaN -> tag 0, no sign
+        ((0xFFFF_FFFFu64 << 32) | u64::from(0xffc0_0001u32), 0), // -qNaN -> tag 0, no sign
+        (u64::from(f32::INFINITY.to_bits()), 1), // +Inf -> tag 1, sign 0
+        (u64::from(f32::NEG_INFINITY.to_bits()), 1 | (1 << 32)), // -Inf -> tag 1, sign 1
+        (u64::from(1.5f32.to_bits()), 2), // +Normal -> tag 2, sign 0
+        (u64::from((-f32::MIN_POSITIVE).to_bits()), 2 | (1 << 32)), // -min_normal -> tag 2, sign 1
+        (u64::from(1u32), 3),           // +Subnormal -> tag 3, sign 0
+        (u64::from(0x807f_ffffu32), 3 | (1 << 32)), // -max_subnormal -> tag 3, sign 1
+        (u64::from(0.0f32.to_bits()), 4), // +0.0 -> tag 4, sign 0
+        (u64::from((-0.0f32).to_bits()), 4 | (1 << 32)), // -0.0 -> tag 4, sign 1
+    ];
+    {
+        let mut csel = selector();
+        csel.locals = vec![(p(1), 0)];
+        csel.value_types = vec![(v(1), f32_closed)];
+        csel.ieee_float_classify(
+            p(1),
+            class_ty,
+            IeeeFloatFormat::Binary32,
+            v(1),
+            &class_layout,
+        )
+        .unwrap();
+        csel.load_place_u64(p(1), 0, Value(v(2))).unwrap();
+        for &(bits, expected) in f32_classify_cases {
+            assert_eq!(
+                eval_selected_with_locals(&csel.code, &[(v(1), bits), (v(2), 99)], v(2), 2)
+                    .unwrap(),
+                expected,
+                "f32 classify mismatch for bits={bits:#x}"
+            );
+        }
+    }
+    let f64_classify_cases: &[(u64, u64)] = &[
+        (0x7ff8_0000_0000_0001, 0),
+        (0xfff8_0000_0000_0001, 0),
+        (f64::INFINITY.to_bits(), 1),
+        (f64::NEG_INFINITY.to_bits(), 1 | (1 << 32)),
+        (1.5f64.to_bits(), 2),
+        ((-f64::MIN_POSITIVE).to_bits(), 2 | (1 << 32)),
+        (1u64, 3),
+        (0x800f_ffff_ffff_ffffu64, 3 | (1 << 32)),
+        (0.0f64.to_bits(), 4),
+        ((-0.0f64).to_bits(), 4 | (1 << 32)),
+    ];
+    {
+        let mut csel = selector();
+        csel.locals = vec![(p(1), 0)];
+        csel.value_types = vec![(v(1), f64_closed)];
+        csel.ieee_float_classify(
+            p(1),
+            class_ty,
+            IeeeFloatFormat::Binary64,
+            v(1),
+            &class_layout,
+        )
+        .unwrap();
+        csel.load_place_u64(p(1), 0, Value(v(2))).unwrap();
+        for &(bits, expected) in f64_classify_cases {
+            assert_eq!(
+                eval_selected_with_locals(&csel.code, &[(v(1), bits), (v(2), 99)], v(2), 2)
+                    .unwrap(),
+                expected,
+                "f64 classify mismatch for bits={bits:#x}"
+            );
+        }
+    }
+
+    // 3. FloatResultPolicy: Trapping and Saturating for Binary32 and Binary64.
+    let trap_policy = FloatResultPolicy::Trapping { raw_result: v(1) };
+    let sat_policy = FloatResultPolicy::Saturating {
+        raw_result: v(1),
+        eligible: v(2),
+    };
+    {
+        let mut tsel = selector();
+        tsel.value_types = vec![(v(1), f32_closed), (v(3), f32_closed)];
+        tsel.float_result_policy(v(3), IeeeFloatFormat::Binary32, trap_policy)
+            .unwrap();
+        // Finite f32 (with dirty upper bits) passes through masked.
+        assert_eq!(
+            eval_selected_with_locals(
+                &tsel.code,
+                &[
+                    (v(1), (0xCAFEu64 << 32) | u64::from((-f32::MAX).to_bits())),
+                    (v(3), 0)
+                ],
+                v(3),
+                1
+            )
+            .unwrap(),
+            u64::from((-f32::MAX).to_bits())
+        );
+        // +Inf, -Inf, and NaN trap.
+        assert!(
+            eval_selected_with_locals(
+                &tsel.code,
+                &[(v(1), u64::from(f32::INFINITY.to_bits())), (v(3), 0)],
+                v(3),
+                1
+            )
+            .is_err()
+        );
+        assert!(
+            eval_selected_with_locals(
+                &tsel.code,
+                &[(v(1), u64::from(f32::NEG_INFINITY.to_bits())), (v(3), 0)],
+                v(3),
+                1
+            )
+            .is_err()
+        );
+        assert!(
+            eval_selected_with_locals(
+                &tsel.code,
+                &[(v(1), u64::from(0x7fc0_0001u32)), (v(3), 0)],
+                v(3),
+                1
+            )
+            .is_err()
+        );
+    }
+    {
+        let mut ssel = selector();
+        ssel.value_types = vec![
+            (v(1), f64_closed),
+            (v(2), ClosedScalarType::Boolean),
+            (v(3), f64_closed),
+        ];
+        ssel.float_result_policy(v(3), IeeeFloatFormat::Binary64, sat_policy)
+            .unwrap();
+        // eligible = 1: +/-Inf saturate to +/-f64::MAX; NaN & finite stay unchanged.
+        assert_eq!(
+            eval_selected_with_locals(
+                &ssel.code,
+                &[(v(1), f64::INFINITY.to_bits()), (v(2), 1), (v(3), 0)],
+                v(3),
+                1
+            )
+            .unwrap(),
+            f64::MAX.to_bits()
+        );
+        assert_eq!(
+            eval_selected_with_locals(
+                &ssel.code,
+                &[(v(1), f64::NEG_INFINITY.to_bits()), (v(2), 1), (v(3), 0)],
+                v(3),
+                1
+            )
+            .unwrap(),
+            (-f64::MAX).to_bits()
+        );
+        assert_eq!(
+            eval_selected_with_locals(
+                &ssel.code,
+                &[(v(1), 0x7ff8_0000_0000_0001), (v(2), 1), (v(3), 0)],
+                v(3),
+                1
+            )
+            .unwrap(),
+            0x7ff8_0000_0000_0001
+        );
+        // eligible = 0: +/-Inf stay unchanged.
+        assert_eq!(
+            eval_selected_with_locals(
+                &ssel.code,
+                &[(v(1), f64::INFINITY.to_bits()), (v(2), 0), (v(3), 0)],
+                v(3),
+                1
+            )
+            .unwrap(),
+            f64::INFINITY.to_bits()
+        );
+    }
+
+    // 4. Fail-closed validation checks.
+    let mut bad = selector();
+    bad.locals = vec![(p(1), 0)];
+    bad.value_types = vec![(v(1), u64_closed), (v(2), f64_closed), (v(3), u64_closed)];
+    assert!(
+        bad.ieee_float_compare(v(3), Rel::Equal, IeeeFloatFormat::Binary64, v(1), v(2))
+            .is_err()
+    );
+    assert!(
+        bad.ieee_float_classify(
+            p(1),
+            class_ty,
+            IeeeFloatFormat::Binary64,
+            v(1),
+            &class_layout
+        )
+        .is_err()
+    );
+    assert!(
+        bad.float_result_policy(v(2), IeeeFloatFormat::Binary64, trap_policy)
+            .is_err()
+    );
+    let mut bad_layout = class_layout;
+    bad_layout.cases.pop();
+    assert!(
+        bad.ieee_float_classify(p(1), class_ty, IeeeFloatFormat::Binary64, v(2), &bad_layout)
+            .is_err()
+    );
+}
