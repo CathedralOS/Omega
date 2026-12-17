@@ -400,6 +400,9 @@ machine execute(
                 }
             }
         },
+        |args|::Invocation::InspectSource { request } -> {
+            blocks? |inspect_cmd|::run_source(@work.inputs, request);
+        },
         |args|::Invocation::RunHelp -> {
             |usage|::run(false);
         },
