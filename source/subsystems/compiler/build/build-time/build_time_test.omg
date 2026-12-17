@@ -8,6 +8,7 @@ use invocations.omg as inv;
 use projection.omg as prj;
 use scalars.omg as sc;
 use scopes.omg as scp;
+use build_time_entrypoints.omg as bt_ep;
 
 public trait BuildTimeEvaluationTests {
     machine run()
@@ -873,4 +874,33 @@ public machine test_execution_order_reuses_job_handles()
         @mutable order_output[..]
     );
     require_true(!cycle_result.ok && cycle_result.status == |dm|::ORDER_DEPENDENCY_CYCLE && cycle_result.cycle_application_id == 1u64);
+}
+
+public machine test_wired_all_build_time_entrypoints()
+    satisfies BuildTimeEvaluationTests::run
+    crashes? Trap
+{
+    // 1. demand + invocations + projection
+    let handles: [u32; 2] = [10u32, 20u32];
+    require_true(|bt_ep|::bt_job_handle(@handles[..], 1u64) == 10u32);
+    require_true(|bt_ep|::bt_job_handle(@handles[..], 2u64) == 20u32);
+    require_true(|bt_ep|::bt_job_handle(@handles[..], 0u64) == 0u32);
+    require_true(|bt_ep|::bt_same_account(true, 7u64, true, 7u64));
+    require_true(!|bt_ep|::bt_same_account(true, 7u64, true, 8u64));
+    require_true(!|bt_ep|::bt_is_finite_family_type_name("UnknownType"));
+
+    // 2. receipts + scalars + scopes
+    let attrs: [u64; 2] = [3u64, 4u64];
+    require_true(|bt_ep|::bt_validate_scalar_charge(true, 7u64, @attrs[..], true) == |rc|::CHARGE_OK);
+    require_true(|bt_ep|::bt_validate_scalar_charge(false, 7u64, @attrs[..], true) == |rc|::CHARGE_POLICY_CHANGED);
+    require_true(|bt_ep|::bt_validate_scalar_charge(true, 7u64, @attrs[..], false) == |rc|::CHARGE_NO_EVALUATION_ENTRY);
+    let addr: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
+        target_hash: 1u64,
+        semantics_version: 1u32,
+        present: false,
+        is_address_carrier: false
+    };
+    require_true(|bt_ep|::bt_validate_scope_preconditions(false, 0u64, addr, false) == 0u8);
+    let sk: |scp|::ScopeTargetKey = |bt_ep|::bt_target_scope_key(42u64);
+    require_true(sk.has_target && sk.target_hash == 42u64);
 }

@@ -1,6 +1,15 @@
-// Parent facade wiring `parsed_files` into `compiler_driver_parse_source_batch`.
+// Canonical entrypoint facade for `compiler_driver_parse_source_batch`, wiring
+// the `parsed_files` subpackage and all 5 direct modules (`batch_paging`,
+// `import_advisories`, `parsed_unit_table`, `source_bytes`, and
+// `toolchain_store`).
 
+use {compiler_driver_advisories}/advisories.omg;
 use {compiler_driver_parsed_files}/parsed_files.omg as pf;
+use batch_paging.omg as psb_bp;
+use import_advisories.omg as psb_ia;
+use parsed_unit_table.omg as psb_put;
+use source_bytes.omg as psb_sb;
+use toolchain_store.omg as psb_ts;
 
 public machine psb_select_single_parsed_file_ok(
     source_id: u64,
@@ -12,4 +21,46 @@ public machine psb_select_single_parsed_file_ok(
     mutable order: [u64; 1] = [0u64];
     let status: |pf|::SelectionStatus = |pf|::take_selected_items(@files[..], expected_selected_count, @mutable seen[..], @mutable order[..]);
     status in |pf|::SelectionStatus::Selected
+}
+
+public machine psb_page_end(
+    plan: |psb_bp|::PageEnds,
+    page_index: u64,
+    split_ends: @[u64]
+) -> u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0 || page_index < split_ends.length
+{
+    |psb_bp|::page_end(plan, page_index, split_ends)
+}
+
+public machine psb_use_queried_file(
+    entries: @mutable [|advisories|::AdvisoryEntry],
+    path_rank: u64,
+    source_rank: u64,
+    alias_id: u64
+) {
+    |psb_ia|::use_queried_file(entries, path_rank, source_rank, alias_id);
+}
+
+public machine psb_fork_source_catalogue(
+    base_admitted_count: u64
+) -> |psb_put|::ForkedSourceCatalogue {
+    |psb_put|::fork_source_catalogue(base_admitted_count)
+}
+
+public machine psb_matches_source(
+    sources: @[u8],
+    start: u64,
+    source: @[u8]
+) -> bool {
+    |psb_sb|::matches_source(sources, start, source)
+}
+
+public machine psb_clear_in_process_parses(
+    store: @mutable |psb_ts|::RetainedParseStore
+)
+    ensures store.count == 0
+{
+    |psb_ts|::clear_in_process_parses(store);
 }
