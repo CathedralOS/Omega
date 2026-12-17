@@ -5,6 +5,7 @@ use typing/strict_and_conversion.omg as sc;
 use term/batch_and_abstraction.omg as ba;
 use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
+use typing/plain_and_indexed_data.omg as plain_idx;
 use mathematical_entrypoints.omg as math_ep;
 
 public trait PsiMathematicalKernelTests {
@@ -2695,4 +2696,408 @@ public machine test_wired_mathematical_subpackages()
     // 7. term/quotient_and_levels
     require_true(|math_ep|::math_quotient_law_valid(0u32));
     require_true(!|math_ep|::math_quotient_law_valid(99u32));
+
+    // 8. typing/plain_and_indexed_data
+    require_true(|math_ep|::math_plain_field_is_recursive(|plain_idx|::PLAIN_FIELD_RECURSIVE, 0u32, 0u32));
+    require_true(!|math_ep|::math_plain_field_is_recursive(|plain_idx|::PLAIN_FIELD_PAYLOAD, 0u32, 0u32));
+    let db: |plain_idx|::PlainIndexResult = |math_ep|::math_plain_data_field_db_index(3u32, 2u32, 0u32, 1u32);
+    require_true(db.ok && db.index == 5u32);
+    let ic: |plain_idx|::PlainIndexResult = |math_ep|::math_indexed_constructor_decl(10u32, 1u32, 2u32);
+    require_true(ic.ok && ic.index == 12u32);
+}
+
+machine zero_term_nodes_local(
+    buf: @mutable [|tw|::TermNode],
+    slot_index: u64
+)
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
+{
+    transition slot_index < buf.length {
+        true -> {
+            buf[slot_index] = |tw|::term_node_dummy();
+            zero_term_nodes_local(buf, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine node_at_local(
+    arena: @[|tw|::TermNode],
+    handle: u32
+) -> |tw|::TermNode
+    crashes? Trap
+{
+    let idx: u64 = handle as u64;
+    match idx < arena.length {
+        true -> arena[idx],
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_plain_data_mutual_generic_and_term_builders()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable arena: [|tw|::TermNode; 128];
+    zero_term_nodes_local(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    // Seed payload type `Two` at handle 0 and motive `Var 0` at handle 1.
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_two.status == |tw|::KERNEL_OK);
+    len = r_two.next_len;
+
+    let r_motive: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_motive.status == |tw|::KERNEL_OK);
+    len = r_motive.next_len;
+
+    // Mutual 2-member block:
+    // Member 0 (Even/Tree): Case 0 = [] (0 fields), Case 1 = [Payload(Two), Member(1), Function(Two -> Member 0)]
+    // Member 1 (Odd/Forest): Case 0 = [Member(0), Recursive]
+    let fields: [|plain_idx|::PlainFieldSpec; 5] = [
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::PLAIN_FIELD_PAYLOAD,
+            member_or_param: 0u32,
+            type_handle: r_two.handle
+        },
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::PLAIN_FIELD_MEMBER,
+            member_or_param: 1u32,
+            type_handle: 0u32
+        },
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::PLAIN_FIELD_FUNCTION,
+            member_or_param: 0u32,
+            type_handle: r_two.handle
+        },
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::PLAIN_FIELD_MEMBER,
+            member_or_param: 0u32,
+            type_handle: 0u32
+        },
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::PLAIN_FIELD_RECURSIVE,
+            member_or_param: 0u32,
+            type_handle: 0u32
+        }
+    ];
+    let cases: [|plain_idx|::PlainCaseSpan; 3] = [
+        |plain_idx|::PlainCaseSpan { field_start: 0u32, field_count: 0u32 },
+        |plain_idx|::PlainCaseSpan { field_start: 0u32, field_count: 3u32 },
+        |plain_idx|::PlainCaseSpan { field_start: 3u32, field_count: 2u32 }
+    ];
+    let members: [|plain_idx|::PlainMemberSpan; 2] = [
+        |plain_idx|::PlainMemberSpan { case_start: 0u32, case_count: 2u32 },
+        |plain_idx|::PlainMemberSpan { case_start: 2u32, case_count: 1u32 }
+    ];
+
+    let val: |plain_idx|::PlainBlockValidation = |plain_idx|::validate_plain_data_block(@members[..], @cases[..], @fields[..]);
+    require_true(val.status == |plain_idx|::PLAIN_DATA_OK);
+    require_true(val.member_count == 2u32 && val.total_constructors == 3u32);
+    require_true(val.has_payload && val.is_mutual);
+
+    // Reject self-Member reference (must use Recursive) and out-of-range member.
+    let bad_fields: [|plain_idx|::PlainFieldSpec; 1] = [|plain_idx|::PlainFieldSpec { kind: |plain_idx|::PLAIN_FIELD_MEMBER, member_or_param: 0u32, type_handle: 0u32 }];
+    let bad_cases: [|plain_idx|::PlainCaseSpan; 1] = [|plain_idx|::PlainCaseSpan { field_start: 0u32, field_count: 1u32 }];
+    let bad_members: [|plain_idx|::PlainMemberSpan; 1] = [|plain_idx|::PlainMemberSpan { case_start: 0u32, case_count: 1u32 }];
+    let bad_val: |plain_idx|::PlainBlockValidation = |plain_idx|::validate_plain_data_block(@bad_members[..], @bad_cases[..], @bad_fields[..]);
+    require_true(bad_val.status == |plain_idx|::PLAIN_DATA_ERR_BAD_MEMBER_REF);
+
+    // Constructor & induction entry layout starting at first = 100:
+    // Formers: 100 (m0), 101 (m1)
+    // Ctors: 102 (m0.c0), 103 (m0.c1), 104 (m1.c0)
+    // Recs: 105 (m0.rec), 106 (m1.rec)
+    let pos_m1_c0: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_constructor_position(@members[..], 1u32, 0u32);
+    require_true(pos_m1_c0.ok && pos_m1_c0.index == 2u32);
+    let ctor_m1_c0: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_constructor_entry(100u32, 2u32, pos_m1_c0.index);
+    require_true(ctor_m1_c0.ok && ctor_m1_c0.index == 104u32);
+    let rec_m1: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_induction_entry(100u32, 2u32, 3u32, 1u32);
+    require_true(rec_m1.ok && rec_m1.index == 106u32);
+
+    // Hypotheses & de Bruijn indices for m0.c1 ([Payload, Member(1), Function(0)] -> arity=3, hyps=2):
+    require_true(|plain_idx|::plain_data_case_hypotheses(@fields[..], cases[1]) == 2u32);
+    let fm0: |plain_idx|::PlainFieldMemberResult = |plain_idx|::plain_data_field_member(0u32, @fields[..], cases[1], 0u32);
+    let fm1: |plain_idx|::PlainFieldMemberResult = |plain_idx|::plain_data_field_member(0u32, @fields[..], cases[1], 1u32);
+    let fm2: |plain_idx|::PlainFieldMemberResult = |plain_idx|::plain_data_field_member(0u32, @fields[..], cases[1], 2u32);
+    require_true(!fm0.has_member && fm1.has_member && fm1.member == 1u32 && fm2.has_member && fm2.member == 0u32);
+
+    // At inner = 0: field 0 -> 4, field 1 -> 3, field 2 -> 2; hyp(field 0) -> none, hyp(field 1) -> 1, hyp(field 2) -> 0.
+    require_true(|plain_idx|::plain_data_field_db_index(3u32, 2u32, 0u32, 0u32).index == 4u32);
+    require_true(|plain_idx|::plain_data_field_db_index(3u32, 2u32, 2u32, 0u32).index == 2u32);
+    require_true(!|plain_idx|::plain_data_hypothesis_db_index(@fields[..], cases[1], 0u32, 0u32).ok);
+    let h1: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_hypothesis_db_index(@fields[..], cases[1], 1u32, 0u32);
+    let h2: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_hypothesis_db_index(@fields[..], cases[1], 2u32, 0u32);
+    require_true(h1.ok && h1.index == 1u32 && h2.ok && h2.index == 0u32);
+
+    // Build constructor type for m0.c1: Π(Two). Π(C_101). Π(Two -> C_100). C_100
+    let cty: |tw|::TermOpResult = |plain_idx|::build_plain_constructor_type(@mutable arena[..], len, 100u32, 0u32, @fields[..], cases[1]);
+    require_true(cty.status == |tw|::KERNEL_OK);
+    len = cty.next_len;
+    let pi0: |tw|::TermNode = node_at_local(@arena[..], cty.handle);
+    require_true(pi0.tag == |tw|::TERM_PI && pi0.c0 == r_two.handle);
+    let pi1: |tw|::TermNode = node_at_local(@arena[..], pi0.c1);
+    let pi1_dom: |tw|::TermNode = node_at_local(@arena[..], pi1.c0);
+    require_true(pi1.tag == |tw|::TERM_PI && pi1_dom.tag == |tw|::TERM_CONSTANT && pi1_dom.payload == 101u32);
+    let pi2: |tw|::TermNode = node_at_local(@arena[..], pi1.c1);
+    let pi2_dom: |tw|::TermNode = node_at_local(@arena[..], pi2.c0);
+    let pi2_cod: |tw|::TermNode = node_at_local(@arena[..], pi2.c1);
+    require_true(pi2.tag == |tw|::TERM_PI && pi2_dom.tag == |tw|::TERM_PI);
+    require_true(pi2_cod.tag == |tw|::TERM_CONSTANT && pi2_cod.payload == 100u32);
+
+    // Higher-order Function hypothesis binder: `Π(x: Two). (shift motive (depth+1)) ((Var (depth - field)) (Var 0))`
+    // Here arity=3, hypothesis_idx=1 -> depth=4, shift=5, field_idx=2 -> fn_var = Var 2.
+    let ho_hyp: |tw|::TermOpResult = |plain_idx|::build_plain_case_hypothesis_binder(@mutable arena[..], len, r_motive.handle, fields[2], 3u32, 1u32, 2u32);
+    require_true(ho_hyp.status == |tw|::KERNEL_OK);
+    len = ho_hyp.next_len;
+    let ho_pi: |tw|::TermNode = node_at_local(@arena[..], ho_hyp.handle);
+    require_true(ho_pi.tag == |tw|::TERM_PI && ho_pi.c0 == r_two.handle);
+    let ho_app_m: |tw|::TermNode = node_at_local(@arena[..], ho_pi.c1);
+    let ho_app_fn: |tw|::TermNode = node_at_local(@arena[..], ho_app_m.c0);
+    require_true(ho_app_m.tag == |tw|::TERM_APPLY && ho_app_fn.tag == |tw|::TERM_VARIABLE && ho_app_fn.payload == 5u32);
+    let ho_child: |tw|::TermNode = node_at_local(@arena[..], ho_app_m.c1);
+    let ho_c0: |tw|::TermNode = node_at_local(@arena[..], ho_child.c0);
+    let ho_c1: |tw|::TermNode = node_at_local(@arena[..], ho_child.c1);
+    require_true(ho_child.tag == |tw|::TERM_APPLY && ho_c0.payload == 2u32 && ho_c1.payload == 0u32);
+
+    // Case value & analysis motive builders.
+    let cval: |tw|::TermOpResult = |plain_idx|::build_plain_case_value(@mutable arena[..], len, 103u32, 3u32, 2u32, 0u32);
+    require_true(cval.status == |tw|::KERNEL_OK);
+    len = cval.next_len;
+    let cval_node: |tw|::TermNode = node_at_local(@arena[..], cval.handle);
+    let cval_arg: |tw|::TermNode = node_at_local(@arena[..], cval_node.c1);
+    require_true(cval_node.tag == |tw|::TERM_APPLY && cval_arg.payload == 2u32);
+
+    let am_other: |tw|::TermOpResult = |plain_idx|::build_plain_analysis_motive(@mutable arena[..], len, 100u32, 0u32, 1u32, r_motive.handle);
+    require_true(am_other.status == |tw|::KERNEL_OK);
+    len = am_other.next_len;
+    let am_node: |tw|::TermNode = node_at_local(@arena[..], am_other.handle);
+    let am_body: |tw|::TermNode = node_at_local(@arena[..], am_node.c1);
+    require_true(am_node.tag == |tw|::TERM_LAMBDA && am_body.tag == |tw|::TERM_TWO);
+
+    // GenericPlainData validation & width (`Seq<T>`: 1 param, 2 cases).
+    let g_fields: [|plain_idx|::PlainFieldSpec; 2] = [
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::GENERIC_FIELD_PARAMETER,
+            member_or_param: 0u32,
+            type_handle: 0u32
+        },
+        |plain_idx|::PlainFieldSpec {
+            kind: |plain_idx|::GENERIC_FIELD_RECURSIVE,
+            member_or_param: 0u32,
+            type_handle: 0u32
+        }
+    ];
+    let g_cases: [|plain_idx|::PlainCaseSpan; 2] = [
+        |plain_idx|::PlainCaseSpan { field_start: 0u32, field_count: 0u32 },
+        |plain_idx|::PlainCaseSpan { field_start: 0u32, field_count: 2u32 }
+    ];
+    let gv: |plain_idx|::PlainBlockValidation = |plain_idx|::validate_generic_plain_data(1u32, @g_cases[..], @g_fields[..]);
+    require_true(gv.status == |plain_idx|::PLAIN_DATA_OK && gv.total_constructors == 2u32 && gv.has_payload);
+    let gw: |plain_idx|::PlainIndexResult = |plain_idx|::generic_plain_data_width(2u32);
+    require_true(gw.ok && gw.index == 4u32);
+    require_true(|plain_idx|::validate_generic_plain_data(0u32, @g_cases[..], @g_fields[..]).status == |plain_idx|::PLAIN_DATA_ERR_BAD_PARAM);
+}
+
+public machine test_indexed_data_layout_sigma_and_builders()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable arena: [|tw|::TermNode; 128];
+    zero_term_nodes_local(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    // Seed handles: 0=Two, 1=TwoZero, 2=TwoOne, 3=Const(50) (invariant)
+    let t0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = t0.next_len;
+    let t1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = t1.next_len;
+    let t2: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ONE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = t2.next_len;
+    let inv: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 50u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = inv.next_len;
+
+    // Parameters: [T(name=10), Tag(name=20)]. Shared fields: [Tag(name=20), Len(name=30)].
+    // -> T(10) is uniform, Tag(20) is non-uniform (stored in shared fields).
+    let params: [|plain_idx|::IndexedFieldSpec; 2] = [
+        |plain_idx|::IndexedFieldSpec { name: 10u32, domain: t0.handle },
+        |plain_idx|::IndexedFieldSpec { name: 20u32, domain: t0.handle }
+    ];
+    let fields: [|plain_idx|::IndexedFieldSpec; 2] = [
+        |plain_idx|::IndexedFieldSpec { name: 20u32, domain: t0.handle },
+        |plain_idx|::IndexedFieldSpec { name: 30u32, domain: t0.handle }
+    ];
+    let indices: [u32; 2] = [20u32, 30u32];
+    let payloads: [|plain_idx|::IndexedFieldSpec; 1] = [|plain_idx|::IndexedFieldSpec { name: 40u32, domain: t0.handle }];
+    let cases: [|plain_idx|::IndexedCaseSpec; 2] = [
+        |plain_idx|::IndexedCaseSpec {
+            payload_start: 0u32,
+            payload_count: 0u32,
+            constraints: t0.handle,
+            child_start: 0u32,
+            child_count: 0u32
+        },
+        |plain_idx|::IndexedCaseSpec {
+            payload_start: 0u32,
+            payload_count: 1u32,
+            constraints: t0.handle,
+            child_start: 0u32,
+            child_count: 1u32
+        }
+    ];
+
+    let layout: |plain_idx|::IndexedBlockLayout = |plain_idx|::compute_indexed_block_layout(
+        200u32,
+        @params[..],
+        @fields[..],
+        @indices[..],
+        @cases[..],
+        @payloads[..],
+        1u64
+    );
+    require_true(layout.status == |plain_idx|::INDEXED_OK);
+    require_true(layout.uniform_param_count == 1u32 && layout.non_uniform_param_count == 1u32);
+    require_true(layout.index_type_decl == 200u32 && layout.inductive_decl == 201u32);
+    require_true(layout.first_ctor_decl == 202u32 && layout.recursor_decl == 204u32 && layout.total_declarations == 5u32);
+    require_true(|plain_idx|::indexed_param_is_uniform(10u32, @fields[..]));
+    require_true(!|plain_idx|::indexed_param_is_uniform(20u32, @fields[..]));
+
+    // Fail-closed validation: unknown index field and payload colliding with shared field.
+    let bad_indices: [u32; 1] = [99u32];
+    require_true(|plain_idx|::validate_indexed_data_spec(@params[..], @fields[..], @bad_indices[..], @cases[..], @payloads[..], 1u64) == |plain_idx|::INDEXED_ERR_UNKNOWN_INDEX_FIELD);
+    let colliding_payloads: [|plain_idx|::IndexedFieldSpec; 1] = [|plain_idx|::IndexedFieldSpec { name: 30u32, domain: t0.handle }];
+    require_true(|plain_idx|::validate_indexed_data_spec(@params[..], @fields[..], @indices[..], @cases[..], @colliding_payloads[..], 1u64) == |plain_idx|::INDEXED_ERR_DUPLICATE_PAYLOAD);
+
+    // Empty index -> Box(Empty -> Empty) and BoxIntro(Empty -> Empty, λx:Empty. x).
+    let empty_u32: [u32; 0] = [];
+    let unit_ty: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], len, @empty_u32[..]);
+    require_true(unit_ty.status == |tw|::KERNEL_OK && node_at_local(@arena[..], unit_ty.handle).tag == |tw|::TERM_BOX);
+    len = unit_ty.next_len;
+    let unit_val: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], len, @empty_u32[..]);
+    require_true(unit_val.status == |tw|::KERNEL_OK && node_at_local(@arena[..], unit_val.handle).tag == |tw|::TERM_BOX_INTRO);
+    len = unit_val.next_len;
+
+    // 3-element right-nested Sigma and Pair tuples.
+    let dom3: [u32; 3] = [t0.handle, t1.handle, t2.handle];
+    let sig3: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], len, @dom3[..]);
+    require_true(sig3.status == |tw|::KERNEL_OK);
+    len = sig3.next_len;
+    let s_outer: |tw|::TermNode = node_at_local(@arena[..], sig3.handle);
+    require_true(s_outer.tag == |tw|::TERM_SIGMA && s_outer.c0 == t0.handle);
+    let s_inner: |tw|::TermNode = node_at_local(@arena[..], s_outer.c1);
+    require_true(s_inner.tag == |tw|::TERM_SIGMA && s_inner.c0 == t1.handle && s_inner.c1 == t2.handle);
+
+    let tup3: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], len, @dom3[..]);
+    require_true(tup3.status == |tw|::KERNEL_OK);
+    len = tup3.next_len;
+    let p_outer: |tw|::TermNode = node_at_local(@arena[..], tup3.handle);
+    require_true(p_outer.tag == |tw|::TERM_PAIR && p_outer.c0 == t0.handle);
+    let p_inner: |tw|::TermNode = node_at_local(@arena[..], p_outer.c1);
+    require_true(p_inner.tag == |tw|::TERM_PAIR && p_inner.c0 == t1.handle && p_inner.c1 == t2.handle);
+
+    // Induction motive `λidx: sig3. λ_: (I T idx). inv idx`.
+    let u_args: [u32; 1] = [t0.handle];
+    let ind_motive: |tw|::TermOpResult = |plain_idx|::build_indexed_induction_motive(
+        @mutable arena[..],
+        len,
+        sig3.handle,
+        layout.inductive_decl,
+        @u_args[..],
+        inv.handle
+    );
+    require_true(ind_motive.status == |tw|::KERNEL_OK);
+    len = ind_motive.next_len;
+    let m_outer: |tw|::TermNode = node_at_local(@arena[..], ind_motive.handle);
+    require_true(m_outer.tag == |tw|::TERM_LAMBDA && m_outer.c0 == sig3.handle);
+    let m_inner: |tw|::TermNode = node_at_local(@arena[..], m_outer.c1);
+    require_true(m_inner.tag == |tw|::TERM_LAMBDA);
+    let m_body: |tw|::TermNode = node_at_local(@arena[..], m_inner.c1);
+    let m_arg: |tw|::TermNode = node_at_local(@arena[..], m_body.c1);
+    require_true(m_body.tag == |tw|::TERM_APPLY && m_arg.payload == 1u32);
+
+    // Constructor arity validation & constructor term builder.
+    require_true(|plain_idx|::indexed_validate_constructor_args(cases[1], 2u64, 2u64, 1u64, 1u64));
+    require_true(!|plain_idx|::indexed_validate_constructor_args(cases[1], 2u64, 1u64, 1u64, 1u64));
+    let f_args: [u32; 2] = [t1.handle, t2.handle];
+    let p_args: [u32; 1] = [t1.handle];
+    let c_args: [u32; 1] = [t2.handle];
+    let c_val: |tw|::TermOpResult = |plain_idx|::build_indexed_constructor_value(
+        @mutable arena[..],
+        len,
+        203u32,
+        @u_args[..],
+        @f_args[..],
+        @p_args[..],
+        unit_val.handle,
+        @c_args[..]
+    );
+    require_true(c_val.status == |tw|::KERNEL_OK && node_at_local(@arena[..], c_val.handle).tag == |tw|::TERM_APPLY);
 }
