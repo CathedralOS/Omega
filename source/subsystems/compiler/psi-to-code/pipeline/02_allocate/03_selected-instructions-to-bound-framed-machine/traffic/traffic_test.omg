@@ -306,3 +306,103 @@ public machine test_block_traffic_and_indirect_spill_cost()
     let cand2_ok: |sc|::CandidateSpillBytesResult = |sc|::candidate_spill_bytes(@b2[..], 2u64);
     require_ok(cand2_ok.valid && cand2_ok.total_bytes == 32u64);
 }
+
+public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_counts()
+    satisfies AllocationTrafficTests::run
+    crashes? Trap
+{
+    // 1. Multi-function CSR with unsorted initial copy IDs, empty middle function, and non-copies.
+    // Fn 0: insts [0..3) -> IDs [9 (CopyI64), 4 (Call), 3 (CopyF64)] -> sorted copies [3, 9].
+    // Fn 1: insts [3..3) -> empty -> [].
+    // Fn 2: insts [3..5) -> IDs [12 (PackedCopy256), 7 (Store64)] -> [12].
+    let fn_inst_offsets: [u32; 4] = [0u32, 3u32, 3u32, 5u32];
+    let inst_ids: [u32; 5] = [9u32, 4u32, 3u32, 12u32, 7u32];
+    let inst_kinds: [u8; 5] = [
+        |sc|::INST_COPY_I64,
+        |sc|::INST_CALL,
+        |sc|::INST_COPY_F64,
+        |sc|::INST_PACKED_COPY256,
+        |sc|::INST_STORE64
+    ];
+    mutable copy_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable copy_ids: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let built: |tr|::InitialCopiesBuildOutcome = |tr|::collect_initial_copies_csr(
+        @fn_inst_offsets[..],
+        @inst_ids[..],
+        @inst_kinds[..],
+        @mutable copy_offsets[..],
+        @mutable copy_ids[..]
+    );
+    require_ok(built.ok && built.total_copies == 3u64);
+    require_ok(copy_offsets[0u64] == 0u32 && copy_offsets[1u64] == 2u32 && copy_offsets[2u64] == 2u32 && copy_offsets[3u64] == 3u32);
+    require_ok(copy_ids[0u64] == 3u32 && copy_ids[1u64] == 9u32 && copy_ids[2u64] == 12u32);
+    require_ok(|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 0u64, 3u32));
+    require_ok(|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 0u64, 9u32));
+    require_ok(!|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 0u64, 12u32));
+    require_ok(!|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 1u64, 3u32));
+    require_ok(|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 2u64, 12u32));
+    require_ok(!|tr|::initial_copies_contains(@copy_offsets[..], @copy_ids[..], 3u64, 12u32));
+
+    // 2. Copy metrics for Fn 0:
+    // - inst 3 (initial, v0 -> v1, both view 5 -> coalesced)
+    // - inst 9 (initial, v1 -> v2, view 5 != view 6 -> not coalesced)
+    // - inst 50 (inserted, v0 -> v3, v3 unassigned -> inserted, not coalesced)
+    // - inst 4 (Call -> ignored)
+    let vreg_views: [u32; 3] = [5u32, 5u32, 6u32];
+    let fn0_rows: [|tr|::CopyInstRow; 4] = [
+        |tr|::CopyInstRow {
+            instruction_id: 3u32,
+            kind: |sc|::INST_COPY_F64,
+            source_vreg: 0u32,
+            dest_vreg: 1u32
+        },
+        |tr|::CopyInstRow {
+            instruction_id: 9u32,
+            kind: |sc|::INST_COPY_I64,
+            source_vreg: 1u32,
+            dest_vreg: 2u32
+        },
+        |tr|::CopyInstRow {
+            instruction_id: 50u32,
+            kind: |sc|::INST_PACKED_COPY128,
+            source_vreg: 0u32,
+            dest_vreg: 3u32
+        },
+        |tr|::CopyInstRow {
+            instruction_id: 4u32,
+            kind: |sc|::INST_CALL,
+            source_vreg: 0u32,
+            dest_vreg: 1u32
+        }
+    ];
+    let metrics: |tr|::CopyMetrics = |tr|::count_copy_metrics(@fn0_rows[..], @vreg_views[..], @copy_offsets[..], @copy_ids[..], 0u64);
+    require_ok(metrics.copies == 3u64 && metrics.coalesced == 1u64 && metrics.inserted == 1u64);
+
+    // 3. Spill slot totals count only spill slots and sum their byte sizes.
+    let slots: [|tr|::LocalSlotRow; 3] = [
+        |tr|::LocalSlotRow { is_spill: true, byte_size: 8u32 },
+        |tr|::LocalSlotRow { is_spill: false, byte_size: 64u32 },
+        |tr|::LocalSlotRow { is_spill: true, byte_size: 32u32 }
+    ];
+    let slot_totals: |tr|::SpillSlotTotals = |tr|::count_spill_slots(@slots[..]);
+    require_ok(slot_totals.slots == 2u64 && slot_totals.slot_bytes == 40u64);
+
+    // 4. Recovery rewrites count only the suffix after `history_len`.
+    let transforms: [u8; 7] = [
+        |tr|::REWRITE_RUNTIME_SPILL,
+        |tr|::REWRITE_RUNTIME_SPILL,
+        |tr|::REWRITE_RUNTIME_SPLIT,
+        |tr|::REWRITE_RUNTIME_REMAT,
+        |tr|::REWRITE_PRESSURE_REMAT,
+        |tr|::REWRITE_FIXED_VIEW_COPY,
+        |tr|::REWRITE_FIXED_OCCURRENCES
+    ];
+    let rec: |tr|::RecoveryRewriteCounts = |tr|::count_recovery_rewrites(@transforms[..], 1u64);
+    require_ok(rec.spills == 1u64 && rec.splits == 1u64 && rec.remats == 2u64 && rec.fixed_copies == 1u64 && rec.fixed_occurrences == 1u64);
+
+    // 5. Fail-closed negative twins: undersized `out_ids` and inverted CSR offsets.
+    mutable tiny_ids: [u32; 2] = [0u32, 0u32];
+    require_ok(!|tr|::collect_initial_copies_csr(@fn_inst_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable tiny_ids[..]).ok);
+    let bad_offsets: [u32; 4] = [0u32, 4u32, 2u32, 5u32];
+    require_ok(!|tr|::collect_initial_copies_csr(@bad_offsets[..], @inst_ids[..], @inst_kinds[..], @mutable copy_offsets[..], @mutable copy_ids[..]).ok);
+}

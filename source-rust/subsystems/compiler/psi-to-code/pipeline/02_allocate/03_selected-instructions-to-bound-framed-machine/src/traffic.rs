@@ -25,27 +25,47 @@ fn is_copy(kind: Kind) -> bool {
     )
 }
 
-pub(crate) fn initial_copies(plan: &SelectedInstructionPlan) -> Vec<Vec<SelectedInstructionId>> {
-    plan.functions
-        .iter()
-        .map(|function| {
-            let mut ids = function
-                .instructions_and_terminators()
-                .filter(|instruction| is_copy(instruction.kind))
-                .map(|instruction| instruction.id)
-                .collect::<Vec<_>>();
-            if !ids.is_sorted() {
-                ids.sort_unstable();
-            }
-            ids
-        })
-        .collect()
+pub(crate) struct InitialCopies {
+    offsets: Vec<u32>,
+    ids: Vec<SelectedInstructionId>,
 }
 
-pub(crate) fn capture(
-    retained: &crate::RetainedAllocation,
-    initial: &[Vec<SelectedInstructionId>],
-) {
+impl InitialCopies {
+    pub(crate) fn contains(&self, function_index: usize, id: SelectedInstructionId) -> bool {
+        let Some(&start) = self.offsets.get(function_index) else {
+            return false;
+        };
+        let Some(&end) = self.offsets.get(function_index + 1) else {
+            return false;
+        };
+        self.ids[start as usize..end as usize]
+            .binary_search(&id)
+            .is_ok()
+    }
+}
+
+pub(crate) fn initial_copies(plan: &SelectedInstructionPlan) -> InitialCopies {
+    let mut offsets = Vec::with_capacity(plan.functions.len() + 1);
+    let mut ids = Vec::new();
+    offsets.push(0);
+    for function in &plan.functions {
+        let start = ids.len();
+        ids.extend(
+            function
+                .instructions_and_terminators()
+                .filter(|instruction| is_copy(instruction.kind))
+                .map(|instruction| instruction.id),
+        );
+        let slice = &mut ids[start..];
+        if !slice.is_sorted() {
+            slice.sort_unstable();
+        }
+        offsets.push(u32::try_from(ids.len()).expect("initial copy count fits in u32"));
+    }
+    InitialCopies { offsets, ids }
+}
+
+pub(crate) fn capture(retained: &crate::RetainedAllocation, initial: &InitialCopies) {
     let program = retained.program();
     let functions = &program.selected.functions;
     let preservation = retained.preservation().plan();
@@ -84,7 +104,7 @@ pub(crate) fn capture(
             .filter(|item| is_copy(item.kind))
         {
             copies += 1;
-            inserted += usize::from(initial[index].binary_search(&instruction.id).is_err());
+            inserted += usize::from(!initial.contains(index, instruction.id));
             if let (Some(source), Some(destination)) = (
                 instruction.vreg_uses().next(),
                 instruction.vreg_defs().next(),
@@ -390,5 +410,24 @@ mod tests {
         assert_eq!(totals.spill_bytes, 32);
         assert_eq!(totals.spills.reloads, 1);
         assert_eq!(totals.windows, 0);
+    }
+
+    #[test]
+    fn initial_copies_csr_isolates_functions_and_handles_oob() {
+        let copies = InitialCopies {
+            offsets: vec![0, 2, 2, 3],
+            ids: vec![
+                SelectedInstructionId(3),
+                SelectedInstructionId(9),
+                SelectedInstructionId(5),
+            ],
+        };
+        assert!(copies.contains(0, SelectedInstructionId(3)));
+        assert!(copies.contains(0, SelectedInstructionId(9)));
+        assert!(!copies.contains(0, SelectedInstructionId(5)));
+        assert!(!copies.contains(1, SelectedInstructionId(3)));
+        assert!(copies.contains(2, SelectedInstructionId(5)));
+        assert!(!copies.contains(2, SelectedInstructionId(9)));
+        assert!(!copies.contains(3, SelectedInstructionId(5)));
     }
 }

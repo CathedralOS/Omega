@@ -220,3 +220,443 @@ public machine measure_block_traffic(
         }
     }
 }
+
+// 1:1 port of `traffic.rs::InitialCopies` flat u32 CSR, `capture` copy/coalesce/inserted
+// accounting, spill-slot byte summation, and post-allocation recovery rewrite counts.
+
+public const NO_VIEW_ASSIGNED: u32 = 4294967295u32;
+
+public const REWRITE_OTHER: u8 = 0u8;
+public const REWRITE_RUNTIME_SPILL: u8 = 1u8;
+public const REWRITE_RUNTIME_SPLIT: u8 = 2u8;
+public const REWRITE_RUNTIME_REMAT: u8 = 3u8;
+public const REWRITE_PRESSURE_REMAT: u8 = 4u8;
+public const REWRITE_FIXED_VIEW_COPY: u8 = 5u8;
+public const REWRITE_FIXED_OCCURRENCES: u8 = 6u8;
+
+public data CopyInstRow [copy] {
+    instruction_id: u32;
+    kind: u8;
+    source_vreg: u32;
+    dest_vreg: u32;
+}
+
+public data InitialCopiesBuildOutcome [copy] {
+    ok: bool;
+    total_copies: u64;
+}
+
+public data CopyMetrics [copy] {
+    copies: u64;
+    coalesced: u64;
+    inserted: u64;
+}
+
+public data LocalSlotRow [copy] {
+    is_spill: bool;
+    byte_size: u32;
+}
+
+public data SpillSlotTotals [copy] {
+    slots: u64;
+    slot_bytes: u64;
+}
+
+public data RecoveryRewriteCounts [copy] {
+    spills: u64;
+    splits: u64;
+    remats: u64;
+    fixed_copies: u64;
+    fixed_occurrences: u64;
+}
+
+machine u32_is_sorted_range(
+    ids: @[u32],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= ids.length
+    terminates by end - idx
+{
+    transition end > 0u64 && idx < end - 1u64 {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match ids[idx] <= ids[next] {
+                false -> false,
+                true -> u32_is_sorted_range(ids, next, end)
+            }
+        }
+    }
+}
+
+machine insert_u32_left(
+    ids: @mutable [u32],
+    start: u64,
+    pos: u64,
+    val: u32
+)
+    requires start <= pos && pos < ids.length
+    terminates by pos - start
+{
+    transition pos > start {
+        false -> {
+            ids[pos] = val;
+        },
+        true -> {
+            let prev: u32 = ids[pos - 1u64];
+            match prev > val {
+                true -> {
+                    ids[pos] = prev;
+                    insert_u32_left(ids, start, pos - 1u64, val)
+                },
+                false -> {
+                    ids[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u32_range_loop(
+    ids: @mutable [u32],
+    start: u64,
+    cur: u64,
+    end: u64
+)
+    requires start <= cur && cur <= end && end <= ids.length
+    terminates by end - cur
+{
+    transition cur < end {
+        false -> {},
+        true -> {
+            let val: u32 = ids[cur];
+            insert_u32_left(ids, start, cur, val);
+            sort_u32_range_loop(ids, start, cur + 1u64, end)
+        }
+    }
+}
+
+machine collect_fn_copies_loop(
+    inst_ids: @[u32],
+    inst_kinds: @[u8],
+    idx: u64,
+    end: u64,
+    out_ids: @mutable [u32],
+    written: u64
+) -> InitialCopiesBuildOutcome
+    requires idx <= end && end <= inst_ids.length && inst_ids.length == inst_kinds.length && written <= out_ids.length
+    ensures result.total_copies <= out_ids.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
+        true ->
+            match is_copy_instruction_kind(inst_kinds[idx]) {
+                false -> collect_fn_copies_loop(inst_ids, inst_kinds, idx + 1u64, end, out_ids, written),
+                true -> {
+                    transition written < out_ids.length {
+                        false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
+                        true -> {
+                            out_ids[written] = inst_ids[idx];
+                            collect_fn_copies_loop(inst_ids, inst_kinds, idx + 1u64, end, out_ids, written + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine build_initial_copies_fns_loop(
+    fn_inst_offsets: @[u32],
+    inst_ids: @[u32],
+    inst_kinds: @[u8],
+    fn_idx: u64,
+    fn_count: u64,
+    out_offsets: @mutable [u32],
+    out_ids: @mutable [u32],
+    written: u64
+) -> InitialCopiesBuildOutcome
+    requires fn_idx <= fn_count
+        && fn_count < fn_inst_offsets.length
+        && fn_count < out_offsets.length
+        && inst_ids.length == inst_kinds.length
+        && written <= out_ids.length
+    ensures result.total_copies <= out_ids.length
+    terminates by fn_count - fn_idx
+{
+    transition fn_idx < fn_count {
+        false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
+        true -> {
+            let start: u64 = fn_inst_offsets[fn_idx] as u64;
+            let end: u64 = fn_inst_offsets[fn_idx + 1u64] as u64;
+            transition start <= end && end <= inst_ids.length {
+                false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
+                true -> {
+                    let collected: InitialCopiesBuildOutcome = collect_fn_copies_loop(inst_ids, inst_kinds, start, end, out_ids, written);
+                    transition collected.ok && collected.total_copies <= 4294967295u64 && written <= collected.total_copies {
+                        false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
+                        true -> {
+                            let next_written: u64 = collected.total_copies;
+                            match !u32_is_sorted_range(@out_ids[..], written, next_written) {
+                                true -> sort_u32_range_loop(out_ids, written, written, next_written),
+                                false -> {}
+                            };
+                            out_offsets[fn_idx + 1u64] = next_written as u32;
+                            build_initial_copies_fns_loop(fn_inst_offsets, inst_ids, inst_kinds, fn_idx + 1u64, fn_count, out_offsets, out_ids, next_written)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Builds a flat `u32` CSR of sorted copy instruction IDs per function (`traffic.rs::initial_copies`).
+// Fails closed when `fn_inst_offsets` or `out_offsets` is undersized, CSR bounds are invalid,
+// `inst_ids.length != inst_kinds.length`, or `out_ids` overflows capacity.
+public machine collect_initial_copies_csr(
+    fn_inst_offsets: @[u32],
+    inst_ids: @[u32],
+    inst_kinds: @[u8],
+    out_offsets: @mutable [u32],
+    out_ids: @mutable [u32]
+) -> InitialCopiesBuildOutcome
+    ensures result.total_copies <= out_ids.length
+{
+    transition fn_inst_offsets.length == 0u64 || out_offsets.length < fn_inst_offsets.length || inst_ids.length != inst_kinds.length {
+        true -> InitialCopiesBuildOutcome { ok: false, total_copies: 0u64 },
+        false -> {
+            let fn_count: u64 = fn_inst_offsets.length - 1u64;
+            out_offsets[0u64] = 0u32;
+            build_initial_copies_fns_loop(fn_inst_offsets, inst_ids, inst_kinds, 0u64, fn_count, out_offsets, out_ids, 0u64)
+        }
+    }
+}
+
+machine bsearch_u32_range(
+    ids: @[u32],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> bool
+    requires lo <= ids.length && span <= ids.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= ids.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u32 = ids[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> {
+                                    let rem: u64 = span - half;
+                                    transition rem >= 1u64 {
+                                        true -> bsearch_u32_range(ids, target, mid + 1u64, rem - 1u64),
+                                        false -> false
+                                    }
+                                },
+                                false -> bsearch_u32_range(ids, target, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `traffic.rs::InitialCopies::contains`: O(log K) binary search over a function's CSR slice.
+// Fails closed (returns false) for out-of-range `function_index` or malformed CSR offsets.
+public machine initial_copies_contains(
+    offsets: @[u32],
+    ids: @[u32],
+    function_index: u64,
+    target: u32
+) -> bool {
+    transition offsets.length > 0u64 && function_index < offsets.length - 1u64 {
+        false -> false,
+        true -> {
+            let start: u64 = offsets[function_index] as u64;
+            let end: u64 = offsets[function_index + 1u64] as u64;
+            transition start <= end && end <= ids.length {
+                false -> false,
+                true -> {
+                    let span: u64 = end - start;
+                    transition start <= ids.length && span <= ids.length - start {
+                        false -> false,
+                        true -> bsearch_u32_range(ids, target, start, span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_vreg_view(
+    vreg_views: @[u32],
+    vreg: u32
+) -> u32 {
+    let idx: u64 = vreg as u64;
+    transition idx < vreg_views.length {
+        true -> vreg_views[idx],
+        false -> NO_VIEW_ASSIGNED
+    }
+}
+
+// Mirrors `traffic.rs::capture` per-function copy/coalesced/inserted counters.
+public machine count_copy_metrics(
+    rows: @[CopyInstRow],
+    vreg_views: @[u32],
+    initial_offsets: @[u32],
+    initial_ids: @[u32],
+    function_index: u64
+) -> CopyMetrics {
+    scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, 0u64, 0u64, 0u64, 0u64)
+
+    machine scan_copies(
+        rows: @[CopyInstRow],
+        vreg_views: @[u32],
+        initial_offsets: @[u32],
+        initial_ids: @[u32],
+        function_index: u64,
+        idx: u64,
+        copies: u64,
+        coalesced: u64,
+        inserted: u64
+    ) -> CopyMetrics
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> CopyMetrics { copies: copies, coalesced: coalesced, inserted: inserted },
+            true -> {
+                let row: CopyInstRow = rows[idx];
+                match is_copy_instruction_kind(row.kind) {
+                    false -> scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, idx + 1u64, copies, coalesced, inserted),
+                    true -> {
+                        let was_initial: bool = initial_copies_contains(initial_offsets, initial_ids, function_index, row.instruction_id);
+                        let src_view: u32 = lookup_vreg_view(vreg_views, row.source_vreg);
+                        let dst_view: u32 = lookup_vreg_view(vreg_views, row.dest_vreg);
+                        let is_coalesced: bool = src_view != NO_VIEW_ASSIGNED && src_view == dst_view;
+                        let next_copies: u64 = sat_add(copies, 1u64);
+                        let next_inserted: u64 = match was_initial {
+                            true -> inserted,
+                            false -> sat_add(inserted, 1u64)
+                        };
+                        let next_coalesced: u64 = match is_coalesced {
+                            true -> sat_add(coalesced, 1u64),
+                            false -> coalesced
+                        };
+                        scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, idx + 1u64, next_copies, next_coalesced, next_inserted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `traffic.rs::capture` spill-slot count and total spill-slot byte summation.
+public machine count_spill_slots(
+    slots: @[LocalSlotRow]
+) -> SpillSlotTotals {
+    scan_slots(slots, 0u64, 0u64, 0u64)
+
+    machine scan_slots(
+        slots: @[LocalSlotRow],
+        idx: u64,
+        count: u64,
+        total_bytes: u64
+    ) -> SpillSlotTotals
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> SpillSlotTotals { slots: count, slot_bytes: total_bytes },
+            true -> {
+                let row: LocalSlotRow = slots[idx];
+                match row.is_spill {
+                    false -> scan_slots(slots, idx + 1u64, count, total_bytes),
+                    true -> {
+                        let sz: u64 = row.byte_size as u64;
+                        let next_bytes: u64 = match total_bytes <= 18446744073709551615u64 - sz {
+                            true -> total_bytes + sz,
+                            false -> 18446744073709551615u64
+                        };
+                        scan_slots(slots, idx + 1u64, sat_add(count, 1u64), next_bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `traffic.rs::capture` recovery rewrite suffix counting (`selected_transformations[history_len..]`).
+public machine count_recovery_rewrites(
+    transformations: @[u8],
+    history_len: u64
+) -> RecoveryRewriteCounts {
+    transition history_len >= transformations.length {
+        true -> RecoveryRewriteCounts {
+                spills: 0u64,
+                splits: 0u64,
+                remats: 0u64,
+                fixed_copies: 0u64,
+                fixed_occurrences: 0u64
+            },
+        false -> scan_rewrites(transformations, history_len, 0u64, 0u64, 0u64, 0u64, 0u64)
+    }
+
+    machine scan_rewrites(
+        transformations: @[u8],
+        idx: u64,
+        spills: u64,
+        splits: u64,
+        remats: u64,
+        fixed_copies: u64,
+        fixed_occurrences: u64
+    ) -> RecoveryRewriteCounts
+        requires idx <= transformations.length
+        terminates by transformations.length - idx
+    {
+        transition idx < transformations.length {
+            false -> RecoveryRewriteCounts {
+                    spills: spills,
+                    splits: splits,
+                    remats: remats,
+                    fixed_copies: fixed_copies,
+                    fixed_occurrences: fixed_occurrences
+                },
+            true -> {
+                let k: u8 = transformations[idx];
+                let n_spills: u64 = match k == REWRITE_RUNTIME_SPILL {
+                    true -> sat_add(spills, 1u64),
+                    false -> spills
+                };
+                let n_splits: u64 = match k == REWRITE_RUNTIME_SPLIT {
+                    true -> sat_add(splits, 1u64),
+                    false -> splits
+                };
+                let n_remats: u64 = match k == REWRITE_RUNTIME_REMAT || k == REWRITE_PRESSURE_REMAT {
+                    true -> sat_add(remats, 1u64),
+                    false -> remats
+                };
+                let n_fc: u64 = match k == REWRITE_FIXED_VIEW_COPY {
+                    true -> sat_add(fixed_copies, 1u64),
+                    false -> fixed_copies
+                };
+                let n_fo: u64 = match k == REWRITE_FIXED_OCCURRENCES {
+                    true -> sat_add(fixed_occurrences, 1u64),
+                    false -> fixed_occurrences
+                };
+                scan_rewrites(transformations, idx + 1u64, n_spills, n_splits, n_remats, n_fc, n_fo)
+            }
+        }
+    }
+}
