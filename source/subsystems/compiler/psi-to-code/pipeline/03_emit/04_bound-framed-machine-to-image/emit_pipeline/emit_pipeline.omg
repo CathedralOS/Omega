@@ -765,21 +765,21 @@ machine emit_parameter_moves(
     program: @|bound_ir|::BoundFramedMachineProgram,
     function_index: u64,
     index: u64,
-    mask: u8,
+    mask: u64,
     frame_bytes: u64,
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= 8u64
-    terminates by 8u64 - index
+    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
+    terminates by |bound_ir|::MAX_PARAMETERS - index
 {
-    transition index < 8u64 && mask != 0u8 && text_len <= REL32_SPAN {
+    transition index < |bound_ir|::MAX_PARAMETERS && mask != 0 && text_len <= REL32_SPAN {
         false -> text_len,
         true -> {
-            let next: u64 = match (mask & 1u8) == 0u8 {
+            let next: u64 = match (mask & 1u64) == 0u64 {
                 true -> text_len,
                 false -> {
-                    let move_record: |bound_ir|::ParameterMove = program.parameter_moves[function_index * 8u64 + index];
+                    let move_record: |bound_ir|::ParameterMove = program.parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index];
                     let source: u8 = move_record.source;
                     let destination: u8 = move_record.destination;
                     let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
@@ -818,7 +818,7 @@ machine emit_parameter_moves(
                     }
                 }
             };
-            emit_parameter_moves(text_store, program, function_index, index + 1u64, mask >> 1u8, frame_bytes, next, workspace)
+            emit_parameter_moves(text_store, program, function_index, index + 1u64, mask >> 1u64, frame_bytes, next, workspace)
         }
     }
 }
@@ -1367,7 +1367,7 @@ machine outgoing_slots(
     count: u64,
     registers: u64
 ) -> u64 {
-    match registers < count && count <= 8 {
+    match registers < count && count <= |bound_ir|::MAX_PARAMETERS {
         true -> ((count - registers + 1) >> 1) << 1,
         false -> 0
     }
@@ -1403,7 +1403,7 @@ machine append_x86_push_pop_reg(
 
 machine x86_push_call_args_loop(
     text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
+    arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
     arg_index: u64,
     arg_count: u64,
@@ -1411,7 +1411,7 @@ machine x86_push_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 8u64 && stack_slots <= arg_count
+    requires arg_index <= arg_count && arg_count <= |bound_ir|::MAX_PARAMETERS && stack_slots <= arg_count
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > REL32_SPAN {
@@ -1423,22 +1423,26 @@ machine x86_push_call_args_loop(
                 true -> arg_count - 1 - arg_index,
                 false -> arg_index - stack_slots
             };
-            let src_preg: u8 = inst.call_arguments[source_index].preg;
-            let src_spill: u16 = inst.call_arguments[source_index].spill_slot;
-            let next_len: u64 = match {
-                source_index >= inst.call_arg_count -> emit_x86_adjust_rsp(text_store, false, 8, text_len, workspace),
-                src_preg < 16u8 -> append_x86_push_pop_reg(text_store, src_preg, false, text_len, workspace),
-                src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count && src_spill <= 4088u16 -> {
-                    // PUSH [rsp + disp] reads before updating rsp. A temporary
-                    // register could hold an argument still waiting to be pushed.
-                    let slot: u32 = ((src_spill - 1u16) as u32) + (arg_index as u32);
-                    let opcode: [u8; 1] = [255];
-                    let after_opcode: u64 = append_text_slice(@opcode[..], 1, text_len, text_store);
-                    append_x86_mem_modrm_disp32(text_store, 6, 4, slot << 3, after_opcode, workspace)
-                },
-                _ -> INVALID_OFFSET
+            let next_len: u64 = match source_index >= arguments.length {
+                true -> emit_x86_adjust_rsp(text_store, false, 8, text_len, workspace),
+                false -> {
+                    let src_preg: u8 = arguments[source_index].preg;
+                    let src_spill: u16 = arguments[source_index].spill_slot;
+                    match {
+                        src_preg < 16u8 -> append_x86_push_pop_reg(text_store, src_preg, false, text_len, workspace),
+                        src_preg == |bound_ir|::PHYS_REG_NONE && src_spill != |bound_ir|::SPILL_SLOT_NONE && (src_spill as u64) <= spill_slot_count -> {
+                            // PUSH [rsp + disp] reads before updating rsp. A temporary
+                            // register could hold an argument still waiting to be pushed.
+                            let slot: u32 = ((src_spill - 1u16) as u32) + (arg_index as u32);
+                            let opcode: [u8; 1] = [255];
+                            let after_opcode: u64 = append_text_slice(@opcode[..], 1, text_len, text_store);
+                            append_x86_mem_modrm_disp32(text_store, 6, 4, slot << 3, after_opcode, workspace)
+                        },
+                        _ -> INVALID_OFFSET
+                    }
+                }
             };
-            x86_push_call_args_loop(text_store, inst, spill_slot_count, arg_index + 1u64, arg_count, stack_slots, next_len, workspace)
+            x86_push_call_args_loop(text_store, arguments, spill_slot_count, arg_index + 1u64, arg_count, stack_slots, next_len, workspace)
         }
     }
 }
@@ -1466,7 +1470,7 @@ machine x86_pop_call_args_loop(
 
 machine arm64_store_call_args_loop(
     text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
+    arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
     scratch_slots: u16,
     arg_index: u64,
@@ -1474,14 +1478,14 @@ machine arm64_store_call_args_loop(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 8u64 && scratch_slots <= 8u16
+    requires arg_index <= arg_count && arg_count <= arguments.length && arg_count <= 8u64 && scratch_slots <= 8u16
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
-            let src_preg: u8 = inst.call_arguments[arg_index].preg;
-            let src_spill: u16 = inst.call_arguments[arg_index].spill_slot;
+            let src_preg: u8 = arguments[arg_index].preg;
+            let src_spill: u16 = arguments[arg_index].spill_slot;
             let next_len: u64 = match src_preg <= 30u8 {
                 true -> {
                     let str_word: u32 = ARM64_OPC_STR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (src_preg as u32);
@@ -1506,7 +1510,7 @@ machine arm64_store_call_args_loop(
                         false -> INVALID_OFFSET
                     }
             };
-            arm64_store_call_args_loop(text_store, inst, spill_slot_count, scratch_slots, arg_index + 1u64, arg_count, next_len, workspace)
+            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, scratch_slots, arg_index + 1u64, arg_count, next_len, workspace)
         }
     }
 }
@@ -1536,33 +1540,35 @@ machine emit_call_arg_marshaling(
     text_store: @mutable [u8],
     target_arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
-    inst: |bound_ir|::BoundInstructionEntry,
+    opcode: u8,
+    arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64 {
-    let arg_count: u64 = inst.call_arg_count;
+    let arg_count: u64 = arguments.length;
     transition arg_count == 0u64 {
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
-            let direct_x86: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT;
-            transition bank == 0 || bank > 8 || arg_count > 8 || (arg_count > bank && !direct_x86) || layout.shadow_bytes > 32 || text_len > REL32_SPAN {
+            let direct_x86: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && opcode == |selected_ir|::SEL_OP_CALL_DIRECT;
+            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && !direct_x86) || layout.shadow_bytes > 32
+                    || text_len > REL32_SPAN {
                 true -> INVALID_OFFSET,
                 false ->
-                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> {
+                    match {
+                        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> {
                             let registers: u64 = match arg_count > bank {
                                 true -> bank,
                                 false -> arg_count
                             };
                             let slots: u64 = outgoing_slots(arg_count, registers);
-                            transition registers > 8 || slots > 8 - registers {
+                            transition registers > 8 || slots > |bound_ir|::MAX_PARAMETERS - registers {
                                 true -> INVALID_OFFSET,
                                 false -> {
                                     let after_push: u64 = x86_push_call_args_loop(
                                         text_store,
-                                        inst,
+                                        arguments,
                                         spill_slot_count,
                                         0,
                                         registers + slots,
@@ -1579,7 +1585,8 @@ machine emit_call_arg_marshaling(
                                 }
                             }
                         },
-                        false -> {
+                        arg_count > 8 -> INVALID_OFFSET,
+                        _ -> {
                             // Allocate 32-byte (<= 4 args) or 64-byte (5..8 args) 16-byte-aligned SP scratch for cycle-free arg transfer.
                             let scratch_slots: u16 = match arg_count <= 4u64 {
                                 true -> 4u16,
@@ -1596,7 +1603,7 @@ machine emit_call_arg_marshaling(
                             let after_sub: u64 = append_u32_le_text(sub_word, text_len, text_store);
                             let after_store: u64 = arm64_store_call_args_loop(
                                 text_store,
-                                inst,
+                                arguments,
                                 spill_slot_count,
                                 scratch_slots,
                                 0u64,
@@ -3611,7 +3618,7 @@ machine encode_x86_64_instruction(
             let slots: u64 = outgoing_slots(inst.call_arg_count, layout.register_count);
             let after_call: u64 = match {
                 slots == 0 -> returned,
-                slots > 8 || layout.shadow_bytes > 32 -> INVALID_OFFSET,
+                slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> INVALID_OFFSET,
                 _ -> emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
             };
             let recorded: bool = after_call <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_X86_CALL_REL32);
@@ -6934,7 +6941,24 @@ machine emit_hosted_image(
                 let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
                     && inst.call_arg_count > 0u64;
                 let after_call_marshal: u64 = match is_call_with_args {
-                    true -> emit_call_arg_marshaling(text_store, prog.target_arch, prog.scalar_calls, inst, spill_slot_count, after_right, ws),
+                    true -> {
+                        let first: u64 = inst.call_arg_start;
+                        let count: u64 = inst.call_arg_count;
+                        match |bound_ir|::contains_arguments(@prog.arguments, first, count) {
+                            true ->
+                                emit_call_arg_marshaling(
+                                    text_store,
+                                    prog.target_arch,
+                                    prog.scalar_calls,
+                                    inst.opcode,
+                                    @prog.arguments.rows[first..first + count],
+                                    spill_slot_count,
+                                    after_right,
+                                    ws
+                                ),
+                            false -> INVALID_OFFSET
+                        }
+                    },
                     false -> after_right
                 };
                 match spill_dst {

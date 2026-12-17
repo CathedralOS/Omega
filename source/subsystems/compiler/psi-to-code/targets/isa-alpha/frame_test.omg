@@ -57,9 +57,9 @@ machine test_spills_do_not_overlap_saved_homes()
     |frame|::leave(@mutable t, @mutable out[..], @func);
     require_true(out[72] == 16 && out[86] == |tape|::LOAD && out[87] == 31 && out[88] == 4);
     require_true(t.length == 102 && out[91] == 16 && out[99] == |tape|::SUB && out[100] == 1);
-    // The final argument of the final function uses the final move row.
+    // The final function uses the same parameter stride as every other target.
     program.functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
-    program.parameter_moves[program.parameter_moves.length - 1] = program.parameter_moves[7];
+    program.parameter_moves[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = program.parameter_moves[7];
     t.length = 0;
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, |bound|::MAX_BOUND_FUNCTIONS - 1));
     require_true(t.length == 51 && out[48] == |tape|::STORE && out[50] == 23);
@@ -143,27 +143,25 @@ machine test_call_captures_all_arguments_before_permuting()
     crashes? Trap
 {
     mutable func: |bound|::BoundFunctionEntry;
-    mutable call: |bound|::BoundInstructionEntry;
-    call.call_arg_count = 8;
-    call.call_arguments[0].preg = 23;
-    call.call_arguments[1].preg = 17;
-    call.call_arguments[2].preg = 18;
-    call.call_arguments[3].preg = 19;
-    call.call_arguments[4].preg = 20;
-    call.call_arguments[5].preg = 21;
-    call.call_arguments[6].preg = 22;
-    call.call_arguments[7].preg = 16;
+    mutable arguments: [|bound|::CallArgument; 9];
+    arguments[0].preg = 23;
+    arguments[1].preg = 17;
+    arguments[2].preg = 18;
+    arguments[3].preg = 19;
+    arguments[4].preg = 20;
+    arguments[5].preg = 21;
+    arguments[6].preg = 22;
+    arguments[7].preg = 16;
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 48];
-    require_true(|frame|::marshal(@mutable t, @mutable out[..], @func, @call, 0));
+    require_true(|frame|::marshal(@mutable t, @mutable out[..], @func, @arguments[..8], 0));
     require_true(t.length == 48);
     require_true(out[0] == |tape|::MOV && out[1] == 128 && out[2] == 23);
     require_true(out[21] == |tape|::MOV && out[22] == 135 && out[23] == 16);
     require_true(out[24] == |tape|::MOV && out[25] == 23 && out[26] == 135);
     require_true(out[45] == |tape|::MOV && out[46] == 16 && out[47] == 128);
-    call.call_arg_count = 9;
-    require_true(!|frame|::marshal(@mutable t, @mutable out[..], @func, @call, 0));
+    require_true(!|frame|::marshal(@mutable t, @mutable out[..], @func, @arguments[..], 0));
     require_true(t.length == 48);
 }
 

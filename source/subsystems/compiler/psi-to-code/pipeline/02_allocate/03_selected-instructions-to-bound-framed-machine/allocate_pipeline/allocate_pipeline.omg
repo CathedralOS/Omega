@@ -1349,10 +1349,10 @@ machine unpin_crossing_parameters(
     state: @mutable VregAllocationState,
     domain: u64
 )
-    requires domain <= 8u64
-    terminates by 8u64 - domain
+    requires domain <= |bound_ir|::MAX_PARAMETERS
+    terminates by |bound_ir|::MAX_PARAMETERS - domain
 {
-    transition domain < 8u64 && domain < state.problem.domain_count && (state.graph.parameters[0] & (1u64 << domain)) != 0u64 {
+    transition domain < |bound_ir|::MAX_PARAMETERS && domain < state.problem.domain_count && (state.graph.parameters[0] & (1u64 << domain)) != 0u64 {
         false -> {},
         true -> {
             let vreg: u64 = state.vregs[domain];
@@ -1386,24 +1386,24 @@ machine publish_parameter_moves(
     program: @mutable |bound_ir|::BoundFramedMachineProgram,
     function_index: u64,
     index: u64,
-    mask: u8
-) -> u8
-    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= 8u64
-    terminates by 8u64 - index
+    mask: u64
+) -> u64
+    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
+    terminates by |bound_ir|::MAX_PARAMETERS - index
 {
-    transition index < 8u64 && (state.graph.parameters[0] & (1u64 << index)) != 0u64 {
+    transition index < |bound_ir|::MAX_PARAMETERS && (state.graph.parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
-            let next: u8 = match needs_saved_home(@state.graph, index) {
+            let next: u64 = match needs_saved_home(@state.graph, index) {
                 false -> mask,
                 true -> {
-                    program.parameter_moves[function_index * 8u64 + index] = |bound_ir|::ParameterMove {
+                    program.parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
                         carrier: function.parameter_carriers[index],
                         source: parameter_register(program.scalar_calls, index),
                         destination: state.assigned_preg[index + 1u64],
                         spill_slot: state.assigned_spill[index + 1u64]
                     };
-                    mask | (1u8 << (index as u8))
+                    mask | (1u64 << index)
                 }
             };
             publish_parameter_moves(function, state, program, function_index, index + 1u64, next)
@@ -1460,7 +1460,7 @@ machine prebind_parameters(
                 true -> false,
                 false -> {
                     let abi_preg: u8 = parameter_register(layout, param_index);
-                    let stacked: bool = param_index >= layout.register_count && param_index < layout.registers.length;
+                    let stacked: bool = param_index >= layout.register_count && param_index < |bound_ir|::MAX_PARAMETERS;
                     match abi_preg != |bound_ir|::PHYS_REG_NONE || stacked {
                         false -> false,
                         true -> {
@@ -1525,6 +1525,7 @@ public machine allocate_selected_instructions(
     out_program.function_count = 0u64;
     out_program.block_count = 0u64;
     out_program.instruction_count = 0u64;
+    out_program.arguments.count = 0;
     out_program.allocated_vreg_count = 0u64;
     out_program.spilled_vreg_count = 0u64;
     out_program.total_frame_bytes = 0u64;
@@ -1681,21 +1682,27 @@ public machine allocate_selected_instructions(
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                             false -> {
                                 let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-                                mutable arguments: [|bound_ir|::CallArgument; 8];
+                                let first: u64 = out_prog.arguments.count;
                                 let span: |selected_ir|::CallArgumentSpan = match is_call_op {
                                     true -> inst.arguments,
                                     false -> |selected_ir|::CallArgumentSpan { .. }
                                 };
                                 let count: u64 = span.count;
                                 let offset: u64 = span.start;
-                                transition count > arguments.length || offset > src.arguments.vregs.length || count > src.arguments.vregs.length - offset
-                                        || !bind_call_arguments(state, @src.arguments.vregs[offset..offset + count], @mutable arguments[..], 0) {
+                                transition first > out_prog.arguments.rows.length || count > out_prog.arguments.rows.length - first || offset > src.arguments.vregs.length
+                                        || count > src.arguments.vregs.length - offset || !bind_call_arguments(
+                                        state,
+                                        @src.arguments.vregs[offset..offset + count],
+                                        @mutable out_prog.arguments.rows[first..first + count],
+                                        0
+                                    ) {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);
                                         transition !dst_bind.ok {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
+                                                out_prog.arguments.count = first + count;
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
                                                     opcode: inst.opcode,
                                                     saturating: inst.saturating,
@@ -1721,7 +1728,7 @@ public machine allocate_selected_instructions(
                                                     logical_imm_bits: inst.logical_imm_bits,
                                                     call_target_id: inst.call_target_id,
                                                     call_arg_count: count,
-                                                    call_arguments: arguments,
+                                                    call_arg_start: first,
                                                     reads_flags: inst.reads_flags,
                                                     writes_flags: inst.writes_flags
                                                 };
@@ -1826,18 +1833,15 @@ public machine allocate_selected_instructions(
                     false -> {
                         init_vreg_state(selected_abi, state);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
-                        let p_ok: bool = prebind_parameters(out_prog.scalar_calls, func.parameter_count, 0u64, state);
+                        let capacity: u64 = match src.target_arch == |selected_ir|::SEL_ARCH_X86_64 {
+                            true -> |bound_ir|::MAX_PARAMETERS,
+                            false -> out_prog.scalar_calls.register_count
+                        };
+                        let p_ok: bool = func.parameter_count <= capacity && prebind_parameters(out_prog.scalar_calls, func.parameter_count, 0u64, state);
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
-                                let live_res: AllocStepResult = collect_function_domains(
-                                    src,
-                                    func.blocks_start,
-                                    0u64,
-                                    func.blocks_len,
-                                    out_prog.scalar_calls.registers.length,
-                                    state
-                                );
+                                let live_res: AllocStepResult = collect_function_domains(src, func.blocks_start, 0u64, func.blocks_len, capacity, state);
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
@@ -1909,7 +1913,7 @@ public machine allocate_selected_instructions(
                                                             state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
                                                         };
-                                                        let moves: u8 = publish_parameter_moves(@func, state, out_prog, func_index, 0u64, 0u8);
+                                                        let moves: u64 = publish_parameter_moves(@func, state, out_prog, func_index, 0, 0);
                                                         out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
                                                             machine_id: func.machine_id,
                                                             entry_block_id: func.entry_block_id,
