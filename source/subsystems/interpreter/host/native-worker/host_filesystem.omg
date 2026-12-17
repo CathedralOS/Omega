@@ -427,3 +427,604 @@ public machine validate_darwin_metadata_operation(
             }
     }
 }
+
+// ---- Remaining Darwin mapped filesystem tables, paths, and request guards (`darwin_mapped.rs`) ----
+
+public const DARWIN_EMFILE: i32 = 24i32;
+public const DARWIN_ELOOP: i32 = 62i32;
+public const DARWIN_ENAMETOOLONG: i32 = 63i32;
+public const DARWIN_ESTALE: i32 = 70i32;
+public const DARWIN_AT_FDCWD: i32 = -2i32;
+public const DARWIN_PATH_MAX: u64 = 1024u64;
+public const DARWIN_TIMESPEC_PAIR_BYTES: u64 = 32u64;
+
+public const DARWIN_O_WRONLY: u32 = 1u32;
+public const DARWIN_O_RDWR: u32 = 2u32;
+public const DARWIN_CREATE_FLAGS: u32 = 1u32 | 512u32 | 1024u32;
+
+public const DARWIN_IO_ERR_OTHER: u8 = 0u8;
+public const DARWIN_IO_ERR_PERMISSION_DENIED: u8 = 1u8;
+public const DARWIN_IO_ERR_NOT_FOUND: u8 = 2u8;
+public const DARWIN_IO_ERR_ALREADY_EXISTS: u8 = 3u8;
+public const DARWIN_IO_ERR_NOT_A_DIRECTORY: u8 = 4u8;
+public const DARWIN_IO_ERR_IS_A_DIRECTORY: u8 = 5u8;
+public const DARWIN_IO_ERR_INVALID_INPUT: u8 = 6u8;
+public const DARWIN_IO_ERR_UNSUPPORTED: u8 = 7u8;
+
+public const DARWIN_FD_SLOT_FREE: u8 = 0u8;
+public const DARWIN_FD_SLOT_OPEN: u8 = 1u8;
+public const DARWIN_FD_SLOT_UNCERTAIN: u8 = 2u8;
+
+public data DarwinExistingOpenPlan [copy] {
+    open_flags: u32;
+    want_trunc: bool;
+    clear_nonblock_after_open: bool;
+}
+
+public data DarwinDescriptorSlot [copy] {
+    state: u8;
+    native_fd: i32;
+    is_read_write: bool;
+}
+
+public data DarwinDescriptorTableState [copy] {
+    modeled_standard_mask: u8;
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data DarwinDescriptorLookupResult [copy] {
+    errno: i32;
+    native_fd: i32;
+    is_read_write: bool;
+}
+
+public data DarwinDescriptorIssueResult [copy] {
+    errno: i32;
+    guest_fd: i32;
+    table_state: DarwinDescriptorTableState;
+}
+
+public data DarwinDescriptorCloseResult [copy] {
+    errno: i32;
+    closed_modeled_standard: bool;
+    table_state: DarwinDescriptorTableState;
+}
+
+public data DarwinPathDispatchKind [copy] {
+    case Absolute;
+    case RelativeToDirFd;
+    case RelativeToCwd;
+    case EmptyCwdNotFound;
+}
+
+public data DarwinPathJoinResult [copy] {
+    errno: i32;
+    output_length: u64;
+}
+
+// Mirrors `DarwinFilesystem::errno_code`.
+public machine map_darwin_io_error_to_errno(
+    has_raw_os_error: bool,
+    raw_os_error: i32,
+    io_error_kind: u8
+) -> i32 {
+    match has_raw_os_error {
+        true -> raw_os_error,
+        false -> {
+            transition {
+                io_error_kind == DARWIN_IO_ERR_PERMISSION_DENIED -> DARWIN_EACCES,
+                io_error_kind == DARWIN_IO_ERR_NOT_FOUND -> DARWIN_ENOENT,
+                io_error_kind == DARWIN_IO_ERR_ALREADY_EXISTS -> DARWIN_EEXIST,
+                io_error_kind == DARWIN_IO_ERR_NOT_A_DIRECTORY -> DARWIN_ENOTDIR,
+                io_error_kind == DARWIN_IO_ERR_IS_A_DIRECTORY -> DARWIN_EISDIR,
+                io_error_kind == DARWIN_IO_ERR_INVALID_INPUT -> DARWIN_EINVAL,
+                io_error_kind == DARWIN_IO_ERR_UNSUPPORTED -> DARWIN_EOPNOTSUPP,
+                _ -> DARWIN_EIO
+            }
+        }
+    }
+}
+
+// Mirrors `Entry::open` create-branch flag synthesis and EEXIST retry policy.
+public machine compute_darwin_create_open_flags(
+    flags: u32
+) -> u32 {
+    flags | DARWIN_O_NOFOLLOW | DARWIN_O_CLOEXEC | DARWIN_O_EXCL
+}
+
+public machine should_retry_darwin_create_after_eexist(
+    flags: u32,
+    error_is_already_exists: bool
+) -> bool {
+    error_is_already_exists && (flags & DARWIN_O_EXCL) == 0u32
+}
+
+public machine strip_darwin_o_creat(
+    flags: u32
+) -> u32 {
+    flags & (4294967295u32 ^ DARWIN_O_CREAT)
+}
+
+// Mirrors `Entry::open` existing-object open flag synthesis.
+public machine compute_darwin_existing_open_flags(
+    flags: u32
+) -> DarwinExistingOpenPlan {
+    let strip_mask: u32 = DARWIN_O_CREAT | DARWIN_O_EXCL | DARWIN_O_TRUNC;
+    let stripped: u32 = flags & (4294967295u32 ^ strip_mask);
+    let open_flags: u32 = stripped | DARWIN_O_NOFOLLOW | DARWIN_O_CLOEXEC | DARWIN_O_NONBLOCK;
+    DarwinExistingOpenPlan {
+        open_flags: open_flags,
+        want_trunc: (flags & DARWIN_O_TRUNC) != 0u32,
+        clear_nonblock_after_open: (flags & DARWIN_O_NONBLOCK) == 0u32
+    }
+}
+
+// Mirrors `Entry::open` ELOOP -> EACCES confinement mapping.
+public machine classify_darwin_open_errno(
+    raw_errno: i32
+) -> i32 {
+    match raw_errno == DARWIN_ELOOP {
+        true -> DARWIN_EACCES,
+        false -> raw_errno
+    }
+}
+
+// Mirrors `Entry::open` post-open fstat kind verification and O_TRUNC directory guard.
+public machine validate_darwin_post_open_object(
+    opened_kind: MappedObjectKind,
+    want_trunc: bool
+) -> i32 {
+    match opened_kind {
+        MappedObjectKind::RegularFile -> DARWIN_OK,
+        MappedObjectKind::DirectoryObject ->
+            match want_trunc {
+                true -> DARWIN_EISDIR,
+                false -> DARWIN_OK
+            },
+        _ -> DARWIN_EACCES
+    }
+}
+
+// Mirrors `DarwinFilesystem::models_standard`.
+public machine darwin_models_standard(
+    modeled_standard_mask: u8,
+    guest_fd: i32
+) -> bool {
+    match guest_fd >= 0i32 && guest_fd <= 2i32 {
+        true -> |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, guest_fd as u64),
+        false -> false
+    }
+}
+
+// Mirrors `DarwinFilesystem::descriptor` and `DarwinFilesystem::write_allowed`.
+public machine lookup_darwin_guest_descriptor(
+    slots: @[DarwinDescriptorSlot],
+    active_length: u64,
+    guest_fd: i32,
+    require_writable: bool
+) -> DarwinDescriptorLookupResult
+    requires active_length <= slots.length
+{
+    match guest_fd < 0i32 {
+        true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
+        false -> {
+            let slot_idx: u64 = guest_fd as u64;
+            match slot_idx >= active_length {
+                true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
+                false -> {
+                    let entry: DarwinDescriptorSlot = slots[slot_idx];
+                    match entry.state != DARWIN_FD_SLOT_OPEN {
+                        true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
+                        false ->
+                            match require_writable && !entry.is_read_write {
+                                true -> DarwinDescriptorLookupResult { errno: DARWIN_EACCES, native_fd: -1i32, is_read_write: false },
+                                false -> DarwinDescriptorLookupResult {
+                                        errno: DARWIN_OK,
+                                        native_fd: entry.native_fd,
+                                        is_read_write: entry.is_read_write
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_free_darwin_fd_loop(
+    slots: @[DarwinDescriptorSlot],
+    modeled_standard_mask: u8,
+    active_length: u64,
+    idx: u64
+) -> u64
+    requires active_length <= slots.length
+    requires idx <= slots.length
+    ensures result <= slots.length
+    terminates by slots.length - idx
+{
+    match idx >= slots.length || idx > 2147483647u64 {
+        true -> slots.length,
+        false -> {
+            let is_std: bool = idx <= 2u64 && |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, idx);
+            let slot_is_free: bool = match idx < active_length {
+                true -> slots[idx].state == DARWIN_FD_SLOT_FREE,
+                false -> true
+            };
+            match !is_std && slot_is_free {
+                true -> idx,
+                false -> find_free_darwin_fd_loop(slots, modeled_standard_mask, active_length, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine init_darwin_free_gap_loop(
+    slots: @mutable [DarwinDescriptorSlot],
+    idx: u64,
+    end_idx: u64
+)
+    requires end_idx <= slots.length
+    requires idx <= end_idx
+    terminates by end_idx - idx
+{
+    match idx >= end_idx {
+        true -> {},
+        false -> {
+            slots[idx] = DarwinDescriptorSlot {
+                state: DARWIN_FD_SLOT_FREE,
+                native_fd: -1i32,
+                is_read_write: false
+            };
+            init_darwin_free_gap_loop(slots, idx + 1u64, end_idx)
+        }
+    }
+}
+
+// Mirrors `DarwinFilesystem::issue`: lowest-FD allocation skipping live modeled standard streams
+// and reusing closed slots (including freed standard streams).
+public machine issue_darwin_guest_descriptor(
+    slots: @mutable [DarwinDescriptorSlot],
+    table_state: DarwinDescriptorTableState,
+    native_fd: i32,
+    is_read_write: bool
+) -> DarwinDescriptorIssueResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= slots.length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= slots.length
+{
+    let free_idx: u64 = find_free_darwin_fd_loop(@slots[..], table_state.modeled_standard_mask, table_state.active_length, table_state.first_free_slot);
+    match free_idx >= slots.length || free_idx > 2147483647u64 {
+        true -> DarwinDescriptorIssueResult {
+                errno: DARWIN_EMFILE,
+                guest_fd: -1i32,
+                table_state: table_state
+            },
+        false -> {
+            let next_active: u64 = match free_idx >= table_state.active_length {
+                true -> {
+                    init_darwin_free_gap_loop(slots, table_state.active_length, free_idx);
+                    free_idx + 1u64
+                },
+                false -> table_state.active_length
+            };
+            slots[free_idx] = DarwinDescriptorSlot {
+                state: DARWIN_FD_SLOT_OPEN,
+                native_fd: native_fd,
+                is_read_write: is_read_write
+            };
+            DarwinDescriptorIssueResult {
+                errno: DARWIN_OK,
+                guest_fd: free_idx as i32,
+                table_state: DarwinDescriptorTableState {
+                    modeled_standard_mask: table_state.modeled_standard_mask,
+                    active_length: next_active,
+                    first_free_slot: free_idx + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DarwinFilesystem::close`: releases modeled standard streams for lowest-FD reuse,
+// frees cleanly closed descriptors, and leaves `Uncertain` tombstones when OS close fails.
+public machine close_darwin_guest_descriptor(
+    slots: @mutable [DarwinDescriptorSlot],
+    table_state: DarwinDescriptorTableState,
+    guest_fd: i32,
+    os_close_succeeded: bool,
+    os_close_errno: i32
+) -> DarwinDescriptorCloseResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= slots.length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= slots.length
+{
+    match guest_fd < 0i32 {
+        true -> DarwinDescriptorCloseResult {
+                errno: DARWIN_EBADF,
+                closed_modeled_standard: false,
+                table_state: table_state
+            },
+        false -> {
+            let slot_idx: u64 = guest_fd as u64;
+            match slot_idx <= 2u64 && |mhf|::is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_idx) {
+                true -> {
+                    let bit: u8 = match slot_idx == 0u64 {
+                        true -> 1u8,
+                        false ->
+                            match slot_idx == 1u64 {
+                                true -> 2u8,
+                                false -> 4u8
+                            }
+                    };
+                    let next_mask: u8 = table_state.modeled_standard_mask & (255u8 - bit);
+                    let next_free: u64 = match slot_idx < table_state.first_free_slot {
+                        true -> slot_idx,
+                        false -> table_state.first_free_slot
+                    };
+                    DarwinDescriptorCloseResult {
+                        errno: DARWIN_OK,
+                        closed_modeled_standard: true,
+                        table_state: DarwinDescriptorTableState {
+                            modeled_standard_mask: next_mask,
+                            active_length: table_state.active_length,
+                            first_free_slot: next_free
+                        }
+                    }
+                },
+                false ->
+                    match slot_idx >= table_state.active_length {
+                        true -> DarwinDescriptorCloseResult {
+                                errno: DARWIN_EBADF,
+                                closed_modeled_standard: false,
+                                table_state: table_state
+                            },
+                        false ->
+                            match slots[slot_idx].state != DARWIN_FD_SLOT_OPEN {
+                                true -> DarwinDescriptorCloseResult {
+                                        errno: DARWIN_EBADF,
+                                        closed_modeled_standard: false,
+                                        table_state: table_state
+                                    },
+                                false ->
+                                    match os_close_succeeded {
+                                        true -> {
+                                            slots[slot_idx] = DarwinDescriptorSlot {
+                                                state: DARWIN_FD_SLOT_FREE,
+                                                native_fd: -1i32,
+                                                is_read_write: false
+                                            };
+                                            let next_free: u64 = match slot_idx < table_state.first_free_slot {
+                                                true -> slot_idx,
+                                                false -> table_state.first_free_slot
+                                            };
+                                            DarwinDescriptorCloseResult {
+                                                errno: DARWIN_OK,
+                                                closed_modeled_standard: false,
+                                                table_state: DarwinDescriptorTableState {
+                                                    modeled_standard_mask: table_state.modeled_standard_mask,
+                                                    active_length: table_state.active_length,
+                                                    first_free_slot: next_free
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            slots[slot_idx] = DarwinDescriptorSlot {
+                                                state: DARWIN_FD_SLOT_UNCERTAIN,
+                                                native_fd: -1i32,
+                                                is_read_write: false
+                                            };
+                                            let err: i32 = match os_close_errno > 0i32 {
+                                                true -> os_close_errno,
+                                                false -> DARWIN_EIO
+                                            };
+                                            DarwinDescriptorCloseResult {
+                                                errno: err,
+                                                closed_modeled_standard: false,
+                                                table_state: table_state
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `DarwinFilesystem::entry` path dispatch.
+public machine classify_darwin_entry_path(
+    dir: i32,
+    path_bytes: @[u8]
+) -> DarwinPathDispatchKind {
+    match path_bytes.length > 0u64 && path_bytes[0u64] == 47u8 {
+        true -> DarwinPathDispatchKind::Absolute,
+        false ->
+            match dir != DARWIN_AT_FDCWD {
+                true -> DarwinPathDispatchKind::RelativeToDirFd,
+                false ->
+                    match path_bytes.length == 0u64 {
+                        true -> DarwinPathDispatchKind::EmptyCwdNotFound,
+                        false -> DarwinPathDispatchKind::RelativeToCwd
+                    }
+            }
+    }
+}
+
+machine copy_bytes_at_loop(
+    src: @[u8],
+    src_len: u64,
+    dst: @mutable [u8],
+    dst_offset: u64,
+    idx: u64
+)
+    requires src_len <= src.length
+    requires dst.length >= dst_offset
+    requires src_len <= dst.length - dst_offset
+    requires idx <= src_len
+    terminates by src_len - idx
+{
+    match idx >= src_len {
+        true -> {},
+        false -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_bytes_at_loop(src, src_len, dst, dst_offset, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `DarwinFilesystem::entry` AT_FDCWD relative path normalization (`"/" + bytes`).
+public machine build_darwin_relative_cwd_path(
+    path_bytes: @[u8],
+    out_buf: @mutable [u8]
+) -> DarwinPathJoinResult {
+    match path_bytes.length == 0u64 {
+        true -> DarwinPathJoinResult { errno: DARWIN_ENOENT, output_length: 0u64 },
+        false ->
+            match out_buf.length < 1u64 || path_bytes.length > out_buf.length - 1u64 {
+                true -> DarwinPathJoinResult { errno: DARWIN_ENAMETOOLONG, output_length: 0u64 },
+                false -> {
+                    out_buf[0u64] = 47u8;
+                    copy_bytes_at_loop(path_bytes, path_bytes.length, out_buf, 1u64, 0u64);
+                    DarwinPathJoinResult { errno: DARWIN_OK, output_length: path_bytes.length + 1u64 }
+                }
+            }
+    }
+}
+
+machine bytes_contain_slash_loop(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx >= bytes.length {
+        true -> false,
+        false ->
+            match bytes[idx] == 47u8 {
+                true -> true,
+                false -> bytes_contain_slash_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `DarwinFilesystem::entry_beneath` single-child check and `PATH_MAX` join.
+public machine join_darwin_entry_beneath_path(
+    base_guest_path: @[u8],
+    child_name: @[u8],
+    out_buf: @mutable [u8]
+) -> DarwinPathJoinResult {
+    let is_dot: bool = child_name.length == 1u64 && child_name[0u64] == 46u8;
+    let is_dotdot: bool = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
+    match child_name.length == 0u64 || is_dot || is_dotdot || bytes_contain_slash_loop(child_name, 0u64) {
+        true -> DarwinPathJoinResult { errno: DARWIN_EOPNOTSUPP, output_length: 0u64 },
+        false -> {
+            let base_len: u64 = match base_guest_path.length > 0u64 && base_guest_path[base_guest_path.length - 1u64] == 47u8 {
+                true -> base_guest_path.length - 1u64,
+                false -> base_guest_path.length
+            };
+            match base_len >= 1023u64 || child_name.length >= 1023u64 {
+                true -> DarwinPathJoinResult { errno: DARWIN_ENAMETOOLONG, output_length: 0u64 },
+                false -> {
+                    let base_plus_one: u64 = base_len + 1u64;
+                    let total_len: u64 = base_plus_one + child_name.length;
+                    match total_len >= DARWIN_PATH_MAX || total_len > out_buf.length {
+                        true -> DarwinPathJoinResult { errno: DARWIN_ENAMETOOLONG, output_length: 0u64 },
+                        false -> {
+                            copy_bytes_at_loop(base_guest_path, base_len, out_buf, 0u64, 0u64);
+                            out_buf[base_len] = 47u8;
+                            copy_bytes_at_loop(child_name, child_name.length, out_buf, base_plus_one, 0u64);
+                            DarwinPathJoinResult { errno: DARWIN_OK, output_length: total_len }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DarwinFilesystem::entry_beneath` root check and (st_dev, st_ino) ESTALE verification.
+public machine verify_darwin_entry_beneath_parent(
+    entry_is_root: bool,
+    dir_st_dev: i32,
+    dir_st_ino: u64,
+    parent_dev: u64,
+    parent_ino: u64
+) -> i32 {
+    match entry_is_root {
+        true -> DARWIN_EOPNOTSUPP,
+        false ->
+            match dir_st_dev < 0i32 || (dir_st_dev as u64) != parent_dev || dir_st_ino != parent_ino {
+                true -> DARWIN_ESTALE,
+                false -> DARWIN_OK
+            }
+    }
+}
+
+// Mirrors `DarwinFilesystem::unlinkat` flag and mutable-name admission.
+public machine validate_darwin_unlinkat_request(
+    flags: u32,
+    mount_writable: bool,
+    is_root: bool
+) -> i32 {
+    let unsupported: u32 = flags & (4294967295u32 ^ DARWIN_AT_REMOVEDIR);
+    transition {
+        unsupported != 0u32 -> DARWIN_EINVAL,
+        !mount_writable -> DARWIN_EACCES,
+        is_root -> DARWIN_EBUSY,
+        _ -> DARWIN_OK
+    }
+}
+
+// Mirrors `DarwinFilesystem::mkdir` writability and mount-root EEXIST checks.
+public machine validate_darwin_mkdir_request(
+    mount_writable: bool,
+    is_root: bool
+) -> i32 {
+    transition {
+        !mount_writable -> DARWIN_EACCES,
+        is_root -> DARWIN_EEXIST,
+        _ -> DARWIN_OK
+    }
+}
+
+// Mirrors `DarwinFilesystem::fstat` output buffer check.
+public machine validate_darwin_fstat_request(
+    output_byte_length: u64,
+    stat_struct_size: u64
+) -> i32 {
+    match output_byte_length < stat_struct_size {
+        true -> DARWIN_EINVAL,
+        false -> DARWIN_OK
+    }
+}
+
+// Mirrors `DarwinFilesystem::futimens` 2*timespec byte length check.
+public machine validate_darwin_futimens_request(
+    times_byte_length: u64
+) -> i32 {
+    match times_byte_length != DARWIN_TIMESPEC_PAIR_BYTES {
+        true -> DARWIN_EINVAL,
+        false -> DARWIN_OK
+    }
+}
+
+// Mirrors `DarwinFilesystem::realpath` leaf kind confinement (regular file or directory only).
+public machine validate_darwin_realpath_leaf(
+    object_kind: MappedObjectKind
+) -> i32 {
+    match object_kind {
+        MappedObjectKind::RegularFile -> DARWIN_OK,
+        MappedObjectKind::DirectoryObject -> DARWIN_OK,
+        _ -> DARWIN_EACCES
+    }
+}
+
+// Mirrors `DarwinFilesystem::symlink` (always unsupported).
+public machine validate_darwin_symlink_request(
+) -> i32 {
+    DARWIN_EOPNOTSUPP
+}
