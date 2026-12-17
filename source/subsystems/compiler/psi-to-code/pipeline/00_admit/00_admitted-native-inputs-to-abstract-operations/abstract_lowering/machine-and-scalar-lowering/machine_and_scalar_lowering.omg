@@ -334,3 +334,194 @@ public machine merged_completion_claim_count(
         }
     }
 }
+
+// Scalar carrier kinds matching `semantic_vocabulary::ScalarType` for Stage 00 scalar lowering.
+public const SCALAR_CARRIER_BOOLEAN: u8 = 1u8;
+public const SCALAR_CARRIER_INTEGER: u8 = 2u8;
+public const SCALAR_CARRIER_IEEE_FLOAT: u8 = 3u8;
+
+// ScalarRepresentationViewPair classifications (`psi/types/representation_views/scalars.rs`).
+public const VIEW_PAIR_INVALID: u8 = 0u8;
+public const VIEW_PAIR_FLOAT_BITS: u8 = 1u8;
+public const VIEW_PAIR_BITS_FLOAT: u8 = 2u8;
+public const VIEW_PAIR_BOOLEAN_BYTE: u8 = 3u8;
+public const VIEW_PAIR_BYTE_BOOLEAN: u8 = 4u8;
+
+// Trapping integer operation families (`scalars/trapping_integer.rs`).
+public const TRAPPING_OP_BINARY_ARITH: u8 = 1u8;
+public const TRAPPING_OP_SHIFT: u8 = 2u8;
+public const TRAPPING_OP_CONVERT: u8 = 3u8;
+
+// Closed scalar-application value kinds (`scalars/scalar_applications.rs`).
+public const SCALAR_APP_VALUE_BOOLEAN: u8 = 1u8;
+public const SCALAR_APP_VALUE_INTEGER: u8 = 2u8;
+public const SCALAR_APP_VALUE_IEEE_FLOAT: u8 = 3u8;
+public const SCALAR_APP_VALUE_CALLABLE: u8 = 4u8;
+public const SCALAR_APP_VALUE_HOST_ADDRESS: u8 = 5u8;
+public const SCALAR_APP_VALUE_UNDETERMINED_NAN: u8 = 6u8;
+public const SCALAR_APP_VALUE_WIDE_INTEGER: u8 = 7u8;
+
+// Scalar-application lowering verdicts (`scalars/scalar_applications.rs`).
+public const SCALAR_APP_ADMIT_BOOLEAN: u8 = 1u8;
+public const SCALAR_APP_ADMIT_INTEGER: u8 = 2u8;
+public const SCALAR_APP_ADMIT_IEEE_FLOAT: u8 = 3u8;
+public const SCALAR_APP_ERR_UNCLOSED: u8 = 10u8;
+public const SCALAR_APP_ERR_CARRIER_MISMATCH: u8 = 11u8;
+public const SCALAR_APP_ERR_UNADMITTED_CALLABLE: u8 = 12u8;
+public const SCALAR_APP_ERR_UNMATERIALIZABLE_HOST_ADDRESS: u8 = 13u8;
+public const SCALAR_APP_ERR_UNMATERIALIZABLE_NAN: u8 = 14u8;
+public const SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT: u8 = 15u8;
+public const SCALAR_APP_ERR_INVALID_VALUE_KIND: u8 = 16u8;
+
+public data ScalarCarrierDesc [copy] {
+    kind: u8;
+    bits: u32;
+    is_address: bool;
+}
+
+// Mirrors `scalars/ieee_float.rs::lower` for FloatResultPolicy, IeeeFloatConstant, and NearestFMA.
+public machine admit_float_result_policy(
+    result_is_float: bool,
+    operand_types_accepted: bool
+) -> bool {
+    result_is_float && operand_types_accepted
+}
+
+public machine admit_ieee_float_constant(
+    result_is_float: bool,
+    result_format_bits: u32,
+    constant_format_bits: u32
+) -> bool {
+    let valid_format: bool = result_format_bits == 32u32 || result_format_bits == 64u32;
+    result_is_float && valid_format && result_format_bits == constant_format_bits
+}
+
+public machine admit_nearest_ieee_float_fma(
+    result_is_float: bool,
+    result_format_bits: u32
+) -> bool {
+    let valid_format: bool = result_format_bits == 32u32 || result_format_bits == 64u32;
+    result_is_float && valid_format
+}
+
+// Mirrors `scalars/integer_bitwise.rs::lower`.
+public machine admit_integer_bitwise(
+    result_is_integer: bool
+) -> bool {
+    result_is_integer
+}
+
+// Mirrors `scalars/integer_conversion.rs::lower` for IntegerWiden and IntegerExactCast.
+public machine admit_integer_conversion(
+    source_is_integer: bool,
+    target_is_integer: bool
+) -> bool {
+    source_is_integer && target_is_integer
+}
+
+// Mirrors `ScalarRepresentationViewPair::classify` (`scalars/integer_conversion.rs`).
+public machine classify_scalar_representation_view(
+    source: ScalarCarrierDesc,
+    target: ScalarCarrierDesc
+) -> u8 {
+    let valid_float_bits_src: bool = source.bits == 32u32 || source.bits == 64u32;
+    let valid_float_bits_dst: bool = target.bits == 32u32 || target.bits == 64u32;
+    match source.kind == SCALAR_CARRIER_IEEE_FLOAT && target.kind == SCALAR_CARRIER_INTEGER {
+        true -> {
+            match !target.is_address && valid_float_bits_src && target.bits == source.bits {
+                true -> VIEW_PAIR_FLOAT_BITS,
+                false -> VIEW_PAIR_INVALID
+            }
+        },
+        false -> {
+            match source.kind == SCALAR_CARRIER_INTEGER && target.kind == SCALAR_CARRIER_IEEE_FLOAT {
+                true -> {
+                    match !source.is_address && valid_float_bits_dst && source.bits == target.bits {
+                        true -> VIEW_PAIR_BITS_FLOAT,
+                        false -> VIEW_PAIR_INVALID
+                    }
+                },
+                false -> {
+                    match source.kind == SCALAR_CARRIER_BOOLEAN && target.kind == SCALAR_CARRIER_INTEGER {
+                        true -> {
+                            match !target.is_address && target.bits == 8u32 {
+                                true -> VIEW_PAIR_BOOLEAN_BYTE,
+                                false -> VIEW_PAIR_INVALID
+                            }
+                        },
+                        false -> {
+                            match source.kind == SCALAR_CARRIER_INTEGER && target.kind == SCALAR_CARRIER_BOOLEAN {
+                                true -> {
+                                    match !source.is_address && source.bits == 8u32 {
+                                        true -> VIEW_PAIR_BYTE_BOOLEAN,
+                                        false -> VIEW_PAIR_INVALID
+                                    }
+                                },
+                                false -> VIEW_PAIR_INVALID
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_representation_view_requires_landing(
+    view_pair: u8
+) -> bool {
+    view_pair == VIEW_PAIR_BYTE_BOOLEAN
+}
+
+// Mirrors `scalars/trapping_integer.rs::lower`.
+public machine admit_trapping_integer(
+    op_kind: u8,
+    result_is_integer: bool,
+    result_int_type_id: u32,
+    lhs_is_integer: bool,
+    lhs_int_type_id: u32,
+    rhs_is_integer: bool,
+    rhs_int_type_id: u32
+) -> bool {
+    match result_is_integer && lhs_is_integer {
+        false -> false,
+        true -> {
+            match op_kind {
+                1u8 -> rhs_is_integer && lhs_int_type_id == result_int_type_id && rhs_int_type_id == result_int_type_id,
+                2u8 -> rhs_is_integer && lhs_int_type_id == result_int_type_id,
+                3u8 -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `scalars/scalar_applications.rs::lower`.
+public machine classify_scalar_application_lowering(
+    has_closed_value: bool,
+    result_is_scalar: bool,
+    result_scalar_type_id: u32,
+    value_scalar_type_id: u32,
+    value_kind: u8
+) -> u8 {
+    match has_closed_value {
+        false -> SCALAR_APP_ERR_UNCLOSED,
+        true -> {
+            match result_is_scalar && result_scalar_type_id == value_scalar_type_id {
+                false -> SCALAR_APP_ERR_CARRIER_MISMATCH,
+                true -> {
+                    match value_kind {
+                        1u8 -> SCALAR_APP_ADMIT_BOOLEAN,
+                        2u8 -> SCALAR_APP_ADMIT_INTEGER,
+                        3u8 -> SCALAR_APP_ADMIT_IEEE_FLOAT,
+                        4u8 -> SCALAR_APP_ERR_UNADMITTED_CALLABLE,
+                        5u8 -> SCALAR_APP_ERR_UNMATERIALIZABLE_HOST_ADDRESS,
+                        6u8 -> SCALAR_APP_ERR_UNMATERIALIZABLE_NAN,
+                        7u8 -> SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT,
+                        _ -> SCALAR_APP_ERR_INVALID_VALUE_KIND
+                    }
+                }
+            }
+        }
+    }
+}

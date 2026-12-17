@@ -139,3 +139,150 @@ machine test_machine_and_scalar_lowering_fail_closed_guards()
     let dup_content: [u64; 3] = [30u64, 30u64, 10u64];
     assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@dup_entry[..], @dup_content[..]) == 3u64);
 }
+
+machine test_ported_scalar_lowering_admission_rules()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    // IEEE float policy, constant, and nearest FMA.
+    assert_true(|machine_and_scalar_lowering|::admit_float_result_policy(true, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_float_result_policy(true, false));
+    assert_true(!|machine_and_scalar_lowering|::admit_float_result_policy(false, true));
+    assert_true(|machine_and_scalar_lowering|::admit_ieee_float_constant(true, 64u32, 64u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_constant(true, 64u32, 32u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_constant(true, 16u32, 16u32));
+    assert_true(|machine_and_scalar_lowering|::admit_nearest_ieee_float_fma(true, 32u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_nearest_ieee_float_fma(false, 32u32));
+
+    // Bitwise and integer conversion.
+    assert_true(|machine_and_scalar_lowering|::admit_integer_bitwise(true));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_bitwise(false));
+    assert_true(|machine_and_scalar_lowering|::admit_integer_conversion(true, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_conversion(true, false));
+
+    // ScalarRepresentationViewPair classification + landing requirement.
+    let f32_desc: |machine_and_scalar_lowering|::ScalarCarrierDesc = |machine_and_scalar_lowering|::ScalarCarrierDesc {
+        kind: |machine_and_scalar_lowering|::SCALAR_CARRIER_IEEE_FLOAT,
+        bits: 32u32,
+        is_address: false
+    };
+    let u32_desc: |machine_and_scalar_lowering|::ScalarCarrierDesc = |machine_and_scalar_lowering|::ScalarCarrierDesc {
+        kind: |machine_and_scalar_lowering|::SCALAR_CARRIER_INTEGER,
+        bits: 32u32,
+        is_address: false
+    };
+    let usize_desc: |machine_and_scalar_lowering|::ScalarCarrierDesc = |machine_and_scalar_lowering|::ScalarCarrierDesc {
+        kind: |machine_and_scalar_lowering|::SCALAR_CARRIER_INTEGER,
+        bits: 32u32,
+        is_address: true
+    };
+    let u8_desc: |machine_and_scalar_lowering|::ScalarCarrierDesc = |machine_and_scalar_lowering|::ScalarCarrierDesc {
+        kind: |machine_and_scalar_lowering|::SCALAR_CARRIER_INTEGER,
+        bits: 8u32,
+        is_address: false
+    };
+    let bool_desc: |machine_and_scalar_lowering|::ScalarCarrierDesc = |machine_and_scalar_lowering|::ScalarCarrierDesc {
+        kind: |machine_and_scalar_lowering|::SCALAR_CARRIER_BOOLEAN,
+        bits: 1u32,
+        is_address: false
+    };
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_representation_view(f32_desc, u32_desc) == |machine_and_scalar_lowering|::VIEW_PAIR_FLOAT_BITS);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_representation_view(u32_desc, f32_desc) == |machine_and_scalar_lowering|::VIEW_PAIR_BITS_FLOAT);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_representation_view(f32_desc, usize_desc) == |machine_and_scalar_lowering|::VIEW_PAIR_INVALID);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_representation_view(bool_desc, u8_desc) == |machine_and_scalar_lowering|::VIEW_PAIR_BOOLEAN_BYTE);
+    let byte_bool: u8 = |machine_and_scalar_lowering|::classify_scalar_representation_view(u8_desc, bool_desc);
+    assert_true(byte_bool == |machine_and_scalar_lowering|::VIEW_PAIR_BYTE_BOOLEAN);
+    assert_true(|machine_and_scalar_lowering|::scalar_representation_view_requires_landing(byte_bool));
+    assert_true(!|machine_and_scalar_lowering|::scalar_representation_view_requires_landing(|machine_and_scalar_lowering|::VIEW_PAIR_BOOLEAN_BYTE));
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_representation_view(u32_desc, bool_desc) == |machine_and_scalar_lowering|::VIEW_PAIR_INVALID);
+
+    // Trapping integer arithmetic, shift, and conversion rules.
+    assert_true(|machine_and_scalar_lowering|::admit_trapping_integer(
+        |machine_and_scalar_lowering|::TRAPPING_OP_BINARY_ARITH,
+        true,
+        4u32,
+        true,
+        4u32,
+        true,
+        4u32
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_trapping_integer(
+        |machine_and_scalar_lowering|::TRAPPING_OP_BINARY_ARITH,
+        true,
+        4u32,
+        true,
+        4u32,
+        true,
+        8u32
+    ));
+    assert_true(|machine_and_scalar_lowering|::admit_trapping_integer(|machine_and_scalar_lowering|::TRAPPING_OP_SHIFT, true, 4u32, true, 4u32, true, 1u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_trapping_integer(|machine_and_scalar_lowering|::TRAPPING_OP_SHIFT, true, 4u32, true, 8u32, true, 1u32));
+    assert_true(|machine_and_scalar_lowering|::admit_trapping_integer(|machine_and_scalar_lowering|::TRAPPING_OP_CONVERT, true, 8u32, true, 4u32, false, 0u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_trapping_integer(99u8, true, 4u32, true, 4u32, true, 4u32));
+
+    // Scalar application lowering verdicts.
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        false,
+        true,
+        1u32,
+        1u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNCLOSED);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        1u32,
+        2u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_CARRIER_MISMATCH);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        1u32,
+        1u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_BOOLEAN
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_BOOLEAN);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        2u32,
+        2u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_INTEGER
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_INTEGER);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        3u32,
+        3u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_IEEE_FLOAT
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ADMIT_IEEE_FLOAT);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        4u32,
+        4u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_CALLABLE
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNADMITTED_CALLABLE);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        5u32,
+        5u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_HOST_ADDRESS
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_HOST_ADDRESS);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        6u32,
+        6u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_UNDETERMINED_NAN
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_NAN);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(
+        true,
+        true,
+        7u32,
+        7u32,
+        |machine_and_scalar_lowering|::SCALAR_APP_VALUE_WIDE_INTEGER
+    ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(true, true, 8u32, 8u32, 99u8) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_INVALID_VALUE_KIND);
+}
