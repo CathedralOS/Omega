@@ -6,6 +6,13 @@ use {provider_cohorts}/cohorts.omg as coh;
 use {provider_cohorts}/placements.omg as plc;
 use {terminal_authority_receipts}/mechanisms.omg as mech;
 use {terminal_authority_receipts}/receipt.omg as ar;
+use {terminal_authority_receipts}/permission_policy_and_handle_release.omg as auth_perm;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as auth_ext;
+use {provider_admission_host_import_policies}/host_import_policies.omg as auth_host;
+use {provider_admission_isolated_execution}/isolated_execution.omg as auth_iso;
+use {provider_admission_authority_review}/authority_review.omg as auth_review;
+use {provider_admission_review_context}/review_context.omg as auth_ctx;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as auth_policy;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
@@ -776,4 +783,99 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
         @text_pool[..]
     );
     require_ok(dup_receipt.error == |ar|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
+}
+
+public machine test_wired_authority_subpackages_admission_and_refusals(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let _touch_handles: u64 = bufs.handles_out.length;
+
+    // Build a valid `ReviewContext` with boundary 10 -> syscall mechanism 900.
+    mutable rc_input: |auth_ctx|::ReviewContextInput;
+    rc_input.target_profile = 1u64;
+    rc_input.boundary_count = 1u64;
+    rc_input.boundaries[0u64] = |auth_ctx|::BoundaryRow { boundary_id: 10u64, identity: 777u64, param_arity: 1u64 };
+    rc_input.mechanism_count = 1u64;
+    rc_input.mechanisms[0u64] = |auth_ctx|::MechanismInputRow {
+        boundary_id: 10u64,
+        mech_kind: |auth_ctx|::MECH_SYSCALL,
+        syscall_number: 60u64,
+        syscall_target: 1u64,
+        mechanism_id: 900u64
+    };
+    let review_ctx: |auth_ctx|::ReviewContext = |auth_ctx|::build_review_context(@rc_input);
+    require_ok(review_ctx.status == |auth_ctx|::RC_OK);
+
+    let perms_ok: [|auth_perm|::PermissionRow; 1] = [|auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }];
+    let perms_dup: [|auth_perm|::PermissionRow; 2] = [
+        |auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 },
+        |auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }
+    ];
+    let posix_pairs: [|auth_ext|::PosixCallPair; 1] = [|auth_ext|::PosixCallPair { machine_id: 5u64, block_id: 0u64, selected_site: 1u64, original_site: 1u64, selected_structural_count: 0u64, original_structural_count: 0u64, args_admitted: 1u64 }];
+
+    let base_req: |ah|::AuthorityAdmissionRequest = |ah|::AuthorityAdmissionRequest {
+        root_origin: |ar|::origin_checked_intrinsic(5u64, 1u64),
+        boundary_id: 10u64,
+        intrinsic_family: |auth_policy|::INTRINSIC_HOSTED_EXIT,
+        check_linux_syscall: true,
+        is_arm64: false,
+        linux_syscall_number: 60u32,
+        check_posix_mechanism: true,
+        posix_plan_psi: 42u64,
+        posix_artifact_psi: 42u64,
+        posix_manifest_id: 100u64,
+        posix_entry_id: 200u64,
+        isolated_target: 1u64,
+        isolated_finite_input: 1u64,
+        isolated_private_fs: 0u64,
+        isolated_interrupt_scope_count: 0u64,
+        uses_port_write: true,
+        target_arch: |auth_review|::ARCH_X86_64
+    };
+
+    // Positive: all 7 authority subpackages admit cleanly.
+    let ok_verdict: |ah|::AuthorityAdmissionVerdict = |ah|::admit_terminal_authority_closure(base_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64);
+    require_ok(ok_verdict.status == |ah|::AUTH_ADMIT_OK && ok_verdict.root_is_checked && ok_verdict.permission_status == |auth_perm|::PERM_OK
+        && ok_verdict.intrinsic_classes == |auth_policy|::AUTH_PROCESS_TERMINATION && ok_verdict.syscall_classes == |auth_host|::CLASS_PROCESS_TERMINATION
+        && ok_verdict.isolated_grant_mask == |auth_iso|::CLASS_CAPTURED_INPUT);
+
+    // Negative 1: duplicate permission custody refused (`AUTH_ADMIT_ERR_PERMISSION_CUSTODY`).
+    let bad_perm: |ah|::AuthorityAdmissionVerdict = |ah|::admit_terminal_authority_closure(base_req, @perms_dup[..], @review_ctx, @posix_pairs[..], 1u64);
+    require_ok(bad_perm.status == |ah|::AUTH_ADMIT_ERR_PERMISSION_CUSTODY);
+
+    // Negative 2: missing boundary in ReviewContext refused (`AUTH_ADMIT_ERR_REVIEW_CONTEXT`).
+    mutable missing_bnd_req: |ah|::AuthorityAdmissionRequest = base_req;
+    missing_bnd_req.boundary_id = 99u64;
+    require_ok(|ah|::admit_terminal_authority_closure(missing_bnd_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_CONTEXT);
+
+    // Negative 3: uncommitted intrinsic family refused (`AUTH_ADMIT_ERR_POLICY_MECHANISM`).
+    mutable bad_policy_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_policy_req.intrinsic_family = 5u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_policy_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_POLICY_MECHANISM);
+
+    // Negative 4: unknown Linux direct syscall refused (`AUTH_ADMIT_ERR_HOST_SYSCALL`).
+    mutable bad_syscall_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_syscall_req.linux_syscall_number = 999u32;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_syscall_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_HOST_SYSCALL);
+
+    // Negative 5: mismatched POSIX plan/artifact Psi identity refused (`AUTH_ADMIT_ERR_POSIX_MECHANISM`).
+    mutable bad_posix_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_posix_req.posix_artifact_psi = 43u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_posix_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_POSIX_MECHANISM);
+
+    // Negative 6: malformed isolated execution private_fs flag refused (`AUTH_ADMIT_ERR_ISOLATED_GRANT`).
+    mutable bad_iso_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_iso_req.isolated_private_fs = 2u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
+
+    // Negative 7: isolated execution with non-zero interrupt scopes or port write on non-x86_64 refused (`AUTH_ADMIT_ERR_REVIEW_POLICY`).
+    mutable bad_scope_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_scope_req.isolated_interrupt_scope_count = 1u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_scope_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_POLICY);
+    mutable bad_port_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_port_req.target_arch = |auth_review|::ARCH_AARCH64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_port_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_POLICY);
 }

@@ -5,6 +5,13 @@
 use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use {terminal_authority_receipts}/receipt.omg as ar;
+use {terminal_authority_receipts}/permission_policy_and_handle_release.omg as auth_perm;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as auth_ext;
+use {provider_admission_host_import_policies}/host_import_policies.omg as auth_host;
+use {provider_admission_isolated_execution}/isolated_execution.omg as auth_iso;
+use {provider_admission_authority_review}/authority_review.omg as auth_review;
+use {provider_admission_review_context}/review_context.omg as auth_ctx;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as auth_policy;
 
 // File-handle abstract state lattice.
 public const HANDLE_UNACQUIRED: u8 = 0u8;
@@ -723,4 +730,154 @@ public machine review_terminal_authority_closure(
         id_spans,
         id_text_pool
     )
+}
+
+// --- Wired terminal-authority admission gate across all 7 `authority/` subpackages ---
+
+public const AUTH_ADMIT_OK: u8 = 0u8;
+public const AUTH_ADMIT_ERR_PERMISSION_CUSTODY: u8 = 1u8;
+public const AUTH_ADMIT_ERR_REVIEW_CONTEXT: u8 = 2u8;
+public const AUTH_ADMIT_ERR_POLICY_MECHANISM: u8 = 3u8;
+public const AUTH_ADMIT_ERR_HOST_SYSCALL: u8 = 4u8;
+public const AUTH_ADMIT_ERR_POSIX_MECHANISM: u8 = 5u8;
+public const AUTH_ADMIT_ERR_ISOLATED_GRANT: u8 = 6u8;
+public const AUTH_ADMIT_ERR_REVIEW_POLICY: u8 = 7u8;
+
+public data AuthorityAdmissionRequest [copy] {
+    root_origin: |ar|::TerminalAuthorityClosureLeafOrigin;
+    boundary_id: u64;
+    intrinsic_family: u64;
+    check_linux_syscall: bool;
+    is_arm64: bool;
+    linux_syscall_number: u32;
+    check_posix_mechanism: bool;
+    posix_plan_psi: u64;
+    posix_artifact_psi: u64;
+    posix_manifest_id: u64;
+    posix_entry_id: u64;
+    isolated_target: u64;
+    isolated_finite_input: u64;
+    isolated_private_fs: u64;
+    isolated_interrupt_scope_count: u64;
+    uses_port_write: bool;
+    target_arch: u64;
+}
+
+public data AuthorityAdmissionVerdict [copy] {
+    status: u8;
+    root_is_checked: bool;
+    permission_status: u8;
+    intrinsic_classes: u64;
+    syscall_classes: u64;
+    isolated_grant_mask: u64;
+    posix_contract_digest: u64;
+}
+
+machine auth_fail(
+    status: u8,
+    root_is_checked: bool,
+    permission_status: u8
+) -> AuthorityAdmissionVerdict {
+    AuthorityAdmissionVerdict {
+        status: status,
+        root_is_checked: root_is_checked,
+        permission_status: permission_status,
+        intrinsic_classes: 0u64,
+        syscall_classes: 0u64,
+        isolated_grant_mask: 0u64,
+        posix_contract_digest: 0u64
+    }
+}
+
+// Composes all 7 `provider-admission/authority/` subpackages into one
+// fail-closed terminal-authority admission gate:
+//   1. `terminal_authority_receipts`: permission custody + root origin check
+//   2. `provider_admission_review_context`: boundary + mechanism presence
+//   3. `provider_admission_terminal_authority_policy`: committed intrinsic policy
+//   4. `provider_admission_host_import_policies`: Linux direct syscall policy
+//   5. `provider_admission_external_mechanisms`: POSIX checked mechanism contract
+//   6. `provider_admission_isolated_execution`: captured process grant mask
+//   7. `provider_admission_authority_review`: isolated interrupt scope + port-write arch check
+public machine admit_terminal_authority_closure(
+    request: AuthorityAdmissionRequest,
+    permission_rows: @[|auth_perm|::PermissionRow],
+    review_context: @|auth_ctx|::ReviewContext,
+    posix_pairs: @[|auth_ext|::PosixCallPair],
+    posix_pair_count: u64
+) -> AuthorityAdmissionVerdict {
+    let root_checked: bool = |ar|::origin_is_checked_root(request.root_origin);
+    let perm_status: u8 = |auth_perm|::validate_package_permission_custody(permission_rows);
+    match perm_status != |auth_perm|::PERM_OK {
+        true -> auth_fail(AUTH_ADMIT_ERR_PERMISSION_CUSTODY, root_checked, perm_status),
+        false -> {
+            let bnd: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(review_context, request.boundary_id);
+            let mech: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(review_context, request.boundary_id);
+            match !bnd.found || !mech.found {
+                true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_CONTEXT, root_checked, perm_status),
+                false ->
+                    match !|auth_policy|::is_committed_policy_mechanism(request.intrinsic_family) {
+                        true -> auth_fail(AUTH_ADMIT_ERR_POLICY_MECHANISM, root_checked, perm_status),
+                        false -> {
+                            let intr_classes: u64 = |auth_policy|::classify_compiler_intrinsic(request.intrinsic_family);
+                            let syscall_lookup: |auth_host|::AuthorityLookup = match request.check_linux_syscall {
+                                true -> |auth_host|::classify_linux_direct_syscall(request.is_arm64, request.linux_syscall_number),
+                                false -> |auth_host|::AuthorityLookup { known: true, classes: 0u64 }
+                            };
+                            match !syscall_lookup.known {
+                                true -> auth_fail(AUTH_ADMIT_ERR_HOST_SYSCALL, root_checked, perm_status),
+                                false -> {
+                                    let posix_res: |auth_ext|::PosixCheckResult = match request.check_posix_mechanism {
+                                        true ->
+                                            |auth_ext|::verify_posix_checked_mechanism(
+                                                request.posix_plan_psi,
+                                                request.posix_artifact_psi,
+                                                1u64,
+                                                1u64,
+                                                1u64,
+                                                0u64,
+                                                request.posix_manifest_id,
+                                                request.posix_entry_id,
+                                                request.boundary_id,
+                                                posix_pairs,
+                                                posix_pair_count
+                                            ),
+                                        false -> |auth_ext|::PosixCheckResult { status: |auth_ext|::EM_OK, checked_contract_digest: 0u64 }
+                                    };
+                                    match posix_res.status != |auth_ext|::EM_OK {
+                                        true -> auth_fail(AUTH_ADMIT_ERR_POSIX_MECHANISM, root_checked, perm_status),
+                                        false -> {
+                                            let grant: |auth_iso|::IsolatedExecutionGrant = |auth_iso|::captured_process_grant(
+                                                request.isolated_target,
+                                                request.isolated_finite_input,
+                                                request.isolated_private_fs
+                                            );
+                                            match grant.private_filesystem > 1u64 {
+                                                true -> auth_fail(AUTH_ADMIT_ERR_ISOLATED_GRANT, root_checked, perm_status),
+                                                false -> {
+                                                    let scopes_ok: bool = |auth_review|::check_isolated_interrupt_scopes(request.isolated_interrupt_scope_count);
+                                                    let port_ok: bool = !request.uses_port_write || |auth_review|::validate_port_write_target(request.target_arch);
+                                                    match !scopes_ok || !port_ok {
+                                                        true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_POLICY, root_checked, perm_status),
+                                                        false ->
+                                                            AuthorityAdmissionVerdict {
+                                                                status: AUTH_ADMIT_OK,
+                                                                root_is_checked: root_checked,
+                                                                permission_status: perm_status,
+                                                                intrinsic_classes: intr_classes,
+                                                                syscall_classes: syscall_lookup.classes,
+                                                                isolated_grant_mask: grant.classes_mask,
+                                                                posix_contract_digest: posix_res.checked_contract_digest
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
