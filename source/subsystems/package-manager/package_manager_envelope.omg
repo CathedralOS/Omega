@@ -36,7 +36,7 @@ use {package_manager_review_inspect}/package_change.omg as pm_sub_34;
 use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as pm_sub_35;
 use {package_manager_source_acquisition_identity}/git_locator_and_lineage.omg as pm_sub_36;
 use {package_manager_source_capture_filesystem_and_accounting}/source_capture_filesystem_and_accounting.omg as pm_sub_37;
-use {package_manager_subject_text_framing}/source_and_requests.omg as pm_sub_38;
+use {package_manager_subject_text_framing}/text_framing.omg as pm_sub_38;
 use {package_manager_transaction_primitives}/planning_selection.omg as pm_sub_39;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pm_sub_40;
 use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_capture_selection.omg as pm_sub_41;
@@ -91,160 +91,457 @@ use {source_acquisition_selection}/selection.omg as pm_sub_89;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_90;
 
 public const PM_SUB_ENVELOPE_OK: u64 = 0u64;
+public const PM_ENVELOPE_ERR_DISABLED: u64 = 1u64;
+public const PM_ENVELOPE_ERR_GIT_AND_CACHE: u64 = 2u64;
+public const PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW: u64 = 3u64;
+public const PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE: u64 = 4u64;
+public const PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY: u64 = 5u64;
+public const PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES: u64 = 6u64;
 
 public data PackageManagerEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
 }
 
-machine touch_u16(
-    value: u16
-) -> u16 {
-    value
+public data PackageManagerClosureSpec [copy] {
+    encoder_max_bytes: u64;
+    origin_has_parent_dir: bool;
+    workspace_decl_kind: u64;
+    compiler_id_hi: u64;
+    policy_row_schema_version: u16;
 }
-machine touch_u32(
-    value: u32
-) -> u32 {
-    value
+
+public machine default_package_manager_closure_spec(
+) -> PackageManagerClosureSpec {
+    PackageManagerClosureSpec {
+        encoder_max_bytes: 128u64,
+        origin_has_parent_dir: false,
+        workspace_decl_kind: |pm_sub_43|::DECL_PACKAGE,
+        compiler_id_hi: 1u64,
+        policy_row_schema_version: |pm_sub_77|::PACKAGE_POLICY_ROW_VERSION
+    }
 }
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
+
+// Phase 1 (18 subpackages, pm_sub_00..pm_sub_17): baseline data, encoder, framing, cache custody, git protocol & objects.
+machine check_phase1_git_and_cache(
+    spec: PackageManagerClosureSpec
+) -> bool {
+    let empty_coords: [|pm_sub_00|::DataCoordinate; 0] = [];
+    let enc01: |pm_sub_01|::ReviewEncoder = |pm_sub_01|::encoder_init_bounded(spec.encoder_max_bytes);
+    let rdr02: |pm_sub_02|::BoundedReaderState = |pm_sub_02|::reader_new(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let acl_tags: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let p32: |pm_sub_06|::Path32 = |pm_sub_06|::empty_path32();
+    let roles07: [u64; 2] = [1u64, 2u64];
+    let role_res07: |pm_sub_07|::HostRoleCheckResult = |pm_sub_07|::validate_host_semantic_roles_monotonic(@roles07[..], 2u64);
+    let domain08: @[u8] = |pm_sub_08|::build_declaration_commitment_domain();
+    let dir11: |pm_sub_11|::DirectoryTable = |pm_sub_11|::empty_directory_table();
+    let dec14: |pm_sub_14|::Decimal20 = |pm_sub_14|::format_decimal_u64(42u64);
+    let stem15: [u8; 16] = [
+        109u8,
+        97u8,
+        105u8,
+        110u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let z17: [u8; 64] = |pm_sub_17|::zero64();
+    |pm_sub_00|::earliest_duplicate_data_coordinate(@empty_coords[..]) == |pm_sub_00|::NO_DUP_INDEX && spec.encoder_max_bytes > 0u64 && |pm_sub_01|::encoder_check(enc01) == |pm_sub_01|::ENC_OK
+        && rdr02.depth == 0u64 && |pm_sub_03|::saturating_add_u64(3u64, 4u64) == 7u64 && |pm_sub_04|::git_cache_custody_byte_limit(1024u64) > 0u64
+        && |pm_sub_05|::verify_extended_acl_tags(@acl_tags, 0u64, false) == |pm_sub_05|::OWNER_MODE_OK && p32.len == 0u64 && role_res07.is_unique
+        && role_res07.strictly_ascending && domain08.length > 0u64 && |pm_sub_09|::carries_blob(|pm_sub_09|::KIND_FILE) && |pm_sub_10|::git_init_arg_count(|pm_sub_10|::ALGO_SHA256) == 7u64
+        && dir11.len == 0u64 && |pm_sub_12|::git_resolution_captured_output_ceiling(1024u64) > 0u64 && |pm_sub_13|::phase_root_kind(|pm_sub_13|::PHASE_FETCH) > 0u64
+        && dec14.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem(@stem15, 4u64) && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE)
+        && z17[0u64] == 0u8
 }
-machine touch_u8(
-    value: u8
-) -> u8 {
-    value
+
+// Phase 2 (18 subpackages, pm_sub_18..pm_sub_35): git resolution, local capture/snapshot, lockfile, review compare & inspect.
+machine check_phase2_resolution_and_review(
+    spec: PackageManagerClosureSpec
+) -> bool {
+    let fetch20: |pm_sub_20|::BoundedFetchPlan = |pm_sub_20|::plan_bounded_git_fetch(1024u64);
+    let comp_kinds21: [u64; 8] = [
+        |pm_sub_21|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let gp22: |pm_sub_22|::GitPath32 = |pm_sub_22|::empty_git_path();
+    let sample_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
+    let topo26: |pm_sub_26|::TopologyOutcome = |pm_sub_26|::validate_snapshot_topology(false, false, false);
+    mutable entries27: [|pm_sub_27|::CapturedEntry; 8];
+    let sum27: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries(@entries27, 0u64);
+    let pkg_ids28: [u64; 1] = [1u64];
+    let empty_reqs28: [|pm_sub_28|::DependencyRequestEdge; 0] = [];
+    mutable masks28: [u8; 16];
+    let verdict28: |pm_sub_28|::OccurrenceRosterVerdict = |pm_sub_28|::derive_occurrence_purpose_masks(
+        @pkg_ids28[..],
+        1u64,
+        1u64,
+        @empty_reqs28[..],
+        0u64,
+        @mutable masks28
+    );
+    let verdict28_ok: bool = match verdict28 {
+        |pm_sub_28|::OccurrenceRosterVerdict::Ok -> true,
+        _ -> false
+    };
+    mutable graph30: |pm_sub_30|::PackageClosureGraph;
+    graph30.package_count = 0u64;
+    mutable out30: [u64; 1] = [0u64];
+    let ord30: |pm_sub_30|::PackageOrderResult = |pm_sub_30|::dependency_first_package_order(@graph30, @mutable out30[..]);
+    let res31: |pm_sub_31|::ReservePolicyBytesResult = |pm_sub_31|::reserve_retained_policy_bytes(0u64, 64u64);
+    let empty_digests32: [[u8; 32]; 0] = [];
+    let d34: [u8; 32] = |pm_sub_68|::empty_digest();
+    |pm_sub_18|::permits_new_acquisition(|pm_sub_18|::SEL_ORDINARY_FLOATING) && |pm_sub_19|::select_rev_parse_target(true, false) == |pm_sub_19|::TARGET_EXPECTED_COMMIT
+        && fetch20.status == |pm_sub_20|::STATUS_OK && |pm_sub_21|::check_git_destination_components(@comp_kinds21, 1u64) && gp22.len == 0u64
+        && !|pm_sub_23|::catalog_entry_excluded_bytes(@sample_name[..]) && !|pm_sub_24|::is_root_control_file(@sample_name[..]) && |pm_sub_25|::validate_canonical_origin(
+        true,
+        false,
+        spec.origin_has_parent_dir
+    ) && topo26.status == |pm_sub_26|::TOPOLOGY_OK && sum27.valid && verdict28_ok && |pm_sub_29|::source_line_count(@sample_name[..]) == 1u64
+        && ord30.status == |pm_sub_30|::ORDER_ERR_INVALID_ROOT && res31.ok && |pm_sub_32|::count_sorted_package_union(
+        @empty_digests32[..],
+        @empty_digests32[..]
+    ) == 0u64 && |pm_sub_33|::derive_commitment(1u64, 2u64) != 0u64 && |pm_sub_34|::digest32_eq(@d34[..], @d34[..]) && |pm_sub_35|::verify_snapshot_directory_mode(
+        true,
+        |pm_sub_35|::CANONICAL_DIR_MODE
+    )
+}
+
+// Phase 3 (18 subpackages, pm_sub_36..pm_sub_53): source acquisition, transaction primitives, workspace, candidate & closure/reconcile.
+machine check_phase3_acquisition_and_closure(
+    spec: PackageManagerClosureSpec
+) -> bool {
+    let s36: |pm_sub_36|::Str64 = |pm_sub_36|::empty_str64();
+    let abs_path: [u8; 5] = [47u8, 109u8, 97u8, 105u8, 110u8];
+    let empty_bytes: [u8; 0] = [];
+    let j40: |pm_sub_40|::RecoveredJournalView = |pm_sub_40|::recover_publication_journal(@empty_bytes[..], 1024u64, 1024u64);
+    let zeros64: [u8; 64] = [
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8
+    ];
+    let pin44: |pm_sub_44|::PinDecodeResult = |pm_sub_44|::decode_hex_digest_ignore_case(@zeros64, 64u64);
+    let lim45: |pm_sub_45|::PackagePolicyChangeLimits = |pm_sub_45|::default_change_limits();
+    let span47: |pm_sub_47|::NameDisplaySpan = |pm_sub_47|::package_name_display_span(8u64);
+    let handoff48: |pm_sub_48|::HandoffCustodyCheck = |pm_sub_48|::HandoffCustodyCheck {
+        bundle_package_id: 1u64,
+        expected_package_id: 1u64,
+        bundle_source_commit: 2u64,
+        review_handoff_commit: 2u64,
+        review_source_commit: 2u64,
+        resolution_matches: true,
+        bundle_purpose: |pm_sub_48|::PURPOSE_PRODUCT,
+        expected_purpose: |pm_sub_48|::PURPOSE_PRODUCT
+    };
+    mutable pkgs49: [|pm_sub_49|::LockedPackageRow; 16];
+    let dig50: [u8; 32] = |pm_sub_50|::source_digest(@abs_path[..]);
+    let ts51: |pm_sub_51|::TextSpan = |pm_sub_51|::empty_span();
+    let empty_nodes53: [|pm_sub_53|::AcceptedNode; 0] = [];
+    let empty_edges53: [|pm_sub_53|::ResolvedEdge; 0] = [];
+    s36.len == 0u64 && |pm_sub_37|::is_canonical_unix_absolute_path(@abs_path[..]) && |pm_sub_38|::bytes32_eq(
+        |pm_sub_38|::empty_bytes32(),
+        |pm_sub_38|::empty_bytes32()
+    ) && !|pm_sub_39|::is_network_source(@empty_bytes[..]) && j40.status != |pm_sub_40|::JOURNAL_OK && |pm_sub_41|::batch_count_for_leaves(1u64) == 1u64
+        && |pm_sub_42|::verify_batch_request_attempt_budget(0u64) == |pm_sub_42|::STATUS_OK && |pm_sub_43|::validate_workspace_member_declaration_kind(spec.workspace_decl_kind)
+        && pin44.ok && lim45.maximum_packages > 0u64 && |pm_sub_46|::admit_successor(false) && span47.shown_bytes == 8u64 && |pm_sub_48|::verify_dependency_handoff_custody(handoff48)
+        && |pm_sub_49|::admit_locked_build_activation(@pkgs49, 0u64, 0u64, 0u64, 0u64) != |pm_sub_49|::ADM_OK && (dig50[0u64] != 0u8 || dig50[1u64] != 0u8)
+        && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle(
+        @empty_nodes53[..],
+        0u64,
+        @empty_edges53[..],
+        0u64
+    )
+}
+
+// Phase 4 (18 subpackages, pm_sub_54..pm_sub_71): lockfile compilation/decisions, policy, orchestration, review evidence & patch audit.
+machine check_phase4_lockfile_and_policy(
+    spec: PackageManagerClosureSpec
+) -> bool {
+    mutable budget57: |pm_sub_57|::LockTextBudget = |pm_sub_57|::LockTextBudget {
+        remaining_owned_bytes: 128u64,
+        remaining_packages: 4u64,
+        remaining_dependency_requests: 4u64,
+        remaining_policy_elements: 4u64,
+        remaining_decisions: 4u64
+    };
+    let empty_u64: [u64; 0] = [];
+    let aliases61: [u64; 2] = [1u64, 2u64];
+    let rf62: |pm_sub_62|::ReadFilesStatus = |pm_sub_62|::evaluate_read_files_state(false, false, false);
+    let rf62_ok: bool = match rf62 {
+        |pm_sub_62|::ReadFilesStatus::Valid -> true,
+        _ -> false
+    };
+    let k63: [u8; 32] = |pm_sub_68|::empty_digest();
+    mutable reviews64: [|pm_sub_64|::CandidateReviewRow; 16];
+    mutable custodies64: [|pm_sub_64|::CustodyRow; 16];
+    let proj64: |pm_sub_64|::ProjectionOutcome = |pm_sub_64|::validate_candidate_reviews(
+        @mutable reviews64,
+        0u64,
+        @mutable custodies64,
+        0u64,
+        0u64,
+        1u64,
+        16u64
+    );
+    let keys65: [u64; 16] = [
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable edges65: [|pm_sub_65|::EdgeRow; 32];
+    let bfs65: |pm_sub_65|::BfsTable = |pm_sub_65|::build_bfs_parents(@keys65, 1u64, @edges65, 0u64, 1u64);
+    let sorted66: [u64; 2] = [1u64, 2u64];
+    mutable scratch67: [u64; 2] = [0u64, 0u64];
+    let uniq67: |pm_sub_67|::UniquenessResult = |pm_sub_67|::check_unique_requirement_ids(@sorted66[..], @mutable scratch67[..]);
+    let lim68: |pm_sub_68|::RecoveryLimits = |pm_sub_68|::default_limits();
+    let seen70: |pm_sub_70|::SeenRoleBitset = |pm_sub_70|::seen_role_bitset_new();
+    let line71: [u8; 4] = [116u8, 101u8, 115u8, 116u8];
+    |pm_sub_54|::validate_compiler_identity(spec.compiler_id_hi, 0u64) == |pm_sub_54|::COMP_OK && |pm_sub_55|::decimal_digit_count(100u64) == 3u64
+        && |pm_sub_56|::row_audit_recommended_on_change() == 1u64 && |pm_sub_57|::budget_owned(@mutable budget57, 16u64) == 0u64 && |pm_sub_58|::candidate_permission_action(
+        true,
+        0u8,
+        0u8
+    ) <= 2u8 && |pm_sub_59|::validate_unsafe_dependency_edges(@empty_u64[..], @empty_u64[..]) && |pm_sub_60|::can_open_shared_product(false, 0u64, true)
+        && |pm_sub_61|::check_unique_supplied_aliases(@aliases61[..]) && rf62_ok && |pm_sub_63|::cmp_key32(@k63, @k63) == 0i8 && proj64.status == |pm_sub_64|::PROJ_OK
+        && bfs65.status == |pm_sub_65|::PATH_OK && |pm_sub_66|::reviews_sorted_by_key(@sorted66[..], 2u64) && uniq67.status == |pm_sub_67|::DECL_OK
+        && lim68.maximum_bytes > 0u64 && |pm_sub_69|::is_valid_row_kind_tag(|pm_sub_69|::ROW_HEADER) && seen70.words[0u64] == 0u64 && |pm_sub_71|::source_line_count(@line71[..]) == 1u64
+}
+
+// Phase 5 (19 subpackages, pm_sub_72..pm_sub_90): handoff, subject encoding/pins, proposals, policy rows, recovery & boundary validation.
+machine check_phase5_evidence_and_boundaries(
+    spec: PackageManagerClosureSpec
+) -> bool {
+    mutable enc73: |pm_sub_73|::BoundedEncoder = |pm_sub_73|::encoder_counting(128u64);
+    let bud74: |pm_sub_74|::RecoveryBudget = |pm_sub_74|::budget_new(128u64);
+    let accepted75: [u64; 16] = [
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let updates75: [u64; 16] = [
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let empty_bytes: [u8; 0] = [];
+    mutable cur78: |pm_sub_78|::ByteCursor;
+    cur78.len = 0u64;
+    cur78.pos = 0u64;
+    let pool79: [u64; 2] = [10u64, 20u64];
+    let wb80: |pm_sub_80|::WireBuf = |pm_sub_80|::wire_buf_new(128u64);
+    let empty_carried81: [|pm_sub_81|::CarriedTypeRow; 0] = [];
+    let keys82: [u64; 2] = [1u64, 2u64];
+    let scan82: |pm_sub_82|::UniqueKeyScanResult = |pm_sub_82|::keys_are_unique_u64(@keys82[..]);
+    let empty_coords84: [|pm_sub_84|::MemberCoordinateEntry; 0] = [];
+    mutable cur85: |pm_sub_85|::RecCursor;
+    cur85.len = 0u64;
+    cur85.pos = 0u64;
+    let empty_occ86: [|pm_sub_86|::OpaqueOccurrenceKey; 0] = [];
+    let empty_shapes: [|pm_sub_87|::BoundaryShape; 0] = [];
+    let empty_fields: [|pm_sub_87|::BoundaryField; 0] = [];
+    let empty_roots: [u64; 0] = [];
+    mutable empty_colors: [u8; 0] = [];
+    mutable empty_frames: [|pm_sub_87|::ShapeFrame; 0] = [];
+    mutable empty_occupied: [|pm_sub_87|::ByteRange; 0] = [];
+    let empty_plans: [|pm_sub_88|::ProviderPlanHeader; 0] = [];
+    let empty_rows: [|pm_sub_88|::ProviderRowKey; 0] = [];
+    let probe_entry: |pm_sub_88|::BoundaryRealizationEntry = |pm_sub_88|::BoundaryRealizationEntry {
+        operator_decl_id: 0u32,
+        operator_owner_id: 0u32,
+        requirement_path_id: 0u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 0u8,
+        decl_id: 0u32,
+        intrinsic_exec_id: 0u32
+    };
+    let ascii89: [u8; 2] = [111u8, 107u8];
+    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && |pm_sub_73|::encoder_check(@mutable enc73) == |pm_sub_73|::ENC_OK && bud74.maximum_bytes == 128u64
+        && |pm_sub_75|::validate_git_pin_updates(@accepted75, 1u64, @updates75, 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
+        && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::cursor_finish(cur78) == |pm_sub_78|::REC_OK
+        && |pm_sub_79|::binary_search_u64_slice(@pool79[..], 0u64, 2u64, 20u64) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(
+        1u64,
+        @empty_carried81[..]
+    ) == |pm_sub_81|::BASELINE_OK && scan82.unique && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
+        @empty_coords84[..],
+        0u64
+    ) == |pm_sub_84|::NO_DUPLICATE_FOUND && |pm_sub_85|::cursor_finish(cur85) == |pm_sub_85|::REC_OK && |pm_sub_86|::opaque_occurrences_strictly_ascending(@empty_occ86[..])
+        && |pm_sub_87|::validate_boundary_shape_graph(
+        @empty_shapes[..],
+        @empty_fields[..],
+        @empty_roots[..],
+        @mutable empty_colors[..],
+        @mutable empty_frames[..],
+        @mutable empty_occupied[..]
+    ) == 0u8 && |pm_sub_88|::validate_boundary_realization(@empty_plans[..], @empty_rows[..], probe_entry) != 0u8 && |pm_sub_89|::is_valid_utf8(@ascii89[..])
+        && |pm_sub_90|::hex_nibble(48u8) == 0u8
+}
+
+public machine admit_package_manager_closure(
+    spec: PackageManagerClosureSpec
+) -> PackageManagerEnvelopeResult {
+    transition !check_phase1_git_and_cache(spec) {
+        true -> PackageManagerEnvelopeResult {
+                status: PM_ENVELOPE_ERR_GIT_AND_CACHE,
+                checked_subpackages: 0u64
+            },
+        false -> {
+            transition !check_phase2_resolution_and_review(spec) {
+                true -> PackageManagerEnvelopeResult {
+                        status: PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW,
+                        checked_subpackages: 18u64
+                    },
+                false -> {
+                    transition !check_phase3_acquisition_and_closure(spec) {
+                        true -> PackageManagerEnvelopeResult {
+                                status: PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE,
+                                checked_subpackages: 36u64
+                            },
+                        false -> {
+                            transition !check_phase4_lockfile_and_policy(spec) {
+                                true -> PackageManagerEnvelopeResult {
+                                        status: PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY,
+                                        checked_subpackages: 54u64
+                                    },
+                                false -> {
+                                    transition !check_phase5_evidence_and_boundaries(spec) {
+                                        true -> PackageManagerEnvelopeResult {
+                                                status: PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES,
+                                                checked_subpackages: 72u64
+                                            },
+                                        false -> PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 91u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_package_manager_envelope(
     enabled: bool
 ) -> PackageManagerEnvelopeResult {
     transition !enabled {
-        true -> {
-            PackageManagerEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u8(|pm_sub_00|::BIDV_OK);
-            _ = touch_u64(|pm_sub_01|::MAX_OUT);
-            _ = |pm_sub_02|::reader_new(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-            _ = touch_u64(|pm_sub_03|::DEFAULT_CACHE_MAX_BYTES);
-            _ = touch_u64(|pm_sub_04|::CACHE_CUSTODY_ENTRY_LIMIT);
-            _ = touch_u64(|pm_sub_05|::GROUP_OTHER_WRITE_MASK);
-            _ = touch_u64(|pm_sub_06|::TREE_OK);
-            _ = touch_u64(|pm_sub_07|::ROLE_PACKAGE);
-            _ = touch_u64(|pm_sub_08|::MAX_BUILD_DECLARATION_BYTES);
-            _ = touch_u64(|pm_sub_09|::KIND_FILE);
-            _ = touch_u64(|pm_sub_10|::STATUS_OK);
-            _ = touch_u64(|pm_sub_11|::AUTH_OK);
-            _ = touch_u64(|pm_sub_12|::GIT_COMMAND_TIMEOUT_MS);
-            _ = touch_u64(|pm_sub_13|::RESOLVER_PATH_BYTE_LIMIT);
-            _ = touch_u64(|pm_sub_14|::OID_OK);
-            _ = touch_u64(|pm_sub_15|::ORD_LESS);
-            _ = touch_u64(|pm_sub_16|::GITMODULES_LEN);
-            _ = touch_u64(|pm_sub_17|::REV_OK);
-            _ = touch_u64(|pm_sub_18|::U64_MAX_VALUE);
-            _ = touch_u64(|pm_sub_19|::TARGET_EXPECTED_COMMIT);
-            _ = touch_u64(|pm_sub_20|::STATUS_OK);
-            _ = touch_u64(|pm_sub_21|::COMP_NORMAL);
-            _ = touch_u64(|pm_sub_22|::GIT_OK);
-            _ = touch_u64(|pm_sub_23|::STATUS_OK);
-            _ = touch_u64(|pm_sub_24|::POLICY_LOCAL_PACKAGE);
-            _ = touch_u64(|pm_sub_25|::U64_MAX_VALUE);
-            _ = touch_u64(|pm_sub_26|::TOPOLOGY_OK);
-            _ = touch_u64(|pm_sub_27|::STATUS_OK);
-            _ = touch_u64(|pm_sub_28|::MAX_LOCK_PACKAGES);
-            _ = touch_u64(|pm_sub_29|::CONTEXT_LINES);
-            _ = touch_u64(|pm_sub_30|::MAX_PACKAGES);
-            _ = touch_u64(|pm_sub_31|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES);
-            _ = touch_u8(|pm_sub_32|::ROLE_PACKAGE);
-            _ = touch_u64(|pm_sub_33|::TAG_COMPARISON_CONTEXT);
-            _ = touch_u8(|pm_sub_34|::CHANGE_OK);
-            _ = touch_u64(|pm_sub_35|::CANONICAL_DIR_MODE);
-            _ = touch_u64(|pm_sub_36|::ID_OK);
-            _ = touch_u64(|pm_sub_37|::STATUS_OK);
-            _ = touch_u64(|pm_sub_38|::RES_GIT);
-            let empty_url: [u8; 0] = [];
-            _ = |pm_sub_39|::is_network_source(@empty_url[..]);
-            _ = touch_u64(|pm_sub_40|::JOURNAL_OK);
-            _ = touch_u64(|pm_sub_41|::U64_MAX_VALUE);
-            _ = touch_u64(|pm_sub_42|::STATUS_OK);
-            _ = touch_u64(|pm_sub_43|::U64_MAX_VALUE);
-            _ = touch_u64(|pm_sub_44|::PATH_OK);
-            _ = touch_u8(|pm_sub_45|::COMPARE_OK);
-            _ = touch_u64(|pm_sub_46|::MAX_CLOSURE_PACKAGES);
-            _ = touch_u64(|pm_sub_47|::MAXIMUM_PACKAGE_NAME_BYTES);
-            _ = touch_u8(|pm_sub_48|::PURPOSE_PRODUCT);
-            _ = touch_u64(|pm_sub_49|::ADM_OK);
-            _ = touch_u8(|pm_sub_50|::PLAN_UNCHANGED);
-            _ = touch_u8(|pm_sub_51|::ITEM_DATA);
-            _ = touch_u64(|pm_sub_52|::MAX_NODES);
-            _ = touch_u64(|pm_sub_53|::MAX_PACKAGES);
-            _ = touch_u64(|pm_sub_54|::COMP_OK);
-            _ = touch_u64(|pm_sub_55|::MAX_POLICY_BYTES_CAP);
-            _ = touch_u64(|pm_sub_56|::PURPOSE_PRODUCT);
-            _ = touch_u64(|pm_sub_57|::CURRENT_ACCEPTANCE_SCHEMA);
-            _ = touch_u8(|pm_sub_58|::SUBJ_ROOT_ROLE);
-            _ = touch_u8(|pm_sub_59|::USE_PARAMETER);
-            _ = touch_u8(|pm_sub_60|::PURPOSE_PRODUCT);
-            _ = touch_u8(|pm_sub_61|::PURPOSE_PRODUCT);
-            _ = |pm_sub_62|::evaluate_read_files_state(false, false, false);
-            _ = touch_u64(|pm_sub_63|::MAX_REQUEST_ROWS);
-            _ = touch_u64(|pm_sub_64|::PURPOSE_PRODUCT);
-            _ = touch_u64(|pm_sub_65|::PATH_OK);
-            _ = touch_u8(|pm_sub_66|::DOC_OK);
-            _ = touch_u8(|pm_sub_67|::DECL_OK);
-            _ = touch_u64(|pm_sub_68|::ERR_OK);
-            _ = touch_u16(|pm_sub_69|::PACKAGE_POLICY_ROW_VERSION);
-            _ = touch_u8(|pm_sub_70|::HEX_NIBBLE_INVALID);
-            _ = touch_u8(|pm_sub_71|::AUDIT_OK);
-            _ = touch_u8(|pm_sub_72|::PURPOSE_PRODUCT);
-            _ = touch_u64(|pm_sub_73|::ENC_OK);
-            _ = touch_u64(|pm_sub_74|::LINEAGE_BUNDLED);
-            _ = touch_u64(|pm_sub_75|::UPD_OK);
-            _ = touch_u64(|pm_sub_76|::MAXIMUM_TARGETS);
-            _ = touch_u16(|pm_sub_77|::PACKAGE_POLICY_BASELINE_VERSION);
-            _ = touch_u64(|pm_sub_78|::MAX_INPUT);
-            _ = touch_u8(|pm_sub_79|::DANGEROUS_CLASS_FILESYSTEM);
-            _ = touch_u8(|pm_sub_80|::OP_SCOPED_FILESYSTEM_EXECUTION);
-            _ = touch_u16(|pm_sub_81|::PACKAGE_POLICY_BASELINE_VERSION);
-            _ = touch_u32(|pm_sub_82|::ORIGIN_SEMANTIC_FORMAL);
-            _ = touch_u32(|pm_sub_83|::U32_MAX);
-            _ = touch_u64(|pm_sub_84|::NO_DUPLICATE_FOUND);
-            _ = touch_u64(|pm_sub_85|::MAX_INPUT);
-            _ = touch_u8(|pm_sub_86|::CHECK_OK);
-            let empty_shapes: [|pm_sub_87|::BoundaryShape; 0] = [];
-            let empty_fields: [|pm_sub_87|::BoundaryField; 0] = [];
-            let empty_roots: [u64; 0] = [];
-            mutable empty_colors: [u8; 0] = [];
-            mutable empty_frames: [|pm_sub_87|::ShapeFrame; 0] = [];
-            mutable empty_occupied: [|pm_sub_87|::ByteRange; 0] = [];
-            _ = |pm_sub_87|::validate_boundary_shape_graph(
-                @empty_shapes[..],
-                @empty_fields[..],
-                @empty_roots[..],
-                @mutable empty_colors[..],
-                @mutable empty_frames[..],
-                @mutable empty_occupied[..]
-            );
-            let empty_plans: [|pm_sub_88|::ProviderPlanHeader; 0] = [];
-            let empty_rows: [|pm_sub_88|::ProviderRowKey; 0] = [];
-            let probe_entry: |pm_sub_88|::BoundaryRealizationEntry = |pm_sub_88|::BoundaryRealizationEntry {
-                operator_decl_id: 0u32,
-                operator_owner_id: 0u32,
-                requirement_path_id: 0u32,
-                selected_plan_index: 0u32,
-                app_kind: 0u8,
-                real_kind: 0u8,
-                decl_id: 0u32,
-                intrinsic_exec_id: 0u32
-            };
-            _ = |pm_sub_88|::validate_boundary_realization(@empty_plans[..], @empty_rows[..], probe_entry);
-            _ = touch_u64(|pm_sub_89|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT);
-            _ = |pm_sub_90|::hex_nibble(0u8);
-            PackageManagerEnvelopeResult { status: PM_SUB_ENVELOPE_OK, checked_subpackages: 91u64 }
-        }
+        true -> PackageManagerEnvelopeResult { status: PM_ENVELOPE_ERR_DISABLED, checked_subpackages: 0u64 },
+        false -> admit_package_manager_closure(default_package_manager_closure_spec())
     }
 }
 
