@@ -43,3 +43,14 @@ public machine test_compiler_build_envelope()
     require_ok(|env|::compiler_build_validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
     require_ok(|env|::compiler_build_validate_binding_inventory_receipt(false, true) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
 }
+
+public machine test_wired_all_compiler_build_submodules()
+    satisfies CompilerBuildEnvelopeTests::run
+    crashes? Trap
+{
+    require_ok(|env|::verify_all_compiler_build_submodules_wired(true, 16u64) == |env|::CB_OK);
+    // Negative twin 1: disallowing program launch fails check 2 (program_admission).
+    require_ok(|env|::verify_all_compiler_build_submodules_wired(false, 16u64) == 2u64);
+    // Negative twin 2: empty alpha tape fails check 31 (product_publication/alpha).
+    require_ok(|env|::verify_all_compiler_build_submodules_wired(true, 0u64) == 31u64);
+}
