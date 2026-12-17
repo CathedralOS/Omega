@@ -159,6 +159,7 @@ public data MembershipDomain [copy] {
     owner_scope: u32;
     leaf_name: u32;
     generic: bool;
+    has_predicate: bool;
     byte_slice: bool;
 }
 
