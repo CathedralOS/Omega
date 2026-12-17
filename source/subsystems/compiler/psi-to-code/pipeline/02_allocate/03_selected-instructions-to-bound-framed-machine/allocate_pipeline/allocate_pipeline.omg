@@ -33,6 +33,8 @@ data SelectedDomains {
 }
 
 data VregAllocationState {
+    incoming: |frame_proto|::ScalarInputs;
+    outgoing: |frame_proto|::ScalarInputs;
     problem: SelectedDomains;
     homes: [u64; 128];
     planned: bool;
@@ -92,13 +94,78 @@ machine abi_matches_arch(
     }
 }
 
-machine parameter_register(
+// Project the register prefix once. Private AAPCS64 calls beyond that
+// prefix use the same signature planner on both sides of the call.
+machine place_inputs(
+    abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
-    i: u64
-) -> u8 {
-    match i < layout.register_count && i < layout.registers.length {
-        true -> layout.registers[i],
-        false -> |bound_ir|::PHYS_REG_NONE
+    direct: bool,
+    widths: @[u16],
+    inputs: @mutable |frame_proto|::ScalarInputs
+) -> bool {
+    let count: u64 = widths.length;
+    inputs.stack_bytes = 0;
+    transition {
+        count > |bound_ir|::MAX_PARAMETERS || layout.register_count > layout.registers.length -> false,
+        count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) ->
+            direct && |frame_proto|::direct_inputs(abi, widths, inputs),
+        _ -> bank(@layout.registers[..layout.register_count], inputs, count, 0)
+    }
+
+    machine bank(
+        registers: @[u8],
+        plan: @mutable |frame_proto|::ScalarInputs,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index <= count && count <= |bound_ir|::MAX_PARAMETERS
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true -> {
+                let reg: u8 = match index < registers.length {
+                    true -> registers[index],
+                    false -> |bound_ir|::PHYS_REG_NONE
+                };
+                plan.rows[index] = |bound_ir|::ScalarInput { register: reg, bytes: 8, .. };
+                bank(registers, plan, count, index + 1)
+            }
+        }
+    }
+}
+
+machine parameter_inputs(
+    function: @|selected_ir|::SelectedFunctionEntry,
+    abi: u8,
+    layout: |bound_ir|::ScalarCallLayout,
+    inputs: @mutable |frame_proto|::ScalarInputs
+) -> bool {
+    mutable bits: [u16; |bound_ir|::MAX_PARAMETERS];
+    let count: u64 = function.parameter_count;
+    transition count <= bits.length {
+        false -> false,
+        true -> {
+            widths(function, @mutable bits[..count], 0);
+            place_inputs(abi, layout, true, @bits[..count], inputs)
+        }
+    }
+
+    machine widths(
+        function: @|selected_ir|::SelectedFunctionEntry,
+        bits: @mutable [u16],
+        index: u64
+    )
+        requires index <= bits.length && bits.length <= |bound_ir|::MAX_PARAMETERS
+        terminates by bits.length - index
+    {
+        transition index < bits.length {
+            true -> {
+                bits[index] = function.parameter_carriers[index].bits;
+                widths(function, bits, index + 1)
+            },
+            false -> {}
+        }
     }
 }
 
@@ -1143,10 +1210,14 @@ machine bind_call_arguments(
         false -> true,
         true -> {
             let source: OperandBinding = resolve_operand_vreg(state, vregs[i]);
-            transition source.ok {
+            transition source.ok && i < state.outgoing.rows.length {
                 false -> false,
                 true -> {
-                    arguments[i] = |bound_ir|::CallArgument { preg: source.preg, spill_slot: source.spill_slot };
+                    arguments[i] = |bound_ir|::CallArgument {
+                        target: state.outgoing.rows[i],
+                        preg: source.preg,
+                        spill_slot: source.spill_slot
+                    };
                     bind_call_arguments(state, vregs, arguments, i + 1)
                 }
             }
@@ -1399,7 +1470,9 @@ machine publish_parameter_moves(
                 true -> {
                     program.parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
                         carrier: function.parameter_carriers[index],
-                        source: parameter_register(program.scalar_calls, index),
+                        source: state.incoming.rows[index].register,
+                        stack_offset: state.incoming.rows[index].offset,
+                        stack_bytes: state.incoming.rows[index].bytes,
                         destination: state.assigned_preg[index + 1u64],
                         spill_slot: state.assigned_spill[index + 1u64]
                     };
@@ -1444,7 +1517,7 @@ machine bind_domains(
 }
 
 machine prebind_parameters(
-    layout: |bound_ir|::ScalarCallLayout,
+    abi: u8,
     param_count: u64,
     param_index: u64,
     state: @mutable VregAllocationState
@@ -1456,19 +1529,22 @@ machine prebind_parameters(
         false -> true,
         true -> {
             let vreg_id: u64 = param_index + 1u64;
-            transition vreg_id >= MAX_TRACKED_VREGS {
+            transition vreg_id >= MAX_TRACKED_VREGS || param_index >= state.incoming.rows.length {
                 true -> false,
                 false -> {
-                    let abi_preg: u8 = parameter_register(layout, param_index);
-                    let stacked: bool = param_index >= layout.register_count && param_index < |bound_ir|::MAX_PARAMETERS;
-                    match abi_preg != |bound_ir|::PHYS_REG_NONE || stacked {
+                    let abi_preg: u8 = state.incoming.rows[param_index].register;
+                    // X13..X15 are outside the allocatable pool. Save
+                    // their incoming values before any spill traffic.
+                    let relocate: bool = abi_preg == |bound_ir|::PHYS_REG_NONE || ((abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64)
+                        && abi_preg >= 13);
+                    match abi_preg < 32 || abi_preg == |bound_ir|::PHYS_REG_NONE {
                         false -> false,
                         true -> {
                             state.defined[vreg_id] = true;
                             state.assigned_preg[vreg_id] = abi_preg;
                             state.assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
                             record_definition(state, vreg_id, true);
-                            match stacked {
+                            match relocate {
                                 // The prologue must establish the incoming value in a
                                 // preserved home before any block or call can use it.
                                 true -> {
@@ -1482,7 +1558,7 @@ machine prebind_parameters(
                                 },
                                 false -> {}
                             };
-                            prebind_parameters(layout, param_count, param_index + 1u64, state)
+                            prebind_parameters(abi, param_count, param_index + 1u64, state)
                         }
                     }
                 }
@@ -1690,7 +1766,13 @@ public machine allocate_selected_instructions(
                                 let count: u64 = span.count;
                                 let offset: u64 = span.start;
                                 transition first > out_prog.arguments.rows.length || count > out_prog.arguments.rows.length - first || offset > src.arguments.vregs.length
-                                        || count > src.arguments.vregs.length - offset || !bind_call_arguments(
+                                        || count > src.arguments.vregs.length - offset || !place_inputs(
+                                        out_prog.abi,
+                                        out_prog.scalar_calls,
+                                        inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
+                                        @src.arguments.parameter_bits[offset..offset + count],
+                                        @mutable state.outgoing
+                                    ) || !bind_call_arguments(
                                         state,
                                         @src.arguments.vregs[offset..offset + count],
                                         @mutable out_prog.arguments.rows[first..first + count],
@@ -1728,6 +1810,7 @@ public machine allocate_selected_instructions(
                                                     logical_imm_bits: inst.logical_imm_bits,
                                                     call_target_id: inst.call_target_id,
                                                     call_arg_count: count,
+                                                    outgoing_bytes: state.outgoing.stack_bytes,
                                                     call_arg_start: first,
                                                     reads_flags: inst.reads_flags,
                                                     writes_flags: inst.writes_flags
@@ -1833,11 +1916,16 @@ public machine allocate_selected_instructions(
                     false -> {
                         init_vreg_state(selected_abi, state);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
-                        let capacity: u64 = match src.target_arch == |selected_ir|::SEL_ARCH_X86_64 {
-                            true -> |bound_ir|::MAX_PARAMETERS,
-                            false -> out_prog.scalar_calls.register_count
+                        let capacity: u64 = match src.target_arch == |selected_ir|::SEL_ARCH_ALPHA {
+                            true -> out_prog.scalar_calls.register_count,
+                            false -> |bound_ir|::MAX_PARAMETERS
                         };
-                        let p_ok: bool = func.parameter_count <= capacity && prebind_parameters(out_prog.scalar_calls, func.parameter_count, 0u64, state);
+                        let p_ok: bool = func.parameter_count <= capacity && parameter_inputs(
+                            @func,
+                            selected_abi,
+                            out_prog.scalar_calls,
+                            @mutable state.incoming
+                        ) && prebind_parameters(selected_abi, func.parameter_count, 0u64, state);
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {

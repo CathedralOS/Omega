@@ -851,3 +851,59 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
         require_ok(shift.destination_preg != |bound_ir|::PHYS_REG_NONE && shift.destination_preg == bufs.bound.terminators[0].condition_preg);
     }
 }
+
+public machine test_private_call_forwards_extended_registers_and_packed_stack_arguments(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.functions[0].parameter_count = 17;
+    bufs.selected.instruction_count = 1;
+    bufs.selected.blocks[0].instructions_len = 1;
+    bufs.selected.vreg_count = 18;
+    bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 18,
+        call_target_id: 2,
+        arguments: |selected_ir|::CallArgumentSpan { start: 1, count: 17 },
+        ..
+    };
+    bufs.selected.arguments.count = 18;
+    forward(@mutable bufs.selected, 0);
+    bufs.selected.terminators[0].condition_vreg = 18;
+    let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_DARWIN_AAPCS64, @mutable bufs.bound);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.instructions[0].outgoing_bytes == 16);
+    require_ok(bufs.bound.arguments.rows[8].target.register == 9 && bufs.bound.arguments.rows[14].target.register == 15);
+    require_ok(bufs.bound.parameter_moves[14].source == 15 && bufs.bound.parameter_moves[15].source == |bound_ir|::PHYS_REG_NONE);
+    require_ok(bufs.bound.parameter_moves[16].stack_bytes == 2 && bufs.bound.parameter_moves[16].stack_offset == 2);
+    require_ok(bufs.bound.arguments.rows[16].target.offset == 2 && bufs.bound.arguments.rows[16].target.bytes == 2);
+    bufs.selected.arguments.parameter_bits[17] = 0;
+    let missing: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_DARWIN_AAPCS64, @mutable bufs.bound);
+    require_ok(missing != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
+
+    machine forward(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        index: u64
+    )
+        requires index <= 17
+        terminates by 17 - index
+    {
+        transition index < 17 {
+            false -> {},
+            true -> {
+                let bits: u16 = match {
+                    index == 15 -> 8,
+                    index == 16 -> 16,
+                    _ -> 64
+                };
+                program.functions[0].parameter_carriers[index].bits = bits;
+                program.arguments.parameter_bits[index + 1] = bits;
+                program.arguments.vregs[index + 1] = index + 1;
+                forward(program, index + 1)
+            }
+        }
+    }
+}

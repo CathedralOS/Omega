@@ -6,6 +6,7 @@
 // - `target-x86_64/src/abi/frame_protocol.rs`
 // - `target-aarch64/src/abi/frame_protocol.rs`
 use {backend_calling_conventions}/plans/call_plan_evaluation.omg as call_plan;
+use {backend_calling_conventions}/plans/plan_identity.omg as placement;
 use {backend_calling_conventions}/vocabulary.omg as convention;
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -205,6 +206,120 @@ public machine scalar_call_layout(
                 let reg: |arch|::MachineRegister = |call_plan|::bank_int_reg(convention_id, i);
                 registers[i] = reg.index;
                 fill(convention_id, count, registers, i + 1)
+            }
+        }
+    }
+}
+
+public data ScalarInputs {
+    rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+    stack_bytes: u16;
+}
+
+// The caller and callee can be selected in different function batches.
+// Both project the same admitted signature through the direct call plan.
+public machine direct_inputs(
+    abi: u8,
+    bits: @[u16],
+    inputs: @mutable ScalarInputs
+) -> bool {
+    mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
+    mutable params: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
+    mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
+    mutable clobbers: [|arch|::MachineRegister; 64];
+    mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
+    mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
+    let count: u64 = bits.length;
+    transition {
+        count > shapes.length -> false,
+        !describe(bits, @mutable shapes[..count], 0) -> false,
+        _ -> {
+            let plan: |call_plan|::CallPlanSummary = |call_plan|::evaluate_direct_only_call_plan(
+                policy_for_frame(abi),
+                @shapes[..count],
+                false,
+                |convention|::ValueShape { .. },
+                @mutable params[..],
+                @mutable locations[..],
+                @mutable clobbers[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            );
+            transition plan.error == |call_plan|::PLAN_OK && plan.param_count == count && plan.loc_count == count {
+                true -> project(@locations[..count], inputs, 0, 0),
+                false -> false
+            }
+        }
+    }
+
+    machine describe(
+        widths: @[u16],
+        rows: @mutable [|convention|::ValueShape],
+        index: u64
+    ) -> bool
+        requires index <= widths.length && widths.length == rows.length
+        terminates by widths.length - index
+    {
+        transition index < widths.length {
+            false -> true,
+            true -> {
+                let width: u16 = widths[index];
+                // Internal fixed integers use the smallest enclosing
+                // power-of-two byte carrier, as in ValueShape::for_internal_scalar.
+                let bytes: u16 = match {
+                    width <= 8 -> 1,
+                    width <= 16 -> 2,
+                    width <= 32 -> 4,
+                    _ -> 8
+                };
+                rows[index] = |convention|::shape_integer(bytes as u32, bytes);
+                transition width > 0 && width <= 64 {
+                    true -> describe(widths, rows, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine project(
+        locations: @[|convention|::ValueLocation],
+        output: @mutable ScalarInputs,
+        index: u64,
+        extent: u32
+    ) -> bool
+        requires index <= locations.length && locations.length <= |bound_ir|::MAX_PARAMETERS && extent <= 512
+        terminates by locations.length - index
+    {
+        transition index < locations.length {
+            false -> {
+                output.stack_bytes = (((extent + 15) >> 4) << 4) as u16;
+                true
+            },
+            true -> {
+                let location: |convention|::ValueLocation = locations[index];
+                let bytes: u32 = location.byte_size;
+                let offset: u32 = location.stack_byte_offset;
+                let stacked: bool = location.kind == |convention|::LOC_STACK;
+                transition {
+                    !stacked && location.kind != |convention|::LOC_REGISTER -> false,
+                    bytes == 0 || bytes > 8 || offset > 512 || bytes > 512 - offset -> false,
+                    _ -> {
+                        output.rows[index] = |bound_ir|::ScalarInput {
+                            register: match stacked {
+                                true -> |bound_ir|::PHYS_REG_NONE,
+                                false -> location.register.index
+                            },
+                            offset: offset as u16,
+                            bytes: bytes as u8
+                        };
+                        let end: u32 = offset + bytes;
+                        let next: u32 = match stacked && end > extent {
+                            true -> end,
+                            false -> extent
+                        };
+                        project(locations, output, index + 1, next)
+                    }
+                }
             }
         }
     }

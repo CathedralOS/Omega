@@ -40,8 +40,18 @@ public data ScalarCallLayout [copy] {
     shadow_bytes: u16;
 }
 
+// An integer input occupies one machine register or one stack range.
+// The calling convention assigns byte offsets, including Darwin packing.
+public data ScalarInput [copy] {
+    register: u8;
+    offset: u16;
+    bytes: u8;
+}
+
 // Entry moves run after saving the caller state and before any branch target.
 public data ParameterMove [copy] {
+    stack_offset: u16;
+    stack_bytes: u8;
     carrier: |arithmetic|::ClosedIntegerDesc;
     source: u8;
     destination: u8;
@@ -80,6 +90,7 @@ public data TrappingInteger [copy] {
 
 // One source per positional argument. A nonzero slot names the spill home.
 public data CallArgument [copy] {
+    target: ScalarInput;
     preg: u8;
     spill_slot: u16;
 }
@@ -104,6 +115,7 @@ public data BoundInstructionEntry [copy] {
     logical_imm_encoded: bool;
     logical_imm_bits: u32;
     call_target_id: u64;
+    outgoing_bytes: u16;
     call_arg_start: u64;
     call_arg_count: u64;
     reads_flags: bool;

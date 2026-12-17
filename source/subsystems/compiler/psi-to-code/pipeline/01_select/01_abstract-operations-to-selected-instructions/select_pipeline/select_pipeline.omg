@@ -730,6 +730,56 @@ machine select_integer_arithmetic(
     }
 }
 
+// Selection can split the caller and callee across batches. Capture the
+// ABI shape here, while the complete admitted signature table is available.
+machine call_parameters(
+    program: @|abstract_ir|::AbstractOperationProgram,
+    machine_id: u64,
+    widths: @mutable [u16],
+    index: u64
+) -> bool
+    requires index <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    terminates by |abstract_ir|::MAX_ABSTRACT_FUNCTIONS - index
+{
+    transition {
+        index >= program.function_count || index >= program.functions.length -> false,
+        program.functions[index].row.machine_id != machine_id -> call_parameters(program, machine_id, widths, index + 1),
+        _ -> {
+            let row: |abstract_ir|::AbstractFunctionEntry = program.functions[index];
+            let count: u64 = row.signature.scalar_params_len;
+            transition count == widths.length && count <= row.signature.scalar_params.length {
+                true -> fill(@row.signature.scalar_params[..count], widths, 0),
+                false -> false
+            }
+        }
+    }
+
+    machine fill(
+        types: @[u8],
+        widths: @mutable [u16],
+        index: u64
+    ) -> bool
+        requires index <= types.length && types.length == widths.length
+        terminates by types.length - index
+    {
+        transition index < types.length {
+            false -> true,
+            true -> {
+                let scalar: u8 = types[index];
+                let bits: u16 = match scalar == |abstract_ir|::SCALAR_TYPE_BOOL {
+                    true -> 8,
+                    false -> |abstract_ir|::integer_bits(scalar)
+                };
+                widths[index] = bits;
+                transition bits == 0 {
+                    true -> false,
+                    false -> fill(types, widths, index + 1)
+                }
+            }
+        }
+    }
+}
+
 machine select_single_operation(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     block_id: u64,
@@ -1062,7 +1112,16 @@ machine select_single_operation(
                                                                                         operation_index
                                                                                     ),
                                                                                 true -> {
-                                                                                    transition check_call_args_defined(
+                                                                                    // Register-only calls have no stack geometry. A direct call
+                                                                                    // that exceeds the ordinary AAPCS bank needs the parameter widths.
+                                                                                    let needs_layout: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                                                                        && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 && arg_count > 8;
+                                                                                    transition (!needs_layout || call_parameters(
+                                                                                            abstract_program,
+                                                                                            operation.call_target_id,
+                                                                                            @mutable out_selected.arguments.parameter_bits[first..first + arg_count],
+                                                                                            0
+                                                                                        )) && check_call_args_defined(
                                                                                             state,
                                                                                             @abstract_program.arguments.values[start..start + arg_count],
                                                                                             @mutable out_selected.arguments.vregs[first..first + arg_count],
