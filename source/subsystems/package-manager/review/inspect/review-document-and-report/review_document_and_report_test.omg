@@ -39,7 +39,7 @@ machine require_true(
 }
 
 // Test 1: Review document recovery (accept/reject, unresolved pending, wrong comparison, tampered findings, invalid token, CRLF, byte limit).
-machine test_review_document_recovery(
+public machine test_review_document_recovery(
     bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
@@ -133,7 +133,7 @@ machine test_review_document_recovery(
 }
 
 // Test 2: Report context validation & short-circuit package name disambiguation.
-machine test_report_validation_and_disambiguation(
+public machine test_report_validation_and_disambiguation(
     bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run

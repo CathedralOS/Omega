@@ -76,7 +76,7 @@ machine slice_eq(
 }
 
 // Test 1: snake_case aliases and bit-exact BLAKE3 PackageKey golden vectors from `identity.rs`.
-machine test_snake_case_and_package_key_golden_vectors(
+public machine test_snake_case_and_package_key_golden_vectors(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
@@ -119,7 +119,7 @@ machine test_snake_case_and_package_key_golden_vectors(
 }
 
 // Test 2: Omega string literal escaping, local_base derivation, and collision-free fresh_local.
-machine test_display_literal_local_base_and_fresh_local(
+public machine test_display_literal_local_base_and_fresh_local(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
@@ -155,7 +155,7 @@ machine test_display_literal_local_base_and_fresh_local(
 }
 
 // Test 3: Canonical dependency statements (unaliased, aliased 3-stmt, Git Named) and import alias selection.
-machine test_canonical_statement_and_dependency_import(
+public machine test_canonical_statement_and_dependency_import(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
@@ -252,7 +252,7 @@ machine test_canonical_statement_and_dependency_import(
 }
 
 // Test 4: BuildLayout::insert_statement (empty body, multi-line CRLF/LF continuation indent, inline refusal, source digest).
-machine test_layout_insert_statement_and_source_digest(
+public machine test_layout_insert_statement_and_source_digest(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
@@ -339,7 +339,7 @@ machine test_layout_insert_statement_and_source_digest(
 
 // ExternalSourceContext::derive frames lengths little-endian. PackageKey::new
 // frames lengths big-endian and includes the raw context digest.
-machine test_local_project_package_key_binds_the_name_and_canonical_root(
+public machine test_local_project_package_key_binds_the_name_and_canonical_root(
     bufs: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run

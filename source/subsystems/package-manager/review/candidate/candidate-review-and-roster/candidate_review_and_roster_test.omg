@@ -38,7 +38,7 @@ machine require_true(
     }
 }
 
-machine test_roster_derivation_and_admit(
+public machine test_roster_derivation_and_admit(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
@@ -87,7 +87,7 @@ machine test_roster_derivation_and_admit(
     require_true(allow.status == |cr|::ADMIT_OK);
 }
 
-machine test_budget_custody_and_fresh_invariants(
+public machine test_budget_custody_and_fresh_invariants(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
@@ -193,7 +193,7 @@ machine test_budget_custody_and_fresh_invariants(
     require_true(!|cr|::service_audits_already_converged(@bufs.audits[..], 10));
 }
 
-machine test_prior_reuse_decisions(
+public machine test_prior_reuse_decisions(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run
@@ -275,7 +275,7 @@ machine test_prior_reuse_decisions(
     require_true(bufs.masks[0] == 1);
 }
 
-machine test_semantic_binding_role_validation(
+public machine test_semantic_binding_role_validation(
     bufs: @mutable Bufs
 )
     satisfies CandidateReviewAndRosterTests::run

@@ -37,7 +37,7 @@ machine require_true(
     }
 }
 
-machine test_policy_row_classification_and_ordering(
+public machine test_policy_row_classification_and_ordering(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run
@@ -111,7 +111,7 @@ machine test_policy_row_classification_and_ordering(
     require_true(clamped.maximum_depth == |re|::DEFAULT_MAX_DEPTH);
 }
 
-machine test_text_writer_and_encoder_budgets(
+public machine test_text_writer_and_encoder_budgets(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run

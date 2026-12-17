@@ -799,7 +799,7 @@ public machine test_source_inspection_and_policy_rendering(
     assert_true(bo_inv.writer.len == 58u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..58u64], @exp_inv[..]));
 }
 
-machine test_wired_review_document_and_report_entrypoints(
+public machine test_wired_review_document_and_report_entrypoints(
     _bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run

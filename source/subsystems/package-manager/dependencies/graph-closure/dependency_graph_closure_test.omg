@@ -44,7 +44,7 @@ machine require_true(
 }
 
 // Test 1: Closure validation (valid DAG, all 8 error flags, exact cycle extraction, purpose-filtered reachability).
-machine test_closure_validation_cycle_and_reachability(
+public machine test_closure_validation_cycle_and_reachability(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
@@ -262,7 +262,7 @@ machine test_closure_validation_cycle_and_reachability(
 }
 
 // Test 2: GitDependencyPins & GitResolutionOptions (mirrors `git_pins.rs::tests`).
-machine test_git_pins_and_offline_commit_policy(
+public machine test_git_pins_and_offline_commit_policy(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
@@ -449,7 +449,7 @@ machine test_git_pins_and_offline_commit_policy(
 }
 
 // Test 3: Accepted-source build activation and mutable local graph matching (`accepted.rs`).
-machine test_accepted_source_activation_and_mutable_local_match(
+public machine test_accepted_source_activation_and_mutable_local_match(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run
@@ -540,7 +540,7 @@ machine test_accepted_source_activation_and_mutable_local_match(
 }
 
 // Test 4: Unsorted node array reachability sorts keys cleanly without truncating count.
-machine test_unsorted_node_reachability_returns_sorted_keys(
+public machine test_unsorted_node_reachability_returns_sorted_keys(
     bufs: @mutable ClosureTestBufs
 )
     satisfies DependencyGraphClosureTests::run

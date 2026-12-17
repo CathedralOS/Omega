@@ -311,15 +311,7 @@ machine check_contiguous_aliases_unique(
                 true -> true,
                 false -> {
                     transition (count == 2u64) {
-                        true -> {
-                            let second_index: u64 = start + 1u64;
-                            transition (second_index < 32u64) {
-                                true -> {
-                                    edges[start].alias_id != edges[second_index].alias_id
-                                },
-                                false -> true
-                            }
-                        },
+                        true -> edges[start].alias_id != edges[start + 1u64].alias_id,
                         false -> check_alias_pairs_outer(edges, end, start)
                     }
                 }

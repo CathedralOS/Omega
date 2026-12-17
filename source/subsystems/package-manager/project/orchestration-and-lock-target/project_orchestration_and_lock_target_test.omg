@@ -42,7 +42,7 @@ machine require_true(
     }
 }
 
-machine test_project_orchestration_checks(
+public machine test_project_orchestration_checks(
     bufs: @mutable Bufs
 )
     satisfies ProjectOrchestrationAndLockTargetTests::run
@@ -95,7 +95,7 @@ machine test_project_orchestration_checks(
     require_true(!overflow.ok);
 }
 
-machine test_lock_target_and_package_lock_validation(
+public machine test_lock_target_and_package_lock_validation(
     bufs: @mutable Bufs
 )
     satisfies ProjectOrchestrationAndLockTargetTests::run

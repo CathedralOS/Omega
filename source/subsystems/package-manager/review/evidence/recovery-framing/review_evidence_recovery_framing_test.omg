@@ -36,7 +36,7 @@ machine require_true(
     }
 }
 
-machine test_binary_reader_and_identity(
+public machine test_binary_reader_and_identity(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRecoveryFramingTests::run
@@ -150,7 +150,7 @@ machine test_binary_reader_and_identity(
     require_true(|framing|::read_service_header(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_UTF8);
 }
 
-machine test_text_to_binary_framing(
+public machine test_text_to_binary_framing(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRecoveryFramingTests::run
