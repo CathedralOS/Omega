@@ -883,8 +883,8 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     })
     .map_err(|refusal| {
         vec![Diagnostic::error(format!(
-            "side-table lowering refused ({:?})",
-            refusal.reason
+            "side-table lowering refused ({:?}) at {:?}: {}",
+            refusal.reason, refusal.site, refusal.detail
         ))]
     })?;
 

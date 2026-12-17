@@ -847,6 +847,9 @@ impl<'a> SideTableContext<'a> {
             .iter()
             .position(|param| param.name.as_str(self.syntax) == param_name)?;
         let raw_arg = *spec_args.get(ordinal)?;
+        if let Some(target) = prepared_source::side_table::decode_spec_callable(raw_arg) {
+            return self.machine_for_spec(target);
+        }
         if (raw_arg & 0x4000_0000) == 0 {
             return None;
         }

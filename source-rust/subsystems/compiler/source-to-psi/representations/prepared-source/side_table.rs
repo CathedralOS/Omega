@@ -176,6 +176,20 @@ pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
         .flatten()
 }
 
+/// Applied callable arguments occupy the remaining two-bit namespace.
+const SPEC_CALLABLE: u32 = 0xc000_0000;
+
+pub fn encode_spec_callable(target: SpecId) -> u32 {
+    assert_eq!(target.raw() & SPEC_CALLABLE, 0);
+    SPEC_CALLABLE | target.raw()
+}
+
+pub fn decode_spec_callable(argument: u32) -> Option<SpecId> {
+    (argument & SPEC_CALLABLE == SPEC_CALLABLE)
+        .then(|| SpecId::new(argument & !SPEC_CALLABLE))
+        .flatten()
+}
+
 /// High-bit namespace tag for synthesized conformance-member machine symbol IDs
 /// that do not carry their own root `ItemHandle` symbol.
 pub const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 0x8000_0000;

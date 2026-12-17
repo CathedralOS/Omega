@@ -210,6 +210,17 @@ impl<'a> ClauseScope<'a> {
             state_signature.type_parameters,
             spec_type_args,
         );
+        for parameter in context
+            .syntax
+            .items
+            .type_parameters(state_signature.type_parameters)
+        {
+            if matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+                scope
+                    .formal_names
+                    .push(parameter.name.as_str(context.syntax).to_owned());
+            }
+        }
         scope.is_state_signature = true;
         scope
     }
@@ -4737,6 +4748,13 @@ pub(super) fn find_machine_by_fnv_tag<'a>(
     context: &'a SideTableContext<'a>,
     tag: u32,
 ) -> Option<&'a Machine> {
+    if let Some(target) = prepared_source::side_table::decode_spec_callable(tag) {
+        let symbol = context
+            .prepared
+            .specialization(target)?
+            .declaration_symbol_id;
+        return context.machine_decl(context.machine_source_for_symbol(symbol)?);
+    }
     fn search_machine<'a>(
         context: &'a SideTableContext<'a>,
         machine: &'a Machine,
@@ -5864,7 +5882,7 @@ fn lower_inlined_machine_proposition(
             let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
             let subjects = context
                 .syntax
-                .expressions
+                .statements
                 .expression_handles(dispatch.subjects);
             if subjects.len() != 1 || dispatch.arms.len() != 2 {
                 return Ok(None);
@@ -6334,6 +6352,161 @@ fn builtin_integer_bound_term(
     Some((term, ScalarType::Integer(int_ty)))
 }
 
+/// Keep the scalar source of each projection so substituting a call's
+/// arguments also substitutes the captured inputs of its IEEE equation.
+fn float_projection(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+) -> Checked<Option<(ScalarTerm, IeeeFloatFormat)>> {
+    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+        return Ok(None);
+    };
+    let [argument] = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments)
+    else {
+        return Ok(None);
+    };
+    let qualified = |owner| {
+        expr_path_contains_any(context, call.callee, &[owner])
+            || expr_path_contains_any(context, call.receiver, &[owner])
+    };
+    let format = match call_leaf_name(context, call) {
+        "meaning" if qualified("F32") => IeeeFloatFormat::Binary32,
+        "meaning" if qualified("F64") => IeeeFloatFormat::Binary64,
+        "meaning32" if qualified("Float") => IeeeFloatFormat::Binary32,
+        "meaning64" if qualified("Float") => IeeeFloatFormat::Binary64,
+        _ => return Ok(None),
+    };
+    let expected = ScalarType::IeeeFloat(format);
+    let (term, actual) = lower_scalar_term(context, scope, *argument, Some(expected))?;
+    if actual != expected {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("float projection has the wrong carrier"),
+        ));
+    }
+    Ok(Some((term, format)))
+}
+
+fn float_meaning_row(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+    rows: &mut Vec<semantic_vocabulary::FloatMeaningClauseValue>,
+    depth: usize,
+) -> Checked<Option<semantic_vocabulary::FloatMeaningSlot>> {
+    use numerics::float_projection::FloatProjectionOperation;
+    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
+    use semantic_vocabulary::{
+        FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value, FloatMeaningSlot,
+    };
+
+    let invalid = || {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("invalid float meaning equation"),
+        )
+    };
+    if depth >= 64 {
+        return Err(invalid());
+    }
+    let row = if let Some((source, format)) = float_projection(context, scope, expression)? {
+        let operation = match format {
+            IeeeFloatFormat::Binary32 => FloatProjectionOperation::Meaning32,
+            IeeeFloatFormat::Binary64 => FloatProjectionOperation::Meaning64,
+        };
+        Value::Projection {
+            source,
+            contract: operation.contract_identity(),
+        }
+    } else {
+        let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+            return Ok(None);
+        };
+        if !expr_path_contains_any(context, call.callee, &["FloatSemantics"])
+            && !expr_path_contains_any(context, call.receiver, &["FloatSemantics"])
+        {
+            return Ok(None);
+        }
+        let arguments = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let Some(operation) = FloatSemanticOperation::for_float_operands(
+            call_leaf_name(context, call),
+            arguments.len(),
+            FloatSemanticValueKind::Meaning,
+        ) else {
+            return Ok(None);
+        };
+        if operation.parameters().first() == Some(&FloatSemanticValueKind::Format) {
+            return Ok(None);
+        }
+        let mut format = None;
+        let mut operands = Vec::with_capacity(arguments.len());
+        for &argument in arguments {
+            let slot = float_meaning_row(context, scope, argument, rows, depth + 1)?
+                .ok_or_else(invalid)?;
+            let supplied = rows[slot.0 as usize].format().ok_or_else(invalid)?;
+            if format
+                .replace(supplied)
+                .is_some_and(|previous| previous != supplied)
+            {
+                return Err(invalid());
+            }
+            operands.push(Operand::Meaning(slot));
+        }
+        Value::Application {
+            contract: operation.contract_identity(),
+            format: format.ok_or_else(invalid)?,
+            operands,
+        }
+    };
+    let index = rows
+        .iter()
+        .position(|known| *known == row)
+        .unwrap_or_else(|| {
+            rows.push(row);
+            rows.len() - 1
+        });
+    Ok(Some(FloatMeaningSlot(
+        u32::try_from(index).map_err(|_| invalid())?,
+    )))
+}
+
+fn float_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let mut rows = Vec::new();
+    let Some(left) = float_meaning_row(context, scope, left, &mut rows, 0)? else {
+        return Ok(None);
+    };
+    let Some(right) = float_meaning_row(context, scope, right, &mut rows, 0)? else {
+        return Ok(None);
+    };
+    let equation = semantic_vocabulary::ClauseIdentity::float_meaning(
+        rows,
+        left.min(right).0,
+        left.max(right).0,
+    );
+    equation.validate_float_meaning().map_err(|_| {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("invalid float meaning identity"),
+        )
+    })?;
+    Ok(Some(Proposition::DeclarationIdentity(equation)))
+}
+
 fn try_lower_identity_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -6391,6 +6564,11 @@ fn try_lower_identity_call(
             return Ok(None);
         }
         if matches!(base_leaf, "FloatMeaning" | "FloatClass") {
+            if base_leaf == "FloatMeaning"
+                && let Some(identity) = float_identity(context, scope, args[0], args[1])?
+            {
+                return Ok(Some(identity));
+            }
             if scope.is_boundary_ensures
                 || scope.is_state_signature
                 || ((scope.result_value.is_some() || scope.result_place.is_some())
@@ -8018,7 +8196,7 @@ mod contract_tests {
     }
 
     #[test]
-    fn float_meaning_identity_ensures_admitted_and_requires_refused() {
+    fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         let build_case = |kind: CapabilityContractKind| {
             let mut syntax = SyntaxTrees::new(SourceId(1));
             let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
@@ -8169,8 +8347,8 @@ mod contract_tests {
             "FloatMeaning Identity ensures with callee application path must lower"
         );
         assert!(
-            build_case(CapabilityContractKind::Requires).is_err(),
-            "FloatMeaning Identity requires must stay fail-closed"
+            build_case(CapabilityContractKind::Requires).is_ok(),
+            "FloatMeaning Identity requires must lower to an equation"
         );
     }
 

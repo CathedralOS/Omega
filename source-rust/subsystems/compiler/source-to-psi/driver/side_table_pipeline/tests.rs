@@ -3240,8 +3240,7 @@ machine main() reaches none { forward(); }
     }
     let invalid = source.replace("invokes Notice {}", "invokes Notice { Notice::send(); }");
     let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .err()
-        .expect("invokes must never grant service reach");
+        .expect_err("invokes must never grant service reach");
     assert!(
         errors.iter().any(|error| error.message.contains("reaches")),
         "{errors:?}"
@@ -3680,6 +3679,66 @@ machine main() -> u64 { 0 }
             .any(|refusal| refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch),
         "expected mismatched const generic argument `u16` for `u64` to fail closed with TypeMismatch, got {:?}",
         neg_typed.refusals()
+    );
+}
+
+#[test]
+fn use_import_tail_applied_callable_and_float_meaning_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for family in ["float_meaning_result", "static_callable_type_requirements"] {
+        let directory = format!("samples/spec/language/{family}");
+        let artifact = publish_sample_entry_with_imports(
+            &root,
+            &format!("{directory}/local/main.omg"),
+            &library,
+        )
+        .unwrap_or_else(|errors| panic!("{family} must publish: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        let errors = publish_sample_entry_with_imports(
+            &root,
+            &format!("{directory}/invalid_local/main.omg"),
+            &library,
+        )
+        .expect_err("wrong operation or unsatisfied type requirement must fail");
+        let reason = if family == "float_meaning_result" {
+            "cannot prove ensures clause"
+        } else {
+            "TypeMismatch"
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn use_import_tail_recursive_predicate_follows_statement_subjects() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let path = "samples/programs/verification/verified_sorted_insert/main.omg";
+    let artifact = publish_sample_entry_with_imports(&root, path, &library)
+        .expect("sorted seed must establish the recursive predicate");
+    assert_sealed_psi_artifact(&artifact);
+
+    let source = std::fs::read_to_string(root.join(path)).unwrap();
+    let unsorted = source.replace("values[2] = 5;", "values[2] = 2;");
+    assert_ne!(source, unsorted);
+    let directory =
+        std::env::temp_dir().join(format!("omega_unsorted_seed_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entry = directory.join("main.omg");
+    std::fs::write(&entry, unsorted).unwrap();
+    let result = publish_sample_entry_with_imports(&directory, "main.omg", &library);
+    std::fs::remove_file(entry).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+    let errors = result.expect_err("an inversion must invalidate the seed guarantee");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove ensures clause")),
+        "{errors:?}"
     );
 }
 
