@@ -91,6 +91,8 @@ public const CALL_ROOT_PATH: u8 = 2;
 public const CALL_ROOT_DESCRIPTION: u8 = 3;
 
 public const CALL_PRODUCT: u8 = 4;
+// A proof projection selects the callback binder without demanding its body.
+public const CALL_CALLBACK_RELATION: u8 = 5;
 
 public machine is_selection(
     route: CallRoute
@@ -333,6 +335,7 @@ public data ResolvedSyntaxSideTable {
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
     alias_target_name: [u32; MAX_SYMBOLS];
+    callable_alias: [bool; MAX_SYMBOLS];
     // Parameter declaration spans give each application its arity and each
     // parameter its argument position, independent of symbol insertion order.
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
@@ -1788,6 +1791,7 @@ public machine insert_symbol_raw(
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_target_name[slot] = 0u32;
+            resolved.callable_alias[slot] = false;
             let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_count = new_id;
             link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
