@@ -2385,6 +2385,41 @@ machine main() {
 }
 
 #[test]
+fn public_bodies_infer_service_reach_and_enforce_explicit_ceilings() {
+    let source = "
+boundary trait Notice { machine send() reaches Notice; }
+public machine signal() { Notice::send(); }
+public machine main() { signal(); }
+";
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("both public bodies infer the boundary service");
+    let module = artifact.semantic_module();
+    assert_eq!(module.machines.len(), 2);
+    let reach = &module.interfaces.boundary_machines[0].published_service_ceiling;
+    assert_eq!(reach.len(), 1);
+    assert_eq!(&module.interfaces.root_service_reach.concrete, reach);
+    for machine in &module.machines {
+        assert_eq!(&machine.published_service_ceiling, reach);
+        assert!(machine.published_synchronous_entries.is_empty());
+    }
+
+    for (caller, callee) in [("signal", "Notice::send"), ("main", "signal")] {
+        let invalid = source.replace(
+            &format!("machine {caller}()"),
+            &format!("machine {caller}() reaches none"),
+        );
+        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+            .expect_err("an explicit empty ceiling must reject direct and transitive reach");
+        assert!(
+            errors.iter().any(|error| {
+                error.message.contains("reaches `none`") && error.message.contains(callee)
+            }),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn public_forwarding_infers_invocations_without_adding_service_reach() {
     let source = "
 boundary trait Notice { machine send() reaches Notice; }

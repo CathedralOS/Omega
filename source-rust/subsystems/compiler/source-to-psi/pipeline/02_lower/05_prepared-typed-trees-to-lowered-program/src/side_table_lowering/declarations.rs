@@ -1733,9 +1733,12 @@ fn lower_machine_signature_inner(
         Ceiling::Authored(Vec::new())
     };
 
+    // An exported body publishes the reach inferred from its calls. Only an
+    // explicit `reaches none` or a closed public declaration fixes an empty row.
     let reaches = if !machine_decl.service_reaches.is_empty() {
         Ceiling::Authored(context.lower_service_reaches(machine_decl.service_reaches))
-    } else if !machine_decl.service_reach_keyword_source_spans.is_empty() || machine_decl.is_public
+    } else if !machine_decl.service_reach_keyword_source_spans.is_empty()
+        || (machine_decl.is_public && (machine_decl.bodyless || machine_decl.boundary))
     {
         Ceiling::Authored(Vec::new())
     } else {
