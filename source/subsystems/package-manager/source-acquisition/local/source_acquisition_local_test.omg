@@ -1,4 +1,5 @@
 use local_lineage_and_digests.omg as loc;
+use local_entrypoints.omg as le;
 
 public trait SourceAcquisitionLocalTests {
     machine run()
@@ -251,4 +252,29 @@ public machine test_domain_digest_stack_hex_roundtrip()
     let short_res: |loc|::Digest32Result = |loc|::parse_domain_digest_hex(@mixed_hex, 62u64);
     assert_true(short_res.err == |loc|::ERR_INVALID_DIGEST);
     assert_true(short_res.heap_allocs == 0u64);
+}
+
+public machine test_wired_local_acquisition_subpackages()
+    satisfies SourceAcquisitionLocalTests::run
+    crashes? Trap
+{
+    // 1. capture-policy-and-identity
+    assert_true(|le|::local_is_root_control_file("omega.lock"));
+    assert_true(!|le|::local_is_root_control_file("build.omg"));
+
+    // 2. source-capture-filesystem-and-accounting
+    assert_true(|le|::local_validate_capture_root(true, false, true, false) == 0u64);
+    assert_true(|le|::local_validate_capture_root(false, false, true, false) != 0u64);
+
+    // 3. tree-capture-and-observation
+    assert_true(|le|::local_verify_entry_stability(0u64, false, 7u64, 7u64, 16u64, 16u64) == 0u64);
+    assert_true(|le|::local_verify_entry_stability(0u64, false, 7u64, 7u64, 16u64, 32u64) != 0u64);
+
+    // 4. tree-filesystem-and-capture-selection
+    assert_true(|le|::local_check_bounded_read_step(16u64, 0u64, 16u64, 16u64, true) == 1u64);
+    assert_true(|le|::local_check_bounded_read_step(12u64, 0u64, 16u64, 16u64, true) == 3u64);
+
+    // 5. tree-traversal-and-batch-request
+    assert_true(|le|::local_capture_worker_count(1u64, 8u64, false) == 1u64);
+    assert_true(|le|::local_capture_worker_count(4u64, 8u64, false) == 4u64);
 }

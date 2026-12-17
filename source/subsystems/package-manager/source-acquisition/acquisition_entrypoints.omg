@@ -1,0 +1,41 @@
+// Parent facade wiring all 4 direct `package-manager/source-acquisition` child subpackages
+// (`captured-tree-and-snapshot`, `identity`, `local`, `snapshot-construction-and-modes`)
+// into `source_acquisition_selection`.
+
+use {package_manager_captured_tree_and_snapshot}/captured_source_tree.omg as acq_tree;
+use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
+use {package_manager_source_acquisition_local}/local_entrypoints.omg as acq_local;
+use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as acq_snap;
+
+public machine acq_validate_single_char_entry_path(
+    ch: u8,
+    len: u64
+) -> u64 {
+    mutable p: |acq_tree|::Path32 = |acq_tree|::empty_path32();
+    p.bytes[0u64] = ch;
+    p.len = len;
+    |acq_tree|::validate_entry_path(p)
+}
+
+public machine acq_parse_git_oid_status(
+    hex: @[u8; 64],
+    hex_len: u64
+) -> u64 {
+    let parsed: |acq_id|::GitObjectId = |acq_id|::parse_git_object_id(hex, hex_len);
+    parsed.err
+}
+
+public machine acq_local_capture_worker_count(
+    work_items: u64,
+    available_cpus: u64,
+    is_windows: bool
+) -> u64 {
+    |acq_local|::local_capture_worker_count(work_items, available_cpus, is_windows)
+}
+
+public machine acq_verify_snapshot_directory_mode(
+    is_unix: bool,
+    unix_mode: u64
+) -> bool {
+    |acq_snap|::verify_snapshot_directory_mode(is_unix, unix_mode)
+}
