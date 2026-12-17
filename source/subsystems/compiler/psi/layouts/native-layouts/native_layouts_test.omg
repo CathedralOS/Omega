@@ -1,5 +1,6 @@
 use native_layouts.omg as nl;
 use record_storage.omg as rs;
+use native_layouts_entrypoints.omg as ep;
 
 public trait PsiLayoutsNativeLayoutsTests {
     machine run()
@@ -173,4 +174,20 @@ public machine foreign_record_storage_and_opaque_carrier_test()
         && f_hit.storage_tag == 701u64 && f_miss.status == |rs|::RES_ERR_MISSING_FIELD && f_fallback.status == |rs|::RES_OK && f_fallback.has_storage
         && f_fallback.storage_tag == 555u64 && op_hit.status == |rs|::RES_OK && op_hit.found && op_hit.index == 1u64 && op_plain_miss.status == |rs|::RES_OK
         && !op_plain_miss.found && op_quotient_err.status == |rs|::RES_ERR_MISSING_OPAQUE_CARRIER);
+}
+
+public machine test_wired_native_layouts_entrypoints()
+    satisfies PsiLayoutsNativeLayoutsTests::run
+    crashes? Trap
+{
+    mutable records: [|nl|::NativeRecordLayout; 1];
+    records[0u64].record_id = 42u64;
+    require_true(|ep|::native_layouts_find_native_record(@records[..], 1u64, 42u64) == 0u64);
+    require_true(|ep|::native_layouts_find_native_record(@records[..], 1u64, 99u64) == |nl|::NOT_FOUND);
+
+    let opaques: [u64; 2] = [10u64, 20u64];
+    let hit: |rs|::OpaqueCarrierResult = |ep|::native_layouts_resolve_foreign_opaque_carrier(@opaques[..], 2u64, 20u64, false);
+    let miss_q: |rs|::OpaqueCarrierResult = |ep|::native_layouts_resolve_foreign_opaque_carrier(@opaques[..], 2u64, 30u64, true);
+    require_true(hit.status == |rs|::RES_OK && hit.found && hit.index == 1u64);
+    require_true(miss_q.status == |rs|::RES_ERR_MISSING_OPAQUE_CARRIER);
 }

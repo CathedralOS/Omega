@@ -2,6 +2,7 @@
 
 use descriptor_locations.omg as dl;
 use structural_path_encoding.omg as pe;
+use descriptor_locations_entrypoints.omg as ep;
 
 public data TestBufs {
     overlaps: [|dl|::FieldOverlapPair; 4];
@@ -227,4 +228,17 @@ public machine path_encoding_test(
     require_true(!|pe|::segment_tag_is_valid(11u8));
     require_true(!|pe|::segment_tag_is_valid(255u8));
     require_true(|pe|::segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
+}
+
+public machine test_wired_descriptor_locations_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies DescriptorLocationsTests::run
+    crashes? Trap
+{
+    let seg: |dl|::DescriptorPathSegment = |ep|::descriptor_locations_seg_field(7u64);
+    require_true(seg.kind == |dl|::SEG_FIELD && seg.a == 7u64);
+    require_true(|ep|::descriptor_locations_segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
+    require_true(!|ep|::descriptor_locations_segment_tag_is_valid(255u8));
+    let _bufs_used: u64 = bufs.bytes.length;
 }

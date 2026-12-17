@@ -1,5 +1,6 @@
 use theorems.omg as th;
 use proof_application_scope.omg as pas;
+use theorems_entrypoints.omg as ep;
 
 public trait PsiProofsTheoremsTests {
     machine run()
@@ -219,4 +220,51 @@ public machine proof_application_scope_lookup_test()
         has_synchronous_invocations: true
     };
     expect(|pas|::callable_header_is_ready(ready));
+}
+
+public machine test_wired_theorems_entrypoints()
+    satisfies PsiProofsTheoremsTests::run
+    crashes? Trap
+{
+    let ready: |pas|::ProofCallableHeaderRow = |pas|::ProofCallableHeaderRow {
+        declaration_id: 1u32,
+        has_callable: true,
+        callable_identity: 10u64,
+        product_eligible: true,
+        supplies_checked_body: true,
+        type_parameter_count: 1u64,
+        has_compiler_evaluation: true,
+        has_synchronous_invocations: true
+    };
+    let not_ready: |pas|::ProofCallableHeaderRow = |pas|::ProofCallableHeaderRow {
+        declaration_id: 2u32,
+        has_callable: false,
+        callable_identity: 0u64,
+        product_eligible: false,
+        supplies_checked_body: false,
+        type_parameter_count: 0u64,
+        has_compiler_evaluation: false,
+        has_synchronous_invocations: false
+    };
+    expect(|ep|::theorems_callable_header_is_ready(ready));
+    expect(!|ep|::theorems_callable_header_is_ready(not_ready));
+
+    let balanced: |th|::TerminalIdentityFormation = |th|::TerminalIdentityFormation {
+        source_owner: 1u64,
+        source_carrier: 2u64,
+        subject_carriers_start: 0u64,
+        subject_carriers_len: 2u64,
+        subject_origins_len: 2u64,
+        declaration: 3u32
+    };
+    let unbalanced: |th|::TerminalIdentityFormation = |th|::TerminalIdentityFormation {
+        source_owner: 1u64,
+        source_carrier: 2u64,
+        subject_carriers_start: 0u64,
+        subject_carriers_len: 2u64,
+        subject_origins_len: 1u64,
+        declaration: 3u32
+    };
+    expect(|ep|::theorems_identity_formation_is_balanced(balanced));
+    expect(!|ep|::theorems_identity_formation_is_balanced(unbalanced));
 }

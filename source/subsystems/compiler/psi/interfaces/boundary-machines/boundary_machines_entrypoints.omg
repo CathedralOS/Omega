@@ -1,0 +1,18 @@
+use boundary_machines.omg as bm;
+use queries.omg as q;
+
+public machine boundary_machines_result_is_unit(
+    result: |bm|::BoundaryMachineResult
+) -> bool {
+    |bm|::result_is_unit(result)
+}
+
+public machine boundary_machines_find_service(
+    services: @[|q|::ServiceRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= services.length
+{
+    |q|::find_service(services, len, target_id)
+}

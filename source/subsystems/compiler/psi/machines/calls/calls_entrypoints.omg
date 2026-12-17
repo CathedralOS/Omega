@@ -1,0 +1,21 @@
+use call_contexts.omg as cc;
+use direct_calls.omg as dc;
+use invocations.omg as inv;
+
+public machine calls_invocation_owner_is_direct(
+    owner: |cc|::InvocationOwner
+) -> bool {
+    |cc|::invocation_owner_is_direct(owner)
+}
+
+public machine calls_is_module_call(
+    kind: u8
+) -> bool {
+    |dc|::is_module_call(kind)
+}
+
+public machine calls_operation_external_reach(
+    operation: |dc|::CallOperationSummary
+) -> |inv|::ExternalReach {
+    |inv|::operation_external_reach(operation)
+}

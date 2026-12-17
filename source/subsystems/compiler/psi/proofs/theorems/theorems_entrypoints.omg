@@ -1,0 +1,14 @@
+use proof_application_scope.omg as pas;
+use theorems.omg as th;
+
+public machine theorems_callable_header_is_ready(
+    header: |pas|::ProofCallableHeaderRow
+) -> bool {
+    |pas|::callable_header_is_ready(header)
+}
+
+public machine theorems_identity_formation_is_balanced(
+    formation: |th|::TerminalIdentityFormation
+) -> bool {
+    |th|::identity_formation_is_balanced(formation)
+}

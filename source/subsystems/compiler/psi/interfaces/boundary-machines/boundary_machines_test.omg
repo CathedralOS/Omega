@@ -1,5 +1,6 @@
 use boundary_machines.omg as bm;
 use queries.omg as q;
+use boundary_machines_entrypoints.omg as ep;
 
 public trait PsiInterfacesBoundaryMachinesTests {
     machine run()
@@ -513,4 +514,16 @@ public machine root_introduction_report_identity_test()
         @nodes[..],
         @intervals[..]
     ) == 0u64);
+}
+
+public machine test_wired_boundary_machines_entrypoints()
+    satisfies PsiInterfacesBoundaryMachinesTests::run
+    crashes? Trap
+{
+    expect(|ep|::boundary_machines_result_is_unit(|bm|::BoundaryMachineResult::Unit));
+    expect(!|ep|::boundary_machines_result_is_unit(|bm|::BoundaryMachineResult::Scalar { scalar_type: 1u32, domain_id: 0u64 }));
+
+    let services: [|q|::ServiceRow; 1] = [|q|::ServiceRow { id: 7u64, identity: 70u64 }];
+    expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 7u64) == 0u64);
+    expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 99u64) >= 1u64);
 }

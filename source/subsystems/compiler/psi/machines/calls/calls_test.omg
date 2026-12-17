@@ -3,6 +3,7 @@
 use call_contexts.omg as cc;
 use direct_calls.omg as dc;
 use invocations.omg as inv;
+use calls_entrypoints.omg as ep;
 
 public data TestBufs {
     ops: [|dc|::CallOperationSummary; 2];
@@ -304,4 +305,24 @@ public machine boundary_and_external_reach_test(
     let register: |dc|::CallOperationSummary = |dc|::CallOperationSummary { kind: |dc|::OP_REGISTER_ACCESS, .. };
     let unnamed: |inv|::ExternalReach = |inv|::operation_external_reach(register);
     require_true(unnamed.kind == |inv|::REACH_INSTRUCTION_SERVICE && unnamed.target_id == 0);
+}
+
+public machine test_wired_machine_calls_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies MachineCallsTests::run
+    crashes? Trap
+{
+    let direct_owner: |cc|::InvocationOwner = |cc|::InvocationOwner { id: 1u64, action_ordinal: 0u32, kind: |cc|::OWNER_OPERATION };
+    let cleanup_owner: |cc|::InvocationOwner = |cc|::InvocationOwner { id: 1u64, action_ordinal: 0u32, kind: |cc|::OWNER_CLEANUP };
+    require_true(|ep|::calls_invocation_owner_is_direct(direct_owner));
+    require_true(!|ep|::calls_invocation_owner_is_direct(cleanup_owner));
+
+    require_true(|ep|::calls_is_module_call(|dc|::OP_CALL));
+    require_true(!|ep|::calls_is_module_call(|dc|::OP_REGISTER_ACCESS));
+
+    let reg_op: |dc|::CallOperationSummary = |dc|::CallOperationSummary { kind: |dc|::OP_REGISTER_ACCESS, .. };
+    let reach: |inv|::ExternalReach = |ep|::calls_operation_external_reach(reg_op);
+    require_true(reach.kind == |inv|::REACH_INSTRUCTION_SERVICE && reach.target_id == 0u64);
+    let _bufs_used: u64 = bufs.ops.length;
 }
