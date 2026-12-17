@@ -1,0 +1,26 @@
+data Mask {
+    value: u8;
+}
+
+const MASK: Mask = Mask { value: 5u8 };
+
+machine read(
+    again: bool,
+    previous: u8
+) -> bool
+    terminates?
+{
+    let mask: @Mask = @MASK;
+    let expected: @u8 = @5u8;
+    transition again {
+        true -> read(false, mask.value),
+        false -> previous == mask.value && previous == $expected
+    }
+}
+
+machine main(
+) -> bool
+    terminates?
+{
+    read(true, 0u8)
+}
