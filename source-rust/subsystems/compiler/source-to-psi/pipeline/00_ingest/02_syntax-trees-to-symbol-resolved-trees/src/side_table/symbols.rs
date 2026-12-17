@@ -676,6 +676,18 @@ impl SideTableSymbolIndex {
                     .find_map(|&(owner, file)| (owner == parent).then_some(file))
             });
             let intrinsic = match record.kind {
+                SideTableSymbolKind::MathematicalDefinition
+                    if name == "Bound"
+                        && record
+                            .parent
+                            .and_then(|parent| self.record(parent))
+                            .is_some_and(|owner| {
+                                owner.kind == SideTableSymbolKind::BuiltinType
+                                    && self.names.spelling(owner.name_id) == Some("address")
+                            }) =>
+                {
+                    Intrinsic::AddressBound
+                }
                 SideTableSymbolKind::Data
                     if record.parent.is_some()
                         && record.parent == self.build_prelude_module
