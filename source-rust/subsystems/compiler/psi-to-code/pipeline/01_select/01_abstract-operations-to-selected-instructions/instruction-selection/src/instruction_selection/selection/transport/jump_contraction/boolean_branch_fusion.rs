@@ -214,18 +214,19 @@ pub(super) fn thread_boolean_joins(
         work: Vec<operation_evidence::provenance::WorkSettlement>,
     }
 
-    let max_settlement_idx: Vec<Option<usize>> = if function.boundary_settlements.is_empty() {
+    // Encoded as `instruction_index.saturating_add(1)` with `0` marking no settlement.
+    let max_settlement_idx: Vec<u32> = if function.boundary_settlements.is_empty() {
         Vec::new()
     } else {
-        let mut table = vec![None; function.blocks.len()];
+        let mut table = vec![0u32; function.blocks.len()];
         for settlement in &function.boundary_settlements {
             let pos = id_to_pos
                 .get(settlement.block.0 as usize)
                 .copied()
                 .unwrap_or(usize::MAX);
             if pos != usize::MAX {
-                let idx = settlement.instruction_index as usize;
-                table[pos] = Some(table[pos].map_or(idx, |prev: usize| prev.max(idx)));
+                let encoded = settlement.instruction_index.saturating_add(1);
+                table[pos] = table[pos].max(encoded);
             }
         }
         table
@@ -238,7 +239,7 @@ pub(super) fn thread_boolean_joins(
             || !matches!(block.origin, SelectedBlockOrigin::Source(_))
             || block_param_counts[j_pos] != 1
             || pred_counts[j_pos] == 0
-            || max_settlement_idx.get(j_pos).copied().flatten().is_some()
+            || max_settlement_idx.get(j_pos).copied().unwrap_or(0) != 0
         {
             continue;
         }
@@ -469,12 +470,7 @@ pub(super) fn thread_boolean_joins(
         let Some(mat_idx) = scan.checked_sub(1) else {
             continue;
         };
-        if max_settlement_idx
-            .get(p_pos)
-            .copied()
-            .flatten()
-            .is_some_and(|max_idx| max_idx >= mat_idx)
-        {
+        if (max_settlement_idx.get(p_pos).copied().unwrap_or(0) as usize) > mat_idx {
             continue;
         }
         let is_true = {
@@ -758,8 +754,8 @@ pub(super) fn fuse_materialized_boolean_branches(
         }
         table
     };
-    let max_settlement_by_block_id: Vec<Option<usize>> = if function.boundary_settlements.is_empty()
-    {
+    // Encoded as `instruction_index.saturating_add(1)` with `0` marking no settlement.
+    let max_settlement_by_block_id: Vec<u32> = if function.boundary_settlements.is_empty() {
         Vec::new()
     } else {
         let max_block_id = function
@@ -768,11 +764,11 @@ pub(super) fn fuse_materialized_boolean_branches(
             .map(|s| s.block.0 as usize)
             .max()
             .unwrap_or(0);
-        let mut table = vec![None; max_block_id + 1];
+        let mut table = vec![0u32; max_block_id + 1];
         for settlement in &function.boundary_settlements {
             let slot = &mut table[settlement.block.0 as usize];
-            let idx = settlement.instruction_index as usize;
-            *slot = Some(slot.map_or(idx, |prev: usize| prev.max(idx)));
+            let encoded = settlement.instruction_index.saturating_add(1);
+            *slot = (*slot).max(encoded);
         }
         table
     };
@@ -848,11 +844,11 @@ pub(super) fn fuse_materialized_boolean_branches(
         let Some(mat_idx) = scan.checked_sub(1) else {
             continue;
         };
-        if max_settlement_by_block_id
+        if (max_settlement_by_block_id
             .get(block.id.0 as usize)
             .copied()
-            .flatten()
-            .is_some_and(|max_idx| max_idx >= mat_idx)
+            .unwrap_or(0) as usize)
+            > mat_idx
         {
             continue;
         }

@@ -186,12 +186,22 @@ fn forward_fixed_views_inner(
                 .any(|succ| succ.block == function.entry_block)
         });
 
+    const NONE_INDEX: u32 = u32::MAX;
+    if function.blocks.len() >= NONE_INDEX as usize
+        || function
+            .blocks
+            .iter()
+            .any(|block| block.instructions.len() >= NONE_INDEX as usize)
+    {
+        return;
+    }
+
     let mut total_defs = vec![0u32; vreg_count];
     let mut total_uses = vec![0u32; vreg_count];
-    let mut use_block: Vec<Option<usize>> = vec![None; vreg_count];
+    let mut use_block: Vec<u32> = vec![NONE_INDEX; vreg_count];
     let mut used_in_multiple_blocks = vec![false; vreg_count];
     let mut used_in_term = vec![false; vreg_count];
-    let mut max_non_term_use_idx: Vec<Option<usize>> = vec![None; vreg_count];
+    let mut max_non_term_use_idx: Vec<u32> = vec![NONE_INDEX; vreg_count];
     let mut single_fixed_use: Vec<Option<(usize, usize, RegisterViewId)>> = vec![None; vreg_count];
     let mut use_ambiguous = vec![false; vreg_count];
     let mut vreg_fixed_views: Vec<VregFixedViews> = vec![VregFixedViews::Empty; vreg_count];
@@ -257,16 +267,23 @@ fn forward_fixed_views_inner(
                     continue;
                 }
                 total_uses[idx] = total_uses[idx].saturating_add(1);
-                match use_block[idx] {
-                    None => use_block[idx] = Some(b_idx),
-                    Some(prev) if prev != b_idx => used_in_multiple_blocks[idx] = true,
-                    Some(_) => {}
+                let b_idx_u32 = b_idx as u32;
+                let prev_block = use_block[idx];
+                if prev_block == NONE_INDEX {
+                    use_block[idx] = b_idx_u32;
+                } else if prev_block != b_idx_u32 {
+                    used_in_multiple_blocks[idx] = true;
                 }
                 if inst_idx == term_idx {
                     used_in_term[idx] = true;
                 } else {
-                    max_non_term_use_idx[idx] =
-                        Some(max_non_term_use_idx[idx].map_or(inst_idx, |prev| prev.max(inst_idx)));
+                    let inst_idx_u32 = inst_idx as u32;
+                    let prev_max = max_non_term_use_idx[idx];
+                    max_non_term_use_idx[idx] = if prev_max == NONE_INDEX {
+                        inst_idx_u32
+                    } else {
+                        prev_max.max(inst_idx_u32)
+                    };
                 }
                 if op.access == RegisterOperandAccess::Use
                     && op.tied_to.is_none()
@@ -398,7 +415,7 @@ fn forward_fixed_views_inner(
                 if let Some(view) = vreg.entry_fixed_view
                     && total_defs[idx] == 0
                     && !used_in_multiple_blocks[idx]
-                    && use_block[idx] == Some(b_idx)
+                    && use_block[idx] == b_idx as u32
                     && !used_in_term[idx]
                     && !fixed_sources
                         .iter()
@@ -451,7 +468,7 @@ fn forward_fixed_views_inner(
                             && src_vreg.class == dst_vreg.class
                             && src_vreg.scalar_type == dst_vreg.scalar_type
                             && !used_in_multiple_blocks[src_idx]
-                            && use_block[src_idx] == Some(b_idx)
+                            && use_block[src_idx] == b_idx as u32
                             && !used_in_term[src_idx]
                             && !aliases.iter().any(|a| {
                                 a.source_reg == src
@@ -482,9 +499,10 @@ fn forward_fixed_views_inner(
                             && source_vreg.class == dst_vreg.class
                             && source_vreg.scalar_type == dst_vreg.scalar_type
                             && !used_in_multiple_blocks[source_idx]
-                            && use_block[source_idx] == Some(b_idx)
+                            && use_block[source_idx] == b_idx as u32
                             && !used_in_term[source_idx]
-                            && max_non_term_use_idx[source_idx].is_none_or(|m| m < idx)
+                            && (max_non_term_use_idx[source_idx] == NONE_INDEX
+                                || (max_non_term_use_idx[source_idx] as usize) < idx)
                         {
                             let path_clear = ((idx + 1)..use_idx.min(block_len)).all(|mid| {
                                 let mid_inst = &block.instructions[mid];
@@ -516,7 +534,7 @@ fn forward_fixed_views_inner(
                                 });
                                 total_uses[src_idx] = total_uses[src_idx].saturating_sub(1);
                                 total_uses[source_idx] = total_uses[source_idx].saturating_add(1);
-                                max_non_term_use_idx[source_idx] = Some(idx);
+                                max_non_term_use_idx[source_idx] = idx as u32;
                                 aliases.remove(alias_pos);
                                 fixed_sources.retain(|s| {
                                     !views_overlap(physical, s.fixed_view, alias.fixed_view)
@@ -622,7 +640,7 @@ fn forward_fixed_views_inner(
                             .entry_fixed_view
                             .is_none()
                         && !used_in_multiple_blocks[def_idx]
-                        && use_block[def_idx] == Some(b_idx)
+                        && use_block[def_idx] == b_idx as u32
                         && !used_in_term[def_idx]
                         && !fixed_sources.iter().any(|s| {
                             s.reg == def_reg || views_overlap(physical, s.fixed_view, view)
