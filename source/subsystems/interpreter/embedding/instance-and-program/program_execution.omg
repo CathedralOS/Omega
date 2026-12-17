@@ -396,3 +396,132 @@ public machine admits_synchronization_rows_check(
         false -> first_unreviewed_none || (has_closed_module && (admits_package_policy || admits_build_waits || admits_published_policy))
     }
 }
+
+public const EXEC_ERR_PRODUCER_TRUST_REQUIRED: u32 = 9u32;
+public const EXEC_ERR_SYNCHRONIZATION_FAILURE: u32 = 10u32;
+
+public const FIELD_ERR_OTHER: u32 = 0u32;
+public const FIELD_ERR_SCALAR_FIELD_INVALID: u32 = 1u32;
+public const FIELD_ERR_BOOLEAN_FIELD_INVALID: u32 = 2u32;
+
+public data AdmittedScalarInputsCheck [copy] {
+    has_installation: bool;
+    entry_has_declaration: bool;
+    primary_admits_entry_machine: bool;
+    identity_matches: bool;
+    target_machines_match: bool;
+    provider_selections_match: bool;
+    target_layouts_match: bool;
+}
+
+public data ScalarApplicationInputsCheck [copy] {
+    has_installation: bool;
+    custody_identity_matches: bool;
+    target_machines_match: bool;
+    provider_selections_match: bool;
+    target_layouts_match: bool;
+    observation_entry_matches_resolved: bool;
+    application_already_evaluated: bool;
+}
+
+// Mirrors `require_produced`, `TerminalProgram::borrow`, and `TerminalProgram::borrow_admitted`.
+public machine admit_borrow_trust(
+    requires_host_trust: bool,
+    admitted_for_contained: bool,
+    allow_contained_borrow: bool
+) -> u32 {
+    transition {
+        !requires_host_trust -> EXEC_OK,
+        allow_contained_borrow && admitted_for_contained -> EXEC_OK,
+        _ -> EXEC_ERR_PRODUCER_TRUST_REQUIRED
+    }
+}
+
+// Mirrors `TerminalProgram::imports` and `TerminalProgram::external_completion_requirement`.
+public machine is_program_import_slot(
+    role_is_callable: bool,
+    interpreter_owns_execution: bool,
+    has_provider: bool
+) -> bool {
+    role_is_callable && !interpreter_owns_execution && !has_provider
+}
+
+public machine is_external_completion_requirement_slot(
+    role_is_callable: bool,
+    completion_is_external: bool
+) -> bool {
+    role_is_callable && completion_is_external
+}
+
+// Mirrors `TerminalProgram::start_execution`: raw resume refuses synchronization failures
+// and external effects that require a bound instance.
+public machine validate_raw_start_execution(
+    has_progress_failure: bool,
+    import_count: u64,
+    external_completion_count: u64
+) -> u32 {
+    transition {
+        has_progress_failure -> EXEC_ERR_SYNCHRONIZATION_FAILURE,
+        import_count != 0u64 || external_completion_count != 0u64 -> EXEC_ERR_UNSUPPORTED_VARIANT,
+        _ -> EXEC_OK
+    }
+}
+
+// Mirrors `TerminalProgram::execution_program` shared `Arc` context reuse check.
+public machine execution_context_matches(
+    has_existing_layouts: bool,
+    has_requested_layouts: bool,
+    layouts_equal: bool,
+    has_existing_geometry: bool,
+    has_requested_geometry: bool,
+    geometry_equal: bool
+) -> bool {
+    let layouts_match: bool = (!has_existing_layouts && !has_requested_layouts) || (has_existing_layouts && has_requested_layouts && layouts_equal);
+    let geometry_match: bool = (!has_existing_geometry && !has_requested_geometry) || (has_existing_geometry && has_requested_geometry && geometry_equal);
+    layouts_match && geometry_match
+}
+
+// Mirrors `TerminalProgram::admitted_scalar_inputs` including lockstep checked-provider coverage.
+public machine validate_admitted_scalar_inputs(
+    check: AdmittedScalarInputsCheck,
+    installed_supplies: @[InstalledSupplyEntry],
+    installed_count: u64,
+    expected_providers: @[CheckedProviderEntry],
+    expected_count: u64
+) -> u32 {
+    transition {
+        !check.has_installation -> EXEC_ERR_SCALAR_APPLICATION,
+        check.entry_has_declaration && !check.primary_admits_entry_machine -> EXEC_ERR_SCALAR_APPLICATION,
+        !check.identity_matches || !check.target_machines_match || !check.provider_selections_match || !check.target_layouts_match ->
+            EXEC_ERR_SCALAR_APPLICATION,
+        !supplies_cover_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) -> EXEC_ERR_SCALAR_APPLICATION,
+        _ -> EXEC_OK
+    }
+}
+
+// Mirrors `TerminalProgram::scalar_application_inputs` including exact lockstep provider equality.
+public machine validate_scalar_application_inputs(
+    check: ScalarApplicationInputsCheck,
+    installed_supplies: @[InstalledSupplyEntry],
+    installed_count: u64,
+    expected_providers: @[CheckedProviderEntry],
+    expected_count: u64
+) -> u32 {
+    transition {
+        !check.has_installation || !check.custody_identity_matches || !check.target_machines_match || !check.provider_selections_match || !check.target_layouts_match || !check.observation_entry_matches_resolved || check.application_already_evaluated ->
+            EXEC_ERR_UNSUPPORTED_VARIANT,
+        !supplies_equal_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) -> EXEC_ERR_UNSUPPORTED_VARIANT,
+        _ -> EXEC_OK
+    }
+}
+
+// Mirrors `prepare_execution` boolean-field error remapping when `structural_inputs.boolean_fields` is non-empty.
+public machine remap_start_execution_field_error(
+    field_error_kind: u32,
+    has_boolean_fields: bool
+) -> u32 {
+    match field_error_kind == FIELD_ERR_SCALAR_FIELD_INVALID && has_boolean_fields {
+        true -> FIELD_ERR_BOOLEAN_FIELD_INVALID,
+        false -> field_error_kind
+    }
+}
