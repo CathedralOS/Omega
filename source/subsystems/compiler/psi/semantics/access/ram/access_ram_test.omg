@@ -2,6 +2,7 @@ use {psi_machine_calls}/call_contexts.omg as calls;
 use access_ram_correspondence.omg as arc;
 use access_ram_origins.omg as aro;
 use flat_origin_index.omg as foi;
+use access_ram_entrypoints.omg as entry;
 
 public trait PsiSemanticsAccessRamTests {
     machine run()
@@ -884,4 +885,24 @@ public machine caller_ranges_keep_full_width_ids_and_insertion_points()
         let span: |foi|::CallerRange = |foi|::lookup_callee_caller_range(edges, edges.length, target);
         expect(span.start == start && span.count == count);
     }
+}
+
+public machine test_wired_all_access_ram_entrypoints()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    expect(|entry|::access_ram_admits_borrow(|arc|::AR_ACCESS_SHARED, |arc|::AR_ACCESS_MUTABLE));
+    expect(!|entry|::access_ram_admits_borrow(|arc|::AR_ACCESS_MUTABLE, |arc|::AR_ACCESS_SHARED));
+
+    let no_steps: [|aro|::PrefixStep; 0] = [];
+    let pm: |aro|::PrefixMatch = |entry|::access_ram_select_descriptor_prefix(@no_steps[..], 0u64, 0u64);
+    let is_invalid: bool = match pm {
+        |aro|::PrefixMatch::Invalid -> true,
+        _ -> false
+    };
+    expect(is_invalid);
+
+    let no_edges: [|foi|::CalleeCallerEdge; 0] = [];
+    let cr: |foi|::CallerRange = |entry|::access_ram_lookup_callee_caller_range(@no_edges[..], 0u64, 1u64);
+    expect(cr.start == 0u64 && cr.count == 0u64);
 }

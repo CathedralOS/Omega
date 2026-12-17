@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the psi_descriptor_dataflow_case_flow package.
+// Wires all 3 sibling modules (copies_and_result, flat_result_cases_and_equivalents, zeroed_subtree).
+
+use copies_and_result.omg as cr;
+use flat_result_cases_and_equivalents.omg as frc;
+use zeroed_subtree.omg as zs;
+
+public machine case_flow_path_empty(
+) -> |cr|::CompactPath
+    ensures result.len == 0u64
+{
+    |cr|::path_empty()
+}
+
+public machine case_flow_flat_result_cases_init(
+    cases: @mutable |frc|::FlatResultCases,
+    root_type: u64
+)
+    reaches none
+{
+    |frc|::flat_result_cases_init(cases, root_type);
+}
+
+public machine case_flow_zeroed_fresh(
+    structural_type: u64
+) -> |zs|::ZeroedSubtree
+    ensures result.len == 0u64
+{
+    |zs|::zeroed_fresh(structural_type)
+}

@@ -1,6 +1,7 @@
 use authority_transport.omg as at;
 use flat_interner_and_overflow.omg as fio;
 use loc_set_and_arrivals.omg as lsa;
+use transport_entrypoints.omg as entry;
 
 public trait DescriptorLifetimesTransportTests {
     machine run()
@@ -284,4 +285,18 @@ public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
     corrupt_tbl.table_active = true;
     corrupt_tbl.buckets[0u64] = 5u64;
     assert_true(!|fio|::loc_table_lookup(@corrupt_tbl, k0).found);
+}
+
+public machine test_wired_all_transport_entrypoints()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::transport_root_bit(3u64) == 8u64);
+
+    mutable tbl: |fio|::FlatTransportLocTable;
+    let key: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 2u64 };
+    assert_true(!|entry|::transport_loc_table_lookup(@tbl, key).found);
+
+    let empty_s: |lsa|::LocSet128 = |entry|::transport_loc_set_empty();
+    assert_true(|entry|::transport_loc_set_is_empty(empty_s));
 }

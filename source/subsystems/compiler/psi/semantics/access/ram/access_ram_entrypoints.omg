@@ -1,0 +1,32 @@
+// Canonical facade entrypoints for the psi_semantics_access_ram package.
+// Wires all 3 sibling modules (access_ram_correspondence, access_ram_origins, flat_origin_index).
+
+use access_ram_correspondence.omg as arc;
+use access_ram_origins.omg as aro;
+use flat_origin_index.omg as foi;
+
+public machine access_ram_admits_borrow(
+    result_access: u8,
+    source_access: u8
+) -> bool {
+    |arc|::access_admits_borrow(result_access, source_access)
+}
+
+public machine access_ram_select_descriptor_prefix(
+    steps: @[|aro|::PrefixStep],
+    field_accessor: u64,
+    formal_type: u64
+) -> |aro|::PrefixMatch {
+    |aro|::select_descriptor_prefix(steps, field_accessor, formal_type)
+}
+
+public machine access_ram_lookup_callee_caller_range(
+    edges: @[|foi|::CalleeCallerEdge],
+    len: u64,
+    target_callee: u64
+) -> |foi|::CallerRange
+    requires len <= edges.length
+    ensures result.start <= len, result.count <= len - result.start
+{
+    |foi|::lookup_callee_caller_range(edges, len, target_callee)
+}

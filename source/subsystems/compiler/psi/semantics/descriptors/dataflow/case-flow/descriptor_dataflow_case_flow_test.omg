@@ -1,6 +1,7 @@
 use copies_and_result.omg as cr;
 use flat_result_cases_and_equivalents.omg as frc;
 use zeroed_subtree.omg as zs;
+use case_flow_entrypoints.omg as entry;
 
 public trait DescriptorDataflowCaseFlowTests {
     machine run()
@@ -534,4 +535,19 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     |frc|::flat_result_cases_join(@j2, @unknown, @mutable u2);
     assert_true(!|frc|::flat_result_cases_get_fact(@u2, payload).found);
     assert_true(!|frc|::flat_result_cases_excludes_payload(@u2, root, borrowed));
+}
+
+public machine test_wired_all_case_flow_entrypoints()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    let empty_p: |cr|::CompactPath = |entry|::case_flow_path_empty();
+    assert_true(empty_p.len == 0u64);
+
+    mutable frc_cases: |frc|::FlatResultCases;
+    |entry|::case_flow_flat_result_cases_init(@mutable frc_cases, 7u64);
+    assert_true(frc_cases.root_type == 7u64 && frc_cases.len == 0u64);
+
+    let z: |zs|::ZeroedSubtree = |entry|::case_flow_zeroed_fresh(9u64);
+    assert_true(z.valid && z.structural_type == 9u64 && z.len == 0u64);
 }

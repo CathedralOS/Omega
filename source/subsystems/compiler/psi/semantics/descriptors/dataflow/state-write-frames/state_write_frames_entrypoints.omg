@@ -1,0 +1,40 @@
+// Canonical facade entrypoints for the psi_descriptor_dataflow_state_write_frames package.
+// Wires all 3 sibling modules (alias_and_slots, root_destinations, write_frame_policy).
+
+use alias_and_slots.omg as al;
+use root_destinations.omg as rd;
+use write_frame_policy.omg as wf;
+
+public machine state_write_frames_index_root(
+    rows: @mutable [|al|::RootAlias],
+    count: u64,
+    root: u64,
+    storage: |al|::RootStorage
+) -> u64
+    requires count < rows.length
+    ensures result <= rows.length && result <= count + 1u64
+{
+    |al|::index_root(rows, count, root, storage)
+}
+
+public machine state_write_frames_dest_path_make(
+    length: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64
+) -> |rd|::DestPath
+    requires length <= |rd|::RD_MAX_SEGMENTS
+    ensures result.len == length
+    reaches none
+{
+    |rd|::dest_path_make(length, first, second, third, fourth)
+}
+
+public machine state_write_frames_is_extent_access_view_origin(
+    origin_kind: u64,
+    provider_is_access_view: bool,
+    projection_is_resident_extent_view: bool
+) -> bool {
+    |wf|::is_extent_access_view_origin(origin_kind, provider_is_access_view, projection_is_resident_extent_view)
+}
