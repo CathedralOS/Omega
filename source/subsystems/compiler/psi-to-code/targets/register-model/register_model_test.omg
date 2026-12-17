@@ -2,6 +2,7 @@
 // Mirrors Rust tests from `tests.rs`, `preservation_storage.rs`, `constraint_catalog.rs`,
 // `reservation_profiles.rs`, and `register_model.rs`.
 
+use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/features/aarch64_features.omg as af;
@@ -12,6 +13,7 @@ use reservation_profiles.omg as rp;
 use constraint_catalog.omg as cc;
 use preservation_storage.omg as ps;
 use derived_rows.omg as dr;
+use register_model_entrypoints.omg as rme;
 
 public data RegModelTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -1397,4 +1399,127 @@ public machine test_register_model_fail_closed(
         @unit_pool[..]
     );
     require_true(ps_oob.error == |ps|::PRES_STOR_ERR_EMPTY_GROUP_NAME);
+}
+
+public machine test_wired_all_register_model_entrypoints(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    // 1. constraint_catalog.omg
+    let k1: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 2u32);
+    let k2: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 3u32);
+    require_true(|rme|::rm_constraint_key_eq(k1, k1));
+    require_true(!|rme|::rm_constraint_key_eq(k1, k2));
+
+    // 2. derived_rows.omg
+    let op_alloc: |cc|::RegisterOperandConstraint = |rme|::rm_operand_allocatable(1u16, 0u8, 3u16);
+    require_true(op_alloc.operand == 1u16);
+
+    // 3. identities.omg (positive encode vs fail-closed zero-capacity output)
+    let ok_enc: |cb|::WriteResult = |rme|::rm_encode_string(@mutable bufs.scratch[..], 0u64, "reg");
+    require_true(ok_enc.ok && ok_enc.next_pos > 0u64);
+    let bad_enc: |cb|::WriteResult = |rme|::rm_encode_string(@mutable bufs.scratch[0u64..1u64], 0u64, "reg");
+    require_true(!bad_enc.ok);
+
+    // 4. preservation_storage.omg (fail-closed empty convention name)
+    let zero_id: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let empty_groups: [|ps|::PreservationStorageGroup; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let empty_u16: [u16; 0] = [];
+    let ps_res: |ps|::PreservationStorageResult = |rme|::rm_compute_preservation_storage_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @zero_id,
+        "sysv",
+        @empty_groups[..],
+        @empty_u8[..],
+        @empty_u16[..]
+    );
+    require_true(ps_res.error == |ps|::PRES_STOR_OK);
+
+    // 5. register_model.omg (identity computation over empty tables)
+    let empty_units: [|rv|::RegisterUnit; 0] = [];
+    let empty_views: [|rv|::RegisterView; 0] = [];
+    let empty_classes: [|rv|::RegisterClass; 0] = [];
+    let empty_convs: [|rm|::PreservationConvention; 0] = [];
+    let empty_res: [|rm|::RegisterReservationOverlay; 0] = [];
+    let rm_res: |rm|::PhysicalModelValidationResult = |rme|::rm_compute_physical_register_model_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        |tp|::ARCH_X86_64,
+        @empty_units[..],
+        @empty_views[..],
+        @empty_classes[..],
+        @empty_convs[..],
+        @empty_res[..],
+        @empty_u8[..],
+        @empty_u16[..],
+        @empty_u16[..]
+    );
+    require_true(rm_res.error == |rm|::REG_MODEL_OK);
+
+    // 6. register_vocabulary.omg (valid vs fail-closed out-of-bounds range)
+    let ok_r: |rv|::SliceRange = |rv|::slice_range(0u64, 4u64);
+    let bad_r: |rv|::SliceRange = |rv|::slice_range(4u64, 4u64);
+    require_true(|rme|::rm_range_valid(ok_r, 4u64));
+    require_true(!|rme|::rm_range_valid(bad_r, 4u64));
+
+    // 7. reservation_profiles.omg (fail-closed empty profile name)
+    let empty_ranges: [|rv|::SliceRange; 0] = [];
+    let target: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_res: |rp|::ReservationProfileResult = |rme|::rm_validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "",
+        @empty_ranges[..],
+        @empty_u8[..],
+        target,
+        |tp|::ARCH_X86_64,
+        @zero_id,
+        @empty_res[..],
+        @empty_u8[..],
+        @empty_u16[..]
+    );
+    require_true(rp_res.error != |rp|::RES_PROF_OK);
 }

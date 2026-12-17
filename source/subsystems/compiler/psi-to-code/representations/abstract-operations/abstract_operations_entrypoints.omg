@@ -13,9 +13,13 @@ use {backend_verified_optimization_input}/private_entries.omg as vpe;
 use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
 use {function_identity}/function_identity.omg as fi;
 use {native_optimization_unit}/dominance.omg as odom;
+use abstract_operation_program.omg as ir;
 use atomic_coherence.omg as ac;
+use calls.omg;
+use control_flow.omg as cf;
 use quotients.omg as quot;
 use replay_requirements.omg as rreq;
+use storage_mutations.omg as sm;
 use {native_optimization_unit}/graph_queries.omg as ogq;
 use {native_optimization_unit}/identity_and_unoptimized.omg as oiu;
 use {native_optimization_unit}/operation_and_unit_identity.omg as ooui;
@@ -239,4 +243,36 @@ public machine check_operation_requires_graph_storage_replay(
     op: |rreq|::ReplayOpSummary
 ) -> bool {
     |rreq|::operation_requires_graph_storage_replay(op)
+}
+
+public machine ao_integer_type(
+    bits: u16,
+    signed: bool
+) -> u8 {
+    |ir|::integer_type(bits, signed)
+}
+
+public machine ao_is_integer(
+    ty: u8
+) -> bool {
+    |ir|::is_integer(ty)
+}
+
+public machine ao_boundary_result_is_unit(
+    res: |calls|::AbstractBoundaryResult
+) -> bool {
+    |calls|::boundary_result_is_unit(res)
+}
+
+public machine ao_find_id_row_dense(
+    rows: @[|cf|::IdRow],
+    id: u64
+) -> |cf|::OptIndex {
+    |cf|::find_id_row_dense(rows, id)
+}
+
+public machine ao_access_is_exclusive_borrow(
+    access: u8
+) -> bool {
+    |sm|::access_is_exclusive_borrow(access)
 }

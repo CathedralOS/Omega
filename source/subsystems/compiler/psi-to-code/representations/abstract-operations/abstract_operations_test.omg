@@ -1628,3 +1628,33 @@ public machine test_wired_abstract_operations_direct_modules(
     require_ok(|aoe|::check_operation_requires_graph_storage_replay(op_eff));
     require_ok(bufs.ws.reached.length > 0u64);
 }
+
+public machine test_wired_all_direct_abstract_operations_entrypoints(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    // 1. abstract_operation_program.omg (positive integer type vs fail-closed non-integer tag)
+    let ty_i64: u8 = |aoe|::ao_integer_type(64u16, true);
+    require_ok(|aoe|::ao_is_integer(ty_i64));
+    require_ok(!|aoe|::ao_is_integer(255u8));
+
+    // 2. calls.omg (unit vs non-unit boundary result)
+    mutable unit_res: |calls|::AbstractBoundaryResult;
+    unit_res.kind = |calls|::RESULT_UNIT;
+    mutable scalar_res: |calls|::AbstractBoundaryResult;
+    scalar_res.kind = |calls|::RESULT_SCALAR;
+    require_ok(|aoe|::ao_boundary_result_is_unit(unit_res));
+    require_ok(!|aoe|::ao_boundary_result_is_unit(scalar_res));
+
+    // 3. control_flow.omg (fail-closed absent lookup on empty rows)
+    let empty_rows: [|cf|::IdRow; 0] = [];
+    let miss: |cf|::OptIndex = |aoe|::ao_find_id_row_dense(@empty_rows[..], 42u64);
+    require_ok(!miss.found);
+
+    // 4. storage_mutations.omg (exclusive mutable borrow vs shared borrow)
+    require_ok(|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_SHARED_BORROW));
+    require_ok(bufs.ws.reached.length > 0u64);
+}

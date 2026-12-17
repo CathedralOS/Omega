@@ -9,6 +9,11 @@ use {selected_analyses_precolored}/fixed_precolored_segment_homes.omg as pre_hom
 use {selected_analyses_precolored}/fixed_precolored_split_requirements.omg as pre_split;
 use {selected_analyses_recovery}/allocation_recovery_catalog.omg as rec_cat;
 use {selected_analyses_recovery}/recovery_classification.omg as rec_cls;
+use liveness_flow.omg as lf;
+use machine_effects.omg as me;
+use register_writes.omg as rw;
+use tied_registers.omg as tr;
+use work_accounting.omg as wa;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -99,4 +104,48 @@ public machine recovery_victim_role_code(
         resident_current_view
     );
     res.role
+}
+
+public machine an_has_edge_use(
+    edges: @[|lf|::LivenessEdge],
+    edge_count: u64,
+    subs: @[|lf|::EdgeSubPair],
+    register: u32
+) -> bool
+    requires edge_count <= edges.length
+{
+    |lf|::has_edge_use(edges, edge_count, subs, register)
+}
+
+public machine an_validate_catalog_roots(
+    spec: |me|::CatalogRootSpec
+) -> u32 {
+    |me|::validate_catalog_roots(spec)
+}
+
+public machine an_zero_traversal_counters(
+) -> |rw|::TraversalCounters {
+    |rw|::zero_traversal_counters()
+}
+
+public machine an_tied_contains(
+    regs: @[u32],
+    reg_len: u64,
+    register: u32
+) -> bool
+    requires reg_len <= regs.length
+{
+    |tr|::tied_contains(regs, reg_len, register)
+}
+
+public machine an_zero_work_usage(
+) -> |wa|::WorkUsage {
+    |wa|::zero_work_usage()
+}
+
+public machine an_work_within(
+    usage: |wa|::WorkUsage,
+    budget: |wa|::WorkBudget
+) -> bool {
+    |wa|::work_within(usage, budget)
 }

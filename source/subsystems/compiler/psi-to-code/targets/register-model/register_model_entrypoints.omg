@@ -1,0 +1,121 @@
+// Unified entrypoints for all 7 `register_model` modules:
+// `constraint_catalog`, `derived_rows`, `identities`, `preservation_storage`,
+// `register_model`, `register_vocabulary`, and `reservation_profiles`.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use constraint_catalog.omg as cc;
+use derived_rows.omg as dr;
+use identities.omg as rmi;
+use preservation_storage.omg as ps;
+use register_model.omg as rm;
+use register_vocabulary.omg as rv;
+use reservation_profiles.omg as rp;
+
+// 1. constraint_catalog.omg
+public machine rm_constraint_key_eq(
+    a: |cc|::RegisterConstraintKey,
+    b: |cc|::RegisterConstraintKey
+) -> bool {
+    |cc|::constraint_key_eq(a, b)
+}
+
+// 2. derived_rows.omg
+public machine rm_operand_allocatable(
+    operand: u16,
+    access: u8,
+    class_id: u16
+) -> |cc|::RegisterOperandConstraint {
+    |dr|::operand_allocatable(operand, access, class_id)
+}
+
+// 3. identities.omg
+public machine rm_encode_string(
+    out: @mutable [u8],
+    pos: u64,
+    value: @[u8]
+) -> |cb|::WriteResult {
+    |rmi|::encode_string(out, pos, value)
+}
+
+// 4. preservation_storage.omg
+public machine rm_compute_preservation_storage_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    catalog_model_identity: @[u8; 32],
+    convention_name: @[u8],
+    groups: @[|ps|::PreservationStorageGroup],
+    group_name_pool: @[u8],
+    group_unit_pool: @[u16]
+) -> |ps|::PreservationStorageResult {
+    |ps|::compute_preservation_storage_identity(enc, scratch, catalog_model_identity, convention_name, groups, group_name_pool, group_unit_pool)
+}
+
+// 5. register_model.omg
+public machine rm_compute_physical_register_model_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    architecture: u8,
+    units: @[|rv|::RegisterUnit],
+    views: @[|rv|::RegisterView],
+    classes: @[|rv|::RegisterClass],
+    conventions: @[|rm|::PreservationConvention],
+    reservations: @[|rm|::RegisterReservationOverlay],
+    name_pool: @[u8],
+    unit_pool: @[u16],
+    view_pool: @[u16]
+) -> |rm|::PhysicalModelValidationResult {
+    |rm|::compute_physical_register_model_identity(
+        enc,
+        scratch,
+        architecture,
+        units,
+        views,
+        classes,
+        conventions,
+        reservations,
+        name_pool,
+        unit_pool,
+        view_pool
+    )
+}
+
+// 6. register_vocabulary.omg
+public machine rm_range_valid(
+    r: |rv|::SliceRange,
+    pool_len: u64
+) -> bool {
+    |rv|::range_valid(r, pool_len)
+}
+
+// 7. reservation_profiles.omg
+public machine rm_validate_register_reservation_profile(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    reserved_out: @mutable [u16],
+    profile_name: @[u8],
+    active_overlays: @[|rv|::SliceRange],
+    active_name_pool: @[u8],
+    target: |tp|::NativeTarget,
+    model_architecture: u8,
+    physical_identity: @[u8; 32],
+    model_reservations: @[|rm|::RegisterReservationOverlay],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16]
+) -> |rp|::ReservationProfileResult {
+    |rp|::validate_register_reservation_profile(
+        enc,
+        scratch,
+        reserved_out,
+        profile_name,
+        active_overlays,
+        active_name_pool,
+        target,
+        model_architecture,
+        physical_identity,
+        model_reservations,
+        model_name_pool,
+        model_unit_pool
+    )
+}
