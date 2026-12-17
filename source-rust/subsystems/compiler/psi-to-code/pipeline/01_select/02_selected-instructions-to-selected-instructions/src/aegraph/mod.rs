@@ -1234,10 +1234,11 @@ fn propagate_function_vreg_ranges(
     // Single linear scan over `function.blocks`: evaluate every single-def
     // range-propagating instruction once and record only input-dependent
     // propagators for O(|changed| + |watched|) CSR worklist refinement.
+    const NO_WATCH_VREG: u32 = u32::MAX;
     let vreg_count = ranges.len();
-    let mut propagators: Vec<(&SelectedInstruction, usize, usize, usize)> = Vec::new();
+    let mut propagators: Vec<(&SelectedInstruction, u32, u32, u32)> = Vec::new();
     let mut in_worklist = vec![false; vreg_count];
-    let mut worklist: VecDeque<usize> = VecDeque::new();
+    let mut worklist: VecDeque<u32> = VecDeque::new();
 
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -1249,7 +1250,8 @@ fn propagate_function_vreg_ranges(
             if last.access != RegisterOperandAccess::Def {
                 continue;
             }
-            let dst_idx = last.virtual_register.0 as usize;
+            let dst_u32 = last.virtual_register.0;
+            let dst_idx = dst_u32 as usize;
             if dst_idx >= vreg_count || def_count[dst_idx] != 1 {
                 continue;
             }
@@ -1258,20 +1260,22 @@ fn propagate_function_vreg_ranges(
                 let src0 = inst
                     .operands
                     .first()
-                    .map(|op| op.virtual_register.0 as usize)
-                    .filter(|&idx| idx < vreg_count)
-                    .unwrap_or(usize::MAX);
+                    .map(|op| op.virtual_register.0)
+                    .filter(|&idx| (idx as usize) < vreg_count && idx != NO_WATCH_VREG)
+                    .unwrap_or(NO_WATCH_VREG);
                 let src1 = if arity >= 2 {
                     inst.operands
                         .get(1)
-                        .map(|op| op.virtual_register.0 as usize)
-                        .filter(|&idx| idx < vreg_count && idx != src0)
-                        .unwrap_or(usize::MAX)
+                        .map(|op| op.virtual_register.0)
+                        .filter(|&idx| {
+                            (idx as usize) < vreg_count && idx != NO_WATCH_VREG && idx != src0
+                        })
+                        .unwrap_or(NO_WATCH_VREG)
                 } else {
-                    usize::MAX
+                    NO_WATCH_VREG
                 };
-                if src0 != usize::MAX || src1 != usize::MAX {
-                    propagators.push((inst, dst_idx, src0, src1));
+                if src0 != NO_WATCH_VREG || src1 != NO_WATCH_VREG {
+                    propagators.push((inst, dst_u32, src0, src1));
                 }
             }
             if let Some(new_r) = derive_range(inst, ranges) {
@@ -1283,7 +1287,7 @@ fn propagate_function_vreg_ranges(
                     ranges[dst_idx] = updated;
                     if !in_worklist[dst_idx] {
                         in_worklist[dst_idx] = true;
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_u32);
                     }
                 }
             }
@@ -1294,51 +1298,56 @@ fn propagate_function_vreg_ranges(
         return;
     }
 
-    let mut watch_counts = vec![0usize; vreg_count];
+    let mut watch_counts = vec![0u32; vreg_count];
     let mut total_watches = 0usize;
     for &(_, _, src0, src1) in &propagators {
-        if src0 != usize::MAX {
-            watch_counts[src0] += 1;
+        if src0 != NO_WATCH_VREG {
+            watch_counts[src0 as usize] += 1;
             total_watches += 1;
         }
-        if src1 != usize::MAX {
-            watch_counts[src1] += 1;
+        if src1 != NO_WATCH_VREG {
+            watch_counts[src1 as usize] += 1;
             total_watches += 1;
         }
     }
+    // Reuse `watch_counts` in place as the CSR write cursor (1 allocation saved).
     let mut watch_offsets = Vec::with_capacity(vreg_count + 1);
-    let mut watch_cursors = Vec::with_capacity(vreg_count);
-    let mut running = 0usize;
-    watch_offsets.push(0);
-    for &count in &watch_counts {
-        watch_cursors.push(running);
+    let mut running = 0u32;
+    watch_offsets.push(0u32);
+    for slot in &mut watch_counts {
+        let count = *slot;
+        *slot = running;
         running += count;
         watch_offsets.push(running);
     }
-    let mut watch_propagators = vec![0usize; total_watches];
+    let mut watch_propagators = vec![0u32; total_watches];
     for (prop_index, &(_, _, src0, src1)) in propagators.iter().enumerate() {
-        if src0 != usize::MAX {
-            let write_pos = watch_cursors[src0];
-            watch_propagators[write_pos] = prop_index;
-            watch_cursors[src0] = write_pos + 1;
+        let prop_u32 = prop_index as u32;
+        if src0 != NO_WATCH_VREG {
+            let write_pos = watch_counts[src0 as usize] as usize;
+            watch_propagators[write_pos] = prop_u32;
+            watch_counts[src0 as usize] = (write_pos + 1) as u32;
         }
-        if src1 != usize::MAX {
-            let write_pos = watch_cursors[src1];
-            watch_propagators[write_pos] = prop_index;
-            watch_cursors[src1] = write_pos + 1;
+        if src1 != NO_WATCH_VREG {
+            let write_pos = watch_counts[src1 as usize] as usize;
+            watch_propagators[write_pos] = prop_u32;
+            watch_counts[src1 as usize] = (write_pos + 1) as u32;
         }
     }
 
     let mut pop_counts = vec![0u8; vreg_count];
-    while let Some(vreg_idx) = worklist.pop_front() {
+    while let Some(vreg_u32) = worklist.pop_front() {
+        let vreg_idx = vreg_u32 as usize;
         in_worklist[vreg_idx] = false;
         if pop_counts[vreg_idx] >= 4 {
             continue;
         }
         pop_counts[vreg_idx] += 1;
-        for &prop_index in &watch_propagators[watch_offsets[vreg_idx]..watch_offsets[vreg_idx + 1]]
-        {
-            let (inst, dst_idx, _, _) = propagators[prop_index];
+        let start = watch_offsets[vreg_idx] as usize;
+        let end = watch_offsets[vreg_idx + 1] as usize;
+        for &prop_u32 in &watch_propagators[start..end] {
+            let (inst, dst_u32, _, _) = propagators[prop_u32 as usize];
+            let dst_idx = dst_u32 as usize;
             if let Some(new_r) = derive_range(inst, ranges) {
                 let updated = match ranges[dst_idx] {
                     Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
@@ -1348,7 +1357,7 @@ fn propagate_function_vreg_ranges(
                     ranges[dst_idx] = updated;
                     if !in_worklist[dst_idx] && pop_counts[dst_idx] < 4 {
                         in_worklist[dst_idx] = true;
-                        worklist.push_back(dst_idx);
+                        worklist.push_back(dst_u32);
                     }
                 }
             }
