@@ -1,4 +1,4 @@
-use {psi_default_integer_layouts}/default_integer_layouts.omg as layouts;
+use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
@@ -88,13 +88,13 @@ machine field_at(
 // at a 4-byte alignment). A boolean occupies one byte.
 machine field_geometry(
     scalar: |body|::ScalarType
-) -> |layouts|::StorageGeometry {
+) -> |abi|::ValueShape {
     let bits: u16 = match {
         |body|::is_boolean(scalar) -> 1,
         scalar.tag == |body|::unsigned_type(64).tag && scalar.width <= 64 -> scalar.width,
         _ -> 0
     };
-    |layouts|::field_integer_geometry(bits).geometry
+    |abi|::shape_field_integer(bits).shape
 }
 
 machine establish(
@@ -129,9 +129,9 @@ machine establish(
         transition index < count {
             false -> true,
             true -> {
-                let geometry: |layouts|::StorageGeometry = field_geometry(|body|::local_field_type(layout, place, index));
-                let width: u64 = geometry.byte_size;
-                let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.byte_alignment);
+                let geometry: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, index));
+                let width: u64 = geometry.byte_size as u64;
+                let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
                 transition {
                     width == 0 || width > 8 || offset < end || offset > 512 - width -> false,
                     _ -> {
@@ -406,9 +406,9 @@ machine load_element(
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
-    let geometry: |layouts|::StorageGeometry = field_geometry(op.result.scalar_type);
-    let width: u64 = geometry.byte_size;
-    let stride: u64 = |zeroed|::compute_aligned_stride(width, geometry.byte_alignment);
+    let geometry: |abi|::ValueShape = field_geometry(op.result.scalar_type);
+    let width: u64 = geometry.byte_size as u64;
+    let stride: u64 = |zeroed|::compute_aligned_stride(width, geometry.alignment as u64);
     let extent: u64 = home.extent as u64;
     transition {
         !home.live || op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
