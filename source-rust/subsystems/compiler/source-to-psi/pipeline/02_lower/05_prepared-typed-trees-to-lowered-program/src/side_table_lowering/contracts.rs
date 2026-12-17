@@ -4792,6 +4792,138 @@ fn is_address_bound_expr(context: &SideTableContext<'_>, expr_handle: Expression
     }
 }
 
+const CORE_NAT_MODULE: &[&str] = &["language", "core", "math", "nat"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoreNatBinaryOp {
+    Add,
+    Multiply,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MathIntegerCastTarget {
+    Int,
+    Nat,
+}
+
+fn core_nat_binary_op(
+    context: &SideTableContext<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<CoreNatBinaryOp> {
+    if !call.callee.is_valid() {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
+    else {
+        return None;
+    };
+    let path = context.syntax.expressions.identifier_path_members(*members);
+    if super::access::library_member(context, path, CORE_NAT_MODULE, "add") {
+        Some(CoreNatBinaryOp::Add)
+    } else if super::access::library_member(context, path, CORE_NAT_MODULE, "mul") {
+        Some(CoreNatBinaryOp::Multiply)
+    } else {
+        None
+    }
+}
+
+fn math_integer_cast_target(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> Option<MathIntegerCastTarget> {
+    if !type_ref.is_valid() {
+        return None;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            if ident.as_str(context.syntax) == "Int" {
+                Some(MathIntegerCastTarget::Int)
+            } else if super::access::library_member(
+                context,
+                std::slice::from_ref(ident),
+                CORE_NAT_MODULE,
+                "Nat",
+            ) {
+                Some(MathIntegerCastTarget::Nat)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_core_nat_constructor(
+    context: &SideTableContext<'_>,
+    constructor: &Identifier,
+    case_name: &str,
+) -> bool {
+    let raw = constructor.as_str(context.syntax);
+    let Some((prefix, last)) = raw.rsplit_once("::") else {
+        return false;
+    };
+    if last != case_name {
+        return false;
+    }
+    let Some((alias, owner)) = prefix.split_once("::") else {
+        return false;
+    };
+    owner == "Nat"
+        && context.syntax.root_items().any(|item| {
+            let Item::Use(import) = item else {
+                return false;
+            };
+            import.span.source_id == constructor.source_span().source_id
+                && import.alias.as_str(context.syntax) == alias.trim_matches('|')
+                && import
+                    .root
+                    .as_ref()
+                    .is_some_and(|root| root.as_str(context.syntax) == "omega")
+                && context
+                    .syntax
+                    .items
+                    .identifier_path_members(import.components)
+                    .iter()
+                    .map(|part| part.as_str(context.syntax))
+                    .eq(CORE_NAT_MODULE.iter().copied())
+        })
+}
+
+fn is_core_nat_case_path(
+    context: &SideTableContext<'_>,
+    path: &[Identifier],
+    case_name: &str,
+) -> bool {
+    match path {
+        [single] => is_core_nat_constructor(context, single, case_name),
+        [base @ .., last] => {
+            last.as_str(context.syntax) == case_name
+                && super::access::library_member(context, base, CORE_NAT_MODULE, "Nat")
+        }
+        [] => false,
+    }
+}
+
+fn is_non_negative_integer_math_term(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::IntegerLiteral(literal) => !literal.negative(),
+        IntegerMathTerm::MathValue { source_type, .. } => {
+            source_type.sign() == IntegerSign::Unsigned
+        }
+        IntegerMathTerm::Embed(scalar) => matches!(
+            scalar.scalar_type(),
+            ScalarType::Integer(int_type) if int_type.sign() == IntegerSign::Unsigned
+        ),
+        IntegerMathTerm::Add(left, right) | IntegerMathTerm::Multiply(left, right) => {
+            is_non_negative_integer_math_term(left) && is_non_negative_integer_math_term(right)
+        }
+        IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => false,
+    }
+}
+
 fn is_integer_math_expr(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -4807,6 +4939,11 @@ fn is_integer_math_expr(
         ExpressionNode::Call(call) => {
             let leaf = call_leaf_name(context, call);
             matches!(leaf, "embed" | "quotient" | "remainder")
+                || core_nat_binary_op(context, call).is_some()
+        }
+        ExpressionNode::Cast(cast) => {
+            cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
+                && math_integer_cast_target(context, cast.target_type).is_some()
         }
         ExpressionNode::Binary(bin) => {
             (bin.operator == BinaryOperator::Modulo
@@ -4817,6 +4954,10 @@ fn is_integer_math_expr(
                 || is_integer_math_expr(context, scope, bin.right)
         }
         ExpressionNode::Unary(unary) => is_integer_math_expr(context, scope, unary.operand),
+        ExpressionNode::StructLiteral(literal) => {
+            is_core_nat_constructor(context, &literal.constructor_name, "Zero")
+                || is_core_nat_constructor(context, &literal.constructor_name, "Succ")
+        }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1
@@ -4825,7 +4966,7 @@ fn is_integer_math_expr(
             {
                 return is_integer_math_expr(context, &caller_scope, substituted);
             }
-            false
+            is_core_nat_case_path(context, idents, "Zero")
         }
         _ => false,
     }
@@ -4916,6 +5057,18 @@ fn lower_integer_math_term(
                     IntegerMathTerm::Remainder(Box::new(dividend), Box::new(divisor))
                 });
             }
+            if let Some(nat_op) = core_nat_binary_op(context, &call)
+                && args.len() == 2
+            {
+                let left = lower_integer_math_term(context, scope, args[0])?;
+                let right = lower_integer_math_term(context, scope, args[1])?;
+                return Ok(match nat_op {
+                    CoreNatBinaryOp::Add => IntegerMathTerm::Add(Box::new(left), Box::new(right)),
+                    CoreNatBinaryOp::Multiply => {
+                        IntegerMathTerm::Multiply(Box::new(left), Box::new(right))
+                    }
+                });
+            }
             if let Some((params, body_expr)) =
                 resolve_inline_callable_body(context, scope, expr_handle, &call)
                 && params.len() == args.len()
@@ -4930,6 +5083,56 @@ fn lower_integer_math_term(
                 scope.machine_id,
                 Construct::Machine,
                 Unserved::Expression("unsupported call in mathematical integer term"),
+            ))
+        }
+        ExpressionNode::Cast(cast) => {
+            if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported cast in mathematical integer term"),
+                ));
+            }
+            let Some(target) = math_integer_cast_target(context, cast.target_type) else {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported cast in mathematical integer term"),
+                ));
+            };
+            let term = lower_integer_math_term(context, scope, cast.value)?;
+            if target == MathIntegerCastTarget::Nat && !is_non_negative_integer_math_term(&term) {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression(
+                        "cast to Nat requires non-negative mathematical integer term",
+                    ),
+                ));
+            }
+            Ok(term)
+        }
+        ExpressionNode::StructLiteral(literal) => {
+            let fields = context.syntax.expressions.struct_fields(literal.fields);
+            if is_core_nat_constructor(context, &literal.constructor_name, "Zero")
+                && fields.is_empty()
+            {
+                return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
+            }
+            if is_core_nat_constructor(context, &literal.constructor_name, "Succ")
+                && let [previous] = fields
+                && previous.name.as_str(context.syntax) == "prev"
+            {
+                let inner = lower_integer_math_term(context, scope, previous.value)?;
+                return Ok(IntegerMathTerm::Add(
+                    Box::new(inner),
+                    Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+                ));
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unsupported expression in mathematical integer term"),
             ))
         }
         ExpressionNode::Integer(literal) => {
@@ -4999,6 +5202,9 @@ fn lower_integer_math_term(
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(members);
+            if is_core_nat_case_path(context, idents, "Zero") {
+                return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
+            }
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
                 if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {

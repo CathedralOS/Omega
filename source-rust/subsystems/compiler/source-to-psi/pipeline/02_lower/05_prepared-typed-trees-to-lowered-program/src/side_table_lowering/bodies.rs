@@ -9909,12 +9909,22 @@ fn integer_value_from_literal(
         .scalar()
         .and_then(|scalar| scalar.as_integer())
         .is_some_and(|int_type| int_type.sign() == IntegerSign::Signed);
+    let magnitude = literal.magnitude_u128()?;
     if is_signed {
-        let raw_i64 = literal.value_i64()?;
-        Some(IntegerValue::Signed(i128::from(raw_i64)))
+        let signed = if literal.is_negative() {
+            if magnitude == (1_u128 << 127) {
+                i128::MIN
+            } else {
+                i128::try_from(magnitude).ok()?.checked_neg()?
+            }
+        } else {
+            i128::try_from(magnitude).ok()?
+        };
+        Some(IntegerValue::Signed(signed))
+    } else if literal.is_negative() {
+        None
     } else {
-        let unsigned = literal.value_u64()?;
-        Some(IntegerValue::Unsigned(u128::from(unsigned)))
+        Some(IntegerValue::Unsigned(magnitude))
     }
 }
 

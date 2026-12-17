@@ -3898,3 +3898,175 @@ fn scientific_programs_publish_and_controls_fail_at_their_obligations() {
         );
     }
 }
+
+#[test]
+fn exponential_grid_and_core_nat_math_term_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+
+    // 1. `exponential_grid/arithmetic.omg` lowers through Stage 05/06 cleanly on pure side-tables.
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/programs/verification/exponential_grid/arithmetic.omg",
+        &library,
+    )
+    .unwrap_or_else(|errors| panic!("exponential_grid/arithmetic.omg must publish: {errors:?}"));
+    assert!(artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+
+    // 2. Positive/negative twin for core `|nat|::add`, `|nat|::mul`, `as |nat|::Nat`, and
+    //    `Nat::Zero`/`Nat::Succ` inside `|proof|::Identity::<|nat|::Nat>(...)`.
+    let positive_source = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+let StepEq(a: |nat|::Nat, b: |nat|::Nat, total: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(|nat|::mul(a, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), b),
+        |nat|::add(total, |nat|::Nat::Zero)
+    );
+
+public machine check_step(a: u64, b: u64) -> u64
+    requires a <= 1000, b <= 1000
+    ensures StepEq(embed(a) as |nat|::Nat, embed(b) as |nat|::Nat, embed(result) as |nat|::Nat)
+{
+    transition { _ -> a + b }
+}
+"#;
+    let negative_false_equation = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+let StepEq(a: |nat|::Nat, b: |nat|::Nat, total: |nat|::Nat): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(|nat|::mul(a, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), b),
+        |nat|::add(total, |nat|::Nat::Zero)
+    );
+
+public machine check_step(a: u64, b: u64) -> u64
+    requires a <= 1000, b <= 1000
+    ensures StepEq(embed(a) as |nat|::Nat, embed(b) as |nat|::Nat, embed(result) as |nat|::Nat)
+{
+    transition { _ -> a + b + 1 }
+}
+"#;
+    let negative_non_core_call = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+machine fake_add(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat {
+    transition a {
+        |nat|::Nat::Zero -> b,
+        |nat|::Nat::Succ { prev } -> b
+    }
+}
+
+public machine check_fake(a: u64, b: u64) -> u64
+    requires a <= 1000, b <= 1000
+    ensures |proof|::Identity::<|nat|::Nat>(
+        fake_add(embed(a) as |nat|::Nat, embed(b) as |nat|::Nat),
+        embed(result) as |nat|::Nat
+    )
+{
+    transition { _ -> a + b }
+}
+"#;
+    let negative_signed_cast_to_nat = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+public machine check_signed(a: i64) -> i64
+    ensures |proof|::Identity::<|nat|::Nat>(
+        embed(a) as |nat|::Nat,
+        embed(result) as |nat|::Nat
+    )
+{
+    transition { _ -> a }
+}
+"#;
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_core_nat_math_twins_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let run_inline = |name: &str, src: &str| {
+        let entry = temp_dir.join(format!("{name}.omg"));
+        std::fs::write(&entry, src).expect("write test case");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        publish_syntax_via_side_tables(request)
+    };
+
+    let _ = run_inline("positive", positive_source)
+        .unwrap_or_else(|errors| panic!("positive core nat math twin must publish: {errors:?}"));
+
+    let false_eq_errors = run_inline("negative_false_eq", negative_false_equation)
+        .expect_err("false core nat identity must be refused");
+    assert!(
+        false_eq_errors.iter().any(|error| {
+            error.refusal_kind == Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())
+        }),
+        "expected UnprovedGuarantee for false nat identity, got: {false_eq_errors:?}"
+    );
+
+    let non_core_errors = run_inline("negative_non_core", negative_non_core_call)
+        .expect_err("non-core call in Nat identity must be refused fail-closed");
+    assert!(
+        !non_core_errors.is_empty(),
+        "expected fail-closed refusal for non-core call in Nat identity"
+    );
+
+    let signed_cast_errors = run_inline("negative_signed_cast", negative_signed_cast_to_nat)
+        .expect_err("signed embed cast to Nat must be refused fail-closed");
+    assert!(
+        !signed_cast_errors.is_empty(),
+        "expected fail-closed refusal for signed embed cast to Nat"
+    );
+
+    let negative_literal_cast_to_nat = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+public machine check_neg_lit() -> u64
+    ensures |proof|::Identity::<|nat|::Nat>(
+        (-1) as |nat|::Nat,
+        |nat|::Nat::Zero
+    )
+{
+    transition { _ -> 0 }
+}
+"#;
+    let neg_lit_errors = run_inline("negative_lit_cast", negative_literal_cast_to_nat)
+        .expect_err("negative literal cast to Nat must be refused fail-closed");
+    assert!(
+        !neg_lit_errors.is_empty(),
+        "expected fail-closed refusal for negative literal cast to Nat"
+    );
+
+    let negative_saturating_sub_call = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+public machine check_sat_sub(a: u64, b: u64) -> u64
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::saturating_sub(embed(a) as |nat|::Nat, embed(b) as |nat|::Nat),
+        embed(result) as |nat|::Nat
+    )
+{
+    transition { _ -> 0 }
+}
+"#;
+    let sat_sub_errors = run_inline("negative_sat_sub", negative_saturating_sub_call).expect_err(
+        "core nat saturating_sub in mathematical integer term must be refused fail-closed",
+    );
+    assert!(
+        !sat_sub_errors.is_empty(),
+        "expected fail-closed refusal for saturating_sub in Nat identity"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
