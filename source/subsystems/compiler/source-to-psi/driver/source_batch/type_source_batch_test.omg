@@ -750,6 +750,47 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     }
 }
 
+public machine test_duplicate_signatures_reuse_parameter_storage()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Box<T> { value: T; } machine first(x: Box<u16>) -> Box<u16> { x } machine second(y: Box<u16>) -> Box<u16> { y } machine other(z: u32) -> u32 { z }";
+    mutable work: |envelope|::Stage03Workspace;
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    // One Box argument, one shared signature argument and one u32.
+    check(work.typed.pool.args_count == 3);
+    let first: u32 = signature(@work, 1);
+    let second: u32 = signature(@work, 2);
+    let other: u32 = signature(@work, 3);
+    check(first != 0 && first == second && other != 0 && first != other);
+    let box_type: u32 = |types|::type_data_c(@work.typed.pool, first);
+    check(|types|::type_kind(@work.typed.pool, box_type) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(argument(@work.typed.pool, |types|::type_data_b(@work.typed.pool, box_type)) == |types|::TYPE_U16);
+    check(argument(@work.typed.pool, |types|::type_data_a(@work.typed.pool, first)) == box_type);
+    check(argument(@work.typed.pool, |types|::type_data_a(@work.typed.pool, other)) == |types|::TYPE_U32);
+
+    machine signature(
+        work: @|envelope|::Stage03Workspace,
+        root: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let id: u64 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, root, |side|::KIND_MACHINE) as u64;
+        check(id > 0 && id <= work.typed.sym_types.length);
+        work.typed.sym_types[id - 1]
+    }
+
+    machine argument(
+        pool: @|types|::TypePool,
+        start: u32
+    ) -> u32
+        crashes? Trap
+    {
+        check(start < pool.args_count && (start as u64) < pool.args.length);
+        pool.args[start as u64]
+    }
+}
+
 public machine test_primitive_binders_and_callable_arguments_are_independent()
     satisfies TypeSourceBatchTests::run
     crashes? Trap

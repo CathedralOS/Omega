@@ -2626,7 +2626,7 @@ public machine type_machine_header(
             bind_callable(resolved, declaration.return_type, ret, |rside|::SYMBOL_NONE, true, declaration.span.span, typed);
             transition |tside|::is_ok(typed) {
                 true -> {
-                    let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, span.count, ret);
+                    let ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, span.count, ret);
                     transition ty == |tside|::TYPE_NONE {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                         false -> {

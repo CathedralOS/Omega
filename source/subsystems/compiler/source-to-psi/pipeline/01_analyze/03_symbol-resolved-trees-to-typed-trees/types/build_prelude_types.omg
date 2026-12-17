@@ -302,7 +302,7 @@ machine set_fn_1(
         true -> {
             typed.pool.args[start] = p0;
             typed.pool.args_count = (start + 1u64) as u32;
-            let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, 1u32, ret);
+            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 1u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
         }
     };
@@ -322,7 +322,7 @@ machine set_fn_2(
             typed.pool.args[start] = p0;
             typed.pool.args[start + 1u64] = p1;
             typed.pool.args_count = (start + 2u64) as u32;
-            let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, 2u32, ret);
+            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 2u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
         }
     };
@@ -344,7 +344,7 @@ machine set_fn_3(
             typed.pool.args[start + 1u64] = p1;
             typed.pool.args[start + 2u64] = p2;
             typed.pool.args_count = (start + 3u64) as u32;
-            let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, 3u32, ret);
+            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 3u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
         }
     };
@@ -368,7 +368,7 @@ machine set_fn_4(
             typed.pool.args[start + 2u64] = p2;
             typed.pool.args[start + 3u64] = p3;
             typed.pool.args_count = (start + 4u64) as u32;
-            let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, 4u32, ret);
+            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 4u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
         }
     };

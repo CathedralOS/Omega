@@ -1857,6 +1857,33 @@ public machine rebuild_type_index(
     }
 }
 
+// The caller has reserved fresh slots for these parameters. A reused
+// signature already owns its parameters. Release only a trailing copy:
+// lowering a parameter or result can itself append live type arguments.
+// Overload keys borrow an existing range and must use intern_type directly.
+public machine finish_signature(
+    pool: @mutable TypePool,
+    first: u32,
+    count: u32,
+    result: u32
+) -> u32 {
+    let end: u64 = (first as u64) + (count as u64);
+    transition end <= (pool.args_count as u64) && end <= pool.args.length {
+        false -> TYPE_NONE,
+        true -> {
+            let before: u32 = pool.count;
+            let signature: u32 = intern_type(pool, TY_KIND_MACHINE, first, count, result);
+            match before == pool.count && end == (pool.args_count as u64) {
+                true -> {
+                    pool.args_count = first;
+                },
+                false -> {}
+            };
+            signature
+        }
+    }
+}
+
 public machine intern_type(
     pool: @mutable TypePool,
     kind: u8,
