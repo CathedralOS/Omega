@@ -2,6 +2,7 @@ use io/descriptor_io_and_process.omg as proc;
 use io/filesystem_and_stdio.omg as fs_stdio;
 use io/macos_gui.omg as mgui;
 use io/program_launch_policy.omg as plp;
+use io/windows_network_and_gui.omg as wng;
 use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
@@ -2081,4 +2082,109 @@ public machine test_wasi_preview1_and_wasm_host_normalization()
     require_true(st_slot.valid && st_slot.slot == 1u64);
     require_true(|wp1|::map_io_error_kind_to_wasi(|wp1|::IO_ERROR_NOT_FOUND) == |wp1|::WASI_P1_ENOENT);
     require_true(|wp1|::map_io_error_kind_to_wasi(|wp1|::IO_ERROR_DIRECTORY_NOT_EMPTY) == |wp1|::WASI_P1_ENOTEMPTY);
+}
+
+public machine test_windows_network_and_gui_admission_and_helpers()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Windows GUI PE export selection (mirrors windows_gui.rs unit test).
+    require_true(|wng|::select_windows_gui_operation(true, "user32.dll", "CreateWindowExA") == |wng|::WINDOWS_GUI_OP_CREATE_WINDOW_EX_A);
+    require_true(|wng|::select_windows_gui_operation(true, "gdi32.dll", "StretchDIBits") == |wng|::WINDOWS_GUI_OP_STRETCH_DI_BITS);
+    require_true(|wng|::select_windows_gui_operation(true, "kernel32.dll", "Sleep") == |wng|::WINDOWS_GUI_OP_NONE);
+    require_true(|wng|::select_windows_gui_operation(true, "user32.dll", "MessageBoxA") == |wng|::WINDOWS_GUI_OP_NONE);
+    require_true(|wng|::select_windows_gui_operation(false, "user32.dll", "CreateWindowExA") == |wng|::WINDOWS_GUI_OP_NONE);
+
+    // 2. Full Winsock2 admission: RecvFrom (3 scalars + 3 exact mutable structural layouts).
+    let rf_scalars: [u8; 3] = [
+        |wng|::WINDOWS_SCALAR_U64,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32
+    ];
+    let rf_structs: [|wng|::StructuralArgumentObservation; 3] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 28u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    ];
+    let rf_in: |wng|::WindowsImportAdmitInput = |wng|::WindowsImportAdmitInput {
+        target_profile: |wng|::WINDOWS_TARGET_X64,
+        host_profile: |wng|::WINDOWS_TARGET_X64,
+        is_pe_by_name: true,
+        is_normal_return: true,
+        has_root_introductions: false,
+        has_valid_entry_mechanism: true,
+        result_scalar_kind: |wng|::RESULT_SCALAR_I32
+    };
+    let rf_res: |wng|::WindowsImportAdmitResult = |wng|::admit_windows_network_import(rf_in, "ws2_32.dll", "recvfrom", @rf_scalars[..], @rf_structs[..]);
+    require_true(rf_res.status == |wng|::WINDOWS_ADMIT_OK && rf_res.operation == |wng|::WINDOWS_NET_OP_RECVFROM && rf_res.storage_argument_count == 3u64);
+
+    // Non-matching host refuses before contract check.
+    let wrong_host: |wng|::WindowsImportAdmitInput = |wng|::WindowsImportAdmitInput {
+        target_profile: |wng|::WINDOWS_TARGET_X64,
+        host_profile: |wng|::WINDOWS_TARGET_OTHER,
+        is_pe_by_name: true,
+        is_normal_return: true,
+        has_root_introductions: false,
+        has_valid_entry_mechanism: true,
+        result_scalar_kind: |wng|::RESULT_SCALAR_I32
+    };
+    require_true(|wng|::admit_windows_network_import(wrong_host, "ws2_32.dll", "recvfrom", @rf_scalars[..], @rf_structs[..]).status == |wng|::WINDOWS_ADMIT_ERR_NON_MATCHING_HOST);
+
+    // Wrong structural size (24 instead of 28) fails contract check.
+    let bad_structs: [|wng|::StructuralArgumentObservation; 3] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 24u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    ];
+    require_true(|wng|::admit_windows_network_import(rf_in, "ws2_32.dll", "recvfrom", @rf_scalars[..], @bad_structs[..]).status == |wng|::WINDOWS_ADMIT_ERR_CONTRACT);
+
+    // 3. Full Win32 GUI admission: StretchDIBits (11 scalars + 2 min-size shared layouts) & PeekMessageA (exact 48 mut).
+    let dib_scalars: [u8; 11] = [
+        |wng|::WINDOWS_SCALAR_U64,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_I32,
+        |wng|::WINDOWS_SCALAR_U32,
+        |wng|::WINDOWS_SCALAR_U32
+    ];
+    let dib_structs: [|wng|::StructuralArgumentObservation; 2] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 1024u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 44u64 }
+    ];
+    let dib_res: |wng|::WindowsImportAdmitResult = |wng|::admit_windows_gui_import(rf_in, "gdi32.dll", "StretchDIBits", @dib_scalars[..], @dib_structs[..]);
+    require_true(dib_res.status == |wng|::WINDOWS_ADMIT_OK && dib_res.operation == |wng|::WINDOWS_GUI_OP_STRETCH_DI_BITS && dib_res.storage_argument_count == 2u64);
+
+    let peek_scalars: [u8; 4] = [
+        |wng|::WINDOWS_SCALAR_U64,
+        |wng|::WINDOWS_SCALAR_U32,
+        |wng|::WINDOWS_SCALAR_U32,
+        |wng|::WINDOWS_SCALAR_U32
+    ];
+    let peek_ok: [|wng|::StructuralArgumentObservation; 1] = [|wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 48u64 }];
+    let peek_too_big: [|wng|::StructuralArgumentObservation; 1] = [|wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 56u64 }];
+    require_true(|wng|::admit_windows_gui_import(rf_in, "user32.dll", "PeekMessageA", @peek_scalars[..], @peek_ok[..]).status == |wng|::WINDOWS_ADMIT_OK);
+    require_true(|wng|::admit_windows_gui_import(rf_in, "user32.dll", "PeekMessageA", @peek_scalars[..], @peek_too_big[..]).status == |wng|::WINDOWS_ADMIT_ERR_CONTRACT);
+
+    // 4. Execution helpers: unique storage slot, recv staged clamping, addrlen LE codec.
+    let arg_ids: [u64; 3] = [2u64, 0u64, 1u64];
+    let hit: |wng|::StorageSlotLookupResult = |wng|::find_unique_storage_slot(@arg_ids[..], 0u64);
+    require_true(hit.status == |wng|::STORAGE_SLOT_OK && hit.slot == 1u64);
+    require_true(|wng|::find_unique_storage_slot(@arg_ids[..], 5u64).status == |wng|::STORAGE_SLOT_MISSING);
+    let dup_ids: [u64; 3] = [1u64, 0u64, 1u64];
+    require_true(|wng|::find_unique_storage_slot(@dup_ids[..], 1u64).status == |wng|::STORAGE_SLOT_DUPLICATE);
+
+    require_true(|wng|::compute_windows_recv_staged_bytes(-1i32, 16384u64) == 0u64);
+    require_true(|wng|::compute_windows_recv_staged_bytes(512i32, 16384u64) == 512u64);
+    require_true(|wng|::compute_windows_recv_staged_bytes(20000i32, 16384u64) == 16384u64);
+
+    mutable len_buf: [u8; 4];
+    |wng|::encode_windows_addrlen_le(28i32, @mutable len_buf[..]);
+    require_true(|wng|::decode_windows_addrlen_le(@len_buf[..]) == 28i32);
+    |wng|::encode_windows_addrlen_le(-1i32, @mutable len_buf[..]);
+    require_true(|wng|::decode_windows_addrlen_le(@len_buf[..]) == -1i32);
 }
