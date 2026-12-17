@@ -141,6 +141,13 @@ pub(crate) struct IncomingFlow {
     positions: Vec<DescriptorPosition>,
     offsets: Vec<usize>,
     edges: Vec<(usize, usize)>,
+    incoming_edge_ids: Vec<usize>,
+    forward_offsets: Vec<usize>,
+    forward_targets: Vec<usize>,
+    def_roots: Vec<semantic_vocabulary::PlaceId>,
+    param_roots: Vec<semantic_vocabulary::PlaceId>,
+    derivation_nodes: Vec<usize>,
+    entry_reachable: std::sync::OnceLock<(DescriptorPosition, Vec<u64>)>,
 }
 
 impl IncomingFlow {
@@ -150,13 +157,89 @@ impl IncomingFlow {
     }
 
     #[inline]
-    fn index(&self, position: DescriptorPosition) -> Option<usize> {
+    pub(crate) fn index(&self, position: DescriptorPosition) -> Option<usize> {
         self.positions.binary_search(&position).ok()
     }
 
     #[inline]
     fn incoming_for(&self, dst_idx: usize) -> &[(usize, usize)] {
         &self.edges[self.offsets[dst_idx]..self.offsets[dst_idx + 1]]
+    }
+
+    #[inline]
+    fn incoming_edge_ids_for(&self, dst_idx: usize) -> &[usize] {
+        &self.incoming_edge_ids[self.offsets[dst_idx]..self.offsets[dst_idx + 1]]
+    }
+
+    #[inline]
+    pub(crate) fn edge_count(&self) -> usize {
+        self.forward_targets.len()
+    }
+
+    #[inline]
+    pub(crate) fn forward_range(&self, src_idx: usize) -> std::ops::Range<usize> {
+        self.forward_offsets[src_idx]..self.forward_offsets[src_idx + 1]
+    }
+
+    #[inline]
+    pub(crate) fn forward_target(&self, edge_id: usize) -> usize {
+        self.forward_targets[edge_id]
+    }
+
+    #[inline]
+    pub(crate) fn has_def_root(&self, root: semantic_vocabulary::PlaceId) -> bool {
+        if self.def_roots.len() <= 8 {
+            self.def_roots.contains(&root)
+        } else {
+            self.def_roots.binary_search(&root).is_ok()
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_param_root(&self, root: semantic_vocabulary::PlaceId) -> bool {
+        if self.param_roots.len() <= 8 {
+            self.param_roots.contains(&root)
+        } else {
+            self.param_roots.binary_search(&root).is_ok()
+        }
+    }
+
+    #[inline]
+    pub(crate) fn derivation_nodes(&self) -> &[usize] {
+        &self.derivation_nodes
+    }
+
+    fn compute_entry_reachable(&self, entry: DescriptorPosition) -> Vec<u64> {
+        let mut bits = vec![0u64; self.positions.len().div_ceil(64)];
+        let Some(entry_idx) = self.index(entry) else {
+            return bits;
+        };
+        bits[entry_idx / 64] |= 1u64 << (entry_idx % 64);
+        let mut pending = VecDeque::from([entry_idx]);
+        while let Some(src_idx) = pending.pop_front() {
+            for edge_id in self.forward_range(src_idx) {
+                let dst_idx = self.forward_targets[edge_id];
+                let mask = 1u64 << (dst_idx % 64);
+                let word = &mut bits[dst_idx / 64];
+                if (*word & mask) == 0 {
+                    *word |= mask;
+                    pending.push_back(dst_idx);
+                }
+            }
+        }
+        bits
+    }
+
+    pub(crate) fn is_entry_reachable(&self, entry: DescriptorPosition, node_idx: usize) -> bool {
+        let (stored_entry, bits) = self
+            .entry_reachable
+            .get_or_init(|| (entry, self.compute_entry_reachable(entry)));
+        if *stored_entry == entry {
+            (bits[node_idx / 64] & (1u64 << (node_idx % 64))) != 0
+        } else {
+            let fresh = self.compute_entry_reachable(entry);
+            (fresh[node_idx / 64] & (1u64 << (node_idx % 64))) != 0
+        }
     }
 }
 
@@ -166,13 +249,39 @@ pub(crate) fn incoming_flow(
     let node_count = flow.len();
     let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
     let mut counts = vec![0usize; node_count];
+    let mut forward_offsets = Vec::with_capacity(node_count + 1);
+    let mut forward_targets = Vec::new();
     let mut resolved = Vec::new();
+    let mut def_roots = Vec::new();
+    let mut param_roots = Vec::new();
+    let mut derivation_nodes = Vec::new();
     for (src_idx, step) in flow.values().enumerate() {
+        forward_offsets.push(forward_targets.len());
+        if !step.derivations.is_empty() {
+            derivation_nodes.push(src_idx);
+        }
+        for def in &step.definitions {
+            def_roots.push(def.root);
+        }
         for (ordinal, edge) in step.successors.iter().enumerate() {
             let dst_idx = positions.binary_search(&edge.target).ok()?;
+            let edge_id = forward_targets.len();
+            forward_targets.push(dst_idx);
             counts[dst_idx] += 1;
-            resolved.push((dst_idx, src_idx, ordinal));
+            resolved.push((dst_idx, src_idx, ordinal, edge_id));
+            for param in &edge.parameters {
+                param_roots.push(param.root);
+            }
         }
+    }
+    forward_offsets.push(forward_targets.len());
+    if def_roots.len() > 1 {
+        def_roots.sort_unstable();
+        def_roots.dedup();
+    }
+    if param_roots.len() > 1 {
+        param_roots.sort_unstable();
+        param_roots.dedup();
     }
     let mut offsets = Vec::with_capacity(node_count + 1);
     let mut running = 0usize;
@@ -183,15 +292,24 @@ pub(crate) fn incoming_flow(
     offsets.push(running);
     let mut cursors = offsets[..node_count].to_vec();
     let mut edges = vec![(0usize, 0usize); running];
-    for (dst_idx, src_idx, ordinal) in resolved {
+    let mut incoming_edge_ids = vec![0usize; running];
+    for (dst_idx, src_idx, ordinal, edge_id) in resolved {
         let slot = cursors[dst_idx];
         edges[slot] = (src_idx, ordinal);
+        incoming_edge_ids[slot] = edge_id;
         cursors[dst_idx] = slot + 1;
     }
     Some(IncomingFlow {
         positions,
         offsets,
         edges,
+        incoming_edge_ids,
+        forward_offsets,
+        forward_targets,
+        def_roots,
+        param_roots,
+        derivation_nodes,
+        entry_reachable: std::sync::OnceLock::new(),
     })
 }
 
@@ -255,6 +373,25 @@ pub(crate) fn predecessors_with_incoming(
         definitions: &machine.payload_scalar_definitions,
     }
     .predecessors_with_incoming(incoming, query)
+}
+
+/// Dense bitset equivalent of [`predecessors_with_incoming`] keyed by
+/// `IncomingFlow` forward edge IDs, avoiding per-query edge sorting and
+/// binary searches.
+pub(crate) fn predecessor_edge_mask_with_incoming(
+    machine: &DescriptorMachine,
+    incoming: &IncomingFlow,
+    query: DescriptorPosition,
+) -> Option<Vec<u64>> {
+    QueryFlow {
+        #[cfg(test)]
+        flow: &machine.flow,
+        predicates: &machine.payload_edge_predicates,
+        bindings: &machine.payload_scalar_bindings,
+        parameters: &machine.payload_scalar_parameters,
+        definitions: &machine.payload_scalar_definitions,
+    }
+    .predecessor_edge_mask_with_incoming(incoming, query)
 }
 
 struct QueryFlow<'flow> {
@@ -421,6 +558,58 @@ impl QueryFlow<'_> {
         Some(Reachability { positions, edges })
     }
 
+    fn predecessor_edge_mask_with_incoming(
+        &self,
+        incoming: &IncomingFlow,
+        query: DescriptorPosition,
+    ) -> Option<Vec<u64>> {
+        let query_idx = incoming.index(query)?;
+        let n = incoming.positions.len();
+        let mut edge_mask = vec![0u64; incoming.edge_count().div_ceil(64)];
+        if self.predicates.is_empty() {
+            let mut visited = vec![false; n];
+            visited[query_idx] = true;
+            let mut pending = VecDeque::from([query_idx]);
+            while let Some(dst_idx) = pending.pop_front() {
+                let incoming_edges = incoming.incoming_for(dst_idx);
+                let incoming_ids = incoming.incoming_edge_ids_for(dst_idx);
+                for (&(src_idx, _), &edge_id) in incoming_edges.iter().zip(incoming_ids) {
+                    edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);
+                    if !visited[src_idx] {
+                        visited[src_idx] = true;
+                        pending.push_back(src_idx);
+                    }
+                }
+            }
+            return Some(edge_mask);
+        }
+        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
+        conditions[query_idx] = Some(Conditions::new());
+        let mut in_queue = vec![false; n];
+        in_queue[query_idx] = true;
+        let mut pending = VecDeque::from([query_idx]);
+        while let Some(dst_idx) = pending.pop_front() {
+            in_queue[dst_idx] = false;
+            let destination = incoming.positions[dst_idx];
+            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            let incoming_edges = incoming.incoming_for(dst_idx);
+            let incoming_ids = incoming.incoming_edge_ids_for(dst_idx);
+            for (&(src_idx, ordinal), &edge_id) in incoming_edges.iter().zip(incoming_ids) {
+                let position = incoming.positions[src_idx];
+                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                else {
+                    continue;
+                };
+                edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);
+                if merge_arrival(&mut conditions[src_idx], arrival) && !in_queue[src_idx] {
+                    in_queue[src_idx] = true;
+                    pending.push_back(src_idx);
+                }
+            }
+        }
+        Some(edge_mask)
+    }
+
     fn before_edge(
         &self,
         position: DescriptorPosition,
@@ -563,6 +752,12 @@ mod flat_tests {
         assert_eq!(incoming.incoming_for(0), &[]);
         assert_eq!(incoming.incoming_for(1), &[(0, 0)]);
         assert_eq!(incoming.incoming_for(2), &[(0, 1), (1, 0)]);
+        assert_eq!(incoming.edge_count(), 3);
+        assert!(incoming.is_entry_reachable(p0, 0));
+        assert!(incoming.is_entry_reachable(p0, 1));
+        assert!(incoming.is_entry_reachable(p0, 2));
+        assert!(!incoming.is_entry_reachable(p1, 0));
+        assert!(incoming.is_entry_reachable(p1, 2));
 
         // Missing edge target returns None.
         let mut broken = FlatIdMap::new();

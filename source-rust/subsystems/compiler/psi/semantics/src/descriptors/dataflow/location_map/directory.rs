@@ -92,6 +92,165 @@ impl<Value> Directory<Value> {
         pages.descend(self);
         pages
     }
+
+    pub(super) fn for_each_page(&self, visit: &mut impl FnMut(u64, &super::PageSlot<Value>)) {
+        match self {
+            Self::Leaf(pages) => {
+                for (number, page) in pages {
+                    visit(*number, page);
+                }
+            }
+            Self::Branch { left, right, .. } => {
+                left.for_each_page(visit);
+                right.for_each_page(visit);
+            }
+        }
+    }
+
+    /// Visit differing `(page_number, left_page, right_page)` entries in
+    /// ascending page-number order, skipping identical shared `Arc<Directory>`
+    /// subtrees and identical `Arc<PageData>` pages via pointer identity.
+    pub(super) fn for_each_difference(
+        &self,
+        other: &Self,
+        visit: &mut impl FnMut(u64, Option<&super::PageSlot<Value>>, Option<&super::PageSlot<Value>>),
+    ) {
+        match (self, other) {
+            (Self::Leaf(left), Self::Leaf(right)) => diff_page_slices(left, right, visit),
+            (
+                Self::Branch {
+                    split: left_split,
+                    left: ll,
+                    right: lr,
+                    ..
+                },
+                Self::Branch {
+                    split: right_split,
+                    left: rl,
+                    right: rr,
+                    ..
+                },
+            ) if left_split == right_split => {
+                if !Arc::ptr_eq(ll, rl) {
+                    ll.for_each_difference(rl, visit);
+                }
+                if !Arc::ptr_eq(lr, rr) {
+                    lr.for_each_difference(rr, visit);
+                }
+            }
+            (Self::Branch { .. }, Self::Leaf(right)) => {
+                diff_dir_and_slice(self, right, false, visit);
+            }
+            (Self::Leaf(left), Self::Branch { .. }) => {
+                diff_dir_and_slice(other, left, true, visit);
+            }
+            (Self::Branch { .. }, Self::Branch { .. }) => {
+                let mut left_iter = self.iter();
+                let mut right_iter = other.iter();
+                let mut left_next = left_iter.next();
+                let mut right_next = right_iter.next();
+                loop {
+                    match (left_next, right_next) {
+                        (Some((ln, lp)), Some((rn, rp))) => match ln.cmp(rn) {
+                            std::cmp::Ordering::Less => {
+                                visit(*ln, Some(lp), None);
+                                left_next = left_iter.next();
+                            }
+                            std::cmp::Ordering::Greater => {
+                                visit(*rn, None, Some(rp));
+                                right_next = right_iter.next();
+                            }
+                            std::cmp::Ordering::Equal => {
+                                if !Arc::ptr_eq(lp, rp) {
+                                    visit(*ln, Some(lp), Some(rp));
+                                }
+                                left_next = left_iter.next();
+                                right_next = right_iter.next();
+                            }
+                        },
+                        (Some((ln, lp)), None) => {
+                            visit(*ln, Some(lp), None);
+                            left_next = left_iter.next();
+                        }
+                        (None, Some((rn, rp))) => {
+                            visit(*rn, None, Some(rp));
+                            right_next = right_iter.next();
+                        }
+                        (None, None) => break,
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn diff_page_slices<Value>(
+    left: &[Page<Value>],
+    right: &[Page<Value>],
+    visit: &mut impl FnMut(u64, Option<&super::PageSlot<Value>>, Option<&super::PageSlot<Value>>),
+) {
+    let (mut li, mut ri) = (0usize, 0usize);
+    while li < left.len() && ri < right.len() {
+        let (ln, lp) = &left[li];
+        let (rn, rp) = &right[ri];
+        match ln.cmp(rn) {
+            std::cmp::Ordering::Less => {
+                visit(*ln, Some(lp), None);
+                li += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                visit(*rn, None, Some(rp));
+                ri += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                if !Arc::ptr_eq(lp, rp) {
+                    visit(*ln, Some(lp), Some(rp));
+                }
+                li += 1;
+                ri += 1;
+            }
+        }
+    }
+    for (ln, lp) in &left[li..] {
+        visit(*ln, Some(lp), None);
+    }
+    for (rn, rp) in &right[ri..] {
+        visit(*rn, None, Some(rp));
+    }
+}
+
+fn diff_dir_and_slice<Value>(
+    dir: &Directory<Value>,
+    slice: &[Page<Value>],
+    slice_is_left: bool,
+    visit: &mut impl FnMut(u64, Option<&super::PageSlot<Value>>, Option<&super::PageSlot<Value>>),
+) {
+    if slice.is_empty() {
+        dir.for_each_page(&mut |number, page| {
+            if slice_is_left {
+                visit(number, None, Some(page));
+            } else {
+                visit(number, Some(page), None);
+            }
+        });
+        return;
+    }
+    match dir {
+        Directory::Leaf(pages) => {
+            if slice_is_left {
+                diff_page_slices(slice, pages, visit);
+            } else {
+                diff_page_slices(pages, slice, visit);
+            }
+        }
+        Directory::Branch {
+            split, left, right, ..
+        } => {
+            let mid = slice.partition_point(|page| page.0 < *split);
+            diff_dir_and_slice(left, &slice[..mid], slice_is_left, visit);
+            diff_dir_and_slice(right, &slice[mid..], slice_is_left, visit);
+        }
+    }
 }
 
 impl<Value> Index<usize> for Directory<Value> {
@@ -232,5 +391,61 @@ impl<'map, Value> Iterator for Pages<'map, Value> {
         let next = self.pending.pop()?;
         self.descend(next);
         self.current.next()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::descriptors::dataflow::DescriptorLocation;
+    use crate::descriptors::dataflow::location_map::PageData;
+    use semantic_vocabulary::PlaceId;
+
+    fn make_page(number: u64, value: u64) -> Page<u64> {
+        let root = PlaceId::new(number + 1).expect("non-zero place id");
+        (
+            number,
+            Arc::new(PageData::Flat(vec![(
+                DescriptorLocation::whole(root),
+                value,
+            )])),
+        )
+    }
+
+    fn collect_diff(left: &Directory<u64>, right: &Directory<u64>) -> Vec<(u64, bool, bool)> {
+        let mut out = Vec::new();
+        left.for_each_difference(right, &mut |number, a, b| {
+            out.push((number, a.is_some(), b.is_some()));
+        });
+        out
+    }
+
+    #[test]
+    fn directory_diff_skips_shared_subtrees_and_matches_across_branch_and_leaf_shapes() {
+        // Branch vs Branch with shared subtrees and one mutated page.
+        let base_pages: Vec<_> = (0u64..80).map(|n| make_page(n, n)).collect();
+        let left = Directory::from(base_pages);
+        let mut right = left.clone();
+        let changed_idx = right.search(53).expect("page 53 exists");
+        right[changed_idx] = make_page(53, 999);
+        assert_eq!(collect_diff(&left, &right), vec![(53, true, true)]);
+        assert!(collect_diff(&left, &left).is_empty());
+
+        // Branch vs Leaf (both directions).
+        let small = Directory::from(vec![make_page(5, 5), make_page(60, 600), make_page(90, 90)]);
+        let branch_vs_leaf = collect_diff(&left, &small);
+        assert_eq!(branch_vs_leaf.len(), 81);
+        assert!(branch_vs_leaf.contains(&(5, true, true)));
+        assert!(branch_vs_leaf.contains(&(60, true, true)));
+        assert!(branch_vs_leaf.contains(&(90, false, true)));
+        let leaf_vs_branch = collect_diff(&small, &left);
+        assert_eq!(leaf_vs_branch.len(), 81);
+        assert!(leaf_vs_branch.contains(&(90, true, false)));
+
+        // Branch vs Branch with different top splits.
+        let shifted = Directory::from((64u64..144).map(|n| make_page(n, n)).collect::<Vec<_>>());
+        let shifted_diff = collect_diff(&left, &shifted);
+        assert_eq!(shifted_diff.len(), 144);
+        assert!(shifted_diff.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 }

@@ -431,13 +431,18 @@ fn require_preserved_from(
     preserved_write: impl Fn(DescriptorPosition) -> bool,
 ) -> Result<(), &'static str> {
     let identity = machine.id;
-    let relevant = match incoming {
-        Some(incoming) => {
-            super::payload_reachability::predecessors_with_incoming(machine, incoming, observation)
+    let owned_incoming;
+    let incoming = match incoming {
+        Some(incoming) => incoming,
+        None => {
+            owned_incoming = super::payload_reachability::incoming_flow(&machine.flow)
+                .ok_or("produced payload observation has unresolved control flow")?;
+            &owned_incoming
         }
-        None => super::payload_reachability::predecessors(machine, observation),
-    }
-    .ok_or("produced payload observation has unresolved control flow")?;
+    };
+    let observation_index = incoming
+        .index(observation)
+        .ok_or("produced payload observation has unresolved control flow")?;
     let home = match payload {
         DescriptorPayloadTarget::Storage {
             location,
@@ -450,45 +455,117 @@ fn require_preserved_from(
     };
     let overlaps =
         |location: &DescriptorLocation| home.contains(location) || location.contains(&home);
-    let unchanged = version_flow_from(
+    let has_unresolved = !machine.unresolved_contents_writes.is_empty();
+    let has_invalidations = !machine.payload_invalidations.is_empty();
+    let has_def_root = incoming.has_def_root(home.root);
+    let has_param_root = incoming.has_param_root(home.root);
+    let steps = machine.flow.as_slice();
+    // Fast path for entry storage when no definition, invalidation, parameter
+    // rebinding, or reachable derivation can overlap `home`.
+    if matches!(start, VersionStart::Entry)
+        && !has_unresolved
+        && !has_invalidations
+        && !has_def_root
+        && !has_param_root
+    {
+        let _entry_index = incoming
+            .index(machine.entry)
+            .ok_or("payload version flow names an absent position")?;
+        let no_predicates = machine.payload_edge_predicates.is_empty();
+        let mut all_clear = true;
+        'derivations: for &node_idx in incoming.derivation_nodes() {
+            if no_predicates && !incoming.is_entry_reachable(machine.entry, node_idx) {
+                continue;
+            }
+            let (position, ref step) = steps[node_idx];
+            if preserved_write(position) {
+                continue;
+            }
+            for (_, destination) in &step.derivations {
+                if machine.payload_producers.get(&position) == Some(&destination.root) {
+                    continue;
+                }
+                let Some(destinations) = analysis.storage_origins(identity, position, destination)
+                else {
+                    all_clear = false;
+                    break 'derivations;
+                };
+                if destinations.iter().any(overlaps) {
+                    all_clear = false;
+                    break 'derivations;
+                }
+            }
+        }
+        if all_clear {
+            let reaches = if no_predicates {
+                incoming.is_entry_reachable(machine.entry, observation_index)
+            } else {
+                let mut known = vec![false; incoming.len()];
+                super::payload_reachability::reaches_entry_with_incoming(
+                    machine,
+                    incoming,
+                    observation,
+                    &mut known,
+                )
+                .ok_or("produced payload observation has unresolved control flow")?
+            };
+            return if reaches {
+                Ok(())
+            } else {
+                Err(
+                    "produced payload is absent, replaced or possibly modified before this observation",
+                )
+            };
+        }
+    }
+    let edge_mask = super::payload_reachability::predecessor_edge_mask_with_incoming(
+        machine,
+        incoming,
+        observation,
+    )
+    .ok_or("produced payload observation has unresolved control flow")?;
+    let unchanged = version_flow_from_dense(
         &machine.flow,
+        incoming,
         machine.entry,
         start,
-        observation,
-        |position, ordinal| relevant.includes_edge(position, ordinal),
+        observation_index,
+        &edge_mask,
         |position, step| {
             if preserved_write(position) {
                 return Ok(false);
             }
-            if machine.unresolved_contents_writes.contains(&position) {
+            if has_unresolved && machine.unresolved_contents_writes.contains(&position) {
                 return Ok(true);
             }
-            if step.definitions.iter().any(overlaps) {
+            if has_def_root && step.definitions.iter().any(overlaps) {
                 return Ok(true);
             }
-            for query in machine
-                .payload_invalidations
-                .get(&position)
-                .into_iter()
-                .flatten()
-            {
-                let Some(targets) = query
-                    .as_ref()
-                    .and_then(|query| analysis.payload_targets(identity, position, query))
-                else {
-                    return Ok(true);
-                };
-                if targets.iter().any(|target| match target {
-                    DescriptorPayloadTarget::Storage {
-                        location,
-                        completed: None,
-                    } => overlaps(location),
-                    DescriptorPayloadTarget::Storage {
-                        completed: Some(_), ..
-                    } => true,
-                    DescriptorPayloadTarget::Incoming(_) => true,
-                }) {
-                    return Ok(true);
+            if has_invalidations {
+                for query in machine
+                    .payload_invalidations
+                    .get(&position)
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some(targets) = query
+                        .as_ref()
+                        .and_then(|query| analysis.payload_targets(identity, position, query))
+                    else {
+                        return Ok(true);
+                    };
+                    if targets.iter().any(|target| match target {
+                        DescriptorPayloadTarget::Storage {
+                            location,
+                            completed: None,
+                        } => overlaps(location),
+                        DescriptorPayloadTarget::Storage {
+                            completed: Some(_), ..
+                        } => true,
+                        DescriptorPayloadTarget::Incoming(_) => true,
+                    }) {
+                        return Ok(true);
+                    }
                 }
             }
             for (_, destination) in &step.derivations {
@@ -506,9 +583,11 @@ fn require_preserved_from(
             Ok(false)
         },
         |edge| {
-            edge.parameters
-                .iter()
-                .any(|parameter| parameter.contains(&home) || home.contains(parameter))
+            has_param_root
+                && edge
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.contains(&home) || home.contains(parameter))
         },
     )?;
     if unchanged {
@@ -551,26 +630,29 @@ pub(crate) fn require_completed_scalar_capture(
     }
 }
 
-fn version_flow_from(
+#[allow(clippy::too_many_arguments)]
+fn version_flow_from_dense(
     flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    incoming: &super::payload_reachability::IncomingFlow,
     entry: DescriptorPosition,
     start: VersionStart,
-    observation: DescriptorPosition,
-    includes_edge: impl Fn(DescriptorPosition, usize) -> bool,
+    observation_index: usize,
+    edge_mask: &[u64],
     mut modifies: impl FnMut(DescriptorPosition, &DescriptorFlowStep) -> Result<bool, &'static str>,
     replaces_on_arrival: impl Fn(&crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge) -> bool,
 ) -> Result<bool, &'static str> {
     let steps = flow.as_slice();
-    let position_index = |position| {
-        steps
-            .binary_search_by_key(&position, |(pos, _)| *pos)
-            .map_err(|_| "payload version flow names an absent position")
+    let entry_index = incoming
+        .index(entry)
+        .ok_or("payload version flow names an absent position")?;
+    let start_index = match start {
+        VersionStart::Entry => None,
+        VersionStart::Completed(producer) | VersionStart::Before(producer) => Some(
+            incoming
+                .index(producer)
+                .ok_or("payload version flow names an absent position")?,
+        ),
     };
-    let entry_index = position_index(entry)?;
-    let observation_index = position_index(observation)?;
-    if let VersionStart::Completed(producer) | VersionStart::Before(producer) = start {
-        position_index(producer)?;
-    }
     let mut versions = vec![None; steps.len()];
     let mut writes = vec![None; steps.len()];
     let mut queued = vec![false; steps.len()];
@@ -581,26 +663,31 @@ fn version_flow_from(
         queued[current_index] = false;
         let (current, ref step) = steps[current_index];
         let before = versions[current_index].ok_or("payload version arrival is absent")?;
-        let after = if matches!(start, VersionStart::Completed(producer) if current == producer) {
-            true
-        } else if before || matches!(start, VersionStart::Before(position) if current == position) {
-            let modifies = match writes[current_index] {
-                Some(modifies) => modifies,
-                None => {
-                    let result = modifies(current, step)?;
-                    writes[current_index] = Some(result);
-                    result
-                }
+        let after =
+            if matches!(start, VersionStart::Completed(_)) && start_index == Some(current_index) {
+                true
+            } else if before
+                || (matches!(start, VersionStart::Before(_)) && start_index == Some(current_index))
+            {
+                let modifies = match writes[current_index] {
+                    Some(modifies) => modifies,
+                    None => {
+                        let result = modifies(current, step)?;
+                        writes[current_index] = Some(result);
+                        result
+                    }
+                };
+                !modifies
+            } else {
+                false
             };
-            !modifies
-        } else {
-            false
-        };
+        let edge_base = incoming.forward_range(current_index).start;
         for (ordinal, edge) in step.successors.iter().enumerate() {
-            if !includes_edge(current, ordinal) {
+            let edge_id = edge_base + ordinal;
+            if (edge_mask[edge_id / 64] & (1u64 << (edge_id % 64))) == 0 {
                 continue;
             }
-            let target_index = position_index(edge.target)?;
+            let target_index = incoming.forward_target(edge_id);
             let arrival = after && !replaces_on_arrival(edge);
             let joined = versions[target_index].map_or(arrival, |old| old && arrival);
             if versions[target_index] != Some(joined) {
@@ -613,6 +700,43 @@ fn version_flow_from(
         }
     }
     Ok(versions[observation_index] == Some(true))
+}
+
+#[cfg(test)]
+fn version_flow_from(
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    entry: DescriptorPosition,
+    start: VersionStart,
+    observation: DescriptorPosition,
+    includes_edge: impl Fn(DescriptorPosition, usize) -> bool,
+    modifies: impl FnMut(DescriptorPosition, &DescriptorFlowStep) -> Result<bool, &'static str>,
+    replaces_on_arrival: impl Fn(&crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge) -> bool,
+) -> Result<bool, &'static str> {
+    let incoming = super::payload_reachability::incoming_flow(flow)
+        .ok_or("payload version flow names an absent position")?;
+    let observation_index = incoming
+        .index(observation)
+        .ok_or("payload version flow names an absent position")?;
+    let mut edge_mask = vec![0u64; incoming.edge_count().div_ceil(64)];
+    for (src_idx, (position, step)) in flow.as_slice().iter().enumerate() {
+        let base = incoming.forward_range(src_idx).start;
+        for ordinal in 0..step.successors.len() {
+            if includes_edge(*position, ordinal) {
+                let edge_id = base + ordinal;
+                edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);
+            }
+        }
+    }
+    version_flow_from_dense(
+        flow,
+        &incoming,
+        entry,
+        start,
+        observation_index,
+        &edge_mask,
+        modifies,
+        replaces_on_arrival,
+    )
 }
 
 #[cfg(test)]
