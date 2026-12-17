@@ -1,0 +1,737 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/identity.rs`
+//
+// Canonical BLAKE3 domain-separated digests for native artifacts:
+// 1. `derive_native_artifact_identity` (`omega.native-artifact.blake3.v20\0`)
+// 2. `foreign_call_custody_digest` (`omega.native-artifact.foreign-call-custody.v4\0`)
+// 3. `hash_physical_entry_requirements`, `hash_physical_entry_stack`, `hash_floating_control`
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+use hosted_builtins_and_settlement_identity.omg as hbsi;
+
+// `InstallationEnvironmentAssumption` condition tags.
+public const ASSUMP_BOOTSTRAP: u8 = 0u8;
+public const ASSUMP_INTERRUPT_DELIVERY: u8 = 1u8;
+
+// `ExternalExecutionRecord` tags (`foreign_call_custody_digest`).
+public const EXT_EXEC_PROVIDER: u8 = 0u8;
+public const EXT_EXEC_NATIVE_BINDING: u8 = 1u8;
+public const EXT_EXEC_COMPILER_IMPORT: u8 = 2u8;
+public const EXT_EXEC_FIXED_ACTIVATION: u8 = 3u8;
+
+// `NativePhysicalEvidenceScope` tags.
+public const SCOPE_UNAVAILABLE: u8 = 0u8;
+public const SCOPE_UNOPTIMIZED_COMPLETE: u8 = 1u8;
+public const SCOPE_VALIDATED_OPTIMIZED: u8 = 2u8;
+
+// `InstalledPhysicalCpuRequirement` tags.
+public const CPU_REQ_NONE: u8 = 0u8;
+public const CPU_REQ_X86_LONG_CPL0_NO_CET: u8 = 1u8;
+
+public data ByteSliceSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data FloatingControlHashInput [copy] {
+    present: bool;
+    target: |hbsi|::TargetIdentityDescriptor;
+    saved_slot_byte_offset: u64;
+    save_offset: u64;
+    save_byte_count: u64;
+    restore_offset: u64;
+    restore_byte_count: u64;
+}
+
+public data ForeignCallCustodyRow [copy] {
+    machine_id: u64;
+    owner: |hbsi|::CallSiteOwnerInput;
+    text_offset: u64;
+    caller_live_bytes: u64;
+    exec_kind: u8;
+    compiler_import_tag: u8;
+    provider_or_fixed_span: ByteSliceSpan;
+    native_receipt: [u8; 32];
+    native_contract: [u8; 32];
+    native_calling: [u8; 32];
+    x86_floating_control: FloatingControlHashInput;
+    aarch64_floating_control: FloatingControlHashInput;
+    mechanism_span: ByteSliceSpan;
+    has_contribution: bool;
+    contrib_report_id: u64;
+    contrib_commitment: [u8; 32];
+    contrib_plan_report_id: u64;
+    contrib_plan_commitment: [u8; 32];
+    contrib_req_id: u64;
+    contrib_receipt_id: u64;
+    contrib_bytes: u64;
+    contrib_alignment: u64;
+}
+
+public data InstallAssumptionRow [copy] {
+    condition_tag: u8;
+    psi_fingerprint: [u8; 32];
+    psi_vocab_marker: u64;
+    profile_identity: ByteSliceSpan;
+    entry_id: u64;
+    installation_id: u64;
+    is_interrupt_delivery: bool;
+    env_description_sha256: [u8; 32];
+    source_provenance: ByteSliceSpan;
+    caller_provenance: ByteSliceSpan;
+}
+
+public data ExternalReqAppRow [copy] {
+    provider_plan_report_identity: u64;
+    provider_plan_digest: [u8; 32];
+    selected_requirement_identity: ByteSliceSpan;
+    requirement_identity: ByteSliceSpan;
+}
+
+public data SelectedPlanIdentityRow [copy] {
+    report_identity: u64;
+    plan_digest: [u8; 32];
+    reqs_start: u64;
+    reqs_len: u64;
+    ext_apps_start: u64;
+    ext_apps_len: u64;
+}
+
+public data ProviderExecIdentityRow [copy] {
+    requirement_identity: ByteSliceSpan;
+    provider_plan_report_identity: u64;
+    provider_execution_report_identity: u64;
+    provider_execution_report_fingerprint: u64;
+    normalized_root_report_identity: u64;
+    boundary_contract_report_fingerprint: u64;
+}
+
+public data InstalledScopePair [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data PhysicalEntryReqInput [copy] {
+    present: bool;
+    psi_vocab_marker: u64;
+    psi_fingerprint: [u8; 32];
+    target: |hbsi|::TargetIdentityDescriptor;
+    semantic_entry: u64;
+    adapter: u64;
+    owner_identity: ByteSliceSpan;
+    manifest_identity: ByteSliceSpan;
+    target_pkg_source_digest: [u8; 32];
+    requirement_identity: ByteSliceSpan;
+    param_types_start: u64;
+    param_types_len: u64;
+    result_type_identity: ByteSliceSpan;
+    plan_bytes: ByteSliceSpan;
+    has_guaranteed_entry_stack: bool;
+    guaranteed_entry_stack_commitment: [u8; 32];
+    bytes_below_entry_rsp: u64;
+    readable_bytes_from_entry_rsp: u64;
+    caller_alignment: u64;
+    caller_rsp_bias: u64;
+    minimum_private_stack_bytes: u64;
+    retained_start_offset: u64;
+    saved_state_offset: u64;
+    stack_offset: u64;
+    stack_byte_count: u64;
+    end_offset: u64;
+    scopes_start: u64;
+    scopes_len: u64;
+    installed_cpu_tag: u8;
+}
+
+public data ArtifactIdentityFieldsInput [copy] {
+    terminal_artifact_identity: [u8; 32];
+    target: |hbsi|::TargetIdentityDescriptor;
+    has_image_subsystem: bool;
+    image_subsystem: u16;
+    output_counts: [u64; 8];
+    callback_placement_report_fp: u64;
+    final_image_symbol_digest: [u8; 32];
+    exec_region_inventory_digest: [u8; 32];
+    exec_region_inventory_report_fp: u64;
+    selected_provider_closure_digest: [u8; 32];
+    native_supply_digest: [u8; 32];
+    foreign_call_custody_digest: [u8; 32];
+    authority_policy_version: u64;
+    authority_policy_commitment: [u8; 32];
+    has_permission_policy: bool;
+    permission_policy_version: u64;
+    permission_policy_commitment: [u8; 32];
+    authority_closure_review_identity: [u8; 32];
+    has_boundary_coverage: bool;
+    boundary_coverage_identity: [u8; 32];
+    evidence_scope_kind: u8;
+    evidence_scope_identity: [u8; 32];
+}
+
+machine encode_u64_le(
+    enc: @mutable |de|::DomainDigestEncoder,
+    val: u64
+) {
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
+    |de|::dde_raw(enc, @b[..]);
+}
+
+machine encode_u32_le(
+    enc: @mutable |de|::DomainDigestEncoder,
+    val: u32
+) {
+    let b: [u8; 4] = |cb|::u32_to_le_bytes(val);
+    |de|::dde_raw(enc, @b[..]);
+}
+
+machine encode_u16_le(
+    enc: @mutable |de|::DomainDigestEncoder,
+    val: u16
+) {
+    let b: [u8; 2] = |cb|::u16_to_le_bytes(val);
+    |de|::dde_raw(enc, @b[..]);
+}
+
+machine encode_target_wire(
+    enc: @mutable |de|::DomainDigestEncoder,
+    target: |hbsi|::TargetIdentityDescriptor
+) {
+    |de|::dde_byte(enc, target.architecture);
+    |de|::dde_byte(enc, target.object_format);
+    encode_u64_le(enc, target.pointer_size);
+    encode_u64_le(enc, target.pointer_alignment);
+}
+
+machine encode_optional_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    present: bool,
+    val: [u8; 32]
+) {
+    match present {
+        false -> |de|::dde_byte(enc, 0u8),
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_raw(enc, @val[..]);
+        }
+    }
+}
+
+machine encode_span_bytes(
+    enc: @mutable |de|::DomainDigestEncoder,
+    pool: @[u8],
+    span: ByteSliceSpan
+) {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> |de|::dde_bytes(enc, @pool[span.start..span.start + span.len]),
+        false -> {
+            let empty: [u8; 0] = [];
+            |de|::dde_bytes(enc, @empty[..]);
+        }
+    }
+}
+
+machine encode_span_raw(
+    enc: @mutable |de|::DomainDigestEncoder,
+    pool: @[u8],
+    span: ByteSliceSpan
+) {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> |de|::dde_raw(enc, @pool[span.start..span.start + span.len]),
+        false -> {}
+    }
+}
+
+machine encode_call_site_owner(
+    enc: @mutable |de|::DomainDigestEncoder,
+    owner: |hbsi|::CallSiteOwnerInput
+) {
+    |de|::dde_byte(enc, owner.kind);
+    encode_u64_le(enc, owner.id);
+    match owner.kind == |hbsi|::CALL_OWNER_CLEANUP_ACTION {
+        true -> encode_u32_le(enc, owner.action_ordinal),
+        false ->
+            match owner.kind == |hbsi|::CALL_OWNER_INSTALLATION {
+                true ->
+                    match owner.installation_work_role {
+                        true -> |de|::dde_byte(enc, 1u8),
+                        false -> |de|::dde_byte(enc, 0u8)
+                    },
+                false -> {}
+            }
+    }
+}
+
+public machine hash_floating_control(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ctrl: FloatingControlHashInput
+) {
+    match ctrl.present {
+        false -> |de|::dde_byte(enc, 0u8),
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            encode_target_wire(enc, ctrl.target);
+            encode_u64_le(enc, ctrl.saved_slot_byte_offset);
+            encode_u64_le(enc, ctrl.save_offset);
+            encode_u64_le(enc, ctrl.save_byte_count);
+            encode_u64_le(enc, ctrl.restore_offset);
+            encode_u64_le(enc, ctrl.restore_byte_count);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `foreign_call_custody_digest` (`omega.native-artifact.foreign-call-custody.v4\0`)
+// ---------------------------------------------------------------------------
+
+machine foreign_call_custody_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    calls: @[ForeignCallCustodyRow],
+    idx: u64,
+    byte_pool: @[u8]
+)
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx < calls.length {
+        false -> {},
+        true -> {
+            let c: ForeignCallCustodyRow = calls[idx];
+            encode_u64_le(enc, c.machine_id);
+            encode_call_site_owner(enc, c.owner);
+            encode_u64_le(enc, c.text_offset);
+            encode_u64_le(enc, c.caller_live_bytes);
+            match {
+                c.exec_kind == EXT_EXEC_FIXED_ACTIVATION -> {
+                    |de|::dde_byte(enc, 3u8);
+                    encode_span_bytes(enc, byte_pool, c.provider_or_fixed_span);
+                },
+                c.exec_kind == EXT_EXEC_COMPILER_IMPORT -> {
+                    |de|::dde_byte(enc, 2u8);
+                    |de|::dde_byte(enc, c.compiler_import_tag);
+                },
+                c.exec_kind == EXT_EXEC_NATIVE_BINDING -> {
+                    |de|::dde_byte(enc, 1u8);
+                    |de|::dde_raw(enc, @c.native_receipt[..]);
+                    |de|::dde_raw(enc, @c.native_contract[..]);
+                    |de|::dde_raw(enc, @c.native_calling[..]);
+                },
+                _ -> {
+                    |de|::dde_byte(enc, 0u8);
+                    encode_span_raw(enc, byte_pool, c.provider_or_fixed_span);
+                }
+            };
+            hash_floating_control(enc, c.x86_floating_control);
+            hash_floating_control(enc, c.aarch64_floating_control);
+            encode_span_raw(enc, byte_pool, c.mechanism_span);
+            match c.has_contribution {
+                false -> {},
+                true -> {
+                    encode_u64_le(enc, c.contrib_report_id);
+                    |de|::dde_raw(enc, @c.contrib_commitment[..]);
+                    encode_u64_le(enc, c.contrib_plan_report_id);
+                    |de|::dde_raw(enc, @c.contrib_plan_commitment[..]);
+                    encode_u64_le(enc, c.contrib_req_id);
+                    encode_u64_le(enc, c.contrib_receipt_id);
+                    encode_u64_le(enc, c.contrib_bytes);
+                    encode_u64_le(enc, c.contrib_alignment);
+                }
+            };
+            foreign_call_custody_step(enc, calls, idx + 1u64, byte_pool)
+        }
+    }
+}
+
+public machine foreign_call_custody_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    calls: @[ForeignCallCustodyRow],
+    byte_pool: @[u8]
+) -> [u8; 32] {
+    // `b"omega.native-artifact.foreign-call-custody.v4\0"` (46 bytes)
+    let domain: [u8; 46] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        97u8,
+        114u8,
+        116u8,
+        105u8,
+        102u8,
+        97u8,
+        99u8,
+        116u8,
+        46u8,
+        102u8,
+        111u8,
+        114u8,
+        101u8,
+        105u8,
+        103u8,
+        110u8,
+        45u8,
+        99u8,
+        97u8,
+        108u8,
+        108u8,
+        45u8,
+        99u8,
+        117u8,
+        115u8,
+        116u8,
+        111u8,
+        100u8,
+        121u8,
+        46u8,
+        118u8,
+        52u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    encode_u64_le(enc, calls.length);
+    foreign_call_custody_step(enc, calls, 0u64, byte_pool);
+    |de|::dde_finish(enc)
+}
+
+// ---------------------------------------------------------------------------
+// `derive_native_artifact_identity` (`omega.native-artifact.blake3.v20\0`)
+// ---------------------------------------------------------------------------
+
+machine encode_span_list_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    spans: @[ByteSliceSpan],
+    idx: u64,
+    end: u64,
+    byte_pool: @[u8]
+)
+    requires end <= spans.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> {},
+        true -> {
+            encode_span_bytes(enc, byte_pool, spans[idx]);
+            encode_span_list_step(enc, spans, idx + 1u64, end, byte_pool)
+        }
+    }
+}
+
+machine encode_scopes_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    scopes: @[InstalledScopePair],
+    idx: u64,
+    end: u64
+)
+    requires end <= scopes.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> {},
+        true -> {
+            let p: InstalledScopePair = scopes[idx];
+            encode_u64_le(enc, p.machine_id);
+            encode_u64_le(enc, p.operation_id);
+            encode_scopes_step(enc, scopes, idx + 1u64, end)
+        }
+    }
+}
+
+public machine hash_physical_entry_requirements(
+    enc: @mutable |de|::DomainDigestEncoder,
+    req: PhysicalEntryReqInput,
+    param_types: @[ByteSliceSpan],
+    scopes: @[InstalledScopePair],
+    byte_pool: @[u8]
+) {
+    match req.present {
+        false -> |de|::dde_byte(enc, 0u8),
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_byte(enc, 0u8);
+            encode_u64_le(enc, req.psi_vocab_marker);
+            |de|::dde_raw(enc, @req.psi_fingerprint[..]);
+            encode_target_wire(enc, req.target);
+            encode_u64_le(enc, req.semantic_entry);
+            encode_u64_le(enc, req.adapter);
+            encode_span_bytes(enc, byte_pool, req.owner_identity);
+            encode_span_bytes(enc, byte_pool, req.manifest_identity);
+            |de|::dde_raw(enc, @req.target_pkg_source_digest[..]);
+            encode_span_bytes(enc, byte_pool, req.requirement_identity);
+            match req.param_types_start <= param_types.length && req.param_types_len <= param_types.length - req.param_types_start {
+                true -> {
+                    encode_u64_le(enc, req.param_types_len);
+                    encode_span_list_step(enc, param_types, req.param_types_start, req.param_types_start + req.param_types_len, byte_pool);
+                },
+                false -> encode_u64_le(enc, 0u64)
+            };
+            encode_span_bytes(enc, byte_pool, req.result_type_identity);
+            encode_span_bytes(enc, byte_pool, req.plan_bytes);
+            encode_optional_digest(enc, req.has_guaranteed_entry_stack, req.guaranteed_entry_stack_commitment);
+            // `hash_physical_entry_stack` (`CheckedPrivateImage`)
+            |de|::dde_byte(enc, 0u8);
+            encode_u64_le(enc, req.bytes_below_entry_rsp);
+            encode_u64_le(enc, req.readable_bytes_from_entry_rsp);
+            encode_u64_le(enc, req.caller_alignment);
+            encode_u64_le(enc, req.caller_rsp_bias);
+            encode_u64_le(enc, req.minimum_private_stack_bytes);
+            // `retained_storage` (5 fields)
+            encode_u64_le(enc, req.retained_start_offset);
+            encode_u64_le(enc, req.saved_state_offset);
+            encode_u64_le(enc, req.stack_offset);
+            encode_u64_le(enc, req.stack_byte_count);
+            encode_u64_le(enc, req.end_offset);
+            match req.scopes_start <= scopes.length && req.scopes_len <= scopes.length - req.scopes_start {
+                true -> {
+                    encode_u64_le(enc, req.scopes_len);
+                    encode_scopes_step(enc, scopes, req.scopes_start, req.scopes_start + req.scopes_len);
+                },
+                false -> encode_u64_le(enc, 0u64)
+            };
+            |de|::dde_byte(enc, req.installed_cpu_tag);
+        }
+    }
+}
+
+machine encode_assumptions_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    assumptions: @[InstallAssumptionRow],
+    idx: u64,
+    byte_pool: @[u8]
+)
+    requires idx <= assumptions.length
+    terminates by assumptions.length - idx
+{
+    match idx < assumptions.length {
+        false -> {},
+        true -> {
+            let r: InstallAssumptionRow = assumptions[idx];
+            |de|::dde_byte(enc, r.condition_tag);
+            |de|::dde_raw(enc, @r.psi_fingerprint[..]);
+            encode_u64_le(enc, r.psi_vocab_marker);
+            encode_span_bytes(enc, byte_pool, r.profile_identity);
+            encode_u64_le(enc, r.entry_id);
+            encode_u64_le(enc, r.installation_id);
+            match r.is_interrupt_delivery {
+                false -> |de|::dde_byte(enc, 0u8),
+                true -> {
+                    |de|::dde_byte(enc, 0u8);
+                    |de|::dde_byte(enc, 0u8);
+                }
+            };
+            |de|::dde_raw(enc, @r.env_description_sha256[..]);
+            encode_span_bytes(enc, byte_pool, r.source_provenance);
+            encode_span_bytes(enc, byte_pool, r.caller_provenance);
+            encode_assumptions_step(enc, assumptions, idx + 1u64, byte_pool)
+        }
+    }
+}
+
+machine encode_ext_apps_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    apps: @[ExternalReqAppRow],
+    idx: u64,
+    end: u64,
+    byte_pool: @[u8]
+)
+    requires end <= apps.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> {},
+        true -> {
+            let a: ExternalReqAppRow = apps[idx];
+            encode_u64_le(enc, a.provider_plan_report_identity);
+            |de|::dde_raw(enc, @a.provider_plan_digest[..]);
+            encode_span_bytes(enc, byte_pool, a.selected_requirement_identity);
+            encode_span_bytes(enc, byte_pool, a.requirement_identity);
+            encode_ext_apps_step(enc, apps, idx + 1u64, end, byte_pool)
+        }
+    }
+}
+
+machine encode_plans_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    plans: @[SelectedPlanIdentityRow],
+    idx: u64,
+    plan_reqs: @[ByteSliceSpan],
+    ext_apps: @[ExternalReqAppRow],
+    byte_pool: @[u8]
+)
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    match idx < plans.length {
+        false -> {},
+        true -> {
+            let p: SelectedPlanIdentityRow = plans[idx];
+            encode_u64_le(enc, p.report_identity);
+            |de|::dde_raw(enc, @p.plan_digest[..]);
+            match p.reqs_start <= plan_reqs.length && p.reqs_len <= plan_reqs.length - p.reqs_start {
+                true -> {
+                    encode_u64_le(enc, p.reqs_len);
+                    encode_span_list_step(enc, plan_reqs, p.reqs_start, p.reqs_start + p.reqs_len, byte_pool);
+                },
+                false -> encode_u64_le(enc, 0u64)
+            };
+            match p.ext_apps_start <= ext_apps.length && p.ext_apps_len <= ext_apps.length - p.ext_apps_start {
+                true -> {
+                    encode_u64_le(enc, p.ext_apps_len);
+                    encode_ext_apps_step(enc, ext_apps, p.ext_apps_start, p.ext_apps_start + p.ext_apps_len, byte_pool);
+                },
+                false -> encode_u64_le(enc, 0u64)
+            };
+            encode_plans_step(enc, plans, idx + 1u64, plan_reqs, ext_apps, byte_pool)
+        }
+    }
+}
+
+machine encode_provider_execs_step(
+    enc: @mutable |de|::DomainDigestEncoder,
+    execs: @[ProviderExecIdentityRow],
+    idx: u64,
+    byte_pool: @[u8]
+)
+    requires idx <= execs.length
+    terminates by execs.length - idx
+{
+    match idx < execs.length {
+        false -> {},
+        true -> {
+            let e: ProviderExecIdentityRow = execs[idx];
+            encode_span_bytes(enc, byte_pool, e.requirement_identity);
+            encode_u64_le(enc, e.provider_plan_report_identity);
+            encode_u64_le(enc, e.provider_execution_report_identity);
+            encode_u64_le(enc, e.provider_execution_report_fingerprint);
+            encode_u64_le(enc, e.normalized_root_report_identity);
+            encode_u64_le(enc, e.boundary_contract_report_fingerprint);
+            encode_provider_execs_step(enc, execs, idx + 1u64, byte_pool)
+        }
+    }
+}
+
+public machine derive_native_artifact_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fields: ArtifactIdentityFieldsInput,
+    entry_req: PhysicalEntryReqInput,
+    entry_param_types: @[ByteSliceSpan],
+    entry_scopes: @[InstalledScopePair],
+    assumptions: @[InstallAssumptionRow],
+    object_text_bytes: @[u8],
+    image_bytes: @[u8],
+    final_text_bytes: @[u8],
+    output_file_name: @[u8],
+    output_format: @[u8],
+    plans: @[SelectedPlanIdentityRow],
+    plan_reqs: @[ByteSliceSpan],
+    ext_apps: @[ExternalReqAppRow],
+    provider_execs: @[ProviderExecIdentityRow],
+    byte_pool: @[u8]
+) -> [u8; 32] {
+    // `b"omega.native-artifact.blake3.v20\0"` (33 bytes)
+    let domain: [u8; 33] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        97u8,
+        114u8,
+        116u8,
+        105u8,
+        102u8,
+        97u8,
+        99u8,
+        116u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        50u8,
+        48u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @fields.terminal_artifact_identity[..]);
+    hash_physical_entry_requirements(enc, entry_req, entry_param_types, entry_scopes, byte_pool);
+    encode_u64_le(enc, assumptions.length);
+    encode_assumptions_step(enc, assumptions, 0u64, byte_pool);
+    encode_target_wire(enc, fields.target);
+    |de|::dde_bytes(enc, object_text_bytes);
+    |de|::dde_bytes(enc, image_bytes);
+    |de|::dde_bytes(enc, final_text_bytes);
+    match fields.has_image_subsystem {
+        false -> |de|::dde_byte(enc, 0u8),
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            encode_u16_le(enc, fields.image_subsystem);
+        }
+    };
+    |de|::dde_bytes(enc, output_file_name);
+    |de|::dde_bytes(enc, output_format);
+    |de|::dde_byte(enc, 1u8);
+    encode_u64_le(enc, fields.output_counts[0u64]);
+    encode_u64_le(enc, fields.output_counts[1u64]);
+    encode_u64_le(enc, fields.output_counts[2u64]);
+    encode_u64_le(enc, fields.output_counts[3u64]);
+    encode_u64_le(enc, fields.output_counts[4u64]);
+    encode_u64_le(enc, fields.output_counts[5u64]);
+    encode_u64_le(enc, fields.output_counts[6u64]);
+    encode_u64_le(enc, fields.output_counts[7u64]);
+    encode_u64_le(enc, fields.callback_placement_report_fp);
+    |de|::dde_raw(enc, @fields.final_image_symbol_digest[..]);
+    |de|::dde_raw(enc, @fields.exec_region_inventory_digest[..]);
+    encode_u64_le(enc, fields.exec_region_inventory_report_fp);
+    |de|::dde_raw(enc, @fields.selected_provider_closure_digest[..]);
+    |de|::dde_raw(enc, @fields.native_supply_digest[..]);
+    |de|::dde_raw(enc, @fields.foreign_call_custody_digest[..]);
+    encode_u64_le(enc, plans.length);
+    encode_plans_step(enc, plans, 0u64, plan_reqs, ext_apps, byte_pool);
+    encode_u64_le(enc, provider_execs.length);
+    encode_provider_execs_step(enc, provider_execs, 0u64, byte_pool);
+    encode_u64_le(enc, fields.authority_policy_version);
+    |de|::dde_raw(enc, @fields.authority_policy_commitment[..]);
+    match fields.has_permission_policy {
+        false -> |de|::dde_byte(enc, 0u8),
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            encode_u64_le(enc, fields.permission_policy_version);
+            |de|::dde_raw(enc, @fields.permission_policy_commitment[..]);
+        }
+    };
+    |de|::dde_raw(enc, @fields.authority_closure_review_identity[..]);
+    encode_optional_digest(enc, fields.has_boundary_coverage, fields.boundary_coverage_identity);
+    match {
+        fields.evidence_scope_kind == SCOPE_UNAVAILABLE -> |de|::dde_byte(enc, 0u8),
+        fields.evidence_scope_kind == SCOPE_UNOPTIMIZED_COMPLETE -> |de|::dde_byte(enc, 1u8),
+        _ -> {
+            |de|::dde_byte(enc, 2u8);
+            |de|::dde_raw(enc, @fields.evidence_scope_identity[..]);
+        }
+    };
+    |de|::dde_finish(enc)
+}

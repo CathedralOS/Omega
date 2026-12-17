@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use alpha.omg as alpha_art;
+use artifact_identity_v20.omg as aid;
 use evidence.omg as ev;
 use hosted_builtins_and_settlement_identity.omg as hbsi;
 use provider_settlements.omg as ps;
@@ -1214,4 +1215,252 @@ public machine test_admitted_provider_v4_and_v7_settlement_identities(
     require_ok(!|pi|::bytes32_eq(v7_plan_1, v7_binding));
     require_ok(!|pi|::bytes32_eq(v7_plan_1, v7_fixed));
     require_ok(!|pi|::bytes32_eq(v7_plan_1, v4_a));
+}
+
+public machine test_foreign_call_custody_digest_v4_variants(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let target_x86: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_X86_64,
+        object_format: |hbsi|::OBJ_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let no_fc: |aid|::FloatingControlHashInput = |aid|::FloatingControlHashInput {
+        present: false,
+        target: target_x86,
+        saved_slot_byte_offset: 0u64,
+        save_offset: 0u64,
+        save_byte_count: 0u64,
+        restore_offset: 0u64,
+        restore_byte_count: 0u64
+    };
+    let with_fc: |aid|::FloatingControlHashInput = |aid|::FloatingControlHashInput {
+        present: true,
+        target: target_x86,
+        saved_slot_byte_offset: 24u64,
+        save_offset: 4u64,
+        save_byte_count: 8u64,
+        restore_offset: 16u64,
+        restore_byte_count: 8u64
+    };
+    mutable zero32: [u8; 32];
+    mutable tag32: [u8; 32];
+    tag32[0u64] = 0x5au8;
+    let byte_pool: [u8; 8] = [0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8];
+
+    let row_base: |aid|::ForeignCallCustodyRow = |aid|::ForeignCallCustodyRow {
+        machine_id: 3u64,
+        owner: |hbsi|::CallSiteOwnerInput {
+            kind: |hbsi|::CALL_OWNER_OPERATION,
+            id: 12u64,
+            action_ordinal: 0u32,
+            installation_work_role: false
+        },
+        text_offset: 64u64,
+        caller_live_bytes: 32u64,
+        exec_kind: |aid|::EXT_EXEC_PROVIDER,
+        compiler_import_tag: 0u8,
+        provider_or_fixed_span: |aid|::ByteSliceSpan { start: 0u64, len: 4u64 },
+        native_receipt: zero32,
+        native_contract: zero32,
+        native_calling: zero32,
+        x86_floating_control: with_fc,
+        aarch64_floating_control: no_fc,
+        mechanism_span: |aid|::ByteSliceSpan { start: 4u64, len: 4u64 },
+        has_contribution: true,
+        contrib_report_id: 9u64,
+        contrib_commitment: tag32,
+        contrib_plan_report_id: 10u64,
+        contrib_plan_commitment: tag32,
+        contrib_req_id: 11u64,
+        contrib_receipt_id: 12u64,
+        contrib_bytes: 128u64,
+        contrib_alignment: 16u64
+    };
+    let rows_a: [|aid|::ForeignCallCustodyRow; 1] = [row_base];
+    mutable row_nb: |aid|::ForeignCallCustodyRow = row_base;
+    row_nb.exec_kind = |aid|::EXT_EXEC_NATIVE_BINDING;
+    row_nb.native_receipt = tag32;
+    let rows_nb: [|aid|::ForeignCallCustodyRow; 1] = [row_nb];
+    mutable row_no_fc: |aid|::ForeignCallCustodyRow = row_base;
+    row_no_fc.x86_floating_control = no_fc;
+    let rows_no_fc: [|aid|::ForeignCallCustodyRow; 1] = [row_no_fc];
+
+    let d1: [u8; 32] = |aid|::foreign_call_custody_digest(@mutable bufs.enc, @rows_a[..], @byte_pool[..]);
+    let d2: [u8; 32] = |aid|::foreign_call_custody_digest(@mutable bufs.enc, @rows_a[..], @byte_pool[..]);
+    let d_nb: [u8; 32] = |aid|::foreign_call_custody_digest(@mutable bufs.enc, @rows_nb[..], @byte_pool[..]);
+    let d_no_fc: [u8; 32] = |aid|::foreign_call_custody_digest(@mutable bufs.enc, @rows_no_fc[..], @byte_pool[..]);
+    require_ok(|pi|::bytes32_eq(d1, d2));
+    require_ok(!|pi|::bytes32_eq(d1, d_nb));
+    require_ok(!|pi|::bytes32_eq(d1, d_no_fc));
+}
+
+public machine test_derive_native_artifact_identity_v20(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    mutable d_term: [u8; 32];
+    mutable d_sym: [u8; 32];
+    mutable d_scope: [u8; 32];
+    d_term[0u64] = 0x10u8;
+    d_sym[0u64] = 0x20u8;
+    d_scope[0u64] = 0x30u8;
+    let target: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_AARCH64,
+        object_format: |hbsi|::OBJ_MACHO,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let fields_base: |aid|::ArtifactIdentityFieldsInput = |aid|::ArtifactIdentityFieldsInput {
+        terminal_artifact_identity: d_term,
+        target: target,
+        has_image_subsystem: false,
+        image_subsystem: 0u16,
+        output_counts: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64],
+        callback_placement_report_fp: 100u64,
+        final_image_symbol_digest: d_sym,
+        exec_region_inventory_digest: d_sym,
+        exec_region_inventory_report_fp: 200u64,
+        selected_provider_closure_digest: d_term,
+        native_supply_digest: d_term,
+        foreign_call_custody_digest: d_term,
+        authority_policy_version: 1u64,
+        authority_policy_commitment: d_sym,
+        has_permission_policy: true,
+        permission_policy_version: 2u64,
+        permission_policy_commitment: d_term,
+        authority_closure_review_identity: d_sym,
+        has_boundary_coverage: true,
+        boundary_coverage_identity: d_scope,
+        evidence_scope_kind: |aid|::SCOPE_VALIDATED_OPTIMIZED,
+        evidence_scope_identity: d_scope
+    };
+    let entry_none: |aid|::PhysicalEntryReqInput = |aid|::PhysicalEntryReqInput {
+        present: false,
+        psi_vocab_marker: 0u64,
+        psi_fingerprint: d_term,
+        target: target,
+        semantic_entry: 0u64,
+        adapter: 0u64,
+        owner_identity: |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        manifest_identity: |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        target_pkg_source_digest: d_term,
+        requirement_identity: |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        param_types_start: 0u64,
+        param_types_len: 0u64,
+        result_type_identity: |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        plan_bytes: |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        has_guaranteed_entry_stack: false,
+        guaranteed_entry_stack_commitment: d_term,
+        bytes_below_entry_rsp: 0u64,
+        readable_bytes_from_entry_rsp: 0u64,
+        caller_alignment: 16u64,
+        caller_rsp_bias: 0u64,
+        minimum_private_stack_bytes: 0u64,
+        retained_start_offset: 0u64,
+        saved_state_offset: 0u64,
+        stack_offset: 0u64,
+        stack_byte_count: 0u64,
+        end_offset: 0u64,
+        scopes_start: 0u64,
+        scopes_len: 0u64,
+        installed_cpu_tag: |aid|::CPU_REQ_NONE
+    };
+    mutable entry_present: |aid|::PhysicalEntryReqInput = entry_none;
+    entry_present.present = true;
+    entry_present.installed_cpu_tag = |aid|::CPU_REQ_X86_LONG_CPL0_NO_CET;
+
+    let empty_spans: [|aid|::ByteSliceSpan; 0] = [];
+    let empty_scopes: [|aid|::InstalledScopePair; 0] = [];
+    let empty_assumps: [|aid|::InstallAssumptionRow; 0] = [];
+    let empty_plans: [|aid|::SelectedPlanIdentityRow; 0] = [];
+    let empty_apps: [|aid|::ExternalReqAppRow; 0] = [];
+    let empty_execs: [|aid|::ProviderExecIdentityRow; 0] = [];
+    let text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
+    let fname: [u8; 3] = "app";
+    let fmt: [u8; 5] = "macho";
+
+    let id_1: [u8; 32] = |aid|::derive_native_artifact_identity(
+        @mutable bufs.enc,
+        fields_base,
+        entry_none,
+        @empty_spans[..],
+        @empty_scopes[..],
+        @empty_assumps[..],
+        @text[..],
+        @text[..],
+        @text[..],
+        @fname[..],
+        @fmt[..],
+        @empty_plans[..],
+        @empty_spans[..],
+        @empty_apps[..],
+        @empty_execs[..],
+        @text[..]
+    );
+    let id_2: [u8; 32] = |aid|::derive_native_artifact_identity(
+        @mutable bufs.enc,
+        fields_base,
+        entry_none,
+        @empty_spans[..],
+        @empty_scopes[..],
+        @empty_assumps[..],
+        @text[..],
+        @text[..],
+        @text[..],
+        @fname[..],
+        @fmt[..],
+        @empty_plans[..],
+        @empty_spans[..],
+        @empty_apps[..],
+        @empty_execs[..],
+        @text[..]
+    );
+    let id_entry: [u8; 32] = |aid|::derive_native_artifact_identity(
+        @mutable bufs.enc,
+        fields_base,
+        entry_present,
+        @empty_spans[..],
+        @empty_scopes[..],
+        @empty_assumps[..],
+        @text[..],
+        @text[..],
+        @text[..],
+        @fname[..],
+        @fmt[..],
+        @empty_plans[..],
+        @empty_spans[..],
+        @empty_apps[..],
+        @empty_execs[..],
+        @text[..]
+    );
+    mutable fields_unopt: |aid|::ArtifactIdentityFieldsInput = fields_base;
+    fields_unopt.evidence_scope_kind = |aid|::SCOPE_UNOPTIMIZED_COMPLETE;
+    let id_unopt: [u8; 32] = |aid|::derive_native_artifact_identity(
+        @mutable bufs.enc,
+        fields_unopt,
+        entry_none,
+        @empty_spans[..],
+        @empty_scopes[..],
+        @empty_assumps[..],
+        @text[..],
+        @text[..],
+        @text[..],
+        @fname[..],
+        @fmt[..],
+        @empty_plans[..],
+        @empty_spans[..],
+        @empty_apps[..],
+        @empty_execs[..],
+        @text[..]
+    );
+    require_ok(|pi|::bytes32_eq(id_1, id_2));
+    require_ok(!|pi|::bytes32_eq(id_1, id_entry));
+    require_ok(!|pi|::bytes32_eq(id_1, id_unopt));
 }
