@@ -1,6 +1,7 @@
 use permissions.omg as pm;
 use liveness.omg as lv;
 use fences.omg as fn_;
+use plain_affine_entrypoints.omg as pae;
 
 public trait PlainAffineTests {
     machine run()
@@ -253,4 +254,35 @@ public machine test_call_fences_and_propagation()
     let bad_offsets: [u64; 6] = [0u64, 0u64, 2u64, 9u64, 4u64, 4u64];
     require_true(!|fn_|::propagate_machine_fences(5u64, @local_f[..], @bad_offsets[..], @rev_callers[..], @mutable out_f[..]));
     require_true(out_f[0u64] == |fn_|::FENCE_UNKNOWN_ACCESS && out_f[3u64] == |fn_|::FENCE_UNKNOWN_ACCESS);
+}
+
+public machine test_wired_plain_affine_subpackages()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // 1. affine-schedule-and-prepared-owner
+    require_true(|pae|::pa_classify_activation_transfer(0u64) == 1u64);
+    require_true(|pae|::pa_classify_activation_transfer(8u64) == 0u64);
+
+    // 2. claims-and-indices
+    require_true(|pae|::pa_atom_preferred_rep(true, 10u64, false, 1u64));
+    require_true(!|pae|::pa_atom_preferred_rep(false, 1u64, true, 10u64));
+
+    // 3. fences-permissions
+    require_true(|pae|::pa_judge_boundary_requirement(true, false, true, false) == 2u64);
+    require_true(|pae|::pa_judge_boundary_requirement(false, false, false, false) == 3u64);
+
+    // 4. liveness-transferred
+    let dom: [bool; 4] = [true, true, false, true];
+    require_true(|pae|::pa_position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
+    require_true(!|pae|::pa_position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
+
+    // 5. regions-and-access
+    require_true(|pae|::pa_classify_unavailable_at(true, true, false, true) == 0u64);
+    require_true(|pae|::pa_classify_unavailable_at(true, true, true, false) == 1u64);
+    require_true(|pae|::pa_classify_unavailable_at(true, false, false, true) == 2u64);
+
+    // 6. walk-and-frontiers
+    require_true(|pae|::pa_structural_access_covers(1u64, 0u64));
+    require_true(!|pae|::pa_structural_access_covers(0u64, 1u64));
 }

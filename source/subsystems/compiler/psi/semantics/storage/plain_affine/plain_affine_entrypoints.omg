@@ -1,0 +1,66 @@
+// Parent facade wiring all 6 `psi/semantics/storage/plain_affine` child subpackages
+// (`affine-schedule-and-prepared-owner`, `claims-and-indices`, `fences-permissions`,
+// `liveness-transferred`, `regions-and-access`, `walk-and-frontiers`) into `plain_affine`.
+
+use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as pa_sched;
+use {psi_semantics_plain_affine_claims_and_indices}/index_relations_and_transfers.omg as pa_idx;
+use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as pa_fp;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as pa_lt;
+use {psi_semantics_plain_affine_regions_and_access}/access_and_erased.omg as pa_reg;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as pa_walk;
+
+public machine pa_classify_activation_transfer(
+    op: u64
+) -> u64 {
+    |pa_sched|::classify_activation_transfer(op)
+}
+
+public machine pa_atom_preferred_rep(
+    a_is_literal: bool,
+    a_val: u64,
+    b_is_literal: bool,
+    b_val: u64
+) -> bool {
+    |pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: a_is_literal, val: a_val }, |pa_idx|::Atom { is_literal: b_is_literal, val: b_val })
+}
+
+public machine pa_judge_boundary_requirement(
+    has_checked_and_envelope: bool,
+    has_invocations_or_sync_entries: bool,
+    has_service_reach: bool,
+    may_suspend: bool
+) -> u64 {
+    |pa_fp|::judge_boundary_requirement(|pa_fp|::BoundaryContractRow {
+        has_checked_and_envelope: has_checked_and_envelope,
+        has_invocations_or_sync_entries: has_invocations_or_sync_entries,
+        has_service_reach: has_service_reach,
+        may_suspend: may_suspend
+    })
+}
+
+public machine pa_position_before(
+    dom_matrix: @[bool],
+    block_count: u64,
+    earlier_blk: u64,
+    earlier_ord: u64,
+    later_blk: u64,
+    later_ord: u64
+) -> bool {
+    |pa_lt|::position_before(dom_matrix, block_count, earlier_blk, earlier_ord, later_blk, later_ord)
+}
+
+public machine pa_classify_unavailable_at(
+    tracked: bool,
+    has_region: bool,
+    initializing: bool,
+    available: bool
+) -> u64 {
+    |pa_reg|::classify_unavailable_at(tracked, has_region, initializing, available)
+}
+
+public machine pa_structural_access_covers(
+    actual: u64,
+    expected: u64
+) -> bool {
+    |pa_walk|::structural_access_covers(actual, expected)
+}
