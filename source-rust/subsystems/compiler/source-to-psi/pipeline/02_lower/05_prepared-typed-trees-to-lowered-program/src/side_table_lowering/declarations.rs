@@ -427,6 +427,49 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
         }
+        // Also plan any reachable monomorphic operator machines or data cleanup machines
+        // not directly registered in `prepared.specs`.
+        for &(symbol_id, source) in &machine_sources {
+            if let Some(reachable) = reachable_sources
+                && !reachable.contains(&source)
+            {
+                continue;
+            }
+            if context
+                .machine_plans
+                .iter()
+                .any(|plan| plan.source == source)
+            {
+                continue;
+            }
+            let Some(decl) = context.machine_decl(source) else {
+                continue;
+            };
+            let is_operator = decl.spelling.is_some();
+            let decl_name = decl.name.as_str(context.syntax);
+            let is_pending_cleanup = context.pending_cleanups.iter().any(|(_, _, sel)| {
+                let full_path: String = sel
+                    .path
+                    .iter()
+                    .map(|ident| ident.as_str(context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                full_path == decl_name
+                    || sel
+                        .path
+                        .last()
+                        .is_some_and(|last| last.as_str(context.syntax) == decl_name)
+            });
+            if (!is_operator && !is_pending_cleanup)
+                || !decl.type_parameters.is_empty()
+                || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                || is_imported_proof_machine(context, decl)
+                || machine_has_uninstantiated_generic_param(context, decl, &[])
+            {
+                continue;
+            }
+            plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+        }
     } else {
         for &(symbol_id, source) in &machine_sources {
             if let Some(decl) = context.machine_decl(source)
@@ -448,6 +491,58 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             plan_machine_states(context, &mut signatures, source, None, symbol_id, true)?;
+        }
+    }
+
+    // Pass 5: Wire `dropped by <cleanup>` selections onto their lowered `RecordType`s
+    // after all machine signatures have been lowered, enforcing the spec cleanup signature
+    // contract (exactly one owned value of the selected type and Unit return).
+    let pending_cleanups = std::mem::take(&mut context.pending_cleanups);
+    for (record_id, _owner_symbol, cleanup_selection) in pending_cleanups {
+        let full_path: String = cleanup_selection
+            .path
+            .iter()
+            .map(|ident| ident.as_str(context.syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let leaf_name = cleanup_selection
+            .path
+            .last()
+            .map(|ident| ident.as_str(context.syntax))
+            .unwrap_or("");
+        let cleanup_machine = context
+            .machine_for_name(&full_path)
+            .or_else(|| context.machine_for_name(leaf_name));
+        let Some(cleanup_machine_id) = cleanup_machine else {
+            continue;
+        };
+        let Some(signature) = signatures.get(cleanup_machine_id) else {
+            continue;
+        };
+        if !matches!(
+            signature.parameters.as_slice(),
+            [crate::body::ValueType::Record(owner, ..)] if *owner == record_id
+        ) || !signature.borrowed.is_empty()
+            || !signature.erased.is_empty()
+            || signature.result.is_some()
+        {
+            return Err(crate::reject(
+                cleanup_machine_id,
+                crate::SourceOrigin::of(
+                    cleanup_selection
+                        .path
+                        .first()
+                        .map(|ident| ident.source_span())
+                        .unwrap_or_default(),
+                ),
+                "a cleanup machine must take exactly one owned value of the selected type and return Unit",
+            ));
+        }
+        if let Some(record_row) = context.records.get_mut(record_id) {
+            record_row.cleanup = Some(crate::body::RecordCleanup {
+                declaration_identity: record_row.identity.clone(),
+                machine: cleanup_machine_id,
+            });
         }
     }
 
@@ -1555,6 +1650,47 @@ fn collect_reachable_machine_sources(
             }
         }
     }
+    // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
+    // (`data T dropped by drop_t`) so they are not pruned as unreachable when lowering
+    // from an explicit entry specialization.
+    let mut cleanup_names: Vec<String> = Vec::new();
+    for item in context.syntax.root_items() {
+        if let Item::Data(definition) = item
+            && let Some(ref cleanup_selection) = definition.cleanup_selection
+        {
+            let full_path: String = cleanup_selection
+                .path
+                .iter()
+                .map(|ident| ident.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            if !full_path.is_empty() && !cleanup_names.contains(&full_path) {
+                cleanup_names.push(full_path);
+            }
+            if let Some(last) = cleanup_selection.path.last() {
+                let leaf = last.as_str(context.syntax).to_owned();
+                if !leaf.is_empty() && !cleanup_names.contains(&leaf) {
+                    cleanup_names.push(leaf);
+                }
+            }
+        }
+    }
+    for &(_, candidate) in all_sources {
+        if let Some(cand_decl) = context.machine_decl(candidate)
+            && cand_decl.type_parameters.is_empty()
+            && !reachable.contains(&candidate)
+        {
+            let is_operator_in_primary = cand_decl.spelling.is_some()
+                && seed_source_id.is_none_or(|sid| cand_decl.name.source_span().source_id == sid);
+            let cand_name = cand_decl.name.as_str(context.syntax);
+            let is_cleanup = cleanup_names.iter().any(|name| name == cand_name);
+            if is_operator_in_primary || is_cleanup {
+                reachable.push(candidate);
+                worklist.push(candidate);
+            }
+        }
+    }
+
     if reachable.is_empty() {
         return ReachableProgramInfo {
             sources: all_sources.iter().map(|&(_, src)| src).collect(),

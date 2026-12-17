@@ -265,6 +265,72 @@ pub fn prepare_syntax_side_table_with_options(
         }
     }
 
+    // Also seed monomorphic operator machines (`machine == ...`) and data cleanup machines
+    // (`data T dropped by drop_t`) when compiling from explicit requests so Stage 04 closes
+    // their bodies and Stage 05 plans them alongside reachable call targets.
+    if !worklist.is_empty() {
+        let mut cleanup_names: Vec<String> = Vec::new();
+        for item in syntax.root_items() {
+            if let Item::Data(definition) = item
+                && let Some(ref cleanup_selection) = definition.cleanup_selection
+            {
+                let full_path: String = cleanup_selection
+                    .path
+                    .iter()
+                    .map(|ident| ident.as_str(syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if !full_path.is_empty() && !cleanup_names.contains(&full_path) {
+                    cleanup_names.push(full_path);
+                }
+                if let Some(last) = cleanup_selection.path.last() {
+                    let leaf = last.as_str(syntax).to_owned();
+                    if !leaf.is_empty() && !cleanup_names.contains(&leaf) {
+                        cleanup_names.push(leaf);
+                    }
+                }
+            }
+        }
+        let implicit_records: Vec<MachineTemplateRecord> = index
+            .machines
+            .iter()
+            .copied()
+            .filter(|record| {
+                if record.is_bodyless
+                    || record.generic_param_count != 0
+                    || record.enclosing_generic_param_count != 0
+                {
+                    return false;
+                }
+                let MachineBodySource::RootItem(item_handle) = record.body_source else {
+                    return false;
+                };
+                let Item::Machine(machine_decl) = syntax.items.item(item_handle) else {
+                    return false;
+                };
+                if machine_decl.spelling.is_some() {
+                    return true;
+                }
+                let machine_name = machine_decl.name.as_str(syntax);
+                cleanup_names.iter().any(|name| name == machine_name)
+            })
+            .collect();
+        for record in implicit_records {
+            let existing_count = prepared.specialization_count();
+            if let Some(spec_id) = prepared.register_specialization(
+                record.symbol_id,
+                record.declaration_index,
+                record.is_nested,
+                &[],
+                record.body_expression_base,
+                record.body_expression_count,
+            ) && prepared.specialization_count() > existing_count
+            {
+                worklist.push(spec_id);
+            }
+        }
+    }
+
     close_specializations(
         syntax,
         dense_index,
