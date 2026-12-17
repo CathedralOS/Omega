@@ -57,14 +57,18 @@ public machine test_lattice_join_meet_and_contradiction()
     let one_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(1065353216u32);
     let inf_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2139095040u32);
 
-    // Join of 0.0 and 1.0 keeps FINITE and CONST, drops ZERO and NONZERO.
+    // Sound CFG join of distinct constants (0.0 and 1.0) keeps FINITE, clears CONST, ZERO, and NONZERO.
     let joined_finite: |ff|::FloatFactFlags = |ff|::float_facts_join(zero_val, one_val);
-    assert_true(|ff|::is_known_finite(joined_finite) && |ff|::is_known_const(joined_finite));
+    assert_true(|ff|::is_known_finite(joined_finite) && !|ff|::is_known_const(joined_finite));
     assert_true(!|ff|::is_known_zero(joined_finite) && !|ff|::is_known_nonzero(joined_finite));
 
-    // Join of 1.0 and +Inf keeps NONZERO and CONST, drops FINITE and INF.
+    // Same-constant join preserves CONST.
+    let joined_same: |ff|::FloatFactFlags = |ff|::float_facts_join_same_const(one_val, one_val);
+    assert_true(|ff|::is_safe_finite_divisor(joined_same) && |ff|::is_known_const(joined_same));
+
+    // Join of 1.0 and +Inf keeps NONZERO, clears CONST, FINITE, and INF.
     let joined_nz: |ff|::FloatFactFlags = |ff|::float_facts_join(one_val, inf_val);
-    assert_true(|ff|::is_known_nonzero(joined_nz) && !|ff|::is_known_finite(joined_nz) && !|ff|::is_known_inf(joined_nz));
+    assert_true(|ff|::is_known_nonzero(joined_nz) && !|ff|::is_known_const(joined_nz) && !|ff|::is_known_finite(joined_nz) && !|ff|::is_known_inf(joined_nz));
 
     // Meet closes ZERO => FINITE and detects FINITE + NAN contradiction.
     let refined_zero: |ff|::FloatFactFlags = |ff|::float_facts_meet(|ff|::float_facts_unknown(), |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_ZERO));
@@ -111,9 +115,25 @@ public machine test_policy_and_conversion_transfers()
     let narrowed_zero: |ff|::FloatFactFlags = |ff|::transfer_f64_to_f32(|ff|::float_facts_from_f64_bits(0u64));
     assert_true(|ff|::is_known_zero(narrowed_zero) && |ff|::is_known_finite(narrowed_zero));
 
-    // Branch refinements: is_finite(x) true establishes FINITE; !is_nan(x) does NOT establish FINITE.
+    // Branch refinements: is_finite(x) + nonzero(x) establishes safe finite divisor; !is_nan(x) does NOT establish FINITE.
     let after_finite: |ff|::FloatFactFlags = |ff|::transfer_branch_is_finite(|ff|::float_facts_unknown(), true);
     assert_true(|ff|::is_known_finite(after_finite));
+    let after_safe_div: |ff|::FloatFactFlags = |ff|::transfer_branch_is_nonzero(after_finite, true);
+    assert_true(|ff|::is_safe_finite_divisor(after_safe_div));
     let after_not_nan: |ff|::FloatFactFlags = |ff|::transfer_branch_is_nan(|ff|::float_facts_unknown(), false);
-    assert_true(!|ff|::is_known_finite(after_not_nan));
+    assert_true(!|ff|::is_known_finite(after_not_nan) && |ff|::float_facts_is_empty(after_not_nan));
+
+    // Exact IEEE-754 quiet zero/inf/nan transfers & transfer_from_finite_int (`float_facts.rs` parity).
+    let zero_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(0u64);
+    let inf_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(9218868437227405312u64);
+    assert_true(|ff|::is_known_zero(|ff|::transfer_add_sub(zero_val, zero_val, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_nan(|ff|::transfer_mul(zero_val, inf_val, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_zero(|ff|::transfer_mul(zero_val, finite_nz, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_nan(|ff|::transfer_div(zero_val, zero_val, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_nan(|ff|::transfer_div(inf_val, inf_val, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_zero(|ff|::transfer_div(zero_val, finite_nz, |ff|::FLT_POLICY_QUIET)));
+    assert_true(|ff|::is_known_zero(|ff|::transfer_div(finite_nz, inf_val, |ff|::FLT_POLICY_QUIET)));
+
+    let from_int: |ff|::FloatFactFlags = |ff|::transfer_from_finite_int(false, true, true);
+    assert_true(|ff|::is_safe_finite_divisor(from_int) && |ff|::is_known_const(from_int));
 }
