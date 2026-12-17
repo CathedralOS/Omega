@@ -39,7 +39,7 @@ mod tests;
 enum CustodyOrigin {
     Root,
     Dependency {
-        requester_index: usize,
+        requester_index: u32,
         purpose: DependencyPurpose,
         dependency_index: usize,
         alias: AliasName,
@@ -57,7 +57,7 @@ struct AcceptedPackage {
     custody: PackageSourceCustody,
     depth: usize,
     dependencies: Vec<ResolvedDependency>,
-    dependency_target_indices: Vec<usize>,
+    dependency_target_indices: Vec<u32>,
     primary_origins: Vec<CustodyOrigin>,
     conflicting_custodies: Vec<ObservedCustody>,
 }
@@ -75,11 +75,11 @@ struct SourceClosureTraversal {
     limits: PackageSourceClosureLimits,
     packages: Vec<AcceptedPackage>,
     // Slot indices into `packages`, kept sorted by `packages[slot].key`.
-    package_indices_by_key: Vec<usize>,
+    package_indices_by_key: Vec<u32>,
     // Acquired custodies kept sorted by `(custody.key().source_lineage(), custody.navigation())`.
     acquired: Vec<PackageSourceCustody>,
     dependency_request_count: usize,
-    pending: VecDeque<usize>,
+    pending: VecDeque<u32>,
 }
 
 struct SelectedDependency {
@@ -140,7 +140,7 @@ pub(crate) fn begin_source_closure<E>(
         primary_origins: vec![CustodyOrigin::Root],
         conflicting_custodies: Vec::new(),
     }];
-    let package_indices_by_key = vec![0];
+    let package_indices_by_key = vec![0u32];
     SourceClosureTraversal {
         root_request,
         root_index: 0,
@@ -151,7 +151,7 @@ pub(crate) fn begin_source_closure<E>(
         package_indices_by_key,
         acquired,
         dependency_request_count: 0,
-        pending: VecDeque::from([0]),
+        pending: VecDeque::from([0u32]),
     }
     .advance()
 }
@@ -239,7 +239,7 @@ impl SourceClosureTraversal {
             return Err(0);
         };
         let last_index = self.package_indices_by_key.len() - 1;
-        match self.packages[last_slot].key.cmp(target) {
+        match self.packages[last_slot as usize].key.cmp(target) {
             std::cmp::Ordering::Less => return Err(self.package_indices_by_key.len()),
             std::cmp::Ordering::Equal => return Ok(last_index),
             std::cmp::Ordering::Greater => {}
@@ -247,7 +247,7 @@ impl SourceClosureTraversal {
         if last_index == 0 {
             return Err(0);
         }
-        let first_slot = self.package_indices_by_key[0];
+        let first_slot = self.package_indices_by_key[0] as usize;
         match self.packages[first_slot].key.cmp(target) {
             std::cmp::Ordering::Greater => return Err(0),
             std::cmp::Ordering::Equal => return Ok(0),
@@ -257,7 +257,7 @@ impl SourceClosureTraversal {
             return Err(1);
         }
         match self.package_indices_by_key[1..last_index]
-            .binary_search_by(|&slot| self.packages[slot].key.cmp(target))
+            .binary_search_by(|&slot| self.packages[slot as usize].key.cmp(target))
         {
             Ok(offset) => Ok(offset + 1),
             Err(offset) => Err(offset + 1),
@@ -298,7 +298,8 @@ impl SourceClosureTraversal {
     }
 
     fn advance<E>(mut self) -> Result<SourceClosureStep, PackageSourceClosureResolutionError<E>> {
-        while let Some(requester_index) = self.pending.pop_front() {
+        while let Some(requester_u32) = self.pending.pop_front() {
+            let requester_index = requester_u32 as usize;
             let count = self.packages[requester_index]
                 .custody
                 .dependency_projections()
@@ -338,7 +339,7 @@ impl SourceClosureTraversal {
         let mut nodes = Vec::with_capacity(package_count);
         let mut custodies = Vec::with_capacity(package_count);
         for package_position in self.package_indices_by_key {
-            let package = package_slots[package_position]
+            let package = package_slots[package_position as usize]
                 .take()
                 .expect("package_indices_by_key references each accepted package once");
             let resolution = package.custody.resolution().clone();
@@ -429,6 +430,8 @@ impl RequesterResolution {
         debug_assert_eq!(purpose_offset, self.selected.len());
         let mut resolved = Vec::with_capacity(self.selected.len());
         let mut dependency_target_indices = Vec::with_capacity(self.selected.len());
+        let requester_u32 = u32::try_from(self.requester_index)
+            .expect("source closure requester index fits in u32");
         for selected in self.selected {
             let target = selected.custody.key().clone();
             resolved.push(ResolvedDependency::new(
@@ -438,15 +441,15 @@ impl RequesterResolution {
                 target.clone(),
             ));
             let origin = CustodyOrigin::Dependency {
-                requester_index: self.requester_index,
+                requester_index: requester_u32,
                 purpose: selected.purpose,
                 dependency_index: selected.dependency_index,
                 alias: selected.alias,
             };
-            let target_index = match self.traversal.lookup_package_slot(&target) {
+            let target_u32 = match self.traversal.lookup_package_slot(&target) {
                 Ok(order_index) => {
-                    let existing_index = self.traversal.package_indices_by_key[order_index];
-                    let package = &mut self.traversal.packages[existing_index];
+                    let existing_u32 = self.traversal.package_indices_by_key[order_index];
+                    let package = &mut self.traversal.packages[existing_u32 as usize];
                     if package.custody.semantically_equivalent(&selected.custody) {
                         package.primary_origins.push(origin);
                     } else if let Some(candidate) =
@@ -461,7 +464,7 @@ impl RequesterResolution {
                             origins: vec![origin],
                         });
                     }
-                    existing_index
+                    existing_u32
                 }
                 Err(insert_at) => {
                     if self.traversal.packages.len() >= self.traversal.limits.max_packages {
@@ -470,10 +473,11 @@ impl RequesterResolution {
                             limit: self.traversal.limits.max_packages,
                         });
                     }
-                    let new_index = self.traversal.packages.len();
+                    let new_u32 = u32::try_from(self.traversal.packages.len())
+                        .expect("source closure package index fits in u32");
                     self.traversal
                         .package_indices_by_key
-                        .insert(insert_at, new_index);
+                        .insert(insert_at, new_u32);
                     self.traversal.packages.push(AcceptedPackage {
                         key: target,
                         custody: selected.custody,
@@ -483,11 +487,11 @@ impl RequesterResolution {
                         primary_origins: vec![origin],
                         conflicting_custodies: Vec::new(),
                     });
-                    self.traversal.pending.push_back(new_index);
-                    new_index
+                    self.traversal.pending.push_back(new_u32);
+                    new_u32
                 }
             };
-            dependency_target_indices.push(target_index);
+            dependency_target_indices.push(target_u32);
         }
         let requester_package = &mut self.traversal.packages[self.requester_index];
         requester_package.dependencies = resolved;
@@ -500,12 +504,12 @@ fn collect_conflicts(
     root_index: usize,
     root: &PackageKey,
     packages: &[AcceptedPackage],
-    package_indices_by_key: &[usize],
+    package_indices_by_key: &[u32],
 ) -> Vec<PackageSourceClosureConflict> {
     package_indices_by_key
         .iter()
         .filter_map(|&package_position| {
-            let package = &packages[package_position];
+            let package = &packages[package_position as usize];
             if package.conflicting_custodies.is_empty() {
                 return None;
             }
@@ -554,9 +558,9 @@ fn paths_for_origin(
             dependency_index,
             alias,
         } => {
-            let requester = &packages[*requester_index].key;
-            let mut requester_paths =
-                paths_to_package(root_index, root, *requester_index, packages);
+            let requester_slot = *requester_index as usize;
+            let requester = &packages[requester_slot].key;
+            let mut requester_paths = paths_to_package(root_index, root, requester_slot, packages);
             for path in &mut requester_paths {
                 path.steps.push(DependencyRequestPathStep {
                     requester: requester.clone(),
@@ -626,11 +630,12 @@ fn collect_paths(
         current.dependencies.len(),
         current.dependency_target_indices.len()
     );
-    for (dependency, &next_index) in current
+    for (dependency, &next_u32) in current
         .dependencies
         .iter()
         .zip(&current.dependency_target_indices)
     {
+        let next_index = next_u32 as usize;
         if active[next_index] {
             continue;
         }

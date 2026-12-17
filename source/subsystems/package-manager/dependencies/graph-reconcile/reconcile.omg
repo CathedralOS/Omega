@@ -1419,3 +1419,275 @@ public machine extract_dependency_path(
     let target_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
     extract_dependency_path_at(pkg_count, edges, preds, root_position, target_position, out_steps)
 }
+
+// =========================================================================
+// Unbounded O(V + E) flat u32 Kahn cycle detection (`closure_has_cycle_csr`),
+// removing the 16-package / 32-edge fixed stack-array cap of `closure_has_cycle`.
+// =========================================================================
+
+machine zero_u32_slice_loop(
+    buf: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u32;
+            zero_u32_slice_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine resolve_edge_target_unbounded(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edge: ResolvedEdge
+) -> u64
+    requires pkg_count <= nodes.length
+{
+    transition edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
+        true -> edge.target_node_index,
+        false -> find_node_by_key_loop(nodes, 0u64, pkg_count, edge.target_key)
+    }
+}
+
+machine resolve_targets_and_indegrees_u32_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    edge_index: u64,
+    edge_count: u64,
+    edge_target_indices: @mutable [u32],
+    indegrees: @mutable [u32]
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
+    requires edge_count <= edges.length && edge_count <= edge_target_indices.length && edge_count <= 4294967295u64
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> true,
+        false -> {
+            let target_idx: u64 = resolve_edge_target_unbounded(nodes, pkg_count, edges[edge_index]);
+            transition target_idx < pkg_count {
+                false -> false,
+                true -> {
+                    let cur_deg: u32 = indegrees[target_idx];
+                    transition cur_deg < 4294967295u32 {
+                        false -> false,
+                        true -> {
+                            edge_target_indices[edge_index] = target_idx as u32;
+                            indegrees[target_idx] = cur_deg + 1u32;
+                            resolve_targets_and_indegrees_u32_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices, indegrees)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_zero_indegree_u32_loop(
+    indegrees: @[u32],
+    node_index: u64,
+    pkg_count: u64,
+    zero_indegree_queue: @mutable [u32],
+    queue_tail: u64
+) -> u64
+    requires pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && pkg_count <= 4294967295u64
+    requires node_index <= pkg_count && queue_tail <= node_index
+    ensures result <= pkg_count
+    terminates by pkg_count - node_index
+{
+    transition node_index >= pkg_count {
+        true -> queue_tail,
+        false -> {
+            transition indegrees[node_index] == 0u32 {
+                true -> {
+                    zero_indegree_queue[queue_tail] = node_index as u32;
+                    seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail + 1u64)
+                },
+                false -> seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail)
+            }
+        }
+    }
+}
+
+machine decrement_kahn_neighbors_u32_loop(
+    edge_target_indices: @[u32],
+    edge_start: u64,
+    edge_offset: u64,
+    edge_length: u64,
+    pkg_count: u64,
+    indegrees: @mutable [u32],
+    zero_indegree_queue: @mutable [u32],
+    queue_tail: u64
+) -> u64
+    requires pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && pkg_count <= 4294967295u64
+    requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
+    requires edge_offset <= edge_length && queue_tail <= pkg_count
+    ensures result <= pkg_count
+    terminates by edge_length - edge_offset
+{
+    transition edge_offset >= edge_length {
+        true -> queue_tail,
+        false -> {
+            let target_u32: u32 = edge_target_indices[edge_start + edge_offset];
+            let target_idx: u64 = target_u32 as u64;
+            transition target_idx < pkg_count {
+                false ->
+                    decrement_kahn_neighbors_u32_loop(
+                        edge_target_indices,
+                        edge_start,
+                        edge_offset + 1u64,
+                        edge_length,
+                        pkg_count,
+                        indegrees,
+                        zero_indegree_queue,
+                        queue_tail
+                    ),
+                true -> {
+                    let cur_deg: u32 = indegrees[target_idx];
+                    transition cur_deg > 0u32 {
+                        false ->
+                            decrement_kahn_neighbors_u32_loop(
+                                edge_target_indices,
+                                edge_start,
+                                edge_offset + 1u64,
+                                edge_length,
+                                pkg_count,
+                                indegrees,
+                                zero_indegree_queue,
+                                queue_tail
+                            ),
+                        true -> {
+                            let next_deg: u32 = cur_deg - 1u32;
+                            indegrees[target_idx] = next_deg;
+                            transition next_deg == 0u32 && queue_tail < pkg_count {
+                                true -> {
+                                    zero_indegree_queue[queue_tail] = target_u32;
+                                    decrement_kahn_neighbors_u32_loop(
+                                        edge_target_indices,
+                                        edge_start,
+                                        edge_offset + 1u64,
+                                        edge_length,
+                                        pkg_count,
+                                        indegrees,
+                                        zero_indegree_queue,
+                                        queue_tail + 1u64
+                                    )
+                                },
+                                false ->
+                                    decrement_kahn_neighbors_u32_loop(
+                                        edge_target_indices,
+                                        edge_start,
+                                        edge_offset + 1u64,
+                                        edge_length,
+                                        pkg_count,
+                                        indegrees,
+                                        zero_indegree_queue,
+                                        queue_tail
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine kahn_queue_u32_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edge_count: u64,
+    edge_target_indices: @[u32],
+    indegrees: @mutable [u32],
+    zero_indegree_queue: @mutable [u32],
+    queue_head: u64,
+    queue_tail: u64
+) -> u64
+    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length
+    requires pkg_count <= 4294967295u64 && edge_count <= edge_target_indices.length
+    requires queue_head <= pkg_count && queue_tail <= pkg_count
+    ensures result <= pkg_count
+    terminates by pkg_count - queue_head
+{
+    transition queue_head >= queue_tail || queue_head >= pkg_count {
+        true -> queue_head,
+        false -> {
+            let current_idx: u64 = zero_indegree_queue[queue_head] as u64;
+            transition current_idx < pkg_count {
+                false -> queue_head,
+                true -> {
+                    let edge_start: u64 = nodes[current_idx].edges_start;
+                    let edge_length: u64 = nodes[current_idx].edges_len;
+                    transition edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= edge_target_indices.length
+                            && edge_length <= edge_target_indices.length - edge_start {
+                        false -> queue_head,
+                        true -> {
+                            let next_tail: u64 = decrement_kahn_neighbors_u32_loop(
+                                edge_target_indices,
+                                edge_start,
+                                0u64,
+                                edge_length,
+                                pkg_count,
+                                indegrees,
+                                zero_indegree_queue,
+                                queue_tail
+                            );
+                            kahn_queue_u32_loop(nodes, pkg_count, edge_count, edge_target_indices, indegrees, zero_indegree_queue, queue_head + 1u64, next_tail)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-u32 Kahn cycle detection over `nodes[0..pkg_count]` and
+// `edges[0..edge_count]`. Returns `true` (fail closed) on any cycle, out-of-bounds
+// edge slice, unresolved target key, or undersized scratch buffer.
+public machine closure_has_cycle_csr(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    edge_count: u64,
+    indegrees: @mutable [u32],
+    edge_target_indices: @mutable [u32],
+    zero_indegree_queue: @mutable [u32]
+) -> bool {
+    transition pkg_count <= nodes.length && edge_count <= edges.length && pkg_count <= 4294967295u64 && edge_count <= 4294967295u64 && pkg_count <= indegrees.length
+            && pkg_count <= zero_indegree_queue.length && edge_count <= edge_target_indices.length {
+        false -> true,
+        true -> {
+            transition node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
+                false -> true,
+                true -> {
+                    zero_u32_slice_loop(indegrees, pkg_count, 0u64);
+                    transition resolve_targets_and_indegrees_u32_loop(nodes, pkg_count, edges, 0u64, edge_count, edge_target_indices, indegrees) {
+                        false -> true,
+                        true -> {
+                            let initial_tail: u64 = seed_zero_indegree_u32_loop(indegrees, 0u64, pkg_count, zero_indegree_queue, 0u64);
+                            let visited_count: u64 = kahn_queue_u32_loop(
+                                nodes,
+                                pkg_count,
+                                edge_count,
+                                edge_target_indices,
+                                indegrees,
+                                zero_indegree_queue,
+                                0u64,
+                                initial_tail
+                            );
+                            visited_count < pkg_count
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
