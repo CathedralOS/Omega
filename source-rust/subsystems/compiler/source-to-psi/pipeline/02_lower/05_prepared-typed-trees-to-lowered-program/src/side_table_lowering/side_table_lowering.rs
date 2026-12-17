@@ -1405,7 +1405,28 @@ fn lower_from_side_tables_internal(
             )
         })?
     } else {
-        context.machine_plans[0].machine_id
+        // Conformance members are planned to implement selected requirements.
+        // Only an authored free machine may become an implicit program entry.
+        context
+            .machine_plans
+            .iter()
+            .find_map(|plan| {
+                let context::MachineSource::Item(handle) = plan.source else {
+                    return None;
+                };
+                input
+                    .syntax
+                    .root_item_handles()
+                    .contains(&handle)
+                    .then_some(plan.machine_id)
+            })
+            .ok_or_else(|| {
+                refuse(
+                    entry_fallback,
+                    Construct::Machine,
+                    Unserved::Machine("no free machine available as a program entry"),
+                )
+            })?
     };
 
     let mut collected_calls = Vec::new();

@@ -2367,6 +2367,15 @@ fn collect_machine_refs_in_stmt(
                 collect_machine_refs_in_expr(context, subject, symbols, names, qualified);
             }
             for arm in &dispatch.arms {
+                for pattern in &arm.patterns {
+                    collect_machine_refs_in_pattern(
+                        context,
+                        pattern.pattern,
+                        symbols,
+                        names,
+                        qualified,
+                    );
+                }
                 if let TransitionGuardNode::When(expr) = arm.guard {
                     collect_machine_refs_in_expr(context, expr, symbols, names, qualified);
                 }
@@ -2381,6 +2390,30 @@ fn collect_machine_refs_in_stmt(
             }
         }
         _ => {}
+    }
+}
+
+fn collect_machine_refs_in_pattern(
+    context: &SideTableContext<'_>,
+    pattern: syntax_trees::expression::MatchPattern,
+    symbols: &mut Vec<u32>,
+    names: &mut Vec<String>,
+    qualified: &mut Vec<(String, String)>,
+) {
+    use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+    match pattern {
+        MatchPattern::Wildcard => {}
+        MatchPattern::Value(value) => {
+            collect_machine_refs_in_expr(context, value, symbols, names, qualified);
+        }
+        MatchPattern::Destructure(pattern) => {
+            for field in context.syntax.expressions.match_fields(pattern.fields) {
+                if let MatchFieldAction::Equal(value) = field.action {
+                    collect_machine_refs_in_expr(context, value, symbols, names, qualified);
+                }
+            }
+            collect_machine_refs_in_expr(context, pattern.guard, symbols, names, qualified);
+        }
     }
 }
 
@@ -2554,6 +2587,10 @@ fn collect_machine_refs_in_expr(
                 collect_machine_refs_in_expr(context, capture.subject, symbols, names, qualified);
             }
             for arm in context.syntax.expressions.match_arms(match_expr.arms) {
+                for &pattern in context.syntax.expressions.match_patterns(arm.patterns) {
+                    collect_machine_refs_in_pattern(context, pattern, symbols, names, qualified);
+                }
+                collect_machine_refs_in_expr(context, arm.guard, symbols, names, qualified);
                 collect_machine_refs_in_expr(context, arm.value, symbols, names, qualified);
             }
         }
