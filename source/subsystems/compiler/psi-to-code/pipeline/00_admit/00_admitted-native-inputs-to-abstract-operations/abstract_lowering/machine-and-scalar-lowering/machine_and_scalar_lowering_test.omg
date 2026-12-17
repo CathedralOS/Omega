@@ -286,3 +286,60 @@ machine test_ported_scalar_lowering_admission_rules()
     ) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_UNMATERIALIZABLE_WIDE_INT);
     assert_true(|machine_and_scalar_lowering|::classify_scalar_application_lowering(true, true, 8u32, 8u32, 99u8) == |machine_and_scalar_lowering|::SCALAR_APP_ERR_INVALID_VALUE_KIND);
 }
+
+machine test_calls_and_routing_operation_admission()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    // SelectMachine and CallMachine opened-package contracts.
+    assert_true(|machine_and_scalar_lowering|::admit_select_machine(true, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_select_machine(true, false));
+    assert_true(!|machine_and_scalar_lowering|::admit_select_machine(false, true));
+
+    assert_true(|machine_and_scalar_lowering|::admit_call_machine_opening(false, false) == |machine_and_scalar_lowering|::CALL_OPENING_NONE);
+    assert_true(|machine_and_scalar_lowering|::admit_call_machine_opening(true, true) == |machine_and_scalar_lowering|::CALL_OPENING_ADMITTED);
+    assert_true(|machine_and_scalar_lowering|::admit_call_machine_opening(true, false) == |machine_and_scalar_lowering|::CALL_OPENING_ERR_UNSUPPORTED_DISPATCH);
+
+    // Call operation result kinds.
+    assert_true(|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_MACHINE,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL
+    ));
+    assert_true(|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_UNIT,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_UNIT,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR
+    ));
+    assert_true(|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_STRUCTURAL,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_STRUCTURAL,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT
+    ));
+    assert_true(|machine_and_scalar_lowering|::admit_call_operation_result(
+        |machine_and_scalar_lowering|::CALL_KIND_SCALAR,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_call_operation_result(99u8, |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT));
+    assert_true(!|machine_and_scalar_lowering|::admit_call_operation_result(|machine_and_scalar_lowering|::CALL_KIND_BOUNDARY, 99u8));
+
+    // ByteSequenceRead (u8/u32/u64), field read (u8), length queries (u64), EstablishElementView, predicates.
+    assert_true(|machine_and_scalar_lowering|::admit_byte_sequence_read_result(true, false, 8u32));
+    assert_true(|machine_and_scalar_lowering|::admit_byte_sequence_read_result(true, false, 32u32));
+    assert_true(|machine_and_scalar_lowering|::admit_byte_sequence_read_result(true, false, 64u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_byte_sequence_read_result(true, false, 16u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_byte_sequence_read_result(true, true, 64u32));
+    assert_true(|machine_and_scalar_lowering|::admit_byte_sequence_field_read_result(true, false, 8u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_byte_sequence_field_read_result(true, false, 32u32));
+    assert_true(|machine_and_scalar_lowering|::admit_length_query_result(true, false, 64u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_length_query_result(false, false, 64u32));
+    assert_true(|machine_and_scalar_lowering|::admit_element_view_establishment(true, 42u64, 42u64));
+    assert_true(!|machine_and_scalar_lowering|::admit_element_view_establishment(true, 42u64, 43u64));
+    assert_true(|machine_and_scalar_lowering|::admit_boolean_predicate_result(true, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_boolean_predicate_result(true, false));
+}
