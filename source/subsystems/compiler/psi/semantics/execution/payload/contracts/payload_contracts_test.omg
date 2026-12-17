@@ -2,6 +2,7 @@
 
 use predicates.omg as preds;
 use scalar_contracts.omg as sc;
+use payload_contracts_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadContractsTests {
     machine run()
@@ -201,4 +202,19 @@ public machine scalar_contracts_postconditions_and_types_test()
     assert_true(!|sc|::can_record_stored_postcondition(false, true, true, true, true, true, true));
     assert_true(|sc|::case_payload_field_is_valid_scalar(false, true));
     assert_true(!|sc|::case_payload_field_is_valid_scalar(true, true));
+}
+
+public machine test_wired_all_payload_contracts_entrypoints()
+    satisfies PsiSemanticsPayloadContractsTests::run
+    crashes? Trap
+{
+    let empty_missing: [|preds|::MissingReqRow; 0] = [];
+    assert_true(|entrypoints|::payload_contracts_classify_introduction_predicate(false, @empty_missing[..]) == |preds|::INTRO_NONE);
+
+    let uniq_ids: [u32; 2] = [1u32, 2u32];
+    let dup_ids: [u32; 2] = [2u32, 2u32];
+    assert_true(|entrypoints|::payload_contracts_binding_ids_are_unique(@uniq_ids[..]));
+    assert_true(!|entrypoints|::payload_contracts_binding_ids_are_unique(@dup_ids[..]));
+    assert_true(|entrypoints|::payload_contracts_case_payload_field_is_valid_scalar(false, true));
+    assert_true(!|entrypoints|::payload_contracts_case_payload_field_is_valid_scalar(true, true));
 }

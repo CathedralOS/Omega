@@ -1,5 +1,6 @@
 use evaluation_scope.omg as es;
 use evaluation_crashes.omg as ec;
+use evaluation_scope_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsEvaluationScopeTests {
     machine run()
@@ -215,4 +216,21 @@ public machine exclude_failure_routes_admission_test()
     let alts_unres: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_UNRESOLVED }];
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_truth[..]) == |ec|::CRASH_ERR_ROUTE_CAN_OCCUR);
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_unres[..]) == |ec|::CRASH_ERR_ROUTE_UNRESOLVED);
+}
+
+public machine test_wired_all_evaluation_scope_entrypoints()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+{
+    let empty_rows: [|ec|::CallableBodyRow; 0] = [];
+    let body_res: |ec|::UniqueBodyLookup = |entrypoints|::evaluation_scope_require_unique_emitted_body(@empty_rows[..], 0u64, 1u32);
+    expect(body_res.status == |ec|::BODY_ERR_MISSING_OR_NON_MACHINE);
+
+    let empty_buckets: [|ec|::CrashRouteBucketRow; 0] = [];
+    let empty_alts: [|ec|::CrashRouteGuardRow; 0] = [];
+    expect(|entrypoints|::evaluation_scope_exclude_failure_routes(@empty_buckets[..], 0u64, @empty_alts[..]) == |ec|::CRASH_OK);
+
+    let empty_headers: [|es|::CompilerEvaluationFactRow; 0] = [];
+    let hdr_res: |es|::HeaderLookupResult = |entrypoints|::evaluation_scope_lookup_header(@empty_headers[..], 0u64, 1u32, true);
+    expect(hdr_res.status == |es|::HEADER_ERR_MISSING);
 }

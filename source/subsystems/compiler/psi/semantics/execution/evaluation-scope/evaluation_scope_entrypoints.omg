@@ -1,0 +1,37 @@
+// Canonical package entrypoint facade for evaluation-scope.
+// Wires evaluation_crashes and evaluation_scope through one package boundary.
+
+use evaluation_crashes.omg as crashes;
+use evaluation_scope.omg as scope;
+
+public machine evaluation_scope_require_unique_emitted_body(
+    rows: @[|crashes|::CallableBodyRow],
+    len: u64,
+    root_decl: u32
+) -> |
+    crashes|::UniqueBodyLookup
+    requires len <= rows.length
+{
+    |crashes|::require_unique_emitted_body(rows, len, root_decl)
+}
+
+public machine evaluation_scope_exclude_failure_routes(
+    buckets: @[|crashes|::CrashRouteBucketRow],
+    buckets_len: u64,
+    alts: @[|crashes|::CrashRouteGuardRow]
+) -> u8
+    requires buckets_len <= buckets.length
+{
+    |crashes|::exclude_failure_routes(buckets, buckets_len, alts)
+}
+
+public machine evaluation_scope_lookup_header(
+    headers: @[|scope|::CompilerEvaluationFactRow],
+    headers_len: u64,
+    decl_id: u32,
+    require_no_refusal: bool
+) -> |scope|::HeaderLookupResult
+    requires headers_len <= headers.length
+{
+    |scope|::lookup_evaluation_header(headers, headers_len, decl_id, require_no_refusal)
+}

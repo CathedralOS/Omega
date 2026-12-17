@@ -1,5 +1,6 @@
 use reference_views.omg as rv;
 use entry_values.omg as ev;
+use reference_views_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsReferenceViewsTests {
     machine run()
@@ -121,4 +122,21 @@ public machine entry_values_selection_qualifications_and_accessor_boundary_test(
 
     expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
     expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
+}
+
+public machine test_wired_all_reference_views_entrypoints()
+    satisfies PsiSemanticsReferenceViewsTests::run
+    crashes? Trap
+{
+    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
+    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
+
+    let shape: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
+        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 1u32,
+        byte_capacity: 8u64,
+        access: |rv|::RV_ACCESS_SHARED
+    };
+    expect(|entrypoints|::reference_views_descriptor_declared_access(shape) == |rv|::RV_ACCESS_SHARED);
+    expect(|entrypoints|::reference_views_descriptor_geometry_matches(shape, shape));
 }

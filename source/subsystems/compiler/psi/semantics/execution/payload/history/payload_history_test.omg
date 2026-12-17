@@ -1,5 +1,6 @@
 use history.omg as hist;
 use contract_at_cut.omg as cut;
+use payload_history_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadHistoryTests {
     machine run()
@@ -172,4 +173,22 @@ public machine test_call_restorations_flat_table()
     assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p15, 64u64, 18446744073709551614u64));
     let h15_after: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p15);
     assert_true(h15_after.found && h15_after.restored_qual_mask == 24u64 && h15_after.row_count == 2u64);
+}
+
+public machine test_wired_all_payload_history_entrypoints()
+    satisfies PsiSemanticsPayloadHistoryTests::run
+    crashes? Trap
+{
+    let q: |cut|::CallEffectQuery = |cut|::CallEffectQuery {
+        has_exact_writes: true,
+        typed_memory: true,
+        is_direct_machine_call: true,
+        is_read_only_boundary_call: false,
+        all_providers_effectless: false
+    };
+    assert_true(|entrypoints|::payload_history_classify_call_write_effect(q) == |cut|::EFFECT_EXACT_WRITES);
+    assert_true(!|entrypoints|::payload_history_should_skip_derivation(false, false, false));
+
+    let slot: |hist|::ContractSlot = |entrypoints|::payload_history_empty_slot();
+    assert_true(!slot.present);
 }

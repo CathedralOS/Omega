@@ -2,6 +2,7 @@
 
 use entry.omg as ent;
 use order.omg as ord;
+use payload_entry_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadEntryTests {
     machine run()
@@ -256,4 +257,19 @@ public machine entry_propositional_prover_test()
 
     let req_pair: [u64; 2] = [1u64, 2u64];
     assert_true(|ent|::prove_propositional_goal(@nodes[..], @req_pair[..], 4u64) == |ent|::RULE_CONJ_INTRO);
+}
+
+public machine test_wired_all_payload_entry_entrypoints()
+    satisfies PsiSemanticsPayloadEntryTests::run
+    crashes? Trap
+{
+    let empty_work: |ent|::EntryWorkItem = |entrypoints|::payload_entry_empty_work_item();
+    assert_true(empty_work.carrier == 0u64 && empty_work.depth == 0u64);
+
+    let empty_domains: [|ent|::EntryDomainRow; 0] = [];
+    assert_true(!|entrypoints|::payload_entry_has_eligible_open_domain(@empty_domains[..]));
+
+    assert_true(|entrypoints|::payload_entry_can_apply_discreteness(|ord|::REL_LT, |ord|::REL_LE));
+    let ep: |ord|::EndpointDecision = |entrypoints|::payload_entry_replace_endpoint_decision(7u64, 7u64);
+    assert_true(ep.unchanged);
 }

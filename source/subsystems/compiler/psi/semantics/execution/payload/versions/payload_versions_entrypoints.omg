@@ -1,0 +1,31 @@
+// Canonical package entrypoint facade for payload/versions.
+// Wires scalar_captures and versions through one package boundary.
+
+use scalar_captures.omg;
+use versions.omg;
+
+public machine payload_versions_classify_resident_value_transfer(
+    is_transfer_op: bool,
+    step_may_escape: bool,
+    has_storage_derivation_hit: bool
+) -> u8 {
+    |scalar_captures|::classify_resident_value_transfer(is_transfer_op, step_may_escape, has_storage_derivation_hit)
+}
+
+public machine payload_versions_bind_direct_scalar_arrivals(
+    types: @[|scalar_captures|::ValueTypeEntry],
+    formals: @[|scalar_captures|::ValueTypeEntry],
+    actuals: @[u64],
+    out: @mutable [|scalar_captures|::CapturedOperandRow]
+) -> |scalar_captures|::CaptureBuildResult
+    ensures result.count <= out.length
+{
+    |scalar_captures|::bind_direct_scalar_arrivals(types, formals, actuals, out)
+}
+
+public machine payload_versions_edge_mask_contains(
+    edge_mask: @[u64],
+    edge_id: u64
+) -> bool {
+    |versions|::edge_mask_contains(edge_mask, edge_id)
+}

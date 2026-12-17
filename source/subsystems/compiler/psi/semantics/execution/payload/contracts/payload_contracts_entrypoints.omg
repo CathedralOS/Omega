@@ -1,0 +1,33 @@
+// Canonical package entrypoint facade for payload/contracts.
+// Wires predicates and scalar_contracts through one package boundary.
+
+use predicates.omg;
+use scalar_contracts.omg;
+
+public machine payload_contracts_classify_introduction_predicate(
+    has_domain_predicate: bool,
+    missing_rows: @[|predicates|::MissingReqRow]
+) -> u8 {
+    |predicates|::classify_introduction_predicate(has_domain_predicate, missing_rows)
+}
+
+public machine payload_contracts_closure_may_change(
+    quals: @[u32],
+    domains: @[|predicates|::DomainCandidateRow],
+    carrier: u32
+) -> bool {
+    |predicates|::closure_may_change(quals, domains, carrier)
+}
+
+public machine payload_contracts_binding_ids_are_unique(
+    ids: @[u32]
+) -> bool {
+    |scalar_contracts|::binding_ids_are_unique(ids)
+}
+
+public machine payload_contracts_case_payload_field_is_valid_scalar(
+    is_erased: bool,
+    is_scalar: bool
+) -> bool {
+    |scalar_contracts|::case_payload_field_is_valid_scalar(is_erased, is_scalar)
+}
