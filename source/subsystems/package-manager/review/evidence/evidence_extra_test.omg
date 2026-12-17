@@ -8,6 +8,10 @@ use recovery/recovery_calling_and_clauses.omg as rcc;
 use recovery/recovery_policy_components.omg as rpc;
 use encoding/record_contracts_and_expressions.omg as rce;
 use encoding/record_policy_records_and_signatures.omg as rps;
+use encoding/framing_and_operator_policy.omg as fop;
+use encoding/policy_rows.omg as pr;
+use validation/permission_acceptance.omg as pa;
+use validation/public_and_callable_validation.omg as pcv;
 use evidence_entrypoints.omg as ee;
 
 public trait EvidenceExtraTests {
@@ -840,4 +844,62 @@ public machine test_wired_review_evidence_subpackages()
     // 18. validation/signature_and_declaration_validation
     assert_true(|ee|::ev_val_sig_matches_lifetime_partition(@pub_args_ok[..], @norm_part[..]));
     assert_true(!|ee|::ev_val_sig_matches_lifetime_partition(@pub_args_bad[..], @norm_part[..]));
+}
+
+public machine test_wired_all_direct_review_evidence_modules()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    assert_true(|ee|::ev_dir_is_power_of_two_u64(16u64));
+    assert_true(!|ee|::ev_dir_is_power_of_two_u64(12u64));
+    let w: |enc|::PolicyBinaryWriter = |ee|::ev_dir_writer_new(64u64, 8u64);
+    assert_true(w.byte_offset == 0u64);
+    assert_true(|ee|::ev_dir_selected_provider_policy_magic().length > 0u64);
+    let rinit: |fop|::ReaderInitResult = |ee|::ev_dir_policy_reader_init(
+        8u64,
+        |fop|::PolicyRecoveryLimits {
+            maximum_bytes: 64u64,
+            maximum_field_bytes: 32u64,
+            maximum_sequence_elements: 16u64,
+            maximum_owned_bytes: 64u64,
+            maximum_depth: 8u64
+        }
+    );
+    assert_true(rinit.status == |fop|::REC_OK);
+    assert_true(|ee|::ev_dir_row_kind_requires_runtime_consent(|pr|::ROW_KIND_TERMINAL_PERMISSION));
+    assert_true(!|ee|::ev_dir_row_kind_requires_runtime_consent(|pr|::ROW_KIND_HEADER));
+    assert_true(|ee|::ev_dir_primitive_is_integer(|rce|::PRIMITIVE_U64));
+    assert_true(!|ee|::ev_dir_primitive_is_integer(|rce|::PRIMITIVE_BOOL));
+    assert_true(|ee|::ev_dir_is_power_of_two_u32(8u32));
+    assert_true(!|ee|::ev_dir_is_power_of_two_u32(6u32));
+    let valid_lbl: [u8; 3] = [97u8, 98u8, 99u8];
+    let empty_lbl: [u8; 0] = [];
+    assert_true(|ee|::ev_dir_label_is_valid(@valid_lbl[..]));
+    assert_true(!|ee|::ev_dir_label_is_valid(@empty_lbl[..]));
+    let lim: |reader|::PackagePolicyRecoveryLimits = |ee|::ev_dir_recovery_limits_default();
+    let rec_init: |reader|::ReaderInitResult = |reader|::reader_init(33u64, lim);
+    mutable rr: |reader|::PolicyRecoveryReader = rec_init.reader;
+    mutable owner_bytes: [u8; 33];
+    owner_bytes[0u64] = |enc|::NOMINAL_OWNER_PACKAGE;
+    let dec_owner: |rcc|::DecodedNominalIdentity = |ee|::ev_dir_recover_nominal_owner(@mutable rr, @owner_bytes[..]);
+    assert_true(dec_owner.status == |reader|::REC_OK && dec_owner.identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE);
+    assert_true(|ee|::ev_dir_component_envelope_magic(|rpc|::COMPONENT_BASELINE).length > 0u64);
+    let pool: [u64; 3] = [10u64, 20u64, 30u64];
+    assert_true(|ee|::ev_dir_binary_search_u64_slice(@pool[..], 0u64, 3u64, 20u64));
+    assert_true(!|ee|::ev_dir_binary_search_u64_slice(@pool[..], 0u64, 3u64, 25u64));
+    let key_pool: [u8; 3] = [107u8, 101u8, 121u8];
+    let row: |pr|::PackagePolicyRow = |pr|::PackagePolicyRow {
+        key_bytes: |pr|::TextRange { start: 0u64, len: 3u64 },
+        canonical_text: |pr|::TextRange { start: 0u64, len: 3u64 },
+        kind: |pr|::ROW_KIND_TERMINAL_PERMISSION,
+        initial_requires_decision: true,
+        audit_recommended_when_present: false
+    };
+    let acc: |pa|::AcceptedEntryResult = |ee|::ev_dir_policy_row_accepted_entry(row, @key_pool[..]);
+    assert_true(acc.valid);
+    assert_true(|ee|::ev_dir_matches_owner(0u8, 42u64, true, 42u64));
+    assert_true(!|ee|::ev_dir_matches_owner(0u8, 42u64, true, 43u64));
+    let guards: [|pcv|::CrashGuardSummary; 1] = [|pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_TRUTH, expr_order_key: 0u64 }];
+    assert_true(|ee|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 1u64));
+    assert_true(!|ee|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 0u64));
 }
