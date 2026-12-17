@@ -6,6 +6,7 @@ use selected_instructions::{
 
 const ADMITTED_INLINE_BITS: usize = 256;
 const ADMITTED_OVERFLOW_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -16,7 +17,7 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 struct AdmittedBlockSet {
     inline_words: [u64; 4],
     overflow_entries: Vec<SelectedBlockId>,
-    overflow_slots: Option<Box<[Option<usize>]>>,
+    overflow_slots: Option<Box<[u32]>>,
 }
 
 impl AdmittedBlockSet {
@@ -30,13 +31,16 @@ impl AdmittedBlockSet {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
-            if self.overflow_entries[entry_index] == block {
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return false;
+            }
+            if self.overflow_entries[entry_slot as usize] == block {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn insert(&mut self, block: SelectedBlockId) {
@@ -67,29 +71,41 @@ impl AdmittedBlockSet {
         let slot_count = (self.overflow_entries.len() * 2)
             .next_power_of_two()
             .max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &entry_block) in self.overflow_entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("admitted block set exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "admitted block set exceeded u32 index limit"
+            );
             let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.overflow_slots = Some(slots);
     }
 
     fn place_overflow_slot(&mut self, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("admitted block set exceeded u32 index limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "admitted block set exceeded u32 index limit"
+        );
         let block_hash = hash_block_id(self.overflow_entries[entry_index]);
         let Some(slots) = self.overflow_slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (block_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 }
 
