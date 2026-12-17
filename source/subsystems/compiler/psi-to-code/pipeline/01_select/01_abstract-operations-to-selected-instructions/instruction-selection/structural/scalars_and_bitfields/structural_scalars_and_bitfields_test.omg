@@ -3,6 +3,7 @@ use fragmented_and_scalar_lowering.omg as fsl;
 use packed_f32x8_lowering.omg as pf8;
 use packed_int256_lowering.omg as pi256;
 use packed_primitive_map_lowering.omg as ppm;
+use packed_integer_lowering.omg as pi128;
 
 public trait StructuralScalarsAndBitfieldsTests {
     machine run()
@@ -1278,4 +1279,693 @@ public machine test_packed_primitive_map_and_vector_consumer_admission()
             crash Trap;
         }
     };
+}
+
+machine mk_pi128_aux_keys(
+) -> |pi128|::Packed128AuxKeys {
+    |pi128|::Packed128AuxKeys {
+        address_offset: 201u32,
+        frame_address: 202u32,
+        copy_i64: 203u32,
+        gpr_store: 204u32,
+        packed_load_128: 205u32,
+        packed_load_64_zext: 206u32,
+        packed_load_32_zext: 207u32,
+        packed_store_128: 208u32,
+        packed_store_64: 209u32,
+        packed_store_32: 210u32,
+        packed_to_gpr64: 211u32,
+        packed_high_to_gpr64: 212u32,
+        aes_encrypt_round: 213u32,
+        aes_encrypt_last_round: 214u32,
+        aes_decrypt_round: 215u32,
+        aes_decrypt_last_round: 216u32,
+        sha256_rounds2: 217u32,
+        sha256_message1: 218u32,
+        sha256_message2: 219u32
+    }
+}
+
+machine mk_pi128_state(
+    arch: |sc|::TargetArchKind,
+    aes_ni: bool,
+    sha_ni: bool
+) -> |pi128|::Packed128State {
+    |pi128|::Packed128State {
+        arch: arch,
+        x86_aes_ni: aes_ni,
+        x86_sha_ni: sha_ni,
+        aux: mk_pi128_aux_keys(),
+        next_vreg: 300u32,
+        vreg_len: 0u64,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        vec_len: 0u64,
+        frag_len: 0u64
+    }
+}
+
+machine mk_crypto_arg(
+    place: u64,
+    ptr_vreg: u32,
+    offset: u32,
+    lane_type: |pi128|::CryptoLaneTypeDesc
+) -> |pi128|::CryptoCallArg {
+    |pi128|::CryptoCallArg {
+        is_structural: true,
+        access: |pf8|::ACCESS_SHARED_BORROW,
+        indices_empty: true,
+        place: place,
+        lane_type: lane_type,
+        has_pointer: true,
+        pointer_vreg: ptr_vreg,
+        projected_byte_offset: offset
+    }
+}
+
+machine mk_pi128_arg(
+    place: u64,
+    ptr_vreg: u32,
+    bytes: u32,
+    offset: u32
+) -> |pi128|::Packed128ArgSpec {
+    |pi128|::Packed128ArgSpec {
+        access: |pf8|::ACCESS_SHARED_BORROW,
+        place: place,
+        path_empty: offset == 0u32,
+        type_ok: true,
+        byte_size: bytes,
+        has_pointer: true,
+        pointer_vreg: ptr_vreg,
+        projected_byte_offset: offset
+    }
+}
+
+public machine test_packed_integer_crypto_rounds_and_route_dispatch()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    // 1. classify_packed_route covers f32x8, int256, 128-bit, legacy ids 3..7, and out-of-range.
+    match |pi128|::classify_packed_route(|ppm|::OP_ADD_F32X8) {
+        |pi128|::PackedDispatchRoute::RouteF32x8 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pi128|::classify_packed_route(|ppm|::OP_WRAPPING_ADD_I16X16) {
+        |pi128|::PackedDispatchRoute::RouteInt256 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pi128|::classify_packed_route(|ppm|::OP_WRAPPING_ADD_I16X8) {
+        |pi128|::PackedDispatchRoute::Route128 -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pi128|::classify_packed_route(3u64) {
+        |pi128|::PackedDispatchRoute::RouteInvalid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pi128|::classify_packed_route(|ppm|::NO_PRIMITIVE) {
+        |pi128|::PackedDispatchRoute::RouteInvalid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2. crypto_lane_record positive & negative twins.
+    let u8x16_desc: |pi128|::CryptoLaneTypeDesc = |pi128|::CryptoLaneTypeDesc {
+        is_single_field_record: true,
+        field_is_fixed_array: true,
+        array_len: 16u64,
+        elem_is_unsigned_int: true,
+        elem_bits: 8u16,
+        byte_size: 16u32,
+        alignment: 16u32
+    };
+    let u32x4_desc: |pi128|::CryptoLaneTypeDesc = |pi128|::CryptoLaneTypeDesc {
+        is_single_field_record: true,
+        field_is_fixed_array: true,
+        array_len: 4u64,
+        elem_is_unsigned_int: true,
+        elem_bits: 32u16,
+        byte_size: 16u32,
+        alignment: 16u32
+    };
+    assert_true(|pi128|::crypto_lane_record(u8x16_desc, 8u16));
+    assert_true(|pi128|::crypto_lane_record(u32x4_desc, 32u16));
+    assert_true(!|pi128|::crypto_lane_record(u8x16_desc, 32u16));
+    assert_true(!|pi128|::crypto_lane_record(u32x4_desc, 8u16));
+    assert_true(!|pi128|::crypto_lane_record(u8x16_desc, 16u16));
+    mutable bad_desc: |pi128|::CryptoLaneTypeDesc = u8x16_desc;
+    bad_desc.is_single_field_record = false;
+    assert_true(!|pi128|::crypto_lane_record(bad_desc, 8u16));
+    bad_desc.is_single_field_record = true;
+    bad_desc.byte_size = 32u32;
+    assert_true(!|pi128|::crypto_lane_record(bad_desc, 8u16));
+
+    // 3. emit_checked_crypto_round: AES-NI 2-arg round with projected offset on arg0.
+    mutable st: |pi128|::Packed128State = mk_pi128_state(|sc|::TargetArchKind::X86_64, true, true);
+    mutable vregs: [|pf8|::PackedVreg; 32];
+    mutable insts: [|pi128|::Packed128Inst; 32];
+    mutable fps: [|fsl|::EmittedFootprint; 32];
+    mutable slots: [|fsl|::EmittedLocalSlot; 16];
+    mutable ptrs: [|fsl|::EmittedPointer; 16];
+    ptrs[0u64] = |fsl|::EmittedPointer { place: 10u64, vreg: 50u32 };
+    ptrs[1u64] = |fsl|::EmittedPointer { place: 11u64, vreg: 51u32 };
+    ptrs[2u64] = |fsl|::EmittedPointer { place: 12u64, vreg: 52u32 };
+    st.ptr_len = 3u64;
+
+    mutable rounds: [|pi128|::CryptoRoundEntry; 2];
+    rounds[0u64] = |pi128|::CryptoRoundEntry {
+        machine_id: 9001u64,
+        round: |pi128|::CryptoRoundKind::AesEncrypt
+    };
+    rounds[1u64] = |pi128|::CryptoRoundEntry {
+        machine_id: 9002u64,
+        round: |pi128|::CryptoRoundKind::Sha256Rounds2
+    };
+
+    mutable aes_call: |pi128|::CryptoCallSpec = |pi128|::CryptoCallSpec {
+        operation: 77u64,
+        has_machine: true,
+        machine_id: 9001u64,
+        is_authored: true,
+        has_suspension_crossing: false,
+        has_claim_transfers: false,
+        has_requirement_obligations: false,
+        has_crash_continuations: false,
+        has_access_bindings: false,
+        has_structural_result: true,
+        result_place: 20u64,
+        result_lane_type: u8x16_desc,
+        arg_count: 2u8,
+        arg0: mk_crypto_arg(10u64, 50u32, 16u32, u8x16_desc),
+        arg1: mk_crypto_arg(11u64, 51u32, 0u32, u8x16_desc),
+        arg2: mk_crypto_arg(12u64, 52u32, 0u32, u8x16_desc)
+    };
+    let r_aes: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        aes_call
+    );
+    // Expect AddressOffset(16) + FrameAddress(slot 0) + PackedAesEncryptRound(op_count=3), 3 footprints (2 ReadPlace + 1 WritePlaceStructural), 1 slot, 4 ptrs.
+    assert_true(r_aes.status == |pf8|::PF_OK && r_aes.matched);
+    assert_true(st.inst_len == 3u64 && st.fp_len == 3u64 && st.slot_len == 1u64 && st.ptr_len == 4u64);
+    assert_true(insts[0u64].kind == |pi128|::SK_ADDRESS_OFFSET && insts[0u64].imm_u32 == 16u32);
+    assert_true(insts[1u64].kind == |pi128|::SK_FRAME_ADDRESS);
+    assert_true(insts[2u64].kind == |pi128|::SK_PACKED_AES_ENCRYPT_ROUND && insts[2u64].op_count == 3u8);
+    assert_true(fps[0u64].role == |fsl|::FP_READ_PLACE && fps[0u64].byte_offset == 16u32 && fps[0u64].byte_count == 16u32);
+    assert_true(fps[1u64].role == |fsl|::FP_READ_PLACE && fps[1u64].byte_offset == 0u32);
+    assert_true(fps[2u64].role == |fsl|::FP_WRITE_PLACE_STRUCTURAL && fps[2u64].place == 20u64);
+    assert_true(ptrs[3u64].place == 20u64 && ptrs[3u64].vreg == insts[2u64].op2);
+
+    // 4. SHA-NI 3-arg Sha256Rounds2 emits op_count == 4 (3 inputs + dst).
+    st = mk_pi128_state(|sc|::TargetArchKind::X86_64, true, true);
+    st.ptr_len = 3u64;
+    let sha_call: |pi128|::CryptoCallSpec = |pi128|::CryptoCallSpec {
+        operation: 78u64,
+        has_machine: true,
+        machine_id: 9002u64,
+        is_authored: true,
+        has_suspension_crossing: false,
+        has_claim_transfers: false,
+        has_requirement_obligations: false,
+        has_crash_continuations: false,
+        has_access_bindings: false,
+        has_structural_result: true,
+        result_place: 21u64,
+        result_lane_type: u32x4_desc,
+        arg_count: 3u8,
+        arg0: mk_crypto_arg(10u64, 50u32, 0u32, u32x4_desc),
+        arg1: mk_crypto_arg(11u64, 51u32, 0u32, u32x4_desc),
+        arg2: mk_crypto_arg(12u64, 52u32, 0u32, u32x4_desc)
+    };
+    let r_sha: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        sha_call
+    );
+    assert_true(r_sha.status == |pf8|::PF_OK && r_sha.matched);
+    assert_true(st.inst_len == 2u64 && insts[1u64].kind == |pi128|::SK_PACKED_SHA256_ROUNDS2 && insts[1u64].op_count == 4u8);
+    assert_true(st.fp_len == 4u64);
+
+    // 5. Negative twins: feature disabled, suspension crossing, missing pointer -> non-match (PF_OK, matched=false); missing constraint key -> PF_ERR_INVALID.
+    st.x86_aes_ni = false;
+    let r_no_feat: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        aes_call
+    );
+    assert_true(r_no_feat.status == |pf8|::PF_OK && !r_no_feat.matched);
+
+    st.x86_aes_ni = true;
+    aes_call.has_suspension_crossing = true;
+    let r_susp: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        aes_call
+    );
+    assert_true(r_susp.status == |pf8|::PF_OK && !r_susp.matched);
+    aes_call.has_suspension_crossing = false;
+
+    aes_call.arg1.place = 999u64;
+    let r_no_ptr: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        aes_call
+    );
+    assert_true(r_no_ptr.status == |pf8|::PF_OK && !r_no_ptr.matched);
+    aes_call.arg1.place = 11u64;
+
+    st.aux.aes_encrypt_round = 0u32;
+    let r_no_key: |pi128|::CryptoEmitResult = |pi128|::emit_checked_crypto_round(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @rounds[..],
+        aes_call
+    );
+    assert_true(r_no_key.status == |pf8|::PF_ERR_INVALID && !r_no_key.matched);
+}
+
+public machine test_packed_integer_128_register_gpr_vector_and_memory_paths()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    mutable mem_keys: [u32; 140];
+    mutable reg_keys: [u32; 128];
+    fill_sem_keys_loop(@mutable mem_keys[..], 0u64);
+    fill_sem_keys_loop(@mutable reg_keys[..], 0u64);
+
+    let general_lanes: [u8; 8] = [0u8, 2u8, 4u8, 6u8, 1u8, 3u8, 5u8, 7u8];
+
+    mutable vregs: [|pf8|::PackedVreg; 64];
+    mutable insts: [|pi128|::Packed128Inst; 64];
+    mutable fps: [|fsl|::EmittedFootprint; 32];
+    mutable slots: [|fsl|::EmittedLocalSlot; 16];
+    mutable ptrs: [|fsl|::EmittedPointer; 16];
+    mutable vecs: [|pi128|::PackedVectorEntry; 16];
+    mutable frags: [|pi128|::PackedTransportFragment; 16];
+
+    // 1. Path A3 (local_vector_only) + chained vector consumer with zero spill and zero reload for vec operand.
+    mutable st: |pi128|::Packed128State = mk_pi128_state(|sc|::TargetArchKind::X86_64, true, true);
+    let row_add_vec: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 10u64,
+        op_id: |ppm|::OP_WRAPPING_ADD_I16X8,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 30u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: true,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_vec: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_add_vec
+    );
+    // Expect 2 PackedLoad128 + 1 PackedAddI16x8Reg, 0 slots, 0 ptrs, 1 vec entry for place 30.
+    assert_true(s_vec == |pf8|::PF_OK && st.inst_len == 3u64 && st.slot_len == 0u64 && st.ptr_len == 0u64 && st.vec_len == 1u64);
+    assert_true(insts[0u64].kind == |pi128|::SK_PACKED_LOAD_128 && insts[1u64].kind == |pi128|::SK_PACKED_LOAD_128);
+    assert_true(insts[2u64].kind == |ppm|::SK_PACKED_ADD_I16X8_REG);
+    assert_true(vecs[0u64].place == 30u64 && vecs[0u64].vreg == insts[2u64].op2 && vecs[0u64].byte_size == 16u32);
+
+    // Second consumer reads place 30 directly from `vecs` and returns in GPRs (Path A2, 16B -> 2x8B frags).
+    let row_gpr16: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 11u64,
+        op_id: 1u64,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 31u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: true,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(30u64, 0u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_gpr16: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_gpr16
+    );
+    // Only 1 PackedLoad128 (for arg1) + PackedSubI16x8Reg + PackedToGpr64 + PackedHighToGpr64 (4 new insts -> total 7), 2 frags (0..8, 8..8), 0 slots.
+    assert_true(s_gpr16 == |pf8|::PF_OK && st.inst_len == 7u64 && st.slot_len == 0u64 && st.frag_len == 2u64);
+    assert_true(insts[3u64].kind == |pi128|::SK_PACKED_LOAD_128);
+    assert_true(insts[4u64].kind == |ppm|::SK_PACKED_SUB_I16X8_REG && insts[4u64].op0 == vecs[0u64].vreg);
+    assert_true(insts[5u64].kind == |pi128|::SK_PACKED_TO_GPR64 && insts[6u64].kind == |pi128|::SK_PACKED_HIGH_TO_GPR64);
+    assert_true(frags[0u64].place == 31u64 && frags[0u64].byte_offset == 0u32 && frags[0u64].byte_size == 8u32);
+    assert_true(frags[1u64].place == 31u64 && frags[1u64].byte_offset == 8u32 && frags[1u64].byte_size == 8u32);
+
+    // 2. Path A2 (4B returns_in_gprs -> PackedToGpr64 + ZeroExtendU32 + 1x4B frag).
+    st = mk_pi128_state(|sc|::TargetArchKind::Aarch64, false, false);
+    let row_gpr4: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 12u64,
+        op_id: |ppm|::OP_HSUM_F32X4,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 32u64,
+        result_type_ok: true,
+        result_byte_size: 4u32,
+        result_alignment: 4u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: true,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_gpr4: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_gpr4
+    );
+    // Expect PackedLoad128 + PackedReduceFloatReg + PackedToGpr64 + ZeroExtendU32, 1 frag (4B).
+    assert_true(s_gpr4 == |pf8|::PF_OK && st.inst_len == 4u64 && st.frag_len == 1u64 && st.slot_len == 0u64);
+    assert_true(insts[1u64].kind == |ppm|::SK_PACKED_REDUCE_FLOAT_REG);
+    assert_true(insts[2u64].kind == |pi128|::SK_PACKED_TO_GPR64 && insts[3u64].kind == |pi128|::SK_ZERO_EXTEND_U32);
+    assert_true(frags[0u64].place == 32u64 && frags[0u64].byte_size == 4u32 && frags[0u64].vreg == insts[3u64].op1);
+
+    // 3. Path A1 (PackedReduceIntReg on AArch64): GPR return vs memory-slot Store(0, 4).
+    st = mk_pi128_state(|sc|::TargetArchKind::Aarch64, false, false);
+    mutable row_red: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 13u64,
+        op_id: |ppm|::OP_REDUCE_ADD_U8X16,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 33u64,
+        result_type_ok: true,
+        result_byte_size: 4u32,
+        result_alignment: 4u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: true,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_red_gpr: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_red
+    );
+    assert_true(s_red_gpr == |pf8|::PF_OK && st.inst_len == 2u64 && st.frag_len == 1u64 && st.slot_len == 0u64);
+    assert_true(insts[1u64].kind == |ppm|::SK_PACKED_REDUCE_INT_REG);
+    assert_true(frags[0u64].vreg == insts[1u64].op1 && frags[0u64].byte_size == 4u32);
+
+    st = mk_pi128_state(|sc|::TargetArchKind::Aarch64, false, false);
+    row_red.returns_in_gprs_hint = false;
+    let s_red_mem: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_red
+    );
+    // PackedLoad128 + PackedReduceIntReg + FrameAddress + Store(4B) -> 4 insts, 1 slot, 1 ptr.
+    assert_true(s_red_mem == |pf8|::PF_OK && st.inst_len == 4u64 && st.slot_len == 1u64 && st.ptr_len == 1u64);
+    assert_true(insts[2u64].kind == |pi128|::SK_FRAME_ADDRESS && insts[3u64].kind == |pi128|::SK_STORE && insts[3u64].imm_u32 == 0u32 && insts[3u64].imm_u8 == 4u8);
+
+    // 4. Path A4 (force_reg on x86-64 F16C: PackedLoad64ZeroExtend -> PackedConvertF16x4ToF32x4Reg -> FrameAddress -> PackedStore128).
+    st = mk_pi128_state(|sc|::TargetArchKind::X86_64, false, false);
+    let row_f16: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 14u64,
+        op_id: |ppm|::OP_CONVERT_F16X4_TO_F32X4,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 34u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 8u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 8u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 8u32, 0u32)
+    };
+    let s_f16: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_f16
+    );
+    assert_true(s_f16 == |pf8|::PF_OK && st.inst_len == 4u64 && st.slot_len == 1u64 && st.ptr_len == 1u64);
+    assert_true(insts[0u64].kind == |pi128|::SK_PACKED_LOAD_64_ZEXT);
+    assert_true(insts[1u64].kind == |ppm|::SK_PACKED_CONVERT_F16X4_TO_F32X4_REG);
+    assert_true(insts[2u64].kind == |pi128|::SK_FRAME_ADDRESS && insts[3u64].kind == |pi128|::SK_PACKED_STORE_128);
+
+    // 5. Path B (memory fallback): ShuffleI16x8 general lanes appends scratch operand (op_count == 4), and LoadLeU32x4 duplicates arg0.
+    st = mk_pi128_state(|sc|::TargetArchKind::X86_64, false, false);
+    let row_shuf_gen: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 15u64,
+        op_id: |ppm|::OP_SHUFFLE_I16X8,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 35u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_shuf: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_shuf_gen
+    );
+    assert_true(s_shuf == |pf8|::PF_OK && st.inst_len == 2u64);
+    assert_true(insts[1u64].kind == |ppm|::SK_PACKED_SHUFFLE_GENERAL_I16X8 && insts[1u64].op_count == 4u8);
+    assert_true(insts[1u64].op3 != 0u32);
+
+    st = mk_pi128_state(|sc|::TargetArchKind::Wasm32, false, false);
+    let row_load_le: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 16u64,
+        op_id: 62u64,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 36u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    let s_le: u8 = |pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_load_le
+    );
+    // LoadLeU32x4 duplicates arg0 (ptr 50) into [50, 50, dst] -> op_count == 3, op0 == op1 == 50.
+    assert_true(s_le == |pf8|::PF_OK && st.inst_len == 2u64);
+    assert_true(insts[1u64].op_count == 3u8 && insts[1u64].op0 == 50u32 && insts[1u64].op1 == 50u32);
+
+    // 6. Negative twins: FLAG_FORBID_MEM_FALLBACK (AvgU8x8 on Wasm32), vector input without reg path, and arg.place == result_place aliasing.
+    let row_forbid: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 17u64,
+        op_id: |ppm|::OP_AVG_U8X8,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 37u64,
+        result_type_ok: true,
+        result_byte_size: 8u32,
+        result_alignment: 8u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 8u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 8u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 8u32, 0u32)
+    };
+    assert_true(|pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_forbid
+    ) == |pf8|::PF_ERR_INVALID);
+
+    // Vector input falling through to memory path on Wasm32 -> PF_ERR_INVALID.
+    vecs[0u64] = |pi128|::PackedVectorEntry { place: 40u64, vreg: 600u32, byte_size: 16u32 };
+    st.vec_len = 1u64;
+    let row_vec_mem: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 18u64,
+        op_id: |ppm|::OP_WRAPPING_ADD_I16X8,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 38u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(40u64, 0u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    assert_true(|pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_vec_mem
+    ) == |pf8|::PF_ERR_INVALID);
+
+    // Aliasing arg0.place == result_place -> PF_ERR_INVALID.
+    st.vec_len = 0u64;
+    let row_alias: |pi128|::Packed128RowSpec = |pi128|::Packed128RowSpec {
+        operation: 19u64,
+        op_id: |ppm|::OP_WRAPPING_ADD_I16X8,
+        imm_u8: 0u8,
+        shuffle_lanes: general_lanes,
+        result_place: 10u64,
+        result_type_ok: true,
+        result_byte_size: 16u32,
+        result_alignment: 16u32,
+        result_has_claims_or_quals: false,
+        returns_in_gprs_hint: false,
+        local_vector_only_hint: false,
+        arg0: mk_pi128_arg(10u64, 50u32, 16u32, 0u32),
+        arg1: mk_pi128_arg(11u64, 51u32, 16u32, 0u32),
+        arg2: mk_pi128_arg(12u64, 52u32, 16u32, 0u32)
+    };
+    assert_true(|pi128|::emit_packed_integer(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable vecs[..],
+        @mutable frags[..],
+        @mem_keys[..],
+        @reg_keys[..],
+        row_alias
+    ) == |pf8|::PF_ERR_INVALID);
 }
