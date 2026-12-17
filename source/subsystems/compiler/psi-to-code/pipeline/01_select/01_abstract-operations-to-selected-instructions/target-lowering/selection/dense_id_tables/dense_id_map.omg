@@ -268,53 +268,43 @@ public machine dense_id_map_insert(
                                                         }
                                                     }
                                                 },
-                                                false ->
-                                                    match target_offset < slots.length {
-                                                        false ->
-                                                            DenseIdMutateResult {
-                                                                status: TABLE_STATUS_INVALID_HEADER,
-                                                                header: header,
-                                                                had_previous: false,
-                                                                previous_payload: 0u64
-                                                            },
+                                                false -> {
+                                                    let previous_slot: DenseIdSlot = slots[target_offset];
+                                                    match previous_slot.occupied {
                                                         true -> {
-                                                            let previous_slot: DenseIdSlot = slots[target_offset];
-                                                            match previous_slot.occupied {
+                                                            slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
+                                                            DenseIdMutateResult {
+                                                                status: TABLE_STATUS_SUCCESS,
+                                                                header: header,
+                                                                had_previous: true,
+                                                                previous_payload: previous_slot.payload
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match header.entry_count < header.slot_count {
+                                                                false ->
+                                                                    DenseIdMutateResult {
+                                                                        status: TABLE_STATUS_INVALID_HEADER,
+                                                                        header: header,
+                                                                        had_previous: false,
+                                                                        previous_payload: 0u64
+                                                                    },
                                                                 true -> {
                                                                     slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
                                                                     DenseIdMutateResult {
                                                                         status: TABLE_STATUS_SUCCESS,
-                                                                        header: header,
-                                                                        had_previous: true,
-                                                                        previous_payload: previous_slot.payload
+                                                                        header: DenseIdMapHeader {
+                                                                            first_identity: header.first_identity,
+                                                                            slot_count: header.slot_count,
+                                                                            entry_count: header.entry_count + 1u64
+                                                                        },
+                                                                        had_previous: false,
+                                                                        previous_payload: 0u64
                                                                     }
-                                                                },
-                                                                false ->
-                                                                    match header.entry_count < header.slot_count {
-                                                                        false ->
-                                                                            DenseIdMutateResult {
-                                                                                status: TABLE_STATUS_INVALID_HEADER,
-                                                                                header: header,
-                                                                                had_previous: false,
-                                                                                previous_payload: 0u64
-                                                                            },
-                                                                        true -> {
-                                                                            slots[target_offset] = DenseIdSlot { occupied: true, payload: payload };
-                                                                            DenseIdMutateResult {
-                                                                                status: TABLE_STATUS_SUCCESS,
-                                                                                header: DenseIdMapHeader {
-                                                                                    first_identity: header.first_identity,
-                                                                                    slot_count: header.slot_count,
-                                                                                    entry_count: header.entry_count + 1u64
-                                                                                },
-                                                                                had_previous: false,
-                                                                                previous_payload: 0u64
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
+                                                }
                                             }
                                     }
                                 }

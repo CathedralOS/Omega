@@ -360,7 +360,6 @@ machine count_scalar_params_step(
 ) -> u64
     requires parameter_index <= end
     requires end <= order.length
-    requires scalar_count <= parameter_index
     terminates by end - parameter_index
 {
     transition parameter_index == end {
@@ -368,12 +367,7 @@ machine count_scalar_params_step(
         false -> {
             let is_scalar: bool = is_scalar_param(order[parameter_index]);
             transition is_scalar {
-                true -> {
-                    transition scalar_count < end {
-                        true -> count_scalar_params_step(order, parameter_index + 1u64, end, scalar_count + 1u64),
-                        false -> scalar_count
-                    }
-                },
+                true -> count_scalar_params_step(order, parameter_index + 1u64, end, scalar_count +| 1u64),
                 false -> count_scalar_params_step(order, parameter_index + 1u64, end, scalar_count)
             }
         }

@@ -780,12 +780,7 @@ public machine eliminate_dead_stores_in_block(
                                                             && !inst.is_foreign_call_op && !inst.has_provenance_edges && (can_merge_prov || !inst.has_nonempty_provenance);
                                                         match can_delete {
                                                             true -> {
-                                                                match id_slot < deleted_out.length {
-                                                                    true -> {
-                                                                        deleted_out[id_slot] = true;
-                                                                    },
-                                                                    false -> {}
-                                                                };
+                                                                deleted_out[id_slot] = true;
                                                                 let next_del: u64 = match deleted_stores < NO_U64 {
                                                                     true -> deleted_stores + 1u64,
                                                                     false -> deleted_stores

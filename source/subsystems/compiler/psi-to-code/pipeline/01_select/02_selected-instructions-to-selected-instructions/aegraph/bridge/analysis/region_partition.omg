@@ -335,13 +335,8 @@ machine partition_loop(
                     };
                     let next_count: u64 = push_region_if(out_regions, out_count, span);
                     let next_i: u64 = grown.end;
-                    transition next_i <= len {
-                        true -> {
-                            transition len - next_i < len - i {
-                                true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
-                                false -> next_count
-                            }
-                        },
+                    transition len - next_i < len - i {
+                        true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
                         false -> next_count
                     }
                 }

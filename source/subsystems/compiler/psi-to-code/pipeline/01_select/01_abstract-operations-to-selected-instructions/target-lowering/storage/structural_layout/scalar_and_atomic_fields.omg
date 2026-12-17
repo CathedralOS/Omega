@@ -24,7 +24,7 @@ machine find_live_field_by_identifier_loop(
     live_position: u64
 ) -> |storage_projection|::LiveFieldLookupResult
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
-    requires cursor_index <= field_count && live_position <= cursor_index
+    requires cursor_index <= field_count
     terminates by field_count - cursor_index
 {
     match cursor_index == field_count {
@@ -42,18 +42,14 @@ machine find_live_field_by_identifier_loop(
                                 live_position: live_position
                             },
                         false ->
-                            match live_position < 18446744073709551615u64 {
-                                false -> |storage_projection|::LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
-                                true ->
-                                    find_live_field_by_identifier_loop(
-                                        field_rows,
-                                        field_start,
-                                        field_count,
-                                        field_identifier,
-                                        cursor_index + 1u64,
-                                        live_position + 1u64
-                                    )
-                            }
+                            find_live_field_by_identifier_loop(
+                                field_rows,
+                                field_start,
+                                field_count,
+                                field_identifier,
+                                cursor_index + 1u64,
+                                live_position +| 1u64
+                            )
                     }
             }
         }
