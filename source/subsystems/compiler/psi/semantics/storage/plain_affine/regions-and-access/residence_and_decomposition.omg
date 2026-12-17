@@ -1263,3 +1263,162 @@ public machine residence_is_pinned_at_block_entry(
         }
     }
 }
+
+// =========================================================================
+// Inline borrowed byte-sequence component disposition (`ff80f188a90`)
+// Mirrors `plain_affine/walk/operations.rs::dispose_components`,
+// `structural/inline_carriers.rs::inline_carrier_declaration`, and
+// `structural/projections/primitive_place.rs::byte_carrier_geometry_matches`.
+// =========================================================================
+
+public const BYTE_CARRIER_NONE: u8 = 0u8;
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 1u8;
+public const BYTE_CARRIER_BORROWED_VIEW: u8 = 2u8;
+public const BYTE_CARRIER_BOUNDED_VIEW: u8 = 3u8;
+
+public const BYTE_ACCESS_ANY: u8 = 0u8;
+public const BYTE_ACCESS_SHARED: u8 = 1u8;
+public const BYTE_ACCESS_MUTABLE: u8 = 2u8;
+
+public const DISPOSE_CHILD_NONE: u8 = 0u8;
+public const DISPOSE_CHILD_TYPE: u8 = 1u8;
+public const DISPOSE_ERR_ERASED_COMPONENT: u8 = 2u8;
+public const DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER: u8 = 3u8;
+
+public data ByteCarrierDesc [copy] {
+    kind: u8;
+    capacity: u64;
+    access: u8;
+}
+
+public data ComponentCarrierDecl [copy] {
+    type_id: u64;
+    is_byte_sequence: bool;
+    carrier: ByteCarrierDesc;
+}
+
+public data ComponentFieldDesc [copy] {
+    is_erased: bool;
+    has_structural_type: bool;
+    structural_type_id: u64;
+    byte_carrier: ByteCarrierDesc;
+    has_inline_carrier: bool;
+    inline_carrier_type_id: u64;
+}
+
+public data ComponentChildResolution [copy] {
+    status: u8;
+    child_type_id: u64;
+}
+
+public machine byte_carrier_is_borrowed(
+    carrier: ByteCarrierDesc
+) -> bool
+    reaches none
+{
+    carrier.kind == BYTE_CARRIER_BORROWED_VIEW || carrier.kind == BYTE_CARRIER_BOUNDED_VIEW
+}
+
+public machine byte_carrier_geometry_matches(
+    field_carrier: ByteCarrierDesc,
+    declared_carrier: ByteCarrierDesc
+) -> bool
+    reaches none
+{
+    match field_carrier.kind == declared_carrier.kind {
+        false -> false,
+        true ->
+            match field_carrier.kind {
+                1u8 -> field_carrier.capacity == declared_carrier.capacity,
+                2u8 -> declared_carrier.access == BYTE_ACCESS_ANY || declared_carrier.access == field_carrier.access,
+                3u8 ->
+                    field_carrier.capacity == declared_carrier.capacity && (declared_carrier.access == BYTE_ACCESS_ANY || declared_carrier.access == field_carrier.access),
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `dispose_components` child resolution in `operations.rs` (`ff80f188a90`):
+// borrowed inline byte-sequence fields must resolve to an exact, unique
+// declared `ByteSequence` carrier whose geometry matches; missing, duplicate,
+// or mismatched carriers fail closed.
+public machine resolve_component_disposition_child(
+    types: @[ComponentCarrierDecl],
+    field: ComponentFieldDesc
+) -> ComponentChildResolution
+    reaches none
+{
+    transition field.is_erased {
+        true -> ComponentChildResolution { status: DISPOSE_ERR_ERASED_COMPONENT, child_type_id: 0u64 },
+        false -> {
+            transition byte_carrier_is_borrowed(field.byte_carrier) {
+                true -> {
+                    transition field.has_inline_carrier {
+                        false -> ComponentChildResolution {
+                                status: DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER,
+                                child_type_id: 0u64
+                            },
+                        true -> find_exact_byte_carrier(types, field.inline_carrier_type_id, field.byte_carrier, 0u64, 0u64, 0u64)
+                    }
+                },
+                false -> {
+                    transition field.has_structural_type {
+                        true -> ComponentChildResolution {
+                                status: DISPOSE_CHILD_TYPE,
+                                child_type_id: field.structural_type_id
+                            },
+                        false -> ComponentChildResolution { status: DISPOSE_CHILD_NONE, child_type_id: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_exact_byte_carrier(
+        types: @[ComponentCarrierDecl],
+        target_id: u64,
+        field_carrier: ByteCarrierDesc,
+        index: u64,
+        hit_count: u64,
+        first_hit_index: u64
+    ) -> ComponentChildResolution
+        requires index <= types.length && (hit_count == 0u64 || first_hit_index < types.length)
+        reaches none
+        terminates by types.length - index
+    {
+        transition index == types.length {
+            true -> {
+                transition hit_count == 1u64 {
+                    false -> ComponentChildResolution {
+                            status: DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER,
+                            child_type_id: 0u64
+                        },
+                    true -> {
+                        let decl: ComponentCarrierDecl = types[first_hit_index];
+                        transition decl.is_byte_sequence && byte_carrier_geometry_matches(field_carrier, decl.carrier) {
+                            true -> ComponentChildResolution { status: DISPOSE_CHILD_TYPE, child_type_id: decl.type_id },
+                            false -> ComponentChildResolution {
+                                    status: DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER,
+                                    child_type_id: 0u64
+                                }
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition types[index].type_id == target_id {
+                    false -> find_exact_byte_carrier(types, target_id, field_carrier, index + 1u64, hit_count, first_hit_index),
+                    true -> {
+                        transition hit_count == 0u64 {
+                            true -> find_exact_byte_carrier(types, target_id, field_carrier, index + 1u64, 1u64, index),
+                            false -> ComponentChildResolution {
+                                    status: DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER,
+                                    child_type_id: 0u64
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
