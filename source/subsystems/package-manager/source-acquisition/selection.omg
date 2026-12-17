@@ -121,6 +121,12 @@ machine scan_canonical_components(
     }
 }
 
+public machine is_valid_utf8(
+    bytes: @[u8]
+) -> bool {
+    is_valid_utf8_from(bytes, 0u64)
+}
+
 machine is_valid_utf8_from(
     bytes: @[u8],
     idx: u64

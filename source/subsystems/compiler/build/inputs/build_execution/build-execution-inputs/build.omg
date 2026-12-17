@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use build_execution_inputs_test.omg as test;
+use checked_units_test.omg as checked_units;
 use successor_sources_test.omg as successors;
 use local_sources_test.omg as locals;
 
@@ -8,9 +9,12 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "build_inputs_build_execution_inputs" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../.." }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../declarations/build-declarations-and-library" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../package/entries-and-bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/import-resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/source-consumption" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/custody" }));
     _ = Build::dependency(
@@ -28,5 +32,6 @@ machine build(
     );
     _ = builder.tests.group::<|locals|::LocalSourceTests::run>();
     _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
+    _ = builder.tests.group::<|checked_units|::CheckedUnitsTests::run>();
     _ = builder.tests.group::<|successors|::SuccessorTests::run>();
 }

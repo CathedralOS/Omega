@@ -6,8 +6,8 @@ use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {wire}/hashes/digest_encoder.omg as dde;
-use source_provenance.omg as sp;
-use source_consumption.omg as sc;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
+use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
 
 data Projected [copy] {
     status: u8;

@@ -6,7 +6,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_package_manager" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "dependencies/graph-reconcile" }));
