@@ -1,0 +1,82 @@
+// Parent facade wiring `stage06_formation` (`clause_applications`,
+// `content_projections`) and `stage06_obligation_checks` (`batch_and_inputs`,
+// `formation_and_extents`) into `stage06_obligations`.
+
+use {stage06_formation}/clause_applications.omg as f_clauses;
+use {stage06_formation}/content_projections.omg as f_proj;
+use {stage06_obligation_checks}/batch_and_inputs.omg as c_batch;
+use {stage06_obligation_checks}/formation_and_extents.omg as c_extents;
+
+public machine formation_check_expression_depth(
+    depth: u64
+) -> u64 {
+    |f_proj|::check_expression_depth(depth)
+}
+
+public machine formation_validate_embedded_scalar(
+    is_address: bool,
+    is_unsigned: bool,
+    bit_width: u64
+) -> u64 {
+    |f_proj|::validate_embedded_scalar(is_address, is_unsigned, bit_width)
+}
+
+public machine formation_validate_interval_set(
+    start: u64,
+    end: u64
+) -> u64 {
+    let pairs: [|f_proj|::IntervalPair; 1] = [|f_proj|::IntervalPair { start: start, end: end }];
+    |f_proj|::validate_interval_set(@pairs[..], 1u64)
+}
+
+public machine formation_check_single_clause_call(
+    at_completion: bool,
+    premise_fact_id: u64,
+    requirement_id: u64
+) -> bool {
+    let call_row: |f_clauses|::ClauseCallRow = |f_clauses|::ClauseCallRow {
+        at_completion: at_completion,
+        premise_start: 0u64,
+        premise_len: 1u64,
+        requirement_id: requirement_id
+    };
+    let calls: [|f_clauses|::ClauseCallRow; 1] = [call_row];
+    let pool: [u64; 1] = [premise_fact_id];
+    mutable checkpoints: [|f_clauses|::CheckpointRow; 2] = [
+        |f_clauses|::empty_checkpoint(),
+        |f_clauses|::empty_checkpoint()
+    ];
+    let outcome: |f_clauses|::ClauseCheckOut = |f_clauses|::check_clause_applications(@calls[..], 1u64, @pool[..], @mutable checkpoints[..]);
+    outcome.ok
+}
+
+public machine obligation_compute_lpt_priority(
+    obligation_count: u64,
+    join_obligation_count: u64,
+    block_count: u64
+) -> u64 {
+    |c_batch|::compute_lpt_priority(obligation_count, join_obligation_count, block_count)
+}
+
+public machine obligation_check_alignment_access(
+    root_access: u64,
+    has_case_segment: bool
+) -> u64 {
+    |c_extents|::check_alignment_access(root_access, has_case_segment)
+}
+
+public machine obligation_resolve_observation_version(
+    has_param_position: bool,
+    is_completion: bool,
+    root_access: u64,
+    has_referent_segment: bool,
+    requested_entry: bool
+) -> u64 {
+    |c_extents|::resolve_observation_version(has_param_position, is_completion, root_access, has_referent_segment, requested_entry)
+}
+
+public machine obligation_map_binding_error_to_refusal(
+    error_kind: u64
+) -> u64 {
+    |c_extents|::map_binding_error_to_refusal(error_kind)
+}

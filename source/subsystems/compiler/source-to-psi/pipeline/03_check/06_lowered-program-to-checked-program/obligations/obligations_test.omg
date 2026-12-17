@@ -2,6 +2,7 @@
 // passes: LPT batch scheduling/cancellation and linear machine input prep.
 use machine_batch.omg as batch;
 use machine_inputs.omg as inputs;
+use obligations_entrypoints.omg as entrypoints;
 
 public data Trap {}
 
@@ -192,4 +193,37 @@ public machine test_machine_inputs_linear_association()
 
     let r99: |inputs|::InputLookup = |inputs|::lookup_machine_input(@table[..], 3u64, 99u64);
     expect_true(r99.found == 0u8);
+}
+
+public machine test_wired_formation_and_obligation_checks_entrypoints()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    // stage06_formation::content_projections positive + negative twins
+    expect_true(|entrypoints|::formation_check_expression_depth(256u64) == 0u64);
+    expect_true(|entrypoints|::formation_check_expression_depth(257u64) != 0u64);
+    expect_true(|entrypoints|::formation_validate_embedded_scalar(false, true, 64u64) == 0u64);
+    expect_true(|entrypoints|::formation_validate_embedded_scalar(false, false, 64u64) != 0u64);
+    expect_true(|entrypoints|::formation_validate_interval_set(4u64, 12u64) == 0u64);
+    expect_true(|entrypoints|::formation_validate_interval_set(12u64, 4u64) != 0u64);
+
+    // stage06_formation::clause_applications positive + negative twins
+    // Fact 5 is satisfied by premise 5; completion-only premise 40 fails outside completion.
+    expect_true(|entrypoints|::formation_check_single_clause_call(false, 5u64, 5u64));
+    expect_true(!|entrypoints|::formation_check_single_clause_call(false, 40u64, 40u64));
+    expect_true(|entrypoints|::formation_check_single_clause_call(true, 40u64, 40u64));
+    expect_true(!|entrypoints|::formation_check_single_clause_call(false, 5u64, 6u64));
+
+    // stage06_obligation_checks::batch_and_inputs + formation_and_extents positive + negative twins
+    expect_true(|entrypoints|::obligation_compute_lpt_priority(2u64, 5u64, 1u64) == 23u64);
+    expect_true(|entrypoints|::obligation_check_alignment_access(1u64, false) == 0u64);
+    expect_true(|entrypoints|::obligation_check_alignment_access(3u64, false) == 2u64);
+    expect_true(|entrypoints|::obligation_check_alignment_access(1u64, true) == 3u64);
+    expect_true(|entrypoints|::obligation_check_alignment_access(9u64, false) == 1u64);
+    expect_true(|entrypoints|::obligation_resolve_observation_version(true, false, 0u64, false, false) == 0u64);
+    expect_true(|entrypoints|::obligation_resolve_observation_version(true, true, 1u64, false, false) == 1u64);
+    expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(0u64) == 0u64);
+    expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(1u64) == 1u64);
+    expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(2u64) == 2u64);
+    expect_true(|entrypoints|::obligation_map_binding_error_to_refusal(3u64) == 3u64);
 }

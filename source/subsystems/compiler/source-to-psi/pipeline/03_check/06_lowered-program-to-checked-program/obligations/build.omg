@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use obligations_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_obligations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "formation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "obligation_checks" }));
     _ = builder.tests.group::<|test|::Stage06ObligationsTests::run>();
 }
