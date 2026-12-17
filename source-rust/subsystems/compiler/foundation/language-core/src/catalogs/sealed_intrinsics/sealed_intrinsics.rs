@@ -357,10 +357,8 @@ impl SealedDeclaration {
     pub(crate) fn matches(self, declaration: &str) -> bool {
         match self {
             Self::Exact(path) => declaration == path,
-            Self::MemberOf(owner) => declaration
-                .strip_prefix(owner)
-                .and_then(|rest| rest.strip_prefix("::"))
-                .is_some_and(|member| !member.is_empty() && !member.contains("::")),
+            Self::MemberOf(owner) => crate::RequirementName::parse(declaration)
+                .is_some_and(|requirement| requirement.owner == owner),
         }
     }
 }

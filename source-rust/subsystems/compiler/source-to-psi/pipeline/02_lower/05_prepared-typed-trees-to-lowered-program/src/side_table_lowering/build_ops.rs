@@ -968,25 +968,66 @@ fn lower_targeted_selection(
     if !operation.product_operand_count_valid(operands.len()) {
         return Err(invalid("wrong number of Build declaration operands"));
     }
-    let [builder, target, rest @ ..] = arguments else {
-        return Err(invalid("Build selection requires a builder and target"));
+    let [builder, options @ ..] = arguments else {
+        return Err(invalid("Build selection requires a builder"));
     };
-    let target = extract_build_operand_path(syntax, *target)
-        .and_then(|name| ProductTarget::from_canonical_name(&name))
-        .ok_or_else(|| invalid("Build selection requires a catalog target"))?;
+    let (target, rest) = if let [candidate, rest @ ..] = options
+        && let Some(target) = extract_build_operand_path(syntax, *candidate)
+            .and_then(|name| ProductTarget::from_canonical_name(&name))
+    {
+        (Some(target), rest)
+    } else {
+        (None, options)
+    };
     let builder_value = lowerer.lower_expression(*builder)?;
-    let (carrier, value, locator) = match (operation, rest) {
-        (BuildOperation::ProviderSelection, []) => (
-            TypeId::BOOL,
-            Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(false),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source: origin,
-            },
+    let (selection, value, locator) = match (operation, target, rest) {
+        (BuildOperation::ProviderSelection, None, []) => (Selection::Select, None, None),
+        (BuildOperation::ProviderSelection, Some(_), []) => (
+            Selection::SelectProvider,
+            Some((
+                TypeId::BOOL,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source: origin,
+                },
+            )),
             None,
         ),
-        (BuildOperation::NativeBinding | BuildOperation::NativeExport, [argument]) => {
+        (BuildOperation::ProviderSelection, _, [option]) => {
+            let carrier = lowerer
+                .context
+                .effective_expression_type(None, *option)
+                .ok_or_else(|| invalid("missing provider selection type"))?;
+            let row = lowerer
+                .context
+                .typed
+                .type_pool
+                .row(carrier)
+                .ok_or_else(|| invalid("missing provider selection declaration"))?;
+            if row.kind != typed_trees::side_table::TypeKind::Data
+                || lowerer.context.resolved.intrinsic(row.data_first)
+                    != Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::CompositionMode,
+                    )
+            {
+                return Err(invalid(
+                    "provider selection needs the Build composition mode",
+                ));
+            }
+            let selection = if target.is_some() {
+                Selection::SelectProvider
+            } else {
+                Selection::SelectProviderOption
+            };
+            (
+                selection,
+                Some((carrier, lowerer.lower_expression(*option)?)),
+                None,
+            )
+        }
+        (BuildOperation::NativeBinding | BuildOperation::NativeExport, Some(_), [argument]) => {
             let carrier = lowerer
                 .context
                 .effective_expression_type(None, *argument)
@@ -994,18 +1035,24 @@ fn lower_targeted_selection(
             let locator = native_locator(lowerer.context, operation, carrier).ok_or_else(|| {
                 invalid("native selection requires a matching closed bundled locator")
             })?;
-            (carrier, lowerer.lower_expression(*argument)?, Some(locator))
+            let selection = if operation == BuildOperation::NativeBinding {
+                Selection::BindNative
+            } else {
+                Selection::ExportNative
+            };
+            (
+                selection,
+                Some((carrier, lowerer.lower_expression(*argument)?)),
+                Some(locator),
+            )
         }
         _ => return Err(invalid("invalid targeted Build selection arguments")),
     };
-    let selection = match operation {
-        BuildOperation::ProviderSelection => Selection::SelectProvider,
-        BuildOperation::NativeBinding => Selection::BindNative,
-        BuildOperation::NativeExport => Selection::ExportNative,
-        _ => return Err(invalid("unrecognized targeted Build selection")),
-    };
-    let commit = specialized_protocol(lowerer, selection, carrier)
-        .ok_or_else(|| invalid("missing specialized Build binding boundary"))?;
+    let commit = match value.as_ref() {
+        Some((carrier, _)) => specialized_protocol(lowerer, selection, *carrier),
+        None => binding_boundary(lowerer.context, selection),
+    }
+    .ok_or_else(|| invalid("missing Build binding boundary"))?;
     let prepare = binding_boundary(lowerer.context, Selection::Prepare)
         .ok_or_else(|| invalid("missing Build binding preparation"))?;
     let designated = Some(designated_selection(
@@ -1036,17 +1083,17 @@ fn lower_targeted_selection(
         designated,
         origin,
     );
-    let target = Expression {
-        call_context: None,
-        kind: ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
-        result: Some(ticket_type),
-        source: origin,
-    };
-    Ok(make_boundary_call(
-        commit,
-        vec![ticket, target, value],
-        None,
-        designated,
-        origin,
-    ))
+    let mut inputs = vec![ticket];
+    if let Some(target) = target {
+        inputs.push(Expression {
+            call_context: None,
+            kind: ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
+            result: Some(ticket_type),
+            source: origin,
+        });
+    }
+    if let Some((_, value)) = value {
+        inputs.push(value);
+    }
+    Ok(make_boundary_call(commit, inputs, None, designated, origin))
 }

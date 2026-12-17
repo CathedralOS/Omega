@@ -184,7 +184,10 @@ pub enum CallRouteKind {
     CpuSupports(language_core::cpu_features::CpuFeature),
     /// A root layout builtin selected after lexical and overload resolution.
     DataLayout(language_core::data_layout_queries::DataLayoutQueryKind),
-    ContractPredicate,
+    Requires,
+    Ensures,
+    Holds,
+    ParameterMember(SymbolId),
 }
 
 /// Call dispatch route recorded for a call expression on a frozen syntax page.
@@ -455,6 +458,7 @@ pub enum CoreObservation {
 /// with the same spelling never inherit compiler-defined typing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum IntrinsicDeclaration {
+    CompositionMode,
     TypeWitness,
     Strict,
     NaturalZero,

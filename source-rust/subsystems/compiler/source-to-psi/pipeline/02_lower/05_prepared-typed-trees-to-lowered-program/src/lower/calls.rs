@@ -1320,7 +1320,9 @@ impl Lowering<'_> {
             return Err(refuse(
                 self.id,
                 Construct::Machine,
-                Unserved::Call("boundary call without a termination guarantee"),
+                Unserved::Call(
+                    "termination promise invokes a callable without a termination guarantee at the boundary",
+                ),
             ));
         }
         // Capture the code value before any argument can write its backing.

@@ -580,6 +580,28 @@ pub(super) fn resolve_item_body(
                     domain.target_type,
                 );
             }
+            if let Some(application) = domain
+                .access_policy
+                .as_deref()
+                .and_then(|policy| policy.application.as_ref())
+            {
+                for argument in &application.arguments {
+                    if argument.type_reference.is_valid()
+                        && let TypeReferenceNode::ConstExpression(expression) =
+                            ast.type_references.type_reference(argument.type_reference)
+                    {
+                        resolve_expression(
+                            ast,
+                            sink,
+                            symbols,
+                            item_scope,
+                            source_id,
+                            *expression,
+                            false,
+                        );
+                    }
+                }
+            }
             for &arg in ast
                 .type_references
                 .type_reference_handles(domain.index_arguments)
@@ -1700,8 +1722,13 @@ fn resolve_reference(
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {
+            let namespaces = if position == TypePosition::Argument {
+                NS_TYPE | NS_VALUE
+            } else {
+                NS_TYPE
+            };
             let resolved = resolve_static_machine_argument(
-                ast, sink, symbols, scope, source_id, argument, NS_TYPE,
+                ast, sink, symbols, scope, source_id, argument, namespaces,
             );
             if let Some(symbol) = resolved {
                 sink.bind_type_symbol(handle, symbol);
@@ -3240,10 +3267,10 @@ fn resolve_call_expression(
                     QualifiedNameLookup::Resolved {
                         symbol,
                         public_only,
-                        contract_predicate,
+                        call_route,
                     } => {
-                        if contract_predicate {
-                            route.kind = CallRouteKind::ContractPredicate;
+                        if let Some(selected_route) = call_route {
+                            route.kind = selected_route;
                         } else if public_only {
                             route.kind = CallRouteKind::PublicOnly;
                         }
@@ -3330,10 +3357,10 @@ fn resolve_call_expression(
                 QualifiedNameLookup::Resolved {
                     symbol,
                     public_only,
-                    contract_predicate,
+                    call_route,
                 } => {
-                    if contract_predicate {
-                        route.kind = CallRouteKind::ContractPredicate;
+                    if let Some(selected_route) = call_route {
+                        route.kind = selected_route;
                     } else if public_only {
                         route.kind = CallRouteKind::PublicOnly;
                     }
@@ -3378,10 +3405,10 @@ fn resolve_call_expression(
                 QualifiedNameLookup::Resolved {
                     symbol,
                     public_only,
-                    contract_predicate,
+                    call_route,
                 } => {
-                    if contract_predicate {
-                        route.kind = CallRouteKind::ContractPredicate;
+                    if let Some(selected_route) = call_route {
+                        route.kind = selected_route;
                     } else if public_only {
                         route.kind = CallRouteKind::PublicOnly;
                     }

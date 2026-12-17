@@ -101,6 +101,10 @@ fn rejects_malformed_asm_syntax_at_the_parser_boundary() {
             "put `terminates by` on the cyclic nested `asm machine` block",
         ),
         (
+            "asm machine f() { jmp loop; asm machine loop terminates by eax -> Other::Nat::Descending { jmp loop; } }",
+            "an assembly loop rank uses the view `|nat|::Nat::Descending`",
+        ),
+        (
             "asm machine f() { jmp loop; asm machine loop terminates by eax -> Nat::Ascending { jmp loop; } }",
             "an assembly loop rank uses the view `|nat|::Nat::Descending`",
         ),

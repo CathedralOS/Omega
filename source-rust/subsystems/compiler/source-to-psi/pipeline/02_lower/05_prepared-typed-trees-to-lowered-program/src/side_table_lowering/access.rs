@@ -23,7 +23,7 @@ pub(crate) struct Issuer {
     pub name: String,
     pub kind: RouteKind,
     pub bodies: Vec<MachineId>,
-    pub schema: Option<Vec<u8>>,
+    pub schema: Option<(String, Vec<u8>)>,
 }
 
 pub(crate) enum RouteKind {
@@ -46,13 +46,24 @@ pub(super) fn library_member(
     member: &str,
 ) -> bool {
     let syntax = context.syntax;
+    use semantic_vocabulary::SourceLocator;
     let (alias, selected) = match path {
-        [alias, selected] => (alias.as_str(syntax), selected.as_str(syntax)),
+        [alias, selected] => {
+            let spelling = alias.as_str(syntax);
+            let qualifier = SourceLocator::alias_component(spelling).unwrap_or(spelling);
+            (qualifier, selected.as_str(syntax))
+        }
         [qualified] => {
-            let Some(pair) = qualified.as_str(syntax).split_once("::") else {
+            let Some(locator) = qualified.locator(syntax) else {
                 return false;
             };
-            pair
+            if let Some(alias) = locator.alias {
+                (alias, locator.declaration)
+            } else if let Some(pair) = locator.direct_member() {
+                pair
+            } else {
+                return false;
+            }
         }
         _ => return false,
     };
@@ -62,7 +73,7 @@ pub(super) fn library_member(
                 return false;
             };
             if import.span.source_id != path[0].source_span().source_id
-                || import.alias.as_str(syntax) != alias.trim_matches('|')
+                || import.alias.as_str(syntax) != alias
             {
                 return false;
             }
@@ -148,39 +159,36 @@ fn routes(context: &SideTableContext<'_>, policy: &StaticMachineArgument) -> Opt
 /// Never look up an imported issuer by its final machine name alone.
 fn sibling_source(
     context: &SideTableContext<'_>,
-    source: source_text::SourceId,
-    alias: &str,
-) -> Option<source_text::SourceId> {
-    let sources = context.sources?;
-    let importer = sources.get(source)?;
-    let syntax = context.syntax;
-    let mut imports = syntax.root_items().filter_map(|item| match item {
-        Item::Use(import)
-            if import.span.source_id == source
-                && import.root.is_none()
-                && import.alias.as_str(syntax) == alias.trim_matches('|') =>
-        {
-            Some(import)
-        }
-        _ => None,
-    });
-    let import = imports.next()?;
-    if imports.next().is_some() {
-        return None;
-    }
-    let mut path = importer.package_root.clone();
-    for component in syntax.items.identifier_path_members(import.components) {
-        path.push(component.as_str(syntax));
-    }
-    path.set_extension("omg");
-    let mut matches = sources.files().filter(|file| {
-        file.path == path
-            && file.package_root == importer.package_root
-            && file.package_identity == importer.package_identity
-            && file.origin == importer.origin
-    });
-    let file = matches.next()?;
-    matches.next().is_none().then_some(file.source_id)
+    importer: source_text::SourceId,
+    selected: source_text::SourceId,
+) -> bool {
+    let Some(sources) = context.sources else {
+        return false;
+    };
+    let (Some(importer), Some(file)) = (sources.get(importer), sources.get(selected)) else {
+        return false;
+    };
+    file.package_root == importer.package_root
+        && file.package_identity == importer.package_identity
+        && file.origin == importer.origin
+        && context.syntax.root_items().any(|item| {
+            let Item::Use(import) = item else {
+                return false;
+            };
+            if import.span.source_id != importer.source_id || import.root.is_some() {
+                return false;
+            }
+            let mut path = importer.package_root.clone();
+            for component in context
+                .syntax
+                .items
+                .identifier_path_members(import.components)
+            {
+                path.push(component.as_str(context.syntax));
+            }
+            path.set_extension("omg");
+            file.path == path
+        })
 }
 
 fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Issuer> {
@@ -219,84 +227,25 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
     let path = expressions.identifier_path_members(*members);
     let source = path.first()?.source_span().source_id;
     let mut bodies = Vec::new();
-    let segments = path
-        .iter()
-        .flat_map(|part| part.as_str(syntax).split("::"))
-        .collect::<Vec<_>>();
-    let (source, segments, imported) = match segments.as_slice() {
-        [alias, owner, method] => {
-            let imported = sibling_source(context, source, alias)?;
-            // The published requirement identity is owner::method. Refuse
-            // when another file could supply that same identity.
-            if syntax.root_items().any(|item| matches!(item, Item::Trait(other)
-                if other.name.source_span().source_id != imported
-                && other.name.as_str(syntax) == *owner
-                && syntax.items.state_signatures(other.machines).iter()
-                    .any(|&handle| syntax.items.state_signature(handle).name.as_str(syntax) == *method))) {
-                return None;
-            }
-            (imported, &segments[1..], true)
-        }
-        path => (source, path, false),
-    };
+    let selected = context
+        .resolved
+        .expression_symbol(context.dense_index, *target)?;
     let mut schema = None;
-    let (name, kind) = match segments {
-        [machine] => {
-            let name = *machine;
-            let mut candidates = syntax.roots.items.iter().copied().filter(|&handle| {
-                matches!(syntax.items.item(handle), Item::Machine(declaration)
-                    if declaration.name.source_span().source_id == source
-                        && declaration.name.as_str(syntax) == name)
-            });
-            let handle = candidates.next()?;
-            let Item::Machine(declaration) = syntax.items.item(handle) else {
-                return None;
-            };
-            if candidates.next().is_some() || !declaration.type_parameters.is_empty() {
-                return None;
-            }
-            for plan in &context.machine_plans {
-                if plan.state_index == 0
-                    && matches!(plan.source,MachineSource::Item(item) if item == handle)
-                {
-                    bodies.push(plan.machine_id);
-                }
-            }
-            (name.to_owned(), RouteKind::Exact)
-        }
-        [owner, method] => {
-            let owner = *owner;
-            let method = *method;
-            let mut candidates = syntax.root_items().filter_map(|item| match item {
-                Item::Trait(declaration)
-                    if declaration.name.source_span().source_id == source
-                        && declaration.name.as_str(syntax) == owner =>
-                {
-                    Some(declaration)
-                }
-                _ => None,
-            });
-            let declaration = candidates.next()?;
-            if candidates.next().is_some()
-                || syntax
-                    .items
-                    .state_signatures(declaration.machines)
-                    .iter()
-                    .filter(|&&handle| {
-                        syntax.items.state_signature(handle).name.as_str(syntax) == method
-                    })
-                    .count()
-                    != 1
-            {
-                return None;
-            }
-            let requirement = syntax
+    let (name, kind) =
+        if let Some((owner_symbol, ordinal)) = context.resolved.trait_method(selected) {
+            let declaration = context.trait_definition(owner_symbol)?;
+            let owner = declaration.name.as_str(syntax);
+            let declared_source = declaration.name.source_span().source_id;
+            let signature = *syntax
                 .items
                 .state_signatures(declaration.machines)
-                .iter()
-                .map(|&handle| syntax.items.state_signature(handle))
-                .find(|signature| signature.name.as_str(syntax) == method)?;
-            if (imported && (!declaration.is_public || !declaration.is_boundary))
+                .get(ordinal as usize)?;
+            let requirement = syntax.items.state_signature(signature);
+            let method = requirement.name.as_str(syntax);
+            if (declared_source != source
+                && (!declaration.is_public
+                    || !declaration.is_boundary
+                    || !sibling_source(context, source, declared_source)))
                 || !declaration.type_parameters.is_empty()
                 || !requirement.type_parameters.is_empty()
                 || !requirement.lifetime_parameters.is_empty()
@@ -318,15 +267,14 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
             let formals = parameters(requirement.parameters);
             let result = context.format_schema_type_reference(requirement.return_type);
             if !declaration.is_boundary {
-                schema = Some(requirement_schema(
-                    &format!("{owner}::{method}"),
-                    &formals,
-                    &result,
-                )?);
+                schema = Some((
+                    owner.to_owned(),
+                    requirement_schema(&format!("{owner}::{method}"), &formals, &result)?,
+                ));
             }
             for plan in &context.machine_plans {
                 let machine = context.machine_decl(plan.source)?;
-                if machine.name.source_span().source_id != source {
+                if machine.name.source_span().source_id != declared_source {
                     continue;
                 }
                 let implements = match plan.source {
@@ -338,7 +286,10 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                         .satisfies_clauses(machine.satisfies)
                         .iter()
                         .any(|clause| {
-                            clause.trait_name.as_str(syntax) == owner
+                            context
+                                .resolved
+                                .satisfied_traits
+                                .contains(&(clause.trait_name.source_span(), owner_symbol))
                                 && clause
                                     .requirement
                                     .as_ref()
@@ -347,10 +298,22 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                                     == method
                         }),
                     MachineSource::ConformanceMember {
-                        conformance_item, ..
+                        conformance_item,
+                        member_index,
                     } => {
-                        matches!(syntax.items.item(conformance_item),Item::Conformance(conformance)
-                        if conformance.trait_name.as_str(syntax)==owner && machine.name.as_str(syntax)==method)
+                        context
+                            .resolved
+                            .item_symbol(context.dense_index, conformance_item)
+                            .and_then(|implementation| {
+                                context
+                                    .resolved
+                                    .conformance_member_symbol(implementation.raw(), member_index)
+                            })
+                            .and_then(|member| context.typed.projected_method(member.raw()))
+                            == Some(typed_trees::side_table::TraitMethodId {
+                                trait_symbol: owner_symbol.raw(),
+                                signature_index: ordinal,
+                            })
                     }
                 };
                 if implements && plan.state_index == 0 {
@@ -370,9 +333,26 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     boundary: declaration.is_boundary,
                 },
             )
-        }
-        _ => return None,
-    };
+        } else {
+            let handle = context.item_for_symbol(selected.raw())?;
+            let Item::Machine(declaration) = syntax.items.item(handle) else {
+                return None;
+            };
+            if declaration.name.source_span().source_id != source
+                || !declaration.type_parameters.is_empty()
+                || !syntax.root_item_handles().contains(&handle)
+            {
+                return None;
+            }
+            for plan in &context.machine_plans {
+                if plan.state_index == 0
+                    && matches!(plan.source,MachineSource::Item(item) if item == handle)
+                {
+                    bodies.push(plan.machine_id);
+                }
+            }
+            (declaration.name.as_str(syntax).to_owned(), RouteKind::Exact)
+        };
     Some(Issuer {
         name,
         kind,
@@ -413,7 +393,7 @@ pub(super) fn publish_conformers(
 ) -> Checked<()> {
     use terminal_psi::{ClosedConformanceCallableResult as ResultKind, TerminalMachineResult};
     for issuer in domains.iter().flat_map(|domain| &domain.routes) {
-        let Some(schema) = &issuer.schema else {
+        let Some((owner, schema)) = &issuer.schema else {
             continue;
         };
         let requirement = identities.intern(&issuer.name);
@@ -448,13 +428,7 @@ pub(super) fn publish_conformers(
                     ResultKind::Structural(value.structural_type)
                 }
             };
-            let trait_identity = identities.intern(
-                issuer
-                    .name
-                    .split_once("::")
-                    .ok_or_else(|| unsupported(body))?
-                    .0,
-            );
+            let trait_identity = identities.intern(owner);
             let application = crate::declare::direct_application(
                 machine,
                 identities,

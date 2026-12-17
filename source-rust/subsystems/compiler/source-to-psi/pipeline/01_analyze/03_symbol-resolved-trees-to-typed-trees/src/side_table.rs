@@ -258,7 +258,6 @@ fn new_typer<'input>(
         local_bindings: Vec::new(),
         trait_schemas: Vec::new(),
         conformance_keys: Vec::new(),
-        projected_methods: Vec::new(),
         conformance_member_types: Vec::new(),
         domain_carrier_types: Vec::new(),
         owner_lifetime_counts: Vec::new(),
@@ -477,7 +476,6 @@ struct SideTableTyper<'input> {
     local_bindings: Vec<LocalBindingEntry>,
     trait_schemas: Vec<TraitSchemaEntry>,
     conformance_keys: Vec<ConformanceKeyEntry>,
-    projected_methods: Vec<(SymbolId, typed_trees::side_table::TraitMethodId)>,
     conformance_member_types: Vec<ConformanceMethod>,
     domain_carrier_types: Vec<(u32, TypeId)>,
     owner_lifetime_counts: Vec<(u32, u32)>,
@@ -2711,6 +2709,28 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn check_termination_promise(
+        &mut self,
+        requirement: syntax_trees::item::StateSignatureHandle,
+        machine: &Machine,
+    ) {
+        if self
+            .ast
+            .items
+            .state_signature(requirement)
+            .terminates_guarantee
+            && !machine.terminates_guarantee
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                machine.name.source_span(),
+                None,
+                None,
+                "termination promise invokes a callable without a termination guarantee".to_owned(),
+            );
+        }
+    }
+
     fn type_conformance_declaration(
         &mut self,
         conformance: &ConformanceItem,
@@ -2869,7 +2889,7 @@ impl<'input> SideTableTyper<'input> {
                             trait_symbol,
                             machine.name.as_str(self.ast),
                         ) {
-                            self.projected_methods.push((member, method.id));
+                            self.typed.bind_projected_method(member.raw(), method.id);
                         }
                         self.bind_symbol_type(member, sig_ty);
                     }
@@ -2894,6 +2914,7 @@ impl<'input> SideTableTyper<'input> {
                             .iter()
                             .find(|declared| declared.name == method_name)
                     {
+                        self.check_termination_promise(expected_method.signature_handle, machine);
                         let substituted_expected = substitute_type(
                             &mut self.typed.type_pool,
                             expected_method.signature_type,
@@ -2950,12 +2971,23 @@ impl<'input> SideTableTyper<'input> {
                     {
                         let method_id = method.id;
                         let original_signature = method.signature_type;
+                        let signature_handle = method.signature_handle;
+                        if let Some(target) = self.resolved.selected_machine(member)
+                            && let Some(selected) =
+                                self.ast.root_item_handles().iter().copied().find(|&item| {
+                                    self.resolved.item_symbol(self.dense_index, item)
+                                        == Some(target)
+                                })
+                            && let Item::Machine(machine) = self.ast.items.item(selected)
+                        {
+                            self.check_termination_promise(signature_handle, machine);
+                        }
                         let signature = substitute_type(
                             &mut self.typed.type_pool,
                             original_signature,
                             &trait_bindings,
                         );
-                        self.projected_methods.push((member, method_id));
+                        self.typed.bind_projected_method(member.raw(), method_id);
                         self.bind_symbol_type(member, signature);
                     } else {
                         self.record_refusal(
@@ -8052,7 +8084,12 @@ impl<'input> SideTableTyper<'input> {
         if self
             .resolved
             .call_route_for_expression(self.dense_index, handle)
-            .is_some_and(|route| route.kind == CallRouteKind::ContractPredicate)
+            .is_some_and(|route| {
+                matches!(
+                    route.kind,
+                    CallRouteKind::Requires | CallRouteKind::Ensures | CallRouteKind::Holds
+                )
+            })
         {
             for &argument in argument_handles {
                 self.type_expression(argument, None);
@@ -8899,11 +8936,7 @@ impl<'input> SideTableTyper<'input> {
                             })
                     };
                     if let Some(implementation) = self.resolved.conformance_member_owner(selected) {
-                        let supplied = self
-                            .projected_methods
-                            .iter()
-                            .find(|(member, _)| *member == selected)
-                            .map(|(_, method)| *method);
+                        let supplied = self.typed.projected_method(selected.raw());
                         let application = self
                             .conformance_keys
                             .iter()

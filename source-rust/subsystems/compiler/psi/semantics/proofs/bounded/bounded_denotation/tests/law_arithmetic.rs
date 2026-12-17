@@ -30,7 +30,7 @@
     the model must then find an assignment where the weakened statement fails
     or has no value, which shows the law states every side condition it
     depends on. A law with no premise is paired with a wrong statement of the
-    same shape, built by the same formula reader, that must fail.
+    same shape, built by the same formula builder, that must fail.
 */
 
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
@@ -843,16 +843,149 @@ fn premise_free_laws_have_refuted_twins() {
     let mut d = Denotation::new();
     // Each pair is a premise-free law's declared formula and a near miss of
     // the same arity that the model must refute.
-    let twins: [(u8, &str, &str); 9] = [
-        (0, "d(z)=z", "d(#1)=#1"),
-        (0, "n(z)=z", "n(#1)=#1"),
-        (1, "d(0)<o(0)", "o(0)<d(0)"),
-        (2, "((0-1)+1)=0", "((0-1)-1)=0"),
-        (1, "(0+#0)=0", "(0+#1)=0"),
-        (1, "(#0+0)=0", "(#1+0)=0"),
-        (1, "(0-#0)=0", "(0-#1)=0"),
-        (1, "(0-0)=#0", "(0-0)=#1"),
-        (3, "(0*(1+2))=((0*1)+(0*2))", "(0*(1+2))=((0*1)+2)"),
+    use super::vocabulary::{LawAtom, LawExpression::*, RelOp};
+    let twins: [(u8, &[LawAtom], &[LawAtom]); 9] = [
+        (
+            0,
+            &[LawAtom(
+                RelOp::Eq,
+                Numeral(NumeralCtor::Double, &Zero),
+                Zero,
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Numeral(NumeralCtor::Double, &Literal(1)),
+                Literal(1),
+            )],
+        ),
+        (
+            0,
+            &[LawAtom(
+                RelOp::Eq,
+                Numeral(NumeralCtor::Negate, &Zero),
+                Zero,
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Numeral(NumeralCtor::Negate, &Literal(1)),
+                Literal(1),
+            )],
+        ),
+        (
+            1,
+            &[LawAtom(
+                RelOp::Lt,
+                Numeral(NumeralCtor::Double, &Variable(0)),
+                Numeral(NumeralCtor::Odd, &Variable(0)),
+            )],
+            &[LawAtom(
+                RelOp::Lt,
+                Numeral(NumeralCtor::Odd, &Variable(0)),
+                Numeral(NumeralCtor::Double, &Variable(0)),
+            )],
+        ),
+        (
+            2,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(
+                    BinaryOp::Add,
+                    &Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+                Variable(0),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(
+                    BinaryOp::Sub,
+                    &Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+                Variable(0),
+            )],
+        ),
+        (
+            1,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Add, &Variable(0), &Literal(0)),
+                Variable(0),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Add, &Variable(0), &Literal(1)),
+                Variable(0),
+            )],
+        ),
+        (
+            1,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Add, &Literal(0), &Variable(0)),
+                Variable(0),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Add, &Literal(1), &Variable(0)),
+                Variable(0),
+            )],
+        ),
+        (
+            1,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Sub, &Variable(0), &Literal(0)),
+                Variable(0),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Sub, &Variable(0), &Literal(1)),
+                Variable(0),
+            )],
+        ),
+        (
+            1,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(0)),
+                Literal(0),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(0)),
+                Literal(1),
+            )],
+        ),
+        (
+            3,
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(
+                    BinaryOp::Mul,
+                    &Variable(0),
+                    &Binary(BinaryOp::Add, &Variable(1), &Variable(2)),
+                ),
+                Binary(
+                    BinaryOp::Add,
+                    &Binary(BinaryOp::Mul, &Variable(0), &Variable(1)),
+                    &Binary(BinaryOp::Mul, &Variable(0), &Variable(2)),
+                ),
+            )],
+            &[LawAtom(
+                RelOp::Eq,
+                Binary(
+                    BinaryOp::Mul,
+                    &Variable(0),
+                    &Binary(BinaryOp::Add, &Variable(1), &Variable(2)),
+                ),
+                Binary(
+                    BinaryOp::Add,
+                    &Binary(BinaryOp::Mul, &Variable(0), &Variable(1)),
+                    &Variable(2),
+                ),
+            )],
+        ),
     ];
     let mut built = Vec::new();
     for (arity, law, twin) in twins {
@@ -860,7 +993,7 @@ fn premise_free_laws_have_refuted_twins() {
             CORE_LAW_FORMULAS
                 .iter()
                 .any(|&(_, a, f)| a == arity && f == law),
-            "{law} is a declared law"
+            "{law:?} is a declared law"
         );
         built.push((
             law,
@@ -910,8 +1043,8 @@ fn premise_free_laws_have_refuted_twins() {
 
     let model = integers(&d);
     for (law, law_ty, twin, twin_ty) in built {
-        assert_holds(&model, law_ty, law);
-        assert_refuted(&model, twin_ty, twin);
+        assert_holds(&model, law_ty, &format!("{law:?}"));
+        assert_refuted(&model, twin_ty, &format!("{twin:?}"));
     }
     assert_holds(&model, split, "DivisorCaseSplit");
     assert_refuted(&model, split_without_zero, "DivisorCaseSplit without d = 0");
@@ -943,8 +1076,24 @@ fn a_division_law_with_the_wrong_rounding_fails_at_a_carrier_value() {
             positive: true,
         },
     );
+    use super::vocabulary::{LawAtom, LawExpression::*, RelOp};
     let rounded_up = d
-        .build_law_formula(2, "#0<=0 -> #1<=1 -> 0<=((0/1)*1)")
+        .build_law_formula(
+            2,
+            &[
+                LawAtom(RelOp::Le, Literal(0), Variable(0)),
+                LawAtom(RelOp::Le, Literal(1), Variable(1)),
+                LawAtom(
+                    RelOp::Le,
+                    Variable(0),
+                    Binary(
+                        BinaryOp::Mul,
+                        &Quotient(&Variable(0), &Variable(1)),
+                        &Variable(1),
+                    ),
+                ),
+            ],
+        )
         .unwrap();
     let model = Model::new(&d, Arithmetic::Carriers, carrier_values(ty));
     let held = model.evaluate(law);

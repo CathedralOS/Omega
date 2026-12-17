@@ -296,70 +296,496 @@ pub(super) enum CoreLaw {
     ExactOperationId(IntegerOperation),
 }
 
-/// Declarative first-order schema table for `CoreLaw`.
-/// Syntax: variables `0..3`, numeral zero `z`, signed binary literals `#0`, `#1`, `#-1`,
-/// unary numeral constructors `d(e)` / `o(e)` / `n(e)`, parenthesized binary `(a+b)` /
-/// `(a-b)` / `(a*b)` / `(a/b)`, atomic relations `=`, `<`, `<=`, and arrows `->`.
-pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 33] = [
-    (CoreLaw::EqToLe, 2, "0=1 -> 0<=1"),
-    (CoreLaw::LtToLe, 2, "0<1 -> 0<=1"),
-    (CoreLaw::LeTrans, 3, "0<=1 -> 1<=2 -> 0<=2"),
-    (CoreLaw::LtTrans, 3, "0<1 -> 1<2 -> 0<2"),
-    (CoreLaw::LtLeTrans, 3, "0<1 -> 1<=2 -> 0<2"),
-    (CoreLaw::LeLtTrans, 3, "0<=1 -> 1<2 -> 0<2"),
-    (CoreLaw::LtSubstLeft, 3, "0=1 -> 0<2 -> 1<2"),
-    (CoreLaw::LtSubstRight, 3, "1=2 -> 0<1 -> 0<2"),
-    (CoreLaw::LeSubstLeft, 3, "0=1 -> 0<=2 -> 1<=2"),
-    (CoreLaw::LeSubstRight, 3, "1=2 -> 0<=1 -> 0<=2"),
-    (CoreLaw::DoubleZero, 0, "d(z)=z"),
-    (CoreLaw::NegateZero, 0, "n(z)=z"),
-    (CoreLaw::EvenBeforeOdd, 1, "d(0)<o(0)"),
-    (CoreLaw::OddBeforeNextEven, 2, "0<1 -> o(0)<d(1)"),
-    (CoreLaw::NegateOrder, 2, "0<1 -> n(1)<n(0)"),
-    (CoreLaw::AddMonotone, 3, "0<=1 -> (0+2)<=(1+2)"),
-    (CoreLaw::AddMonotoneBoth, 4, "0<=1 -> 2<=3 -> (0+2)<=(1+3)"),
-    (CoreLaw::AddCancelSub, 2, "((0-1)+1)=0"),
-    (CoreLaw::AddZeroLeft, 1, "(#0+0)=0"),
-    (CoreLaw::AddZeroRight, 1, "(0+#0)=0"),
-    (CoreLaw::SubSelfZero, 1, "(0-0)=#0"),
-    (CoreLaw::SubZero, 1, "(0-#0)=0"),
-    (CoreLaw::SubAntitone, 3, "1<2 -> (0-2)<(0-1)"),
-    (CoreLaw::SubLeAntitone, 3, "1<=2 -> (0-2)<=(0-1)"),
+/// Variable numbers count from the outermost integer binder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LawExpression {
+    Variable(u8),
+    Zero,
+    Literal(i8),
+    Numeral(NumeralCtor, &'static LawExpression),
+    Binary(BinaryOp, &'static LawExpression, &'static LawExpression),
+    Quotient(&'static LawExpression, &'static LawExpression),
+}
+
+/// Premises precede the conclusion in each declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LawAtom(
+    pub(super) RelOp,
+    pub(super) LawExpression,
+    pub(super) LawExpression,
+);
+
+use LawExpression::{Binary, Literal, Numeral, Quotient, Variable, Zero};
+
+pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &[LawAtom]); 33] = [
+    (
+        CoreLaw::EqToLe,
+        2,
+        &[
+            LawAtom(RelOp::Eq, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+        ],
+    ),
+    (
+        CoreLaw::LtToLe,
+        2,
+        &[
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+        ],
+    ),
+    (
+        CoreLaw::LeTrans,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(1), Variable(2)),
+            LawAtom(RelOp::Le, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LtTrans,
+        3,
+        &[
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(RelOp::Lt, Variable(1), Variable(2)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LtLeTrans,
+        3,
+        &[
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(1), Variable(2)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LeLtTrans,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Lt, Variable(1), Variable(2)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LtSubstLeft,
+        3,
+        &[
+            LawAtom(RelOp::Eq, Variable(0), Variable(1)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(2)),
+            LawAtom(RelOp::Lt, Variable(1), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LtSubstRight,
+        3,
+        &[
+            LawAtom(RelOp::Eq, Variable(1), Variable(2)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(RelOp::Lt, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LeSubstLeft,
+        3,
+        &[
+            LawAtom(RelOp::Eq, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(0), Variable(2)),
+            LawAtom(RelOp::Le, Variable(1), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::LeSubstRight,
+        3,
+        &[
+            LawAtom(RelOp::Eq, Variable(1), Variable(2)),
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(0), Variable(2)),
+        ],
+    ),
+    (
+        CoreLaw::DoubleZero,
+        0,
+        &[LawAtom(
+            RelOp::Eq,
+            Numeral(NumeralCtor::Double, &Zero),
+            Zero,
+        )],
+    ),
+    (
+        CoreLaw::NegateZero,
+        0,
+        &[LawAtom(
+            RelOp::Eq,
+            Numeral(NumeralCtor::Negate, &Zero),
+            Zero,
+        )],
+    ),
+    (
+        CoreLaw::EvenBeforeOdd,
+        1,
+        &[LawAtom(
+            RelOp::Lt,
+            Numeral(NumeralCtor::Double, &Variable(0)),
+            Numeral(NumeralCtor::Odd, &Variable(0)),
+        )],
+    ),
+    (
+        CoreLaw::OddBeforeNextEven,
+        2,
+        &[
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(
+                RelOp::Lt,
+                Numeral(NumeralCtor::Odd, &Variable(0)),
+                Numeral(NumeralCtor::Double, &Variable(1)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::NegateOrder,
+        2,
+        &[
+            LawAtom(RelOp::Lt, Variable(0), Variable(1)),
+            LawAtom(
+                RelOp::Lt,
+                Numeral(NumeralCtor::Negate, &Variable(1)),
+                Numeral(NumeralCtor::Negate, &Variable(0)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::AddMonotone,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Add, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Add, &Variable(1), &Variable(2)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::AddMonotoneBoth,
+        4,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(2), Variable(3)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Add, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Add, &Variable(1), &Variable(3)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::AddCancelSub,
+        2,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(
+                BinaryOp::Add,
+                &Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+                &Variable(1),
+            ),
+            Variable(0),
+        )],
+    ),
+    (
+        CoreLaw::AddZeroLeft,
+        1,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(BinaryOp::Add, &Literal(0), &Variable(0)),
+            Variable(0),
+        )],
+    ),
+    (
+        CoreLaw::AddZeroRight,
+        1,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(BinaryOp::Add, &Variable(0), &Literal(0)),
+            Variable(0),
+        )],
+    ),
+    (
+        CoreLaw::SubSelfZero,
+        1,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(BinaryOp::Sub, &Variable(0), &Variable(0)),
+            Literal(0),
+        )],
+    ),
+    (
+        CoreLaw::SubZero,
+        1,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(BinaryOp::Sub, &Variable(0), &Literal(0)),
+            Variable(0),
+        )],
+    ),
+    (
+        CoreLaw::SubAntitone,
+        3,
+        &[
+            LawAtom(RelOp::Lt, Variable(1), Variable(2)),
+            LawAtom(
+                RelOp::Lt,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::SubLeAntitone,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(1), Variable(2)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+            ),
+        ],
+    ),
     (
         CoreLaw::SubMonotoneAntitone,
         4,
-        "0<=1 -> 3<=2 -> (0-2)<=(1-3)",
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(3), Variable(2)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Sub, &Variable(1), &Variable(3)),
+            ),
+        ],
     ),
-    (CoreLaw::SubCancelAddLeft, 3, "(0+2)<=1 -> 0<=(1-2)"),
-    (CoreLaw::SubCancelAddRight, 3, "1<=(0+2) -> (1-2)<=0"),
-    (CoreLaw::MulDistributeAdd, 3, "(0*(1+2))=((0*1)+(0*2))"),
-    (CoreLaw::MulMonotonePos, 3, "0<=1 -> #1<=2 -> (0*2)<=(1*2)"),
-    (CoreLaw::MulAntitoneNeg, 3, "0<=1 -> 2<=#-1 -> (1*2)<=(0*2)"),
-    (CoreLaw::AddRightInv, 3, "(0+1)=2 -> 0=(2-1)"),
-    (CoreLaw::SubRightInv, 3, "(0-1)=2 -> 0=(2+1)"),
-    (CoreLaw::LeAntisym, 2, "0<=1 -> 1<=0 -> 0=1"),
+    (
+        CoreLaw::SubCancelAddLeft,
+        3,
+        &[
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Add, &Variable(0), &Variable(2)),
+                Variable(1),
+            ),
+            LawAtom(
+                RelOp::Le,
+                Variable(0),
+                Binary(BinaryOp::Sub, &Variable(1), &Variable(2)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::SubCancelAddRight,
+        3,
+        &[
+            LawAtom(
+                RelOp::Le,
+                Variable(1),
+                Binary(BinaryOp::Add, &Variable(0), &Variable(2)),
+            ),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Sub, &Variable(1), &Variable(2)),
+                Variable(0),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::MulDistributeAdd,
+        3,
+        &[LawAtom(
+            RelOp::Eq,
+            Binary(
+                BinaryOp::Mul,
+                &Variable(0),
+                &Binary(BinaryOp::Add, &Variable(1), &Variable(2)),
+            ),
+            Binary(
+                BinaryOp::Add,
+                &Binary(BinaryOp::Mul, &Variable(0), &Variable(1)),
+                &Binary(BinaryOp::Mul, &Variable(0), &Variable(2)),
+            ),
+        )],
+    ),
+    (
+        CoreLaw::MulMonotonePos,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Literal(1), Variable(2)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Mul, &Variable(0), &Variable(2)),
+                Binary(BinaryOp::Mul, &Variable(1), &Variable(2)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::MulAntitoneNeg,
+        3,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(2), Literal(-1)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Mul, &Variable(1), &Variable(2)),
+                Binary(BinaryOp::Mul, &Variable(0), &Variable(2)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::AddRightInv,
+        3,
+        &[
+            LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Add, &Variable(0), &Variable(1)),
+                Variable(2),
+            ),
+            LawAtom(
+                RelOp::Eq,
+                Variable(0),
+                Binary(BinaryOp::Sub, &Variable(2), &Variable(1)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::SubRightInv,
+        3,
+        &[
+            LawAtom(
+                RelOp::Eq,
+                Binary(BinaryOp::Sub, &Variable(0), &Variable(1)),
+                Variable(2),
+            ),
+            LawAtom(
+                RelOp::Eq,
+                Variable(0),
+                Binary(BinaryOp::Add, &Variable(2), &Variable(1)),
+            ),
+        ],
+    ),
+    (
+        CoreLaw::LeAntisym,
+        2,
+        &[
+            LawAtom(RelOp::Le, Variable(0), Variable(1)),
+            LawAtom(RelOp::Le, Variable(1), Variable(0)),
+            LawAtom(RelOp::Eq, Variable(0), Variable(1)),
+        ],
+    ),
 ];
 
 #[cfg(test)]
-pub(super) const DIV_BOUND_FORMULAS: [[&str; 2]; 2] = [
+pub(super) const DIV_BOUND_FORMULAS: [[&[LawAtom]; 2]; 2] = [
     [
-        "#0<=0 -> 1<=#-1 -> ((0/1)*1)<=0",
-        "#0<=0 -> #1<=1 -> ((0/1)*1)<=0",
+        &[
+            LawAtom(RelOp::Le, Literal(0), Variable(0)),
+            LawAtom(RelOp::Le, Variable(1), Literal(-1)),
+            LawAtom(
+                RelOp::Le,
+                Binary(
+                    BinaryOp::Mul,
+                    &Quotient(&Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+                Variable(0),
+            ),
+        ],
+        &[
+            LawAtom(RelOp::Le, Literal(0), Variable(0)),
+            LawAtom(RelOp::Le, Literal(1), Variable(1)),
+            LawAtom(
+                RelOp::Le,
+                Binary(
+                    BinaryOp::Mul,
+                    &Quotient(&Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+                Variable(0),
+            ),
+        ],
     ],
     [
-        "0<=#0 -> 1<=#-1 -> 0<=((0/1)*1)",
-        "0<=#0 -> #1<=1 -> 0<=((0/1)*1)",
+        &[
+            LawAtom(RelOp::Le, Variable(0), Literal(0)),
+            LawAtom(RelOp::Le, Variable(1), Literal(-1)),
+            LawAtom(
+                RelOp::Le,
+                Variable(0),
+                Binary(
+                    BinaryOp::Mul,
+                    &Quotient(&Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+            ),
+        ],
+        &[
+            LawAtom(RelOp::Le, Variable(0), Literal(0)),
+            LawAtom(RelOp::Le, Literal(1), Variable(1)),
+            LawAtom(
+                RelOp::Le,
+                Variable(0),
+                Binary(
+                    BinaryOp::Mul,
+                    &Quotient(&Variable(0), &Variable(1)),
+                    &Variable(1),
+                ),
+            ),
+        ],
     ],
 ];
 
-pub(super) const QUOT_BOUND_FORMULAS: [[&str; 2]; 2] = [
+pub(super) const QUOT_BOUND_FORMULAS: [[&[LawAtom]; 2]; 2] = [
     [
-        "0<=#-1 -> (2*0)<=1 -> (1/0)<=2",
-        "#1<=0 -> 1<=(2*0) -> (1/0)<=2",
+        &[
+            LawAtom(RelOp::Le, Variable(0), Literal(-1)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Mul, &Variable(2), &Variable(0)),
+                Variable(1),
+            ),
+            LawAtom(RelOp::Le, Quotient(&Variable(1), &Variable(0)), Variable(2)),
+        ],
+        &[
+            LawAtom(RelOp::Le, Literal(1), Variable(0)),
+            LawAtom(
+                RelOp::Le,
+                Variable(1),
+                Binary(BinaryOp::Mul, &Variable(2), &Variable(0)),
+            ),
+            LawAtom(RelOp::Le, Quotient(&Variable(1), &Variable(0)), Variable(2)),
+        ],
     ],
     [
-        "0<=#-1 -> 1<=(2*0) -> 2<=(1/0)",
-        "#1<=0 -> (2*0)<=1 -> 2<=(1/0)",
+        &[
+            LawAtom(RelOp::Le, Variable(0), Literal(-1)),
+            LawAtom(
+                RelOp::Le,
+                Variable(1),
+                Binary(BinaryOp::Mul, &Variable(2), &Variable(0)),
+            ),
+            LawAtom(RelOp::Le, Variable(2), Quotient(&Variable(1), &Variable(0))),
+        ],
+        &[
+            LawAtom(RelOp::Le, Literal(1), Variable(0)),
+            LawAtom(
+                RelOp::Le,
+                Binary(BinaryOp::Mul, &Variable(2), &Variable(0)),
+                Variable(1),
+            ),
+            LawAtom(RelOp::Le, Variable(2), Quotient(&Variable(1), &Variable(0))),
+        ],
     ],
 ];
 

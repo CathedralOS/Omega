@@ -4,7 +4,7 @@ The compiler can select the wrong declaration when several modules share a name.
 
 This working inventory refers to source-rust/subsystems/compiler/ at 3d3054365c7b5eb778c2725a7dda4b90fde52d80, which includes #20310. Line numbers identify the original code. Rows marked open need an implementation change or further inspection. The scan is a candidate inventory and does not certify full coverage. It expressly excludes typed slice operations, ordinary filesystem operations, byte framing, numeric literal decoding and test code from the semantic match count. Some candidates require tracing the producer to tell a grammar decoder from a semantic match.
 
-Of 488 candidates, 399 have draft changes, 28 concern output or explicit user selection and 61 remain open. Changes are pending verification.
+Of 487 candidates, 425 have draft changes, 29 concern output or explicit user selection and 33 remain open. Changes are pending verification.
 
 ### `build/build-time/projection.rs`
 
@@ -100,7 +100,7 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [builtin.rs:67](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/declaration-identity/src/builtin.rs#L67) | <code>.strip_prefix(['i', 'u'])</code> | WEAK STRING HEURISTIC | Open. is_builtin_type_spelling still needs a typed identity or a verified input grammar. |
+| [builtin.rs:67](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/declaration-identity/src/builtin.rs#L67) | <code>.strip_prefix(['i', 'u'])</code> | WEAK STRING HEURISTIC | Use the BuiltinTypeAtom spelling table and the decimal integer-family grammar in modules.md, including reserved invalid widths. |
 
 ### `foundation/language-core/src/catalogs/builtin_function.rs`
 
@@ -112,7 +112,7 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [sealed_intrinsics.rs:362](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs#L362) | <code>.strip_prefix("::")</code> | WEAK STRING HEURISTIC | Open. matches still needs a typed identity or a verified input grammar. |
+| [sealed_intrinsics.rs:362](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs#L362) | <code>.strip_prefix("::")</code> | WEAK STRING HEURISTIC | The sealed owner and direct member are fields of a parsed RequirementName. File qualifiers and nested owners do not qualify. |
 
 ### `foundation/language-core/src/inline_assembly/scratch_registers.rs`
 
@@ -133,12 +133,11 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [float_semantics.rs:818](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L818) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Open. matches_source still needs a typed identity or a verified input grammar. |
-| [float_semantics.rs:823](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L823) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Open. matches_source still needs a typed identity or a verified input grammar. |
-| [float_semantics.rs:824](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L824) | <code>.strip_suffix("_saturating")</code> | WEAK STRING HEURISTIC | Open. matches_source still needs a typed identity or a verified input grammar. |
-| [float_semantics.rs:1477](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L1477) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Open. names_a_row still needs a typed identity or a verified input grammar. |
-| [float_semantics.rs:1480](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L1480) | <code>.strip_suffix("_saturating")</code> | WEAK STRING HEURISTIC | Open. names_a_row still needs a typed identity or a verified input grammar. |
-| [float_semantics.rs:1495](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L1495) | <code>.strip_prefix(&[Format])</code> | WEAK STRING HEURISTIC | Open. for_float_operands still needs a typed identity or a verified input grammar. |
+| [float_semantics.rs:818](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L818) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Check the full declaration name generated for the signature’s FixedInteger and FloatSemanticOperationIdentity. |
+| [float_semantics.rs:823](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L823) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Check the full declaration name generated for the signature’s FixedInteger and FloatSemanticOperationIdentity. |
+| [float_semantics.rs:824](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L824) | <code>.strip_suffix("_saturating")</code> | WEAK STRING HEURISTIC | Check the full declaration name generated for the signature’s FixedInteger and FloatSemanticOperationIdentity. |
+| [float_semantics.rs:1477](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L1477) | <code>.strip_prefix("to_")</code> | WEAK STRING HEURISTIC | Replace the untyped name-only API with the existing signature and carrier admission API. Test same names with differing parameter types. |
+| [float_semantics.rs:1480](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/foundation/numerics/src/float_semantics.rs#L1480) | <code>.strip_suffix("_saturating")</code> | WEAK STRING HEURISTIC | Replace the untyped name-only API with the existing signature and carrier admission API. Test same names with differing parameter types. |
 
 ### `foundation/semantic-records/src/declaration_contracts/dependency_reach.rs`
 
@@ -383,9 +382,9 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [type_identity.rs:603](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L603) | <code>.starts_with("constrained(")</code> | WEAK STRING HEURISTIC | Open. source_type_carrier still needs a typed identity or a verified input grammar. |
-| [type_identity.rs:739](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L739) | <code>.strip_prefix(declared.get(start..from)</code> | WEAK STRING HEURISTIC | Open. schema_carrier_region_count still needs a typed identity or a verified input grammar. |
-| [type_identity.rs:740](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L740) | <code>.strip_prefix(replacement)</code> | WEAK STRING HEURISTIC | Open. schema_carrier_region_count still needs a typed identity or a verified input grammar. |
+| [type_identity.rs:603](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L603) | <code>.starts_with("constrained(")</code> | WEAK STRING HEURISTIC | The type grammar handles every root TypeForm, including nested constraints. |
+| [type_identity.rs:739](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L739) | <code>.strip_prefix(declared.get(start..from)</code> | WEAK STRING HEURISTIC | Validate parsed region ordinals, then compare the full carrier against the projection of the grammar’s byte ranges. |
+| [type_identity.rs:740](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs#L740) | <code>.strip_prefix(replacement)</code> | WEAK STRING HEURISTIC | Validate parsed region ordinals, then compare the full carrier against the projection of the grammar’s byte ranges. |
 
 ### `psi/identities/applications/src/type_identity/callable_display.rs`
 
@@ -404,8 +403,8 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [denotation.rs:1222](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs#L1222) | <code>.split_once("&lt;=")</code> | WEAK STRING HEURISTIC | Open. build_law_formula still needs a typed identity or a verified input grammar. |
-| [denotation.rs:1225](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs#L1225) | <code>.split_once('&lt;')</code> | WEAK STRING HEURISTIC | Open. build_law_formula still needs a typed identity or a verified input grammar. |
+| [denotation.rs:1222](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs#L1222) | <code>.split_once("&lt;=")</code> | WEAK STRING HEURISTIC | Replace the formula language with typed LawAtom, RelOp and LawExpression tables. Exercise all laws and their deliberately false twins. |
+| [denotation.rs:1225](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs#L1225) | <code>.split_once('&lt;')</code> | WEAK STRING HEURISTIC | Replace the formula language with typed LawAtom, RelOp and LawExpression tables. Exercise all laws and their deliberately false twins. |
 
 ### `psi/semantics/proofs/bounded/bounded_denotation/propositions/float_meaning.rs`
 
@@ -419,19 +418,19 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [callable_refinement.rs:1019](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs#L1019) | <code>.strip_prefix('$')</code> | WEAK STRING HEURISTIC | Open. matches_ensures_output_field still needs a typed identity or a verified input grammar. |
+| [callable_refinement.rs:1019](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs#L1019) | <code>.strip_prefix('$')</code> | WEAK STRING HEURISTIC | Use the typed lane kind, position and evidence term. Validate the whole canonical serialized output label for that position. |
 
 ### `psi/semantics/src/invocations/calls/closed_conformances.rs`
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [closed_conformances.rs:646](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs#L646) | <code>.starts_with("runtime-value-carrier(")</code> | WEAK STRING HEURISTIC | Open. argument_matches still needs a typed identity or a verified input grammar. |
+| [closed_conformances.rs:646](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs#L646) | <code>.starts_with("runtime-value-carrier(")</code> | WEAK STRING HEURISTIC | The static argument reader requires the RuntimeValueCarrier tag and a complete valid argument. |
 
 ### `psi/semantics/src/invocations/calls/owned_activation/lease.rs`
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [lease.rs:311](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/lease.rs#L311) | <code>.split_once('\0')</code> | WEAK STRING HEURISTIC | Open. strip_reference_type still needs a typed identity or a verified input grammar. |
+| [lease.rs:311](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/lease.rs#L311) | <code>.split_once('\0')</code> | WEAK STRING HEURISTIC | Parse the reference TypeForm and referent, enforce the declared outer region ordinal and consume the entire schema. |
 
 ### `psi/semantics/src/invocations/calls/program_launcher.rs`
 
@@ -444,10 +443,10 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [service.rs:209](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L209) | <code>.strip_suffix(carrier)</code> | WEAK STRING HEURISTIC | Open. strip_carrier_qualified_identity still needs a typed identity or a verified input grammar. |
-| [service.rs:210](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L210) | <code>.strip_suffix(':')</code> | WEAK STRING HEURISTIC | Open. strip_carrier_qualified_identity still needs a typed identity or a verified input grammar. |
-| [service.rs:211](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L211) | <code>.rsplit_once('@')</code> | WEAK STRING HEURISTIC | Open. strip_carrier_qualified_identity still needs a typed identity or a verified input grammar. |
-| [service.rs:215](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L215) | <code>.split_once(':')</code> | WEAK STRING HEURISTIC | Open. strip_carrier_qualified_identity still needs a typed identity or a verified input grammar. |
+| [service.rs:209](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L209) | <code>.strip_suffix(carrier)</code> | WEAK STRING HEURISTIC | StructuralDomainDeclaration now owns both encoding and decoding. Decode both length-delimited fields in order, then check the entire carrier and trailing input. |
+| [service.rs:210](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L210) | <code>.strip_suffix(':')</code> | WEAK STRING HEURISTIC | StructuralDomainDeclaration now owns both encoding and decoding. Decode both length-delimited fields in order, then check the entire carrier and trailing input. |
+| [service.rs:211](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L211) | <code>.rsplit_once('@')</code> | WEAK STRING HEURISTIC | StructuralDomainDeclaration now owns both encoding and decoding. Decode both length-delimited fields in order, then check the entire carrier and trailing input. |
+| [service.rs:215](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/service.rs#L215) | <code>.split_once(':')</code> | WEAK STRING HEURISTIC | StructuralDomainDeclaration now owns both encoding and decoding. Decode both length-delimited fields in order, then check the entire carrier and trailing input. |
 
 ### `psi/semantics/src/scalars/numeric_primitives.rs`
 
@@ -634,13 +633,13 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [parse.rs:282](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/assembly/parse.rs#L282) | <code>.ends_with("&#124;::Nat")</code> | WEAK STRING HEURISTIC | Open. parse_asm_contract still needs a typed identity or a verified input grammar. |
+| [parse.rs:282](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/assembly/parse.rs#L282) | <code>.ends_with("&#124;::Nat")</code> | WEAK STRING HEURISTIC | Accept exactly a parsed Nat path and its Descending view. Reject an unrelated owner ending in Nat. |
 
 ### `source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/declarations/data/nested.rs`
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [nested.rs:90](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/declarations/data/nested.rs#L90) | <code>.contains(&text.split_once("::")</code> | WEAK STRING HEURISTIC | Open. qualify_names still needs a typed identity or a verified input grammar. |
+| [nested.rs:90](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/declarations/data/nested.rs#L90) | <code>.contains(&text.split_once("::")</code> | WEAK STRING HEURISTIC | Only qualify a local nominal root from SourceLocator. An imported alias cannot select a nested declaration. |
 
 ### `source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/token_input/file_qualifiers.rs`
 
@@ -780,9 +779,9 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [access.rs:51](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L51) | <code>.split_once("::")</code> | WEAK STRING HEURISTIC | Open. library_member still needs a typed identity or a verified input grammar. |
-| [access.rs:163](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L163) | <code>.split("::")</code> | WEAK STRING HEURISTIC | Open. issuer still needs a typed identity or a verified input grammar. |
-| [access.rs:376](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L376) | <code>.split_once("::")</code> | WEAK STRING HEURISTIC | Open. publish_conformers still needs a typed identity or a verified input grammar. |
+| [access.rs:51](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L51) | <code>.split_once("::")</code> | WEAK STRING HEURISTIC | Consume a validated SourceLocator or a segmented name. Require the exact importing source, import root, module and member. |
+| [access.rs:163](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L163) | <code>.split("::")</code> | WEAK STRING HEURISTIC | Resolve the policy argument in Stage 02. Select the exact machine item or the trait owner and signature ordinal, then check package and source scope. |
+| [access.rs:376](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L376) | <code>.split_once("::")</code> | WEAK STRING HEURISTIC | Carry the selected trait owner alongside its schema at construction. Intern it directly. |
 | [access.rs:665](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/access.rs#L665) | <code>.rsplit_once('@')</code> | WEAK STRING HEURISTIC | Use the recorded carrier SymbolId and require an exact domain owner. |
 
 ### `source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/bodies.rs`
@@ -872,7 +871,7 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 | [contracts.rs:4719](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L4719) | <code>.rsplit("::")</code> | WEAK STRING HEURISTIC | Open. call_leaf_name still needs a typed identity or a verified input grammar. |
 | [contracts.rs:4826](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L4826) | <code>.rsplit_once("::")</code> | WEAK STRING HEURISTIC | Obtain the intrinsic from the resolved symbol and authenticated core source, including the declared variant or attached owner. |
 | [contracts.rs:4832](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L4832) | <code>.split_once("::")</code> | WEAK STRING HEURISTIC | Obtain the intrinsic from the resolved symbol and authenticated core source, including the declared variant or attached owner. |
-| [contracts.rs:5626](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L5626) | <code>.rsplit_once("::")</code> | WEAK STRING HEURISTIC | Open. try_lower_callback_contract_call still needs a typed identity or a verified input grammar. |
+| [contracts.rs:5626](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L5626) | <code>.rsplit_once("::")</code> | WEAK STRING HEURISTIC | CallRouteKind distinguishes contract predicates and parameter projections. Resolve the parameter SymbolId and the projected TraitMethodId. |
 | [contracts.rs:5765](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L5765) | <code>.ends_with("FloatMeaning")</code> | WEAK STRING HEURISTIC | Obtain the intrinsic from the resolved symbol and authenticated core source, including the declared variant or attached owner. |
 | [contracts.rs:5829](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L5829) | <code>.rsplit("::")</code> | WEAK STRING HEURISTIC | Obtain the intrinsic from the resolved symbol and authenticated core source, including the declared variant or attached owner. |
 | [contracts.rs:5956](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/contracts.rs#L5956) | <code>.rsplit_once("::")</code> | WEAK STRING HEURISTIC | Use the selected type or expression symbol and TypeId, with exact primitive declarations. |
@@ -952,7 +951,7 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [sources.rs:349](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/loans/sources.rs#L349) | <code>.ends_with("the descriptor has no established value at this point")</code> | WEAK STRING HEURISTIC | Open. capture_payload_query still needs a typed identity or a verified input grammar. |
+| [sources.rs:349](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/loans/sources.rs#L349) | <code>.ends_with("the descriptor has no established value at this point")</code> | WEAK STRING HEURISTIC | Select Unestablished or Unavailable using DescriptorReadError from symbolic origin analysis. Keep the text only in the diagnostic. |
 
 ### `source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/diagnostics.rs`
 
@@ -964,7 +963,7 @@ Of 488 candidates, 399 have draft changes, 28 concern output or explicit user se
 
 | File:Line | Pattern | Classification | Action Taken / Rationale |
 |---|---|---|---|
-| [examination.rs:468](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/examination.rs#L468) | <code>.starts_with("does not follow from the premises in scope")</code> | WEAK STRING HEURISTIC | Open. conclude still needs a typed identity or a verified input grammar. |
+| [examination.rs:468](https://github.com/CathedralOS/Omega/blob/3d3054365c7b5eb778c2725a7dda4b90fde52d80/source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/examination.rs#L468) | <code>.starts_with("does not follow from the premises in scope")</code> | LEGIT DIAGNOSTIC/DISPLAY/CLI-FILTER | After the verdict, append a concrete counterexample to the displayed refusal. This does not affect approval, denial or obligation identity. |
 
 ### `source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs`
 

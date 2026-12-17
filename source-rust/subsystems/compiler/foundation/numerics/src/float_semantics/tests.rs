@@ -691,11 +691,27 @@ fn leaf_spelling_alone_selects_nothing() {
         .is_none(),
         "a drifted signature matches no row"
     );
-    assert!(FloatSemanticOperation::names_a_row("FloatSemantics", "add"));
-    assert!(!FloatSemanticOperation::names_a_row(
-        "FloatSemantics",
-        "hypot"
-    ));
+    use FloatSemanticValueKind::{Format, Meaning};
+    let binary = [Format, Meaning, Meaning];
+    assert!(
+        FloatSemanticOperation::from_source_identity("FloatSemantics", "add", &binary, Meaning)
+            .is_some()
+    );
+    assert!(
+        FloatSemanticOperation::from_source_identity("FloatSemantics", "hypot", &binary, Meaning)
+            .is_none()
+    );
+    for invalid in ["to_u08", "to_u16", "to_u8_saturating_extra", "Other::to_u8"] {
+        assert!(
+            FloatSemanticOperation::from_source_identity(
+                "FloatSemantics",
+                invalid,
+                &[Meaning],
+                FloatSemanticValueKind::Integer(FixedInteger::U8)
+            )
+            .is_none()
+        );
+    }
 }
 
 fn signature_operands(row: &FloatSemanticOperation) -> Vec<FloatSemanticOperand> {

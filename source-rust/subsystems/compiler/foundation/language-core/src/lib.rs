@@ -5,7 +5,9 @@
 
 #[path = "atomic/atomic.rs"]
 pub mod atomic;
+mod product_path;
 pub use atomic::{AtomicOrderingPlan, MemoryOrdering};
+pub use product_path::{RequirementName, SourceLocator};
 
 #[path = "build/operations.rs"]
 pub mod build_operations;

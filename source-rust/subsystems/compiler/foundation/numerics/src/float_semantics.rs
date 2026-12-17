@@ -809,26 +809,6 @@ pub enum FloatSemanticName {
     ToIntegerSaturating(FixedInteger),
 }
 
-impl FloatSemanticName {
-    fn matches_source(self, name: &str) -> bool {
-        match self {
-            Self::Fixed(fixed) => fixed == name,
-            Self::FromInteger => name == "from_integer",
-            Self::ToIntegerExact(carrier) => {
-                name.strip_prefix("to_")
-                    .and_then(FixedInteger::from_decimal_spelling)
-                    == Some(carrier)
-            }
-            Self::ToIntegerSaturating(carrier) => {
-                name.strip_prefix("to_")
-                    .and_then(|name| name.strip_suffix("_saturating"))
-                    .and_then(FixedInteger::from_decimal_spelling)
-                    == Some(carrier)
-            }
-        }
-    }
-}
-
 impl fmt::Display for FloatSemanticName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1456,9 +1436,9 @@ impl FloatSemanticOperation {
                 FloatSemanticOperationIdentity::FromInteger(*carrier)
             }
             (_, [Meaning], FloatSemanticValueKind::Integer(carrier)) => {
-                if FloatSemanticName::ToIntegerExact(carrier).matches_source(name) {
+                if FloatSemanticName::ToIntegerExact(carrier).to_string() == name {
                     FloatSemanticOperationIdentity::ToIntegerExact(carrier)
-                } else if FloatSemanticName::ToIntegerSaturating(carrier).matches_source(name) {
+                } else if FloatSemanticName::ToIntegerSaturating(carrier).to_string() == name {
                     FloatSemanticOperationIdentity::ToIntegerSaturating(carrier)
                 } else {
                     return None;
@@ -1469,22 +1449,6 @@ impl FloatSemanticOperation {
         Self::from_operation_identity(identity)
     }
 
-    pub fn names_a_row(namespace: &str, name: &str) -> bool {
-        Self::namespace_matches(namespace)
-            && (fixed_operation_index_by_name(name).is_some()
-                || name == "from_integer"
-                || name
-                    .strip_prefix("to_")
-                    .and_then(|name| {
-                        FixedInteger::from_decimal_spelling(
-                            name.strip_suffix("_saturating").unwrap_or(name),
-                        )
-                    })
-                    .is_some())
-    }
-
-    /// Resolve the mathematical operation for an arity of same-format float
-    /// operands. A leading format argument comes from the declared precision.
     pub fn for_float_operands(
         name: &str,
         arity: usize,

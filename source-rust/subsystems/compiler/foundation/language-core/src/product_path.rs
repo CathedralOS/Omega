@@ -1,4 +1,4 @@
-//! Decode the authored Build locator once at each text input boundary.
+//! Decode a qualified source declaration at the text input boundary.
 //! Lookup joins the alias to the importer's selected source. It must retain
 //! the complete declaration unless the requested operation has a member.
 

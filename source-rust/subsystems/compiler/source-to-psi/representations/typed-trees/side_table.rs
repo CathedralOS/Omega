@@ -1519,6 +1519,7 @@ pub struct TypedSideTable {
     pub call_targets: Vec<CallTargetEntry>,
     visitor_bindings: Vec<VisitorBinding>,
     trait_method_calls: Vec<TraitMethodCall>,
+    projected_methods: Vec<Option<TraitMethodId>>,
     applied_call_arguments: Vec<AppliedCallArgument>,
     pub trait_default_calls: Vec<TraitDefaultCall>,
     pub field_applications: Vec<FieldApplicationEntry>,
@@ -1556,6 +1557,7 @@ impl PartialEq for TypedSideTable {
             && self.call_targets == other.call_targets
             && self.visitor_bindings == other.visitor_bindings
             && self.trait_method_calls == other.trait_method_calls
+            && self.projected_methods == other.projected_methods
             && self.applied_call_arguments == other.applied_call_arguments
             && self.trait_default_calls == other.trait_default_calls
             && self.field_applications == other.field_applications
@@ -1585,6 +1587,7 @@ impl TypedSideTable {
             call_targets: Vec::new(),
             visitor_bindings: Vec::new(),
             trait_method_calls: Vec::new(),
+            projected_methods: Vec::new(),
             applied_call_arguments: Vec::new(),
             trait_default_calls: Vec::new(),
             field_applications: Vec::new(),
@@ -1758,6 +1761,22 @@ impl TypedSideTable {
                     entry.expression_slot
                 })?;
         Some(self.call_targets[position].target_symbol)
+    }
+
+    /// Store the requirement implemented by a resolved conformance member.
+    pub fn bind_projected_method(&mut self, member: u32, method: TraitMethodId) {
+        let slot = member as usize;
+        if slot >= self.projected_methods.len() {
+            self.projected_methods.resize(slot + 1, None);
+        }
+        self.projected_methods[slot] = Some(method);
+    }
+
+    pub fn projected_method(&self, member: u32) -> Option<TraitMethodId> {
+        self.projected_methods
+            .get(member as usize)
+            .copied()
+            .flatten()
     }
 
     pub fn record_trait_method(&mut self, expression_slot: u32, method: TraitMethodId) {

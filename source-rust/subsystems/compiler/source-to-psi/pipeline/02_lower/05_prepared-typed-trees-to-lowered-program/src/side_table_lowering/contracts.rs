@@ -52,7 +52,7 @@ struct ClauseScope<'a> {
     self_scalar: Option<(ScalarTerm, ScalarType)>,
     const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
     composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>,
-    type_param_bindings: Vec<(String, TypeId)>,
+    type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>,
     active_case: Option<StructuralCaseId>,
     place_version: ContentPlaceVersion,
     is_state_signature: bool,
@@ -2391,8 +2391,8 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                 if sig_contracts.is_empty() {
                     continue;
                 }
-                let method_name = state_sig.name.as_str(context.syntax);
-                let Some(method_machine) = static_conformance_method(context, raw_arg, method_name)
+                let Some(method_machine) =
+                    static_conformance_method(context, raw_arg, trait_symbol, sig_handle)
                 else {
                     continue;
                 };
@@ -3380,7 +3380,9 @@ fn lower_proposition(
             {
                 return Ok(prop);
             }
-            if let Some(prop) = try_lower_callback_contract_call(context, scope, &call)? {
+            if let Some(prop) =
+                try_lower_callback_contract_call(context, scope, expr_handle, &call)?
+            {
                 return Ok(prop);
             }
             if let Some(prop) = try_inline_proposition_call(context, scope, expr_handle, &call)? {
@@ -4001,7 +4003,9 @@ fn lower_scalar_term(
             {
                 return Ok(pair);
             }
-            if let Some(prop) = try_lower_callback_contract_call(context, scope, &call)? {
+            if let Some(prop) =
+                try_lower_callback_contract_call(context, scope, expr_handle, &call)?
+            {
                 match prop {
                     Proposition::Truth => {
                         return Ok((ScalarTerm::Boolean(true), ScalarType::Boolean));
@@ -4701,7 +4705,7 @@ fn type_param_bindings_from_type_params(
     context: &SideTableContext<'_>,
     type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
     spec_type_args: &[u32],
-) -> Vec<(String, TypeId)> {
+) -> Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)> {
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
@@ -4711,8 +4715,10 @@ fn type_param_bindings_from_type_params(
         {
             continue;
         }
-        if let Some(type_id) = TypeId::new(raw_arg) {
-            bindings.push((param.name.as_str(context.syntax).to_owned(), type_id));
+        if let Some(type_id) = TypeId::new(raw_arg)
+            && let Some(symbol) = context.resolved.parameter_symbol(param.name.source_span())
+        {
+            bindings.push((symbol, type_id));
         }
     }
     bindings
@@ -5374,11 +5380,13 @@ fn resolve_static_type_arg_for_call(
             ));
         }
         if first_arg.path.len() == 1 {
-            let name = first_arg.path[0].as_str(context.syntax);
+            let symbol = context
+                .resolved
+                .static_argument_symbol(context.dense_index, first_arg)?;
             if let Some(&(_, ty)) = scope
                 .type_param_bindings
                 .iter()
-                .find(|(param_name, _)| param_name == name)
+                .find(|(parameter, _)| *parameter == symbol)
             {
                 return Some(ty);
             }
@@ -5468,81 +5476,95 @@ pub(super) fn static_callback<'syntax>(
 fn static_conformance_method<'syntax>(
     context: &SideTableContext<'syntax>,
     argument: u32,
-    method_name: &str,
+    owner: symbol_resolved_trees::side_table::SymbolId,
+    signature: syntax_trees::item::StateSignatureHandle,
 ) -> Option<&'syntax Machine> {
     let item = context.static_conformance(argument)?;
-    let Item::Conformance(definition) = context.syntax.items.item(item) else {
+    if context.conformance_owner(item) != Some(owner) {
+        return None;
+    }
+    let definition = context.trait_definition(owner)?;
+    let signature_index = context
+        .syntax
+        .items
+        .state_signatures(definition.machines)
+        .iter()
+        .position(|&candidate| candidate == signature)?;
+    let expected = typed_trees::side_table::TraitMethodId {
+        trait_symbol: owner.raw(),
+        signature_index: u32::try_from(signature_index).ok()?,
+    };
+    let implementation = context.resolved.item_symbol(context.dense_index, item)?;
+    let Item::Conformance(declaration) = context.syntax.items.item(item) else {
         return None;
     };
     let mut methods = context
         .syntax
         .items
-        .conformance_members(definition.members)
+        .conformance_members(declaration.members)
         .iter()
-        .filter_map(|member| match member {
-            syntax_trees::item::ConformanceMember::Machine(machine)
-            | syntax_trees::item::ConformanceMember::TraitDefault { machine, .. }
-            | syntax_trees::item::ConformanceMember::Synthesized(machine)
-                if machine.name.as_str(context.syntax) == method_name =>
-            {
-                Some(machine)
-            }
-            _ => None,
+        .enumerate()
+        .filter_map(|(ordinal, _)| {
+            let member = context
+                .resolved
+                .conformance_member_symbol(implementation.raw(), ordinal)?;
+            (context.typed.projected_method(member.raw()) == Some(expected)).then_some(member)
         });
-    let selected = methods.next()?;
-    methods.next().is_none().then_some(selected)
+    let member = methods.next()?;
+    if methods.next().is_some() {
+        return None;
+    }
+    let target = context.resolved.selected_machine(member).unwrap_or(member);
+    context.machine_decl(context.machine_source_for_symbol(target.raw())?)
 }
 
 fn try_lower_callback_contract_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    let (owner_name, kind_name) = if call.receiver.is_valid()
-        && let ExpressionNode::Name { members, .. } =
-            context.syntax.expressions.expression(call.receiver)
-    {
-        let idents = context.syntax.expressions.identifier_path_members(*members);
-        if idents.len() == 1 {
-            (
-                idents[0].as_str(context.syntax),
-                call.target.as_str(context.syntax),
-            )
-        } else {
-            return Ok(None);
-        }
-    } else if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } =
-            context.syntax.expressions.expression(call.callee)
-    {
-        let idents = context.syntax.expressions.identifier_path_members(*members);
-        if idents.len() == 2 {
-            (
-                idents[0].as_str(context.syntax),
-                idents[1].as_str(context.syntax),
-            )
-        } else {
-            return Ok(None);
-        }
-    } else {
-        let target = call.target.as_str(context.syntax);
-        let Some((lhs, rhs)) = target.rsplit_once("::") else {
-            return Ok(None);
-        };
-        (lhs, rhs)
+    use symbol_resolved_trees::side_table::CallRouteKind;
+    let Some(route) = context
+        .resolved
+        .call_route_for_expression(context.dense_index, expression)
+    else {
+        return Ok(None);
+    };
+    let Some(selected) = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)
+    else {
+        return Ok(None);
+    };
+    let parameter = match route.kind {
+        CallRouteKind::Requires | CallRouteKind::Ensures => selected,
+        CallRouteKind::ParameterMember(parameter) => parameter,
+        _ => return Ok(None),
     };
     let Some(&(_, callback_ty)) = scope
         .type_param_bindings
         .iter()
-        .find(|(param_name, _)| param_name == owner_name)
+        .find(|(symbol, _)| *symbol == parameter)
     else {
         return Ok(None);
     };
     let raw_arg = callback_ty.raw();
-    // 1. Conformance method call in contract (`Proof::holds(kept)`): resolve the resolved
-    //    conformance and inline its pure method body.
-    if !matches!(kind_name, "ensures" | "requires") {
-        let Some(method_machine) = static_conformance_method(context, raw_arg, kind_name) else {
+    if matches!(route.kind, CallRouteKind::ParameterMember(_)) {
+        let Some((owner, ordinal)) = context.resolved.trait_method(selected) else {
+            return Ok(None);
+        };
+        let Some(&signature) = context.trait_definition(owner).and_then(|definition| {
+            context
+                .syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(ordinal as usize)
+        }) else {
+            return Ok(None);
+        };
+        let Some(method_machine) = static_conformance_method(context, raw_arg, owner, signature)
+        else {
             return Ok(None);
         };
         let call_args = context
@@ -5551,7 +5573,7 @@ fn try_lower_callback_contract_call(
             .expression_handles(call.arguments);
         return lower_inlined_machine_proposition(context, scope, method_machine, call_args);
     }
-    let want_ensures = kind_name == "ensures";
+    let want_ensures = route.kind == CallRouteKind::Ensures;
     let callee_machine = if (raw_arg & 0x4000_0000) != 0 {
         static_callback(context, raw_arg)
     } else if let Some(row) = context.typed.type_pool.row(callback_ty)
@@ -5756,10 +5778,13 @@ fn resolve_type_expr_to_type_id(
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
-                if let Some(&(_, bound_ty)) = scope
-                    .type_param_bindings
-                    .iter()
-                    .find(|(param_name, _)| param_name == name)
+                if let Some(symbol) = context
+                    .resolved
+                    .expression_symbol(context.dense_index, expr_handle)
+                    && let Some(&(_, bound_ty)) = scope
+                        .type_param_bindings
+                        .iter()
+                        .find(|(parameter, _)| *parameter == symbol)
                 {
                     return Some((bound_ty, true));
                 }
@@ -6051,10 +6076,13 @@ fn try_compare_fixed_array_type_expr(
                 return None;
             };
             let name = ident.as_str(context.syntax);
-            if let Some(&(_, bound_ty)) = scope
-                .type_param_bindings
-                .iter()
-                .find(|(param_name, _)| param_name == name)
+            if let Some(symbol) = context
+                .resolved
+                .type_symbol(context.dense_index, *element_type)
+                && let Some(&(_, bound_ty)) = scope
+                    .type_param_bindings
+                    .iter()
+                    .find(|(parameter, _)| *parameter == symbol)
             {
                 return Some(bound_ty);
             }
@@ -8389,6 +8417,11 @@ mod contract_tests {
             let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
             let sym = SymbolId::new(2).unwrap();
             resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            let parameter = SymbolId::new(3).unwrap();
+            resolved
+                .parameter_symbols
+                .push((ident("Kind", 16).source_span(), parameter));
+            resolved.bind_expression_symbol(&dense_index, kind_ref, parameter);
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(u64_ty).unwrap(),
                 TypeId::U64,
@@ -8565,6 +8598,34 @@ mod contract_tests {
             );
             let trait_symbol = SymbolId::new(5).unwrap();
             resolved.bind_item_symbol(&dense_index, trait_item, trait_symbol);
+            use symbol_resolved_trees::side_table::{CallRoute, CallRouteKind};
+            let parameter = SymbolId::new(6).unwrap();
+            let requirement = SymbolId::new(7).unwrap();
+            resolved
+                .parameter_symbols
+                .push((ident("Proof", 80).source_span(), parameter));
+            resolved.bind_expression_symbol(&dense_index, proof_recv, parameter);
+            resolved.trait_members.push((requirement, trait_symbol, 0));
+            resolved.bind_expression_symbol(&dense_index, holds_call, requirement);
+            resolved.record_call_route(
+                &dense_index,
+                holds_call,
+                CallRoute {
+                    kind: CallRouteKind::ParameterMember(parameter),
+                    operation: 0,
+                },
+            );
+            for implementation in [3, 4] {
+                let member = SymbolId::new(implementation + 5).unwrap();
+                resolved.bind_conformance_member(SymbolId::new(implementation).unwrap(), 0, member);
+                typed.bind_projected_method(
+                    member.raw(),
+                    typed_trees::side_table::TraitMethodId {
+                        trait_symbol: trait_symbol.raw(),
+                        signature_index: 0,
+                    },
+                );
+            }
             for symbol in [3, 4] {
                 resolved
                     .conformance_traits
@@ -10229,7 +10290,7 @@ mod contract_tests {
         );
         safe_scope
             .type_param_bindings
-            .push(("Step".to_string(), safe_tag));
+            .push((SymbolId::new(3).unwrap(), safe_tag));
         assert!(
             super::can_narrow_generic_callback_crash(
                 &context,
@@ -10249,7 +10310,7 @@ mod contract_tests {
         );
         abort_scope
             .type_param_bindings
-            .push(("Step".to_string(), abort_tag));
+            .push((SymbolId::new(3).unwrap(), abort_tag));
         assert!(
             !super::can_narrow_generic_callback_crash(
                 &context,

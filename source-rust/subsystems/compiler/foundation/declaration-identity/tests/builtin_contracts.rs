@@ -59,6 +59,11 @@ fn direct_lookup_matches_builtin_spellings_and_core_declarations() {
         );
     }
     assert!(BuiltinTypeAtom::is_builtin_type_spelling("u13"));
+    assert!(BuiltinTypeAtom::is_builtin_type_spelling("u0"));
+    assert!(BuiltinTypeAtom::is_builtin_type_spelling(
+        "i18446744073709551616"
+    ));
+    assert!(!BuiltinTypeAtom::is_builtin_type_spelling("u8view"));
     assert!(BuiltinTypeAtom::is_builtin_type_spelling("i256"));
     assert!(BuiltinTypeAtom::is_builtin_type_spelling("u"));
     assert!(!BuiltinTypeAtom::is_builtin_type_spelling(""));

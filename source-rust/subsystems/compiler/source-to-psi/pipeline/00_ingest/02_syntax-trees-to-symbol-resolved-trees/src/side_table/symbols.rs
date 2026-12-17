@@ -4,8 +4,8 @@
 use crate::source_symbols::{builtin_function_symbols, is_builtin_type_spelling};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
-    FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind, ResolvedSideTable,
-    SymbolId, TypeLookup,
+    CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind,
+    ResolvedSideTable, SymbolId, TypeLookup,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::ItemHandle;
@@ -676,6 +676,13 @@ impl SideTableSymbolIndex {
                     .find_map(|&(owner, file)| (owner == parent).then_some(file))
             });
             let intrinsic = match record.kind {
+                SideTableSymbolKind::Data
+                    if name == "CompositionMode"
+                        && record.parent.is_some()
+                        && record.parent == self.build_prelude_module =>
+                {
+                    Intrinsic::CompositionMode
+                }
                 SideTableSymbolKind::Machine
                     if module == Some(BundledFile::CoreAtomic) && name == "fence" =>
                 {
@@ -1389,14 +1396,14 @@ impl SideTableSymbolIndex {
             if let Some(symbol) = self.lexical_candidate(scope, segments[0], final_namespace_mask) {
                 return QualifiedNameLookup::Resolved {
                     symbol,
-                    contract_predicate: false,
+                    call_route: None,
                     public_only: false,
                 };
             }
             if let Some(alias_entry) = self.lookup_file_alias(side_table, source_id, segments[0]) {
                 return QualifiedNameLookup::Resolved {
                     symbol: alias_entry.target_scope,
-                    contract_predicate: false,
+                    call_route: None,
                     public_only: !alias_entry.same_instance,
                 };
             }
@@ -1441,6 +1448,14 @@ impl SideTableSymbolIndex {
         ) else {
             return QualifiedNameLookup::NotFound;
         };
+        let parameter = (segments.len() == 2
+            && self.record(current).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    SideTableSymbolKind::GenericConstParam | SideTableSymbolKind::GenericParam
+                )
+            }))
+        .then_some(current);
 
         // Follow type alias / const-parameter target if walking into a variant/member
         // (e.g. `SumAlias::Present`, `Implementation::read`).
@@ -1485,7 +1500,11 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: current,
-                        contract_predicate: true,
+                        call_route: Some(match segment {
+                            "requires" => CallRouteKind::Requires,
+                            "ensures" => CallRouteKind::Ensures,
+                            _ => CallRouteKind::Holds,
+                        }),
                         public_only: false,
                     };
                 }
@@ -1499,7 +1518,7 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: domain_sym,
-                        contract_predicate: false,
+                        call_route: None,
                         public_only: false,
                     };
                 }
@@ -1512,7 +1531,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
-            contract_predicate: false,
+            call_route: parameter.map(CallRouteKind::ParameterMember),
             public_only: false,
         }
     }
@@ -1618,7 +1637,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
-            contract_predicate: false,
+            call_route: None,
             public_only: require_public,
         }
     }
@@ -1840,7 +1859,7 @@ pub(crate) enum QualifiedNameLookup {
     Resolved {
         symbol: SymbolId,
         public_only: bool,
-        contract_predicate: bool,
+        call_route: Option<CallRouteKind>,
     },
     UnknownMember {
         parent: SymbolId,
@@ -2089,7 +2108,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
-                contract_predicate: false,
+                call_route: None,
                 public_only: false,
             }
         );
@@ -2103,7 +2122,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
-                contract_predicate: false,
+                call_route: None,
                 public_only: true,
             }
         );

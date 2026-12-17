@@ -232,7 +232,56 @@ fn extract_build_companions(
                             match (operation, method, locator) {
                                 (
                                     BuildOperation::ProviderSelection,
-                                    Selection::Prepare | Selection::SelectProvider,
+                                    Selection::SelectProvider | Selection::SelectProviderOption,
+                                    None,
+                                ) if !decl.structural_parameters.is_empty()
+                                    || method == Selection::SelectProviderOption =>
+                                {
+                                    use crate::ProviderSelectionOption::Mode;
+                                    use semantic_vocabulary::source_selections::CompositionMode;
+                                    let [parameter] = decl.structural_parameters.as_slice() else {
+                                        return Err(refuse(
+                                            "provider selection needs a composition option".into(),
+                                        ));
+                                    };
+                                    let structural_type = parameter.structural_type;
+                                    let option = shape(structural_type)?;
+                                    let crate::TerminalBuildValueShape::Sum { cases } =
+                                        option.as_ref()
+                                    else {
+                                        return Err(refuse(
+                                            "composition option must be a sum".into(),
+                                        ));
+                                    };
+                                    let [fused, independent] = cases.as_slice() else {
+                                        return Err(refuse(
+                                            "unexpected composition case count".into(),
+                                        ));
+                                    };
+                                    if parameter.access != terminal_psi::StructuralAccess::Owned
+                                        || !fused.fields.is_empty()
+                                        || !independent.fields.is_empty()
+                                        || fused.id == independent.id
+                                    {
+                                        return Err(refuse("invalid composition option".into()));
+                                    }
+                                    operand =
+                                        Some(crate::TerminalBuildBindingOperand::ProviderOption {
+                                            structural_type,
+                                            cases: vec![
+                                                (fused.id, Mode(CompositionMode::Fused)),
+                                                (
+                                                    independent.id,
+                                                    Mode(CompositionMode::Independent),
+                                                ),
+                                            ],
+                                        });
+                                }
+                                (
+                                    BuildOperation::ProviderSelection,
+                                    Selection::Prepare
+                                    | Selection::Select
+                                    | Selection::SelectProvider,
                                     None,
                                 )
                                 | (

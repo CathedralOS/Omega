@@ -626,10 +626,6 @@ pub fn validate_source_type_description(description: &str) -> Result<(), TypeIde
 /// is still part of the original application; arrays, references and nominal
 /// wrappers each remain their own carrier.
 pub fn source_type_carrier(description: &str) -> Result<&str, TypeIdentityVisitError> {
-    if !description.starts_with("constrained(") {
-        validate_source_type_description(description)?;
-        return Ok(description);
-    }
     let mut reader = framing::Reader::new(description);
     let mut syntax = DeclarationIdentitySyntax::default();
     let (start, end) = parse_constrained_carrier(&mut reader, &mut syntax)?;
@@ -661,11 +657,7 @@ fn parse_constrained_carrier(
 /// Checks whether `exact` matches `declared` after stripping toolchain source
 /// revisions from nominal owners. Paths, digests, structure, and constants must match.
 pub fn exact_type_describes(declared: &str, exact: &str) -> bool {
-    use vocabulary::Spelled;
     let needs_projection = declared != exact;
-    if needs_projection && !exact.contains(vocabulary::OwnerForm::ToolchainSource.spelling()) {
-        return false;
-    }
     let mut reader = framing::Reader::new(exact);
     reader.project_owners(needs_projection);
     let mut syntax = DeclarationIdentitySyntax {
@@ -725,15 +717,6 @@ pub fn schema_carrier_region_count(
         signature_regions: true,
         ..Default::default()
     };
-    if !declared.contains("region(") {
-        if declared != carrier {
-            return None;
-        }
-        let mut reader = framing::Reader::new(declared);
-        grammar::type_identity(&mut reader, &mut syntax).ok()?;
-        reader.finish().ok()?;
-        return Some(0);
-    }
     let mut reader = framing::Reader::new(declared);
     reader.erased_schema = Some(Box::default());
     grammar::type_identity(&mut reader, &mut syntax).ok()?;
@@ -759,14 +742,56 @@ pub fn schema_carrier_region_count(
         schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
     }
     let mut start = 0;
-    let mut remaining = carrier;
+    let mut expected = carrier.bytes();
     for (from, to, replacement) in schema.edits {
-        remaining = remaining
-            .strip_prefix(declared.get(start..from)?)?
-            .strip_prefix(replacement)?;
+        for byte in declared
+            .get(start..from)?
+            .bytes()
+            .chain(replacement.bytes())
+        {
+            if expected.next()? != byte {
+                return None;
+            }
+        }
         start = to;
     }
-    (remaining == declared.get(start..)?).then_some(count)
+    expected.eq(declared.get(start..)?.bytes()).then_some(count)
+}
+
+/// Read a complete borrowed schema type and return its original referent.
+pub fn schema_referent(
+    description: &str,
+    access: vocabulary::TypeForm,
+    ordinal: u32,
+) -> Option<&str> {
+    use vocabulary::TypeForm;
+    let mut reader = framing::Reader::new(description);
+    if !matches!(
+        access,
+        TypeForm::Reference | TypeForm::MutableReference | TypeForm::WriteOnlyReference
+    ) || reader.production::<TypeForm>().ok()? != access
+    {
+        return None;
+    }
+    let mut syntax = DeclarationIdentitySyntax {
+        signature_regions: true,
+        ..Default::default()
+    };
+    let (start, end) = grammar::compound(&mut reader, &mut syntax, |reader, visitor| {
+        let start = reader.position();
+        grammar::type_identity(reader, visitor)?;
+        let end = reader.position();
+        reader.expect(b',')?;
+        let region_start = reader.position();
+        grammar::declared_region(reader, visitor, 0)?;
+        if description[region_start..reader.position()] != schema_region(ordinal as usize) {
+            return Err(TypeIdentityVisitError::MalformedIdentity);
+        }
+        Ok((start, end))
+    })
+    .ok()?;
+    reader.finish().ok()?;
+    description.get(start..end)
 }
 
 pub fn schema_region(ordinal: usize) -> String {
@@ -847,6 +872,14 @@ pub fn visit_static_argument_package_owners(
     let mut reader = framing::Reader::new(identity);
     index::static_argument(&mut reader, visitor)?;
     reader.finish()
+}
+
+/// Only the runtime carrier production can represent a const in a type slot.
+pub fn is_runtime_value_carrier(identity: &str) -> bool {
+    framing::Reader::new(identity)
+        .expect_tag(encoding::CoordinateTag::RuntimeValueCarrier)
+        .is_ok()
+        && validate_static_argument(identity).is_ok()
 }
 
 pub fn validate_static_argument(identity: &str) -> Result<(), TypeIdentityVisitError> {
