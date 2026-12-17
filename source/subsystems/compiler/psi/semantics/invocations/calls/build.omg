@@ -1,8 +1,15 @@
+use {omega}/build/dependency.omg;
 use calls_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "calls" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call-composition-and-layout-target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call-composition-views" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "callable-reachable" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "callable-refinement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "callable-solver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "caller-matching" }));
     _ = builder.tests.group::<|test|::CallsTests::run>();
 }
