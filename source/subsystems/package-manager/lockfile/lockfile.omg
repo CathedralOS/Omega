@@ -17,6 +17,7 @@ use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
 use {pm_lockfile_text_and_framing}/text_framing.omg as tf;
 use hex_and_canonical.omg as hc;
+use lockfile_wire.omg as lfw;
 use occurrence_roster.omg as oros;
 use policy_membership.omg as pm;
 
@@ -420,4 +421,65 @@ public machine lockfile_recover_acceptance_section(
     ensures result.row_count <= rows_out.length
 {
     |aw|::recover_acceptance_section(text, maximum_rows, maximum_owned, rows_out)
+}
+
+public machine lockfile_encode_omega_lock_v4(
+    targets: @[|lfw|::LockTargetWireRecord],
+    target_count: u64,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    payload_pool: @[u8],
+    limits: |lfw|::LockWireLimits,
+    output: @mutable [u8]
+) -> |lfw|::LockWireEncodeResult
+    ensures result.written <= output.length
+{
+    |lfw|::encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
+}
+
+public machine lockfile_recover_omega_lock_v4(
+    text: @[u8],
+    limits: |lfw|::LockWireLimits,
+    targets_out: @mutable [|lfw|::LockTargetWireRecord],
+    occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+) -> |lfw|::LockWireRecoveryResult
+    ensures result.target_count <= targets_out.length
+    ensures result.occurrence_count <= occurrences_out.length
+{
+    |lfw|::recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
+}
+
+public machine lockfile_verify_recovered_sections(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    occurrence_record: @|lfw|::LockOccurrenceWireRecord,
+    expected_source_subject: @[u8; 32],
+    expected_package: @[u8; 32],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+) -> |lfw|::LockChildVerifyResult {
+    |lfw|::verify_recovered_target_and_occurrence_sections(
+        lock_text,
+        target_record,
+        occurrence_record,
+        expected_source_subject,
+        expected_package,
+        maximum_acceptance_rows,
+        maximum_acceptance_owned,
+        comp_budget,
+        dec_limits,
+        dec_maximum_owned,
+        acc_rows_out,
+        comp_bindings_out,
+        comp_perms_out,
+        comp_native_out,
+        dec_rows_out
+    )
 }
