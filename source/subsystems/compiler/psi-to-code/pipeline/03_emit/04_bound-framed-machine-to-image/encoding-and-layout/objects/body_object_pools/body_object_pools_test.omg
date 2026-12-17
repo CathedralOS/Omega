@@ -1,4 +1,5 @@
 use body_object_pools.omg as bop;
+use body_object_pools_entrypoints.omg as bopep;
 use descriptors_and_imports.omg as di;
 use private_and_fixed_activations.omg as pfa;
 
@@ -467,4 +468,43 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
     let routines: [|pfa|::FixedActivationRoutine; 1] = [|pfa|::FixedActivationRoutine { binding_id: 77u64, text_offset: 12u64 }];
     assert_true(|pfa|::patch_fixed_activation_fields(|pfa|::ARCH_AARCH64, @mutable text[..], 16u64, @fields[..], @calls[..], @routines[..]) == |pfa|::FA_ERR_MISMATCH);
     assert_true(text[0u64] == 0x00u8 && text[1u64] == 0x00u8 && text[2u64] == 0x00u8 && text[3u64] == 0x94u8);
+}
+
+public machine test_body_object_pools_entrypoints()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // body_object_pools
+    assert_true(|bopep|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|bopep|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, 0u64));
+    let lens: [u64; 1] = [64u64];
+    mutable meta_buf: [u8; 64];
+    assert_true(|bopep|::encode_native_code_layout_metadata(@lens[..], @mutable meta_buf[..], 0u64) == 40u64);
+    mutable tiny_buf: [u8; 16];
+    assert_true(|bopep|::encode_native_code_layout_metadata(@lens[..], @mutable tiny_buf[..], 0u64) == 0u64);
+
+    // descriptors_and_imports
+    let fns: [|di|::FunctionLocationRow; 1] = [|di|::FunctionLocationRow { machine_id: 7u64, symbol_handle: 11u64, text_offset: 32u64, byte_count: 16u64 }];
+    let found: |di|::FunctionLookup = |bopep|::find_object_function(@fns[..], 7u64);
+    assert_true(found.found && found.symbol_handle == 11u64 && found.text_offset == 32u64);
+    let missing: |di|::FunctionLookup = |bopep|::find_object_function(@fns[..], 99u64);
+    assert_true(!missing.found);
+    mutable ids: [u64; 4] = [30u64, 10u64, 30u64, 20u64];
+    let uniq: u64 = |bopep|::sort_and_dedup_descriptor_ids(@mutable ids[..], 4u64);
+    assert_true(uniq == 3u64 && ids[0u64] == 10u64 && ids[1u64] == 20u64 && ids[2u64] == 30u64);
+
+    // private_and_fixed_activations
+    let good_field: |pfa|::FixedActivationField = |pfa|::FixedActivationField {
+        caller_machine: 1u64,
+        owner_id: 2u64,
+        opcode_section_offset: 0u64,
+        field_section_offset: 0u64,
+        next_instruction_section_offset: 0u64,
+        field_byte_width: 4u64,
+        addend: 0i64
+    };
+    assert_true(|bopep|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, good_field, 16u64));
+    mutable bad_field: |pfa|::FixedActivationField = good_field;
+    bad_field.field_byte_width = 2u64;
+    assert_true(!|bopep|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, bad_field, 16u64));
 }

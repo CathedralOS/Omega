@@ -5,6 +5,7 @@ use final_image_targets.omg as fit;
 use terminal_image_validation.omg as tiv;
 use unwind_check.omg as uw;
 use image_emission.omg as ie;
+use image_emission_entrypoints.omg as ieep;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
 use {image_emission_completion_receipts}/completion_receipts.omg as ie_cr;
 use {image_emission_hosted_boundary_settlements}/hosted_boundary_settlements.omg as ie_hbs;
@@ -2062,4 +2063,89 @@ public machine test_wired_all_image_emission_direct_modules(
     require_ok(rva_bad.status != |uw|::UW_OK);
     let _touch_bufs: u64 = bufs.dedup_out.length;
     require_ok(_touch_bufs > 0u64);
+}
+
+public machine test_image_emission_entrypoints_facade(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // attribution_and_receipts
+    let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
+    require_ok(|ieep|::validate_attributions_canonical(@empty_attr[..], 0u64));
+
+    // callback_stack
+    let cb_in: [u64; 3] = [4u64, 4u64, 9u64];
+    let cb_n: u64 = |ieep|::dedup_callbacks(@cb_in[..], @mutable bufs.dedup_out[..]);
+    require_ok(cb_n == 2u64 && bufs.dedup_out[0u64] == 4u64 && bufs.dedup_out[1u64] == 9u64);
+
+    // final_image_targets
+    let empty_bytes: [u8; 0] = [];
+    let empty_relocs: [|fit|::ObjectRelocationRow; 0] = [];
+    mutable seen: [u8; 1] = [0u8];
+    let macho_ok: |fit|::MachoImportPaddedResult = |ieep|::macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
+    require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
+
+    // final_image_validation
+    let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
+    let tgt_ok: |fiv|::TargetAddrResult = |ieep|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
+    require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
+    require_ok(|ieep|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
+    let pad_ok: |fiv|::TargetAddrResult = |ieep|::macho_import_padded_data_len(16u64, 2u64);
+    require_ok(pad_ok.status == |fiv|::FIV_OK && pad_ok.address >= 16u64);
+
+    // image_emission + unwind_check
+    let ie_rva: |uw|::PeTextRvaResult = |ieep|::ie_compute_pe_text_rva(0x140001000u64, 0x140000000u64);
+    require_ok(ie_rva.status == |uw|::UW_OK && ie_rva.text_rva == 0x1000u32);
+    let direct_rva_bad: |uw|::PeTextRvaResult = |ieep|::compute_pe_text_rva(0x1000u64, 0x140000000u64);
+    require_ok(direct_rva_bad.status != |uw|::UW_OK);
+    let reg_ok: |uw|::UnwindRegResult = |ieep|::parse_unwind_register("rbx");
+    require_ok(reg_ok.status == |uw|::UW_OK);
+    let reg_bad: |uw|::UnwindRegResult = |ieep|::parse_unwind_register("not_a_reg");
+    require_ok(reg_bad.status != |uw|::UW_OK);
+
+    // terminal_image_validation (fail-closed on non-ordinary root)
+    mutable inp: |tiv|::TerminalImageValidationInput;
+    inp.is_ordinary_image_root = false;
+    let empty_placed: [|tiv|::PlacedExecutableRegionRow; 0] = [];
+    let empty_fns: [|fit|::ObjectFunctionRow; 0] = [];
+    let empty_priv_fns: [|tiv|::PrivateFunctionValidationRow; 0] = [];
+    let empty_priv_helpers: [|tiv|::PrivateHelperRow; 0] = [];
+    let empty_ns: [|tiv|::NamespaceTargetsSlice; 0] = [];
+    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
+    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
+    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
+    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
+    let empty_bl_addrs: [|fit|::ByteLiteralAddressRow; 0] = [];
+    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
+    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
+    let tiv_res: |tiv|::TerminalImageValidationResult = |ieep|::validate_terminal_image(
+        @inp,
+        @empty_bytes[..],
+        @empty_relocs[..],
+        @empty_placed[..],
+        @empty_fns[..],
+        @empty_priv_fns[..],
+        @empty_priv_helpers[..],
+        @empty_ns[..],
+        @empty_cd_addrs[..],
+        @empty_cd_descs[..],
+        @empty_cd_cells[..],
+        @empty_nl_layouts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_nl_addrs[..],
+        @empty_bl_addrs[..],
+        @empty_cb_calls[..],
+        @empty_cb_addrs[..],
+        @empty_fns[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        @mutable seen[..]
+    );
+    require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
 }

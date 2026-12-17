@@ -13,7 +13,9 @@ use {backend_register_environment}/register_environment.omg;
 use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;
 use refusals.omg;
 use abi_and_layout.omg;
+use register_and_call_abi.omg as reg_abi;
 use target_abi_driver.omg as driver;
+use target_abi_driver_entrypoints.omg as tadep;
 
 public trait TargetAbiDriverTests {
     machine run(
@@ -491,6 +493,51 @@ public machine test_wired_isa_aarch64_driver_facade(
     assert_true(!|driver|::driver_aarch64_encode_table_lookup_raw_u8x16_reg(32u8, 1u8, 2u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
 }
 
+public machine test_target_abi_driver_entrypoints()
+    crashes? Trap
+{
+    // abi_and_layout
+    assert_true(|tadep|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
+    assert_true(!|tadep|::is_hosted_native_profile(|target_profile|::PROFILE_NONE));
+
+    // arch_lowering_and_isa
+    let iret: [u8; 2] = |tadep|::arch_x86_interrupt_return_bytes();
+    assert_true(iret[0u64] == 0x48u8 && iret[1u64] == 0xcfu8);
+    let good_ret_regs: [u8; 1] = [0u8];
+    let bad_ret_regs: [u8; 0] = [];
+    assert_true(|tadep|::arch_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
+    assert_true(!|tadep|::arch_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
+    assert_true(!|tadep|::arch_aarch64_pairable_registers(0u8, 1u8, 1u8, 2u8));
+
+    // refusals
+    let zero_d: [u8; 32] = |tadep|::zero_digest32();
+    assert_true(!|tadep|::digest32_is_nonzero(@zero_d));
+    mutable nonzero_d: [u8; 32] = zero_d;
+    nonzero_d[0u64] = 1u8;
+    assert_true(|tadep|::digest32_is_nonzero(@nonzero_d));
+
+    // register_and_call_abi
+    mutable empty_row: |reg_abi|::RegisterEnvironmentRow;
+    let plan_bad: |reg_abi|::RegisterEnvironmentPlan = |tadep|::check_register_request(@empty_row, false, 0u16);
+    assert_true(!plan_bad.ok);
+    empty_row.plan.ok = true;
+    let plan_ok: |reg_abi|::RegisterEnvironmentPlan = |tadep|::check_register_request(@empty_row, false, 0u16);
+    assert_true(plan_ok.ok);
+
+    // target_abi_driver
+    let req: |driver|::TargetAbiDriverRequest = |tadep|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    assert_true(req.profile == |target_profile|::PROFILE_LINUX_X64);
+    assert_true(|tadep|::driver_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
+    assert_true(!|tadep|::driver_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
+}
+
+machine run_subtest_with_workspace<const Test: TargetAbiDriverTestFn>()
+    crashes? Trap
+{
+    mutable ws: |driver|::TargetAbiDriverWorkspace;
+    Test(@mutable ws);
+}
+
 // The matrix and all variants share one validation of each physical model.
 public machine test_target_abi_driver_cases(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
@@ -499,8 +546,9 @@ public machine test_target_abi_driver_cases(
     crashes? Trap
 {
     test_all_six_hosted_targets_full_abi_and_isa_matrix(workspace);
-    with_target_abi_driver_workspace::<test_target_layout_and_runtime_abi_negative_twins>();
-    with_target_abi_driver_workspace::<test_intrinsics_registers_callbacks_and_frames_negative_twins>();
-    with_target_abi_driver_workspace::<test_wired_isa_x86_64_driver_facade>();
-    with_target_abi_driver_workspace::<test_wired_isa_aarch64_driver_facade>();
+    run_subtest_with_workspace::<test_target_layout_and_runtime_abi_negative_twins>();
+    run_subtest_with_workspace::<test_intrinsics_registers_callbacks_and_frames_negative_twins>();
+    run_subtest_with_workspace::<test_wired_isa_x86_64_driver_facade>();
+    run_subtest_with_workspace::<test_wired_isa_aarch64_driver_facade>();
+    test_target_abi_driver_entrypoints();
 }
