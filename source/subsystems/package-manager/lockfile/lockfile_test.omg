@@ -1,4 +1,11 @@
+use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
+use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
+use {pm_lockfile_decisions}/historical_decisions.omg as hd;
+use {pm_publication_transaction}/publication_transaction.omg as pubtx;
+use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
 use hex_and_canonical.omg as hc;
+use lockfile.omg as lf;
 use occurrence_roster.omg as oros;
 use policy_membership.omg as pm;
 
@@ -637,4 +644,278 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
             _ -> false
         }
     );
+}
+
+public machine test_wired_lockfile_recovery_and_publication_end_to_end()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // 1. Positive end-to-end lockfile recovery across all 5 sub-packages + policy_membership.
+    mutable target_summaries: [|ltv|::LockTargetSummary; 16] = zero_value::<[|ltv|::LockTargetSummary; 16]>();
+    target_summaries[0u64] = |ltv|::LockTargetSummary {
+        target_identity: 1u64,
+        source_graph_hash: 777u64,
+        pkg_count: 1u64,
+        dep_request_count: 0u64,
+        authored_request_sum: 0u64,
+        decision_count: 1u64,
+        target_valid: 1u64
+    };
+    let lock_limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {
+        maximum_targets: 4u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 32u64,
+        maximum_decisions: 16u64
+    };
+    let reader_targets: [|lfr|::LockTargetSectionInput; 1] = [|lfr|::LockTargetSectionInput { target_profile_id: 1u64, source_profile_id: 1u64, source_graph_digest: 777u64, package_count: 1u64, dependency_request_count: 0u64, authored_request_count: 0u64, decision_count: 1u64, occurrence_start: 0u64, occurrence_count: 1u64 }];
+    let reader_occurrences: [|lfr|::LockOccurrenceInput; 1] = [|lfr|::LockOccurrenceInput { package_index: 0u64, purpose: |lfr|::LOCK_PURPOSE_PRODUCT }];
+    let reader_limits: |lfr|::LockRecoveryLimits = |lfr|::LockRecoveryLimits {
+        maximum_targets: 4u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 32u64,
+        maximum_decisions: 16u64
+    };
+    mutable acc_rows: [|lab|::AcceptanceStreamRow; 16] = zero_value::<[|lab|::AcceptanceStreamRow; 16]>();
+    acc_rows[0u64] = |lab|::AcceptanceStreamRow {
+        kind: 1u64,
+        key_id: 10u64,
+        meaning_len: 8u64,
+        meaning_ends_with_lf: true
+    };
+    let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 10u64,
+        purpose: 0u64,
+        target_id: 1u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64
+    };
+    let comp_bindings: [|ct|::SemanticBindingRow; 16] = zero_value::<[|ct|::SemanticBindingRow; 16]>();
+    let comp_perms: [|ct|::PermissionRow; 16] = zero_value::<[|ct|::PermissionRow; 16]>();
+    let native_hex: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable native_out: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    mutable dec_rows: [|hd|::PolicyDecisionRow; 16] = zero_value::<[|hd|::PolicyDecisionRow; 16]>();
+    dec_rows[0u64] = |hd|::PolicyDecisionRow {
+        subject_kind: |hd|::SUBJ_ROOT_ROLE,
+        digest_hi: 0u64,
+        digest_lo: 0u64,
+        disposition: |hd|::DISP_ACCEPT
+    };
+    let dec_limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+    let sorted_pkgs: [u64; 1] = [10u64];
+    let baselines: [|pm|::PolicyBaselineRow; 1] = [|pm|::PolicyBaselineRow { package_id: 10u64, context_id: 1u32, referenced_pkg: 10u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+
+    let ok_res: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery(
+        @target_summaries,
+        1u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        128u64,
+        @acc_rows,
+        1u64,
+        16u64,
+        4096u64,
+        128u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @comp_bindings,
+        0u64,
+        @comp_perms,
+        false,
+        @native_hex,
+        0u64,
+        false,
+        @mutable native_out,
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows,
+        1u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @baselines[..],
+        1u64
+    );
+    require_true(ok_res.status == |lf|::LOCK_ADMIT_OK && ok_res.targets_validated == 1u64 && ok_res.acceptance_rows == 1u64 && ok_res.decisions_captured == 1u64);
+
+    // Negative twin A: superseded acceptance schema fails closed at LOCK_ERR_ACCEPTANCE_STREAM.
+    comp_budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let bad_schema: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery(
+        @target_summaries,
+        1u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        1u64,
+        128u64,
+        @acc_rows,
+        1u64,
+        16u64,
+        4096u64,
+        128u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @comp_bindings,
+        0u64,
+        @comp_perms,
+        false,
+        @native_hex,
+        0u64,
+        false,
+        @mutable native_out,
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows,
+        1u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @baselines[..],
+        1u64
+    );
+    require_true(bad_schema.status == |lf|::LOCK_ERR_ACCEPTANCE_STREAM && bad_schema.detail_code == |lab|::ERR_UNSUPPORTED_VERSION);
+
+    // Negative twin B: zero compiler identity fails closed at LOCK_ERR_COMPILATION_RECORD.
+    comp_budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let bad_comp: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery(
+        @target_summaries,
+        1u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        128u64,
+        @acc_rows,
+        1u64,
+        16u64,
+        4096u64,
+        128u64,
+        0u64,
+        0u64,
+        coords,
+        coords,
+        @comp_bindings,
+        0u64,
+        @comp_perms,
+        false,
+        @native_hex,
+        0u64,
+        false,
+        @mutable native_out,
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows,
+        1u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @baselines[..],
+        1u64
+    );
+    require_true(bad_comp.status == |lf|::LOCK_ERR_COMPILATION_RECORD && bad_comp.detail_code == |ct|::ERR_COMPILER_IDENTITY);
+
+    // Negative twin C: policy baseline referencing absent source package fails closed at LOCK_ERR_POLICY_MEMBERSHIP.
+    let bad_baselines: [|pm|::PolicyBaselineRow; 1] = [|pm|::PolicyBaselineRow { package_id: 10u64, context_id: 1u32, referenced_pkg: 999u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+    comp_budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let bad_mem: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery(
+        @target_summaries,
+        1u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        128u64,
+        @acc_rows,
+        1u64,
+        16u64,
+        4096u64,
+        128u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @comp_bindings,
+        0u64,
+        @comp_perms,
+        false,
+        @native_hex,
+        0u64,
+        false,
+        @mutable native_out,
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows,
+        1u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @bad_baselines[..],
+        1u64
+    );
+    require_true(bad_mem.status == |lf|::LOCK_ERR_POLICY_MEMBERSHIP);
+
+    // 2. End-to-end two-file publication transaction & framing check.
+    let pub_ok: |lf|::LockfilePublishCheckResult = |lf|::admit_lockfile_publication_step(
+        false,
+        true,
+        true,
+        true,
+        true,
+        |pubtx|::PublicationStep::IntentRecorded,
+        1u64,
+        128u64
+    );
+    require_true(pub_ok.status == |lf|::LOCK_ADMIT_OK && pub_ok.framed_bytes == 10u64 && pub_ok.has_next_step);
+
+    // Negative twin D: pending journal blocks publication until recovery completes.
+    let pub_blocked: |lf|::LockfilePublishCheckResult = |lf|::admit_lockfile_publication_step(
+        true,
+        true,
+        true,
+        true,
+        true,
+        |pubtx|::PublicationStep::IntentRecorded,
+        1u64,
+        128u64
+    );
+    require_true(pub_blocked.status == |lf|::LOCK_ERR_PUBLISH_PRECONDITION);
+
+    // Negative twin E: tiny framing byte ceiling refuses header emission.
+    let pub_tiny: |lf|::LockfilePublishCheckResult = |lf|::admit_lockfile_publication_step(
+        false,
+        true,
+        true,
+        true,
+        true,
+        |pubtx|::PublicationStep::IntentRecorded,
+        1u64,
+        4u64
+    );
+    require_true(pub_tiny.status == |lf|::LOCK_ERR_FRAMING);
 }

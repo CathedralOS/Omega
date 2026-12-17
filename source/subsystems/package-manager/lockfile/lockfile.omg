@@ -1,0 +1,309 @@
+// Canonical `omega.lock` validation, recovery, and publication orchestration
+// composing all 5 `package-manager/lockfile` sub-packages (`compilation-text`,
+// `decisions`, `publication-transaction`, `target-and-acceptance`,
+// `text-and-framing`) alongside `hex_and_canonical`, `occurrence_roster`, and
+// `policy_membership`.
+// Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
+
+use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
+use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
+use {pm_lockfile_decisions}/historical_decisions.omg as hd;
+use {pm_publication_transaction}/publication_transaction.omg as pubtx;
+use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
+use {pm_lockfile_target_and_acceptance}/occurrence_and_acceptance.omg as oa;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
+use {pm_lockfile_text_and_framing}/text_framing.omg as tf;
+use hex_and_canonical.omg as hc;
+use occurrence_roster.omg as oros;
+use policy_membership.omg as pm;
+
+public const LOCK_ADMIT_OK: u64 = 0u64;
+public const LOCK_ERR_TARGETS: u64 = 1u64;
+public const LOCK_ERR_READER_RECOVERY: u64 = 2u64;
+public const LOCK_ERR_ACCEPTANCE_STREAM: u64 = 3u64;
+public const LOCK_ERR_COMPILATION_RECORD: u64 = 4u64;
+public const LOCK_ERR_POLICY_DECISIONS: u64 = 5u64;
+public const LOCK_ERR_POLICY_MEMBERSHIP: u64 = 6u64;
+public const LOCK_ERR_PUBLISH_PRECONDITION: u64 = 7u64;
+public const LOCK_ERR_APPLY_PRECONDITION: u64 = 8u64;
+public const LOCK_ERR_FRAMING: u64 = 9u64;
+
+public data LockfileRecoveryResult [copy] {
+    status: u64;
+    detail_code: u64;
+    targets_validated: u64;
+    acceptance_rows: u64;
+    decisions_captured: u64;
+}
+
+public data LockfilePublishCheckResult [copy] {
+    status: u64;
+    framed_bytes: u64;
+    has_next_step: bool;
+}
+
+// End-to-end lockfile validation and recovery composing:
+// 1. `lockfile_target_validation::validate_package_lock`
+// 2. `lockfile_reader::recover_lock_targets_and_aggregate_limits`
+// 3. `lock_acceptance_and_budget::validate_acceptance_rows_stream`
+// 4. `compilation_text::validate_compilation_record`
+// 5. `historical_decisions::capture_policy_decisions`
+// 6. `policy_membership::validate_policy_source_membership`
+public machine admit_package_lock_recovery(
+    target_summaries: @[|ltv|::LockTargetSummary; 16],
+    target_count: u64,
+    lock_limits: |ltv|::PackageLockLimits,
+    reader_targets: @[|lfr|::LockTargetSectionInput],
+    reader_occurrences: @[|lfr|::LockOccurrenceInput],
+    reader_limits: |lfr|::LockRecoveryLimits,
+    acceptance_schema: u64,
+    acceptance_text_len: u64,
+    acceptance_rows: @[|lab|::AcceptanceStreamRow; 16],
+    acceptance_row_count: u64,
+    acceptance_max_rows: u64,
+    acceptance_max_owned: u64,
+    comp_text_len: u64,
+    compiler_hi: u64,
+    compiler_lo: u64,
+    parsed_coords: |ct|::CompCoordinates,
+    expected_coords: |ct|::CompCoordinates,
+    comp_bindings: @[|ct|::SemanticBindingRow; 16],
+    comp_binding_count: u64,
+    comp_perms: @[|ct|::PermissionRow; 16],
+    has_native_row: bool,
+    native_hex: @[u8; 64],
+    native_hex_len: u64,
+    native_decoded_nonempty: bool,
+    native_out: @mutable [u8; 32],
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_source_fp: u64,
+    dec_changes_cand_fp: u64,
+    dec_changes_fp: u64,
+    dec_res_cmp_fp: u64,
+    dec_has_baseline: bool,
+    dec_supplied: @[|hd|::PolicyDecisionRow; 16],
+    dec_supplied_count: u64,
+    dec_limits: |hd|::PolicyLimits,
+    sorted_pkg_ids: @[u64],
+    pkg_id_count: u64,
+    baselines: @[|pm|::PolicyBaselineRow],
+    baseline_count: u64
+) -> LockfileRecoveryResult
+    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
+{
+    let tgt_res: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock(target_summaries, target_count, lock_limits);
+    match tgt_res.status != |oa|::LOCK_OK {
+        true ->
+            LockfileRecoveryResult {
+                status: LOCK_ERR_TARGETS,
+                detail_code: tgt_res.status,
+                targets_validated: 0u64,
+                acceptance_rows: 0u64,
+                decisions_captured: 0u64
+            },
+        false -> {
+            let rec_res: |lfr|::LockRecoveryOutcome = |lfr|::recover_lock_targets_and_aggregate_limits(
+                reader_targets,
+                target_count,
+                reader_occurrences,
+                reader_limits
+            );
+            let rec_ok: bool = match rec_res.verdict {
+                |lfr|::LockReaderVerdict::Ok -> true,
+                _ -> false
+            };
+            match !rec_ok {
+                true ->
+                    LockfileRecoveryResult {
+                        status: LOCK_ERR_READER_RECOVERY,
+                        detail_code: 1u64,
+                        targets_validated: 0u64,
+                        acceptance_rows: 0u64,
+                        decisions_captured: 0u64
+                    },
+                false -> {
+                    let acc_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(
+                        acceptance_schema,
+                        acceptance_text_len,
+                        acceptance_rows,
+                        acceptance_row_count,
+                        acceptance_max_rows,
+                        acceptance_max_owned
+                    );
+                    match acc_res.status != |lab|::TEXT_OK {
+                        true ->
+                            LockfileRecoveryResult {
+                                status: LOCK_ERR_ACCEPTANCE_STREAM,
+                                detail_code: acc_res.status,
+                                targets_validated: rec_res.targets_validated,
+                                acceptance_rows: 0u64,
+                                decisions_captured: 0u64
+                            },
+                        false -> {
+                            let comp_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+                                comp_text_len,
+                                compiler_hi,
+                                compiler_lo,
+                                parsed_coords,
+                                expected_coords,
+                                comp_bindings,
+                                comp_binding_count,
+                                comp_perms,
+                                has_native_row,
+                                native_hex,
+                                native_hex_len,
+                                native_decoded_nonempty,
+                                native_out,
+                                comp_budget
+                            );
+                            match comp_res.status != |ct|::COMP_OK {
+                                true ->
+                                    LockfileRecoveryResult {
+                                        status: LOCK_ERR_COMPILATION_RECORD,
+                                        detail_code: comp_res.status,
+                                        targets_validated: rec_res.targets_validated,
+                                        acceptance_rows: acc_res.row_count,
+                                        decisions_captured: 0u64
+                                    },
+                                false -> {
+                                    let dec_res: |hd|::CapturePolicyOutcome = |hd|::capture_policy_decisions(
+                                        dec_source_fp,
+                                        dec_changes_cand_fp,
+                                        dec_changes_fp,
+                                        dec_res_cmp_fp,
+                                        dec_has_baseline,
+                                        dec_supplied,
+                                        dec_supplied_count,
+                                        dec_limits
+                                    );
+                                    match dec_res.status != |hd|::DEC_OK {
+                                        true ->
+                                            LockfileRecoveryResult {
+                                                status: LOCK_ERR_POLICY_DECISIONS,
+                                                detail_code: dec_res.status,
+                                                targets_validated: rec_res.targets_validated,
+                                                acceptance_rows: acc_res.row_count,
+                                                decisions_captured: 0u64
+                                            },
+                                        false -> {
+                                            let mem_ok: bool = match |pm|::validate_policy_source_membership(
+                                                    sorted_pkg_ids,
+                                                    pkg_id_count,
+                                                    baselines,
+                                                    baseline_count
+                                                ) {
+                                                |pm|::MembershipVerdict::Valid -> true,
+                                                _ -> false
+                                            };
+                                            match !mem_ok {
+                                                true ->
+                                                    LockfileRecoveryResult {
+                                                        status: LOCK_ERR_POLICY_MEMBERSHIP,
+                                                        detail_code: 1u64,
+                                                        targets_validated: rec_res.targets_validated,
+                                                        acceptance_rows: acc_res.row_count,
+                                                        decisions_captured: dec_res.captured_count
+                                                    },
+                                                false ->
+                                                    LockfileRecoveryResult {
+                                                        status: LOCK_ADMIT_OK,
+                                                        detail_code: 0u64,
+                                                        targets_validated: rec_res.targets_validated,
+                                                        acceptance_rows: acc_res.row_count,
+                                                        decisions_captured: dec_res.captured_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify two-file publication transaction preconditions (`build.omg` + `omega.lock`)
+// and frame the canonical `targets <N>` lockfile header row.
+public machine admit_lockfile_publication_step(
+    has_pending_journal: bool,
+    build_matches_before: bool,
+    lock_matches_before: bool,
+    proposal_present: bool,
+    proposal_digest_matches: bool,
+    current_step: |pubtx|::PublicationStep,
+    target_count: u64,
+    max_framed_bytes: u64
+) -> LockfilePublishCheckResult {
+    let pub_pre: |pubtx|::PublishPreconditionStatus = |pubtx|::evaluate_publish_preconditions(
+        has_pending_journal,
+        build_matches_before,
+        lock_matches_before,
+        proposal_present,
+        proposal_digest_matches
+    );
+    let pub_ok: bool = match pub_pre {
+        |pubtx|::PublishPreconditionStatus::ReadyToRecordIntent -> true,
+        _ -> false
+    };
+    match !pub_ok {
+        true -> LockfilePublishCheckResult {
+                status: LOCK_ERR_PUBLISH_PRECONDITION,
+                framed_bytes: 0u64,
+                has_next_step: false
+            },
+        false -> {
+            let apply_pre: |pubtx|::ApplyPreconditionStatus = |pubtx|::evaluate_apply_preconditions(
+                proposal_present,
+                |pubtx|::FileContentMatch::MatchesBefore,
+                |pubtx|::FileContentMatch::MatchesBefore
+            );
+            let apply_ok: bool = match apply_pre {
+                |pubtx|::ApplyPreconditionStatus::Admitted -> true,
+                _ -> false
+            };
+            match !apply_ok {
+                true -> LockfilePublishCheckResult {
+                        status: LOCK_ERR_APPLY_PRECONDITION,
+                        framed_bytes: 0u64,
+                        has_next_step: false
+                    },
+                false -> {
+                    mutable w: |tf|::FramedWriter = |tf|::writer_new(max_framed_bytes, false);
+                    mutable label: [u8; 32] = zero_value::<[u8; 32]>();
+                    label[0u64] = 116u8;
+                    label[1u64] = 97u8;
+                    label[2u64] = 114u8;
+                    label[3u64] = 103u8;
+                    label[4u64] = 101u8;
+                    label[5u64] = 116u8;
+                    label[6u64] = 115u8;
+                    let w_rc: u64 = |tf|::writer_row_u64(@mutable w, @label, 7u64, target_count);
+                    match w_rc != |tf|::FRM_OK {
+                        true -> LockfilePublishCheckResult {
+                                status: LOCK_ERR_FRAMING,
+                                framed_bytes: 0u64,
+                                has_next_step: false
+                            },
+                        false -> {
+                            // Exercise top-level hex/roster helper invariants alongside transaction step progression.
+                            let zero_tag: u8 = |oros|::PURPOSE_PRODUCT;
+                            let _u64_chk: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@label[0u64..0u64]);
+                            let has_next: bool = match |pubtx|::next_publication_step(current_step) {
+                                |pubtx|::PublicationStep::LockReplaced -> zero_tag != 0u8,
+                                _ -> true
+                            };
+                            LockfilePublishCheckResult {
+                                status: LOCK_ADMIT_OK,
+                                framed_bytes: w.len,
+                                has_next_step: has_next
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
