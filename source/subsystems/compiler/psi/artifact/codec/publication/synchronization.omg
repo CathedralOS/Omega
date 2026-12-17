@@ -44,6 +44,7 @@ public const ADMISSION_PSI: u8 = 0u8;
 public const ADMISSION_NATIVE: u8 = 1u8;
 public const ADMISSION_PUBLICATION: u8 = 2u8;
 public const ADMISSION_INVENTORY: u8 = 3u8;
+public const ADMISSION_BUILD_WAIT: u8 = 4u8;
 
 // CheckedBoundaryExecution classes.
 public const BOUNDARY_EXEC_ORDINARY: u8 = 0u8;
@@ -434,7 +435,11 @@ machine row_admitted(
                                                     sync_row_reviewed_for_publication(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_BORROW_AT
                                                         || row.tag == TAG_CALLBACK_REGISTRATION)) || (machines_empty && row.kind == SYNC_ROW_OTHER
                                                         && row.tag == TAG_MISSING_ENTRY_OR_EMPTY),
-                                                false -> false
+                                                false ->
+                                                    match mode == ADMISSION_BUILD_WAIT {
+                                                        true -> sync_row_reviewed(row) || (row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
+                                                        false -> false
+                                                    }
                                             }
                                     }
                             }
@@ -1450,5 +1455,966 @@ public machine package_policies(
                     }
                 }
             }
+    }
+}
+
+// =========================================================================
+// Direct suspension-graph & Build dependency wait verification
+// (`synchronization/transfers.rs`, `#19068`).
+// =========================================================================
+
+public const SUSP_TARGET_MACHINE: u8 = 0u8;
+public const SUSP_TARGET_BOUNDARY: u8 = 1u8;
+
+public data BuildCallSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data SuspensionCallPlanRow [copy] {
+    operation_id: u64;
+    crossing_id: u64;
+    target_kind: u8;
+    target_id: u64;
+}
+
+public data SuspensionCallSiteRow [copy] {
+    operation_id: u64;
+    crossing_id: u64;
+    target_kind: u8;
+    target_id: u64;
+}
+
+public data TransferOperationRow [copy] {
+    operation_id: u64;
+    row: SynchronizationRow;
+    has_suspension_crossing: bool;
+    crossing_id: u64;
+    has_direct_callee: bool;
+    direct_callee_id: u64;
+}
+
+public data TransferBoundaryRow [copy] {
+    boundary_id: u64;
+    result_is_unit: bool;
+    is_provider_execution: bool;
+}
+
+public data TransferModuleTables [copy] {
+    declared_plan_count: u64;
+    has_task_activation_demands: bool;
+    has_callable_descriptors: bool;
+    has_provider_candidates: bool;
+    has_callback_applications: bool;
+    has_installed_interrupts: bool;
+    has_invocation_scope: bool;
+}
+
+machine find_transfer_boundary_index(
+    boundaries: @[TransferBoundaryRow],
+    index: u64,
+    boundary_id: u64
+) -> u64
+    requires index <= boundaries.length
+    ensures result <= boundaries.length
+    terminates by boundaries.length - index
+{
+    transition index < boundaries.length {
+        false -> boundaries.length,
+        true ->
+            match boundaries[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_transfer_boundary_index(boundaries, index + 1u64, boundary_id)
+            }
+    }
+}
+
+// Binary search over `plans` sorted strictly by `(operation_id, crossing_id)`.
+machine find_suspension_plan_index(
+    plans: @[SuspensionCallPlanRow],
+    lo: u64,
+    hi: u64,
+    operation_id: u64,
+    crossing_id: u64
+) -> u64
+    requires lo <= hi && hi <= plans.length
+    ensures result <= plans.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> plans.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> plans.length,
+                true -> {
+                    let cur: SuspensionCallPlanRow = plans[mid];
+                    match cur.operation_id == operation_id && cur.crossing_id == crossing_id {
+                        true -> mid,
+                        false ->
+                            match cur.operation_id < operation_id || (cur.operation_id == operation_id && cur.crossing_id < crossing_id) {
+                                true -> find_suspension_plan_index(plans, mid + 1u64, hi, operation_id, crossing_id),
+                                false -> find_suspension_plan_index(plans, lo, mid, operation_id, crossing_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_flags_true(
+    flags: @[bool],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= flags.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match flags[idx] {
+                false -> false,
+                true -> all_flags_true(flags, count, idx + 1u64)
+            }
+    }
+}
+
+machine scan_transfer_ops(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    ops: @[TransferOperationRow],
+    op_end: u64,
+    op_index: u64,
+    machine_id: u64,
+    machine_may_suspend: bool,
+    waits: @[BuildCallSite],
+    wait_cursor: u64,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool],
+    ok_out: @mutable bool
+) -> u64
+    requires op_end <= ops.length && op_index <= op_end
+    requires wait_cursor <= waits.length
+    requires plans.length == sites.length && plans.length <= covered.length
+    ensures result <= waits.length
+    terminates by op_end - op_index
+{
+    transition op_index < op_end {
+        false -> wait_cursor,
+        true -> {
+            let op: TransferOperationRow = ops[op_index];
+            let is_boundary_call: bool = op.row.kind == SYNC_ROW_BOUNDARY_CALL;
+            let is_local_or_atomic: bool = op.row.kind == SYNC_ROW_ATOMIC || (op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_ORDINARY || op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
+                || op.row.tag == TAG_CLAIM_RELEASE));
+            match is_boundary_call && waits.length > 0u64 {
+                true -> {
+                    let wait_matches: bool = wait_cursor < waits.length && waits[wait_cursor].machine_id == machine_id && waits[wait_cursor].operation_id == op.operation_id
+                        && waits[wait_cursor].boundary_id == op.row.boundary_id;
+                    match wait_matches {
+                        true -> {
+                            let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, op.row.boundary_id);
+                            let boundary_ok: bool = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].result_is_unit && transfer_boundaries[b_idx].is_provider_execution;
+                            match !boundary_ok || !op.has_suspension_crossing || !machine_may_suspend {
+                                true -> {
+                                    $ok_out = false;
+                                    wait_cursor
+                                },
+                                false -> {
+                                    let p_idx: u64 = find_suspension_plan_index(plans, 0u64, plans.length, op.operation_id, op.crossing_id);
+                                    let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                        && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_BOUNDARY && sites[p_idx].target_id == op.row.boundary_id
+                                        && plans[p_idx].target_kind == SUSP_TARGET_BOUNDARY && plans[p_idx].target_id == op.row.boundary_id;
+                                    match !plan_ok {
+                                        true -> {
+                                            $ok_out = false;
+                                            wait_cursor
+                                        },
+                                        false -> {
+                                            covered[p_idx] = true;
+                                            scan_transfer_ops(
+                                                machines,
+                                                transfer_boundaries,
+                                                ops,
+                                                op_end,
+                                                op_index + 1u64,
+                                                machine_id,
+                                                machine_may_suspend,
+                                                waits,
+                                                wait_cursor + 1u64,
+                                                plans,
+                                                sites,
+                                                covered,
+                                                ok_out
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match op.has_suspension_crossing {
+                                true -> {
+                                    $ok_out = false;
+                                    wait_cursor
+                                },
+                                false ->
+                                    scan_transfer_ops(
+                                        machines,
+                                        transfer_boundaries,
+                                        ops,
+                                        op_end,
+                                        op_index + 1u64,
+                                        machine_id,
+                                        machine_may_suspend,
+                                        waits,
+                                        wait_cursor,
+                                        plans,
+                                        sites,
+                                        covered,
+                                        ok_out
+                                    )
+                            }
+                    }
+                },
+                false ->
+                    match !is_local_or_atomic {
+                        true -> {
+                            $ok_out = false;
+                            wait_cursor
+                        },
+                        false ->
+                            match op.has_direct_callee {
+                                true -> {
+                                    let c_idx: u64 = find_machine_index(machines, 0u64, machines.length, op.direct_callee_id);
+                                    match c_idx < machines.length {
+                                        false -> {
+                                            $ok_out = false;
+                                            wait_cursor
+                                        },
+                                        true ->
+                                            match machines[c_idx].published_may_suspend {
+                                                true ->
+                                                    match !op.has_suspension_crossing || !machine_may_suspend {
+                                                        true -> {
+                                                            $ok_out = false;
+                                                            wait_cursor
+                                                        },
+                                                        false -> {
+                                                            let p_idx: u64 = find_suspension_plan_index(
+                                                                plans,
+                                                                0u64,
+                                                                plans.length,
+                                                                op.operation_id,
+                                                                op.crossing_id
+                                                            );
+                                                            let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                                                && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_MACHINE
+                                                                && sites[p_idx].target_id == op.direct_callee_id && plans[p_idx].target_kind == SUSP_TARGET_MACHINE
+                                                                && plans[p_idx].target_id == op.direct_callee_id;
+                                                            match !plan_ok {
+                                                                true -> {
+                                                                    $ok_out = false;
+                                                                    wait_cursor
+                                                                },
+                                                                false -> {
+                                                                    covered[p_idx] = true;
+                                                                    scan_transfer_ops(
+                                                                        machines,
+                                                                        transfer_boundaries,
+                                                                        ops,
+                                                                        op_end,
+                                                                        op_index + 1u64,
+                                                                        machine_id,
+                                                                        machine_may_suspend,
+                                                                        waits,
+                                                                        wait_cursor,
+                                                                        plans,
+                                                                        sites,
+                                                                        covered,
+                                                                        ok_out
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match op.has_suspension_crossing {
+                                                        true -> {
+                                                            $ok_out = false;
+                                                            wait_cursor
+                                                        },
+                                                        false ->
+                                                            scan_transfer_ops(
+                                                                machines,
+                                                                transfer_boundaries,
+                                                                ops,
+                                                                op_end,
+                                                                op_index + 1u64,
+                                                                machine_id,
+                                                                machine_may_suspend,
+                                                                waits,
+                                                                wait_cursor,
+                                                                plans,
+                                                                sites,
+                                                                covered,
+                                                                ok_out
+                                                            )
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match op.has_suspension_crossing {
+                                        true -> {
+                                            $ok_out = false;
+                                            wait_cursor
+                                        },
+                                        false ->
+                                            scan_transfer_ops(
+                                                machines,
+                                                transfer_boundaries,
+                                                ops,
+                                                op_end,
+                                                op_index + 1u64,
+                                                machine_id,
+                                                machine_may_suspend,
+                                                waits,
+                                                wait_cursor,
+                                                plans,
+                                                sites,
+                                                covered,
+                                                ok_out
+                                            )
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_transfer_blocks(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    block_end: u64,
+    block_index: u64,
+    machine_id: u64,
+    machine_may_suspend: bool,
+    waits: @[BuildCallSite],
+    wait_cursor: u64,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool],
+    ok_out: @mutable bool
+) -> u64
+    requires block_end <=
+    blocks.length && block_index <= block_end
+    requires wait_cursor <= waits.length
+    requires plans.length == sites.length && plans.length <= covered.length
+    ensures result <= waits.length
+    terminates by block_end - block_index
+{
+    transition block_index < block_end {
+        false -> wait_cursor,
+        true -> {
+            let blk: SyncBlockRow = blocks[block_index];
+            match blk.terminator_kind == TERM_PROCESS_EXIT || blk.op_start > ops.length || blk.op_count > ops.length - blk.op_start {
+                true -> {
+                    $ok_out = false;
+                    wait_cursor
+                },
+                false -> {
+                    let next_wait: u64 = scan_transfer_ops(
+                        machines,
+                        transfer_boundaries,
+                        ops,
+                        blk.op_start + blk.op_count,
+                        blk.op_start,
+                        machine_id,
+                        machine_may_suspend,
+                        waits,
+                        wait_cursor,
+                        plans,
+                        sites,
+                        covered,
+                        ok_out
+                    );
+                    match !$ok_out {
+                        true -> next_wait,
+                        false ->
+                            scan_transfer_blocks(
+                                machines,
+                                transfer_boundaries,
+                                blocks,
+                                ops,
+                                block_end,
+                                block_index + 1u64,
+                                machine_id,
+                                machine_may_suspend,
+                                waits,
+                                next_wait,
+                                plans,
+                                sites,
+                                covered,
+                                ok_out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_transfer_machines(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    machine_index: u64,
+    waits: @[BuildCallSite],
+    wait_cursor: u64,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool],
+    ok_out: @mutable bool
+) -> u64
+    requires machine_index <= machines.length
+    requires wait_cursor <= waits.length
+    requires plans.length == sites.length && plans.length <= covered.length
+    ensures result <= waits.length
+    terminates by machines.length - machine_index
+{
+    transition machine_index < machines.length {
+        false -> wait_cursor,
+        true -> {
+            let mach: SyncMachineRow = machines[machine_index];
+            match mach.declared_must_suspend || mach.declared_must_block || mach.block_start > blocks.length || mach.block_count > blocks.length - mach.block_start {
+                true -> {
+                    $ok_out = false;
+                    wait_cursor
+                },
+                false -> {
+                    let next_wait: u64 = scan_transfer_blocks(
+                        machines,
+                        transfer_boundaries,
+                        blocks,
+                        ops,
+                        mach.block_start + mach.block_count,
+                        mach.block_start,
+                        mach.machine_id,
+                        mach.published_may_suspend,
+                        waits,
+                        wait_cursor,
+                        plans,
+                        sites,
+                        covered,
+                        ok_out
+                    );
+                    match !$ok_out {
+                        true -> next_wait,
+                        false ->
+                            scan_transfer_machines(
+                                machines,
+                                transfer_boundaries,
+                                blocks,
+                                ops,
+                                machine_index + 1u64,
+                                waits,
+                                next_wait,
+                                plans,
+                                sites,
+                                covered,
+                                ok_out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization/transfers.rs::direct` (`#19068`).
+// Verifies that every suspension crossing in the direct-call graph (and any
+// emitted Build dependency wait sites) matches `plans` and `sites` 1-to-1.
+public machine direct_suspension_graph_valid(
+    tables: @TransferModuleTables,
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    waits: @[BuildCallSite],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered_scratch: @mutable [bool]
+) -> bool
+    requires plans.length <= covered_scratch.length
+{
+    let tables_ok: bool = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
+        && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
+    match !tables_ok {
+        true -> false,
+        false -> {
+            clear_seen_flags(covered_scratch, plans.length, 0u64);
+            mutable ok: bool = true;
+            let consumed_waits: u64 = scan_transfer_machines(
+                machines,
+                transfer_boundaries,
+                blocks,
+                ops,
+                0u64,
+                waits,
+                0u64,
+                plans,
+                sites,
+                covered_scratch,
+                @mutable ok
+            );
+            ok && consumed_waits == waits.length && all_flags_true(@covered_scratch[..], plans.length, 0u64)
+        }
+    }
+}
+
+// Mirrors `synchronization/transfers.rs::review_build_waits` (`#19068`).
+// Admits a local Build invocation waiting on emitted dependency requests only
+// when the entry machine may suspend, `direct_suspension_graph_valid` accounts
+// for every crossing, and all non-121 synchronization obligations pass review.
+public machine review_build_waits(
+    summary: @SyncModuleSummary,
+    tables: @TransferModuleTables,
+    boundaries: @[BoundaryDeclRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    sync_ops: @[SyncOperationRow],
+    transfer_ops: @[TransferOperationRow],
+    waits: @[BuildCallSite],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered_scratch: @mutable [bool]
+) -> SyncReviewResult
+    requires plans.length <= covered_scratch.length
+{
+    match summary.entry_kind != ENTRY_MACHINE || waits.length == 0u64 || !tables.has_invocation_scope {
+        true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
+        false -> {
+            let entry_idx: u64 = find_machine_index(machines, 0u64, machines.length, summary.entry_id);
+            let entry_ok: bool = entry_idx < machines.length && machines[entry_idx].published_may_suspend;
+            match !entry_ok {
+                true -> SyncReviewResult {
+                        admitted: false,
+                        machine_id: summary.entry_id,
+                        tag: TAG_SUSPENSION
+                    },
+                false -> {
+                    let graph_ok: bool = direct_suspension_graph_valid(
+                        tables,
+                        machines,
+                        transfer_boundaries,
+                        blocks,
+                        transfer_ops,
+                        waits,
+                        plans,
+                        sites,
+                        covered_scratch
+                    );
+                    match !graph_ok {
+                        true -> SyncReviewResult {
+                                admitted: false,
+                                machine_id: summary.entry_id,
+                                tag: TAG_SUSPENSION
+                            },
+                        false ->
+                            first_unreviewed_sync_row(
+                                summary,
+                                boundaries,
+                                machines,
+                                blocks,
+                                sync_ops,
+                                summary.entry_kind,
+                                summary.entry_id,
+                                ADMISSION_BUILD_WAIT
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Callback registration binder review (`synchronization.rs::review_registrations`).
+// =========================================================================
+
+public const CALLBACK_REVIEW_OK: u8 = 0u8;
+public const CALLBACK_ERR_DUPLICATE: u8 = 1u8;
+public const CALLBACK_ERR_UNRESOLVED_STORAGE: u8 = 2u8;
+public const CALLBACK_ERR_SYNCHRONOUS: u8 = 3u8;
+public const CALLBACK_ERR_MISSING_REGISTRATION: u8 = 4u8;
+public const CALLBACK_ERR_MISSING_INBOUND: u8 = 5u8;
+public const CALLBACK_ERR_CONTRACT_OR_REQUIREMENT_MISMATCH: u8 = 6u8;
+public const CALLBACK_ERR_OWNER_MISMATCH: u8 = 7u8;
+public const CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY: u8 = 8u8;
+public const CALLBACK_ERR_MISSING_PROVIDER_CANDIDATE: u8 = 9u8;
+public const CALLBACK_ERR_UNMATCHED_APPLICATION: u8 = 10u8;
+
+public data CallbackApplicationRow [copy] {
+    registrar_machine_id: u64;
+    registrar_operation_id: u64;
+    static_machine_ordinal: u32;
+    has_boundary: bool;
+    boundary_id: u64;
+    entry_admitted: bool;
+    requirement_digest: u64;
+    requirement_non_empty: bool;
+    published_contract_digest: [u8; 32];
+    owner_application_digest: u64;
+    owner_application_non_empty: bool;
+    body_declaration_id: u64;
+    body_contract_digest: [u8; 32];
+}
+
+public data CallbackBinderSiteRow [copy] {
+    registrar_machine_id: u64;
+    registrar_operation_id: u64;
+    static_machine_ordinal: u32;
+    invokes_synchronously: bool;
+    storage_unresolved: bool;
+    requirement_digest: u64;
+}
+
+public data CallbackInboundBoundaryRow [copy] {
+    boundary_id: u64;
+    has_declaration: bool;
+    identity_digest: u64;
+    source_contract_digest: [u8; 32];
+    has_calling_abi: bool;
+    declaring_application_digest: u64;
+}
+
+public data CallbackBodyDeclRow [copy] {
+    machine_id: u64;
+    declaration_id: u64;
+    contract_digest: [u8; 32];
+}
+
+public data CallbackProviderCandidateRow [copy] {
+    boundary_id: u64;
+    candidate_machine_id: u64;
+}
+
+machine sync_digest32_eq(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> true,
+        true ->
+            match left[idx] == right[idx] {
+                true -> sync_digest32_eq(left, right, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sync_digest32_is_zero(
+    digest: @[u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> true,
+        true ->
+            match digest[idx] == 0u8 {
+                true -> sync_digest32_is_zero(digest, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine app_slot_matches(
+    app: @CallbackApplicationRow,
+    machine_id: u64,
+    op_id: u64,
+    ordinal: u32
+) -> bool {
+    app.registrar_machine_id == machine_id && app.registrar_operation_id == op_id && app.static_machine_ordinal == ordinal
+}
+
+machine has_duplicate_app_slot(
+    apps: @[CallbackApplicationRow],
+    idx: u64
+) -> bool
+    requires idx <= apps.length
+    terminates by apps.length - idx
+{
+    transition idx < apps.length {
+        false -> false,
+        true -> {
+            let cur: CallbackApplicationRow = apps[idx];
+            match seen_before(apps, idx, 0u64, cur.registrar_machine_id, cur.registrar_operation_id, cur.static_machine_ordinal) {
+                true -> true,
+                false -> has_duplicate_app_slot(apps, idx + 1u64)
+            }
+        }
+    }
+
+    machine seen_before(
+        arr: @[CallbackApplicationRow],
+        limit: u64,
+        probe: u64,
+        machine_id: u64,
+        op_id: u64,
+        ordinal: u32
+    ) -> bool
+        requires limit <= arr.length && probe <= limit
+        terminates by limit - probe
+    {
+        transition probe < limit {
+            false -> false,
+            true ->
+                match app_slot_matches(@arr[probe], machine_id, op_id, ordinal) {
+                    true -> true,
+                    false -> seen_before(arr, limit, probe + 1u64, machine_id, op_id, ordinal)
+                }
+        }
+    }
+}
+
+machine find_app_slot(
+    apps: @[CallbackApplicationRow],
+    idx: u64,
+    machine_id: u64,
+    op_id: u64,
+    ordinal: u32
+) -> u64
+    requires idx <= apps.length
+    ensures result <= apps.length
+    terminates by apps.length - idx
+{
+    transition idx < apps.length {
+        false -> apps.length,
+        true ->
+            match app_slot_matches(@apps[idx], machine_id, op_id, ordinal) {
+                true -> idx,
+                false -> find_app_slot(apps, idx + 1u64, machine_id, op_id, ordinal)
+            }
+    }
+}
+
+machine find_inbound_boundary(
+    inbounds: @[CallbackInboundBoundaryRow],
+    idx: u64,
+    boundary_id: u64
+) -> u64
+    requires idx <= inbounds.length
+    ensures result <= inbounds.length
+    terminates by inbounds.length - idx
+{
+    transition idx < inbounds.length {
+        false -> inbounds.length,
+        true ->
+            match inbounds[idx].boundary_id == boundary_id {
+                true -> idx,
+                false -> find_inbound_boundary(inbounds, idx + 1u64, boundary_id)
+            }
+    }
+}
+
+data BodyLookupResult [copy] {
+    unique: bool;
+    machine_id: u64;
+}
+
+machine find_unique_callback_body(
+    bodies: @[CallbackBodyDeclRow],
+    idx: u64,
+    decl_id: u64,
+    contract: @[u8; 32],
+    matches: u64,
+    matched_machine: u64
+) -> BodyLookupResult
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+{
+    transition idx < bodies.length {
+        false -> BodyLookupResult { unique: matches == 1u64, machine_id: matched_machine },
+        true -> {
+            let row: CallbackBodyDeclRow = bodies[idx];
+            match row.declaration_id == decl_id && sync_digest32_eq(@row.contract_digest, contract, 0u64) {
+                true ->
+                    match matches >= 1u64 {
+                        true -> BodyLookupResult { unique: false, machine_id: 0u64 },
+                        false -> find_unique_callback_body(bodies, idx + 1u64, decl_id, contract, 1u64, row.machine_id)
+                    },
+                false -> find_unique_callback_body(bodies, idx + 1u64, decl_id, contract, matches, matched_machine)
+            }
+        }
+    }
+}
+
+machine has_provider_candidate(
+    candidates: @[CallbackProviderCandidateRow],
+    idx: u64,
+    boundary_id: u64,
+    machine_id: u64
+) -> bool
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    transition idx < candidates.length {
+        false -> false,
+        true ->
+            match candidates[idx].boundary_id == boundary_id && candidates[idx].candidate_machine_id == machine_id {
+                true -> true,
+                false -> has_provider_candidate(candidates, idx + 1u64, boundary_id, machine_id)
+            }
+    }
+}
+
+machine review_binders_loop(
+    binders: @[CallbackBinderSiteRow],
+    idx: u64,
+    apps: @[CallbackApplicationRow],
+    matched_apps: @mutable [bool],
+    inbounds: @[CallbackInboundBoundaryRow],
+    bodies: @[CallbackBodyDeclRow],
+    candidates: @[CallbackProviderCandidateRow]
+) -> u8
+    requires idx <= binders.length && apps.length <= matched_apps.length
+    terminates by binders.length - idx
+{
+    transition idx < binders.length {
+        false -> CALLBACK_REVIEW_OK,
+        true -> {
+            let binder: CallbackBinderSiteRow = binders[idx];
+            match binder.storage_unresolved {
+                true -> CALLBACK_ERR_UNRESOLVED_STORAGE,
+                false ->
+                    match binder.invokes_synchronously {
+                        true -> CALLBACK_ERR_SYNCHRONOUS,
+                        false -> {
+                            let app_idx: u64 = find_app_slot(
+                                apps,
+                                0u64,
+                                binder.registrar_machine_id,
+                                binder.registrar_operation_id,
+                                binder.static_machine_ordinal
+                            );
+                            match app_idx < apps.length && !matched_apps[app_idx] {
+                                false -> CALLBACK_ERR_MISSING_REGISTRATION,
+                                true -> {
+                                    matched_apps[app_idx] = true;
+                                    let app: CallbackApplicationRow = apps[app_idx];
+                                    match !app.has_boundary {
+                                        true -> CALLBACK_ERR_MISSING_INBOUND,
+                                        false -> {
+                                            let inb_idx: u64 = find_inbound_boundary(inbounds, 0u64, app.boundary_id);
+                                            match inb_idx < inbounds.length && inbounds[inb_idx].has_declaration {
+                                                false -> CALLBACK_ERR_MISSING_INBOUND,
+                                                true -> {
+                                                    let inb: CallbackInboundBoundaryRow = inbounds[inb_idx];
+                                                    let req_contract_ok: bool = app.entry_admitted && app.requirement_non_empty && binder.requirement_digest == app.requirement_digest
+                                                        && inb.identity_digest == app.requirement_digest && sync_digest32_eq(
+                                                        @inb.source_contract_digest,
+                                                        @app.published_contract_digest,
+                                                        0u64
+                                                    ) && !sync_digest32_is_zero(@app.published_contract_digest, 0u64);
+                                                    match !req_contract_ok {
+                                                        true -> CALLBACK_ERR_CONTRACT_OR_REQUIREMENT_MISMATCH,
+                                                        false -> {
+                                                            let owner_ok: bool = inb.has_calling_abi && app.owner_application_non_empty && inb.declaring_application_digest == app.owner_application_digest;
+                                                            match !owner_ok {
+                                                                true -> CALLBACK_ERR_OWNER_MISMATCH,
+                                                                false -> {
+                                                                    let body_res: BodyLookupResult = find_unique_callback_body(
+                                                                        bodies,
+                                                                        0u64,
+                                                                        app.body_declaration_id,
+                                                                        @app.body_contract_digest,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    match !body_res.unique {
+                                                                        true -> CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY,
+                                                                        false -> {
+                                                                            let provider_ok: bool = !sync_digest32_is_zero(@app.body_contract_digest, 0u64)
+                                                                                && has_provider_candidate(
+                                                                                candidates,
+                                                                                0u64,
+                                                                                inb.boundary_id,
+                                                                                body_res.machine_id
+                                                                            );
+                                                                            match !provider_ok {
+                                                                                true -> CALLBACK_ERR_MISSING_PROVIDER_CANDIDATE,
+                                                                                false ->
+                                                                                    review_binders_loop(
+                                                                                        binders,
+                                                                                        idx + 1u64,
+                                                                                        apps,
+                                                                                        matched_apps,
+                                                                                        inbounds,
+                                                                                        bodies,
+                                                                                        candidates
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::review_registrations`:
+// verifies bijective 1-to-1 correspondence between registrar binder sites and
+// callback applications, contract/requirement/owner matching, unique checked
+// callback body resolution, and exact provider candidate presence.
+public machine review_callback_registrations(
+    binders: @[CallbackBinderSiteRow],
+    apps: @[CallbackApplicationRow],
+    inbounds: @[CallbackInboundBoundaryRow],
+    bodies: @[CallbackBodyDeclRow],
+    candidates: @[CallbackProviderCandidateRow],
+    matched_apps_scratch: @mutable [bool]
+) -> u8
+    requires apps.length <= matched_apps_scratch.length
+{
+    match has_duplicate_app_slot(apps, 0u64) {
+        true -> CALLBACK_ERR_DUPLICATE,
+        false -> {
+            clear_seen_flags(matched_apps_scratch, apps.length, 0u64);
+            let status: u8 = review_binders_loop(binders, 0u64, apps, matched_apps_scratch, inbounds, bodies, candidates);
+            match status != CALLBACK_REVIEW_OK {
+                true -> status,
+                false ->
+                    match all_flags_true(@matched_apps_scratch[..], apps.length, 0u64) {
+                        true -> CALLBACK_REVIEW_OK,
+                        false -> CALLBACK_ERR_UNMATCHED_APPLICATION
+                    }
+            }
+        }
     }
 }
