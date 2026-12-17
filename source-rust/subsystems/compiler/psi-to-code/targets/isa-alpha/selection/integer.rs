@@ -306,7 +306,7 @@ impl Selector<'_> {
 
     // Unsigned 64-bit division/remainder: SCRATCH = n, RIGHT_SCRATCH = d.
     // Preserves TEMP5 so callers (such as wrapping shift reduction) can stash a value.
-    fn div_rem_u64(&mut self, is_rem: bool) {
+    pub(super) fn div_rem_u64(&mut self, is_rem: bool) {
         let big_divisor = self.label();
         let big_dividend = self.label();
         let no_carry = self.label();

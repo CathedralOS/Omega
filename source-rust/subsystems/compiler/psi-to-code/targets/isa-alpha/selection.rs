@@ -1385,6 +1385,178 @@ pub(crate) fn select_with_descriptors(
                     scalar_ref_descriptors.push(result.place);
                 }
             }
+            Operation::UpgradeMutability { result, .. } => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha UpgradeMutability")?;
+                let decl = resolver
+                    .declaration(result.structural_type)
+                    .map_err(|err| format!("unknown Alpha UpgradeMutability type: {err:?}"))?;
+                match decl.shape {
+                    StructuralTypeShape::ElementView { .. } => {
+                        reserve_words(result.place, 16)?;
+                        place_types.push((result.place, result.structural_type));
+                        let view = resolve_local_element_view_with_access(
+                            resolver,
+                            result.structural_type,
+                            Some(StructuralAccess::MutableBorrow),
+                        )?;
+                        element_views.push((result.place, view));
+                    }
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        ..
+                    }) => {
+                        reserve_words(result.place, 16)?;
+                        place_types.push((result.place, result.structural_type));
+                        byte_locals
+                            .push((result.place, LocalByteSequence::ViewSlot { writable: true }));
+                    }
+                    StructuralTypeShape::Reference { .. } => {
+                        let byte_size = usize::try_from(
+                            resolver
+                                .shape(result.structural_type)
+                                .map_err(|err| format!("invalid Alpha reference shape: {err:?}"))?
+                                .byte_size,
+                        )
+                        .map_err(|_| "Alpha reference exceeds frame geometry")?;
+                        reserve_words(result.place, byte_size)?;
+                        place_types.push((result.place, result.structural_type));
+                        if is_scalar_reference_type(result.structural_type) {
+                            scalar_ref_descriptors.push(result.place);
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "unsupported Alpha UpgradeMutability result type {:?}",
+                            result.structural_type
+                        ));
+                    }
+                }
+            }
+            Operation::BorrowAt {
+                result,
+                element_count,
+                ..
+            } => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha BorrowAt")?;
+                let decl = resolver
+                    .declaration(result.structural_type)
+                    .map_err(|err| format!("unknown Alpha BorrowAt type: {err:?}"))?;
+                if element_count.is_some() {
+                    reserve_words(result.place, 16)?;
+                    place_types.push((result.place, result.structural_type));
+                    match decl.shape {
+                        StructuralTypeShape::ElementView { .. } => {
+                            let view =
+                                resolve_local_element_view(resolver, result.structural_type)?;
+                            element_views.push((result.place, view));
+                        }
+                        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            access,
+                        }) => {
+                            byte_locals.push((
+                                result.place,
+                                LocalByteSequence::ViewSlot {
+                                    writable: access == Some(StructuralAccess::MutableBorrow),
+                                },
+                            ));
+                        }
+                        _ => {
+                            return Err(format!(
+                                "unsupported Alpha slice BorrowAt result type {:?}",
+                                result.structural_type
+                            ));
+                        }
+                    }
+                } else {
+                    let StructuralTypeShape::Reference { access, .. } = decl.shape else {
+                        return Err(format!(
+                            "unsupported Alpha BorrowAt result type {:?}",
+                            result.structural_type
+                        ));
+                    };
+                    if !matches!(
+                        access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    ) {
+                        return Err(format!(
+                            "unsupported Alpha BorrowAt access {access:?} for {:?}",
+                            result.structural_type
+                        ));
+                    }
+                    let byte_size = usize::try_from(
+                        resolver
+                            .shape(result.structural_type)
+                            .map_err(|err| format!("invalid Alpha BorrowAt shape: {err:?}"))?
+                            .byte_size,
+                    )
+                    .map_err(|_| "Alpha BorrowAt reference exceeds frame geometry")?;
+                    reserve_words(result.place, byte_size)?;
+                    place_types.push((result.place, result.structural_type));
+                    if is_scalar_reference_type(result.structural_type) {
+                        scalar_ref_descriptors.push(result.place);
+                    }
+                    if access == StructuralAccess::SharedBorrow {
+                        readonly_param_places.push(result.place);
+                    }
+                }
+            }
+            Operation::InitializeByteRun {
+                result,
+                result_byte_size,
+                ..
+            }
+            | Operation::SplitRun {
+                result,
+                result_byte_size,
+                ..
+            }
+            | Operation::MergeRun {
+                result,
+                result_byte_size,
+                ..
+            } => {
+                let byte_size = usize::try_from(*result_byte_size)
+                    .map_err(|_| "Alpha byte run result exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
+            Operation::EstablishRunSlice {
+                result,
+                result_byte_size,
+                ..
+            } => {
+                let byte_size = usize::try_from(*result_byte_size)
+                    .map_err(|_| "Alpha run slice exceeds frame geometry")?;
+                reserve_words(result.place, byte_size.max(16))?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
             Operation::Call(call) => {
                 if let Some(result) = &call.structural_result {
                     let (resolver, _) = structural_geometry
@@ -2295,7 +2467,123 @@ impl<'a> Selector<'a> {
                 indices,
                 ..
             } => {
-                self.establish_reference(result.place, source.place, &source.path, indices)?;
+                self.establish_reference(result.place, source.place, &source.path, indices, false)?;
+            }
+            Operation::UpgradeMutability {
+                result,
+                source,
+                indices,
+                ..
+            } => {
+                self.upgrade_mutability(result.place, source.place, &source.path, indices)?;
+            }
+            Operation::BorrowAt {
+                result,
+                address,
+                element_count,
+                ..
+            } => {
+                self.borrow_at(result.place, *address, *element_count)?;
+            }
+            Operation::InitializeByteRun {
+                result,
+                source,
+                source_base_offset,
+                source_length_offset,
+                result_base_offset,
+                result_length_offset,
+                result_count_offset,
+                element_layout,
+                ..
+            } => {
+                self.initialize_byte_run(
+                    result.place,
+                    source.place,
+                    *source_base_offset,
+                    *source_length_offset,
+                    *result_base_offset,
+                    *result_length_offset,
+                    *result_count_offset,
+                    *element_layout,
+                )?;
+            }
+            Operation::SplitRun {
+                result,
+                source,
+                cut,
+                source_base_offset,
+                source_length_offset,
+                source_count_offset,
+                left_base_offset,
+                left_length_offset,
+                left_count_offset,
+                right_base_offset,
+                right_length_offset,
+                right_count_offset,
+                ..
+            } => {
+                self.split_run(
+                    result.place,
+                    source.place,
+                    *cut,
+                    (
+                        *source_base_offset,
+                        *source_length_offset,
+                        *source_count_offset,
+                    ),
+                    (*left_base_offset, *left_length_offset, *left_count_offset),
+                    (
+                        *right_base_offset,
+                        *right_length_offset,
+                        *right_count_offset,
+                    ),
+                )?;
+            }
+            Operation::MergeRun {
+                result,
+                left,
+                right,
+                left_base_offset,
+                left_length_offset,
+                left_count_offset,
+                right_base_offset,
+                right_length_offset,
+                right_count_offset,
+                result_base_offset,
+                result_length_offset,
+                result_count_offset,
+                ..
+            } => {
+                self.merge_run(
+                    result.place,
+                    left.place,
+                    right.place,
+                    (*left_base_offset, *left_length_offset, *left_count_offset),
+                    (
+                        *right_base_offset,
+                        *right_length_offset,
+                        *right_count_offset,
+                    ),
+                    (
+                        *result_base_offset,
+                        *result_length_offset,
+                        *result_count_offset,
+                    ),
+                )?;
+            }
+            Operation::EstablishRunSlice {
+                result,
+                source,
+                source_base_offset,
+                source_count_offset,
+                ..
+            } => {
+                self.establish_run_slice(
+                    result.place,
+                    source.place,
+                    *source_base_offset,
+                    *source_count_offset,
+                )?;
             }
             Operation::ReleaseReference { .. } => {}
             Operation::PrimitiveLocalStore { destination, value } => {
@@ -5925,8 +6213,10 @@ impl<'a> Selector<'a> {
         source: PlaceId,
         path: &[StructuralPathSegment],
         indices: &[LegalizedRuntimeIndexOperand],
+        allow_upgrade: bool,
     ) -> Result<(), String> {
-        if let Ok(dest_ty) = self.place_type(destination)
+        if !allow_upgrade
+            && let Ok(dest_ty) = self.place_type(destination)
             && let Some(resolver) = self.resolver.as_ref()
             && let Ok(decl) = resolver.declaration(dest_ty)
             && matches!(
@@ -5976,14 +6266,334 @@ impl<'a> Selector<'a> {
             ]);
             return Ok(());
         }
+        let copy_local_ref_ptr = path.is_empty()
+            && indices.is_empty()
+            && self.param_pointers.binary_search(&source).is_err()
+            && self
+                .place_type(source)
+                .ok()
+                .zip(self.place_type(destination).ok())
+                .is_some_and(|(src_ty, dst_ty)| {
+                    self.resolver.as_ref().is_some_and(|resolver| {
+                        matches!(
+                            (
+                                resolver.declaration(src_ty).map(|decl| &decl.shape),
+                                resolver.declaration(dst_ty).map(|decl| &decl.shape),
+                            ),
+                            (
+                                Ok(StructuralTypeShape::Reference {
+                                    referent: src_ref,
+                                    ..
+                                }),
+                                Ok(StructuralTypeShape::Reference {
+                                    referent: dst_ref,
+                                    ..
+                                }),
+                            ) if src_ref == dst_ref
+                        )
+                    })
+                });
         if path.is_empty() && indices.is_empty() {
             self.local_address(source)?;
         } else {
             self.resolve_local_path(source, path, indices)?;
         }
-        self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        if copy_local_ref_ptr {
+            self.code.push(Instruction::Load(TEMP1, SCRATCH));
+        } else {
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+        }
         self.local_address(destination)?;
         self.code.push(Instruction::Store(SCRATCH, TEMP1));
+        Ok(())
+    }
+
+    fn upgrade_mutability(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        let dest_ty = self.place_type(destination)?;
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha UpgradeMutability")?;
+        let decl = resolver
+            .declaration(dest_ty)
+            .map_err(|err| format!("unknown Alpha UpgradeMutability type: {err:?}"))?;
+        if matches!(
+            decl.shape,
+            StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+        ) {
+            if path.is_empty() && indices.is_empty() {
+                self.local_address(source)?;
+            } else {
+                self.resolve_local_path(source, path, indices)?;
+            }
+            self.code.push(Instruction::Mov(TEMP2, SCRATCH));
+            self.local_address(destination)?;
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+            self.emit_copy_ptr_bytes(16);
+            return Ok(());
+        }
+        self.establish_reference(destination, source, path, indices, true)
+    }
+
+    fn borrow_at(
+        &mut self,
+        destination: PlaceId,
+        address: ValueId,
+        element_count: Option<ValueId>,
+    ) -> Result<(), String> {
+        if let Some(count) = element_count {
+            self.local_address(destination)?;
+            self.code.extend([
+                Instruction::Store(SCRATCH, Value(address)),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, Value(count)),
+            ]);
+            return Ok(());
+        }
+        if self.is_scalar_ref_descriptor(destination) {
+            let dest_ty = self.place_type(destination)?;
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("missing structural contract for Alpha BorrowAt")?;
+            let decl = resolver
+                .declaration(dest_ty)
+                .map_err(|err| format!("unknown Alpha BorrowAt type: {err:?}"))?;
+            let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
+                return Err(format!(
+                    "Alpha BorrowAt expected reference type {dest_ty:?}"
+                ));
+            };
+            let ref_decl = resolver
+                .declaration(referent)
+                .map_err(|err| format!("unknown Alpha BorrowAt referent: {err:?}"))?;
+            let StructuralTypeShape::PrimitiveScalar(scalar) = ref_decl.shape else {
+                return Err("Alpha scalar BorrowAt referent is not a primitive scalar".into());
+            };
+            let closed = ClosedScalarType::try_from(scalar)
+                .map_err(|_| format!("unclosed Alpha BorrowAt scalar {scalar:?}"))?;
+            let codec = scalar_codec_for_closed(closed)?;
+            self.local_address(destination)?;
+            self.code.extend([
+                Instruction::Store(SCRATCH, Value(address)),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Imm(TEMP2, codec),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+            return Ok(());
+        }
+        self.local_address(destination)?;
+        self.code.push(Instruction::Store(SCRATCH, Value(address)));
+        Ok(())
+    }
+
+    fn load_place_u64(&mut self, place: PlaceId, offset: u32, dst: Register) -> Result<(), String> {
+        self.local_address(place)?;
+        if offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.code.push(Instruction::Load(dst, SCRATCH));
+        Ok(())
+    }
+
+    fn store_place_u64(
+        &mut self,
+        place: PlaceId,
+        offset: u32,
+        src: Register,
+    ) -> Result<(), String> {
+        self.local_address(place)?;
+        if offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.code.push(Instruction::Store(SCRATCH, src));
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_byte_run(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        source_base_offset: u32,
+        source_length_offset: u32,
+        result_base_offset: u32,
+        result_length_offset: u32,
+        result_count_offset: u32,
+        element_layout: Option<(u64, u32)>,
+    ) -> Result<(), String> {
+        self.load_place_u64(source, source_base_offset, TEMP5)?;
+        self.load_place_u64(source, source_length_offset, TEMP6)?;
+        self.store_place_u64(destination, result_base_offset, TEMP5)?;
+        self.store_place_u64(destination, result_length_offset, TEMP6)?;
+        if let Some((elem_size, elem_align)) = element_layout {
+            let rejected = self.label();
+            self.code.extend([
+                Instruction::Imm(TEMP7, 0),
+                Instruction::Imm(AUXILIARY, 1u64 << 63),
+                Instruction::Mov(TEMP1, TEMP6),
+                Instruction::Add(TEMP1, AUXILIARY),
+                Instruction::Imm(TEMP2, elem_size ^ (1u64 << 63)),
+                Instruction::JumpLess(TEMP1, TEMP2, rejected),
+            ]);
+            if elem_align > 1 {
+                let aligned = self.label();
+                self.code.extend([
+                    Instruction::Mov(SCRATCH, TEMP5),
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(elem_align)),
+                ]);
+                self.div_rem_u64(true);
+                self.code.extend([
+                    Instruction::JumpZero(SCRATCH, aligned),
+                    Instruction::Jump(rejected),
+                    Instruction::Label(aligned),
+                ]);
+            }
+            self.code.push(Instruction::Imm(TEMP7, 1));
+            if elem_size > 0 {
+                let zero_loop = self.label();
+                let zero_done = self.label();
+                if elem_size.is_multiple_of(WORD_BYTES) && u64::from(elem_align) >= WORD_BYTES {
+                    let words = elem_size / WORD_BYTES;
+                    self.code.extend([
+                        Instruction::Mov(TEMP1, TEMP5),
+                        Instruction::Imm(TEMP2, words),
+                        Instruction::Imm(TEMP3, 0),
+                        Instruction::Imm(TEMP4, 1),
+                        Instruction::Label(zero_loop),
+                        Instruction::JumpZero(TEMP2, zero_done),
+                        Instruction::Store(TEMP1, TEMP3),
+                        Instruction::Add(TEMP1, STRIDE),
+                        Instruction::Sub(TEMP2, TEMP4),
+                        Instruction::Jump(zero_loop),
+                        Instruction::Label(zero_done),
+                    ]);
+                } else {
+                    self.code.extend([
+                        Instruction::Mov(TEMP1, TEMP5),
+                        Instruction::Imm(TEMP2, elem_size),
+                        Instruction::Imm(TEMP3, 0),
+                        Instruction::Imm(TEMP4, 1),
+                        Instruction::Label(zero_loop),
+                        Instruction::JumpZero(TEMP2, zero_done),
+                        Instruction::StoreByte(TEMP1, TEMP3),
+                        Instruction::Add(TEMP1, TEMP4),
+                        Instruction::Sub(TEMP2, TEMP4),
+                        Instruction::Jump(zero_loop),
+                        Instruction::Label(zero_done),
+                    ]);
+                }
+            }
+            self.code.push(Instruction::Label(rejected));
+            self.store_place_u64(destination, result_count_offset, TEMP7)?;
+        } else {
+            self.store_place_u64(destination, result_count_offset, TEMP6)?;
+        }
+        Ok(())
+    }
+
+    fn split_run(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        cut: ValueId,
+        source_offsets: (u32, u32, u32),
+        left_offsets: (u32, u32, u32),
+        right_offsets: (u32, u32, u32),
+    ) -> Result<(), String> {
+        let count_zero = self.label();
+        let count_ready = self.label();
+        let right_empty = self.label();
+        self.load_place_u64(source, source_offsets.0, TEMP5)?;
+        self.load_place_u64(source, source_offsets.1, TEMP6)?;
+        self.load_place_u64(source, source_offsets.2, TEMP7)?;
+        self.code.extend([
+            Instruction::Mov(SCRATCH, TEMP6),
+            Instruction::Mov(RIGHT_SCRATCH, TEMP7),
+            Instruction::JumpZero(RIGHT_SCRATCH, count_zero),
+            Instruction::Jump(count_ready),
+            Instruction::Label(count_zero),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Label(count_ready),
+        ]);
+        self.div_rem_u64(false);
+        self.code.extend([
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::Mul(TEMP1, Value(cut)),
+            Instruction::Mov(TEMP2, TEMP6),
+            Instruction::Sub(TEMP2, TEMP1),
+            Instruction::Mov(TEMP3, TEMP7),
+            Instruction::Sub(TEMP3, Value(cut)),
+            Instruction::Mov(TEMP4, TEMP5),
+            Instruction::JumpZero(TEMP2, right_empty),
+            Instruction::Add(TEMP4, TEMP1),
+            Instruction::Label(right_empty),
+        ]);
+        self.store_place_u64(destination, left_offsets.0, TEMP5)?;
+        self.store_place_u64(destination, left_offsets.1, TEMP1)?;
+        self.store_place_u64(destination, left_offsets.2, Value(cut))?;
+        self.store_place_u64(destination, right_offsets.0, TEMP4)?;
+        self.store_place_u64(destination, right_offsets.1, TEMP2)?;
+        self.store_place_u64(destination, right_offsets.2, TEMP3)?;
+        Ok(())
+    }
+
+    fn merge_run(
+        &mut self,
+        destination: PlaceId,
+        left: PlaceId,
+        right: PlaceId,
+        left_offsets: (u32, u32, u32),
+        right_offsets: (u32, u32, u32),
+        result_offsets: (u32, u32, u32),
+    ) -> Result<(), String> {
+        let use_right_base = self.label();
+        let base_ready = self.label();
+        self.load_place_u64(left, left_offsets.0, TEMP1)?;
+        self.load_place_u64(left, left_offsets.1, TEMP2)?;
+        self.load_place_u64(left, left_offsets.2, TEMP3)?;
+        self.load_place_u64(right, right_offsets.0, TEMP4)?;
+        self.load_place_u64(right, right_offsets.1, TEMP5)?;
+        self.load_place_u64(right, right_offsets.2, TEMP6)?;
+        self.code.extend([
+            Instruction::JumpZero(TEMP2, use_right_base),
+            Instruction::Jump(base_ready),
+            Instruction::Label(use_right_base),
+            Instruction::Mov(TEMP1, TEMP4),
+            Instruction::Label(base_ready),
+            Instruction::Add(TEMP2, TEMP5),
+            Instruction::Add(TEMP3, TEMP6),
+        ]);
+        self.store_place_u64(destination, result_offsets.0, TEMP1)?;
+        self.store_place_u64(destination, result_offsets.1, TEMP2)?;
+        self.store_place_u64(destination, result_offsets.2, TEMP3)?;
+        Ok(())
+    }
+
+    fn establish_run_slice(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        source_base_offset: u32,
+        source_count_offset: u32,
+    ) -> Result<(), String> {
+        self.load_place_u64(source, source_base_offset, TEMP1)?;
+        self.load_place_u64(source, source_count_offset, TEMP2)?;
+        self.store_place_u64(destination, 0, TEMP1)?;
+        self.store_place_u64(destination, WORD_BYTES as u32, TEMP2)?;
         Ok(())
     }
 
