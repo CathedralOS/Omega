@@ -8616,4 +8616,25 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
     require_ok(input.block_ext_count == 2 && input.block_exts[1].block_slot == 2 && input.block_exts[1].cleanup_count == 1);
     require_ok(|cleanup|::carry(input, yes, @mutable flow, 4));
     require_ok(!|cleanup|::carry(input, no, @mutable flow, 4));
+
+    // Two live locals arrive at the branch. Returning one transfers
+    // only that place. A sibling arm may transfer the other by call.
+    mutable inherited: |cleanup|::BlockRoots;
+    inherited.first_param = 4;
+    inherited.first_arg = 2;
+    inherited.inherited.count = 2;
+    inherited.inherited.places[0] = 6;
+    inherited.inherited.places[1] = 5;
+    input.block_exts[2] = |canonical_publish|::PublishedBlockExt { block_slot: 3, term_source_place: 6, .. };
+    input.block_ext_count = 3;
+    require_ok(|cleanup|::return_discards(input, inherited, 1, 3, true));
+    require_ok(input.cleanup_action_count == 4 && input.cleanup_actions[3].place_id == 5);
+    require_ok(input.block_exts[2].first_cleanup == 3 && input.block_exts[2].cleanup_count == 1);
+    input.struct_args[2] = |canonical_publish|::PublishedStructArg { place_id: 5, access: |declaration|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 3;
+    input.block_exts[3] = |canonical_publish|::PublishedBlockExt { block_slot: 4, term_source_place: 6, .. };
+    input.block_ext_count = 4;
+    require_ok(|cleanup|::return_discards(input, inherited, 1, 4, true) && input.cleanup_action_count == 4);
+    input.block_exts[3].term_source_place = 5;
+    require_ok(!|cleanup|::return_discards(input, inherited, 1, 4, true));
 }

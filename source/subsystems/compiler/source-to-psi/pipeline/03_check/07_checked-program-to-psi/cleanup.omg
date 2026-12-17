@@ -1,7 +1,6 @@
 // Normal returns settle live affine subtrees in reverse establishment
 // order. Operation results precede the parameters that were live on entry.
 use {psi_wire_block_wire}/block_wire.omg;
-use production/field_projection.omg as projection;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -184,14 +183,11 @@ machine carry_edge(
 public machine branch_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     program: @|ir|::LoweredProgram,
-    locals: @[|projection|::Place],
-    moves: @[u32],
     first: u64,
     block_index: u64,
     base: u64,
     yes: u64,
     no: u64,
-    scalar_or_unit: bool,
     roots: BlockRoots,
     flow: @mutable ParameterFlow
 ) -> bool {
@@ -201,25 +197,10 @@ public machine branch_discards(
     let settle_yes: bool = terminal(program, base, yes);
     let settle_no: bool = terminal(program, base, no);
     transition {
-        first > end || end > input.ops.length || !collect(input, first, end, 0) || !settle_inherited(input, roots, 0) -> false,
+        first > end || end > input.ops.length || !collect(input, first, end, 0) || !settle_inherited(input, roots, 0, 0) -> false,
         _ -> {
-            match start != input.cleanup_action_count && transfers(program, locals, moves, input, base, yes, start) && transfers(
-                    program,
-                    locals,
-                    moves,
-                    input,
-                    base,
-                    no,
-                    start
-                ) {
-                true -> {
-                    input.cleanup_action_count = start;
-                },
-                false -> {}
-            };
             let live: bool = start != input.cleanup_action_count;
             transition {
-                live && !scalar_or_unit -> false,
                 live && (!settle_yes || !settle_no) && !remember(input, start, @mutable pending, 0) -> false,
                 !inherit(input, roots, program, base, yes, flow, pending, settle_yes) -> false,
                 !inherit(input, roots, program, base, no, flow, pending, settle_no) -> false,
@@ -292,105 +273,6 @@ public machine branch_discards(
     }
 }
 
-// A root live at the branch can leave by a different call in each
-// successor. Require a checked transfer of the same resident on both
-// edges. The calls themselves retain the owned argument on the wire.
-machine transfers(
-    program: @|ir|::LoweredProgram,
-    locals: @[|projection|::Place],
-    moves: @[u32],
-    input: @|codec|::CanonicalPublishInput,
-    base: u64,
-    target: u64,
-    first: u64
-) -> bool {
-    transition {
-        base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
-        _ -> {
-            let block: |ir|::LoweredBlock = program.blocks[base + target -1];
-            let start: u64 = block.inst_start as u64;
-            let end: u64 = start + (block.inst_count as u64);
-            let last: u64 = end -| 1;
-            transition {
-                block.terminator_kind != |ir|::TERM_RETURN || (block.term_val_a as u64) != end -> false,
-                start > last || end == 0 || last >= program.insts.length || end > program.inst_count -> false,
-                _ -> {
-                    let call: |ir|::LoweredInst = program.insts[last];
-                    let args: u64 = call.arg_b as u64;
-                    first <= input.cleanup_actions.length && call.op == |ir|::OP_CALL && args +| call.imm_u64 <= (program.arg_count as u64) && consumed(
-                        program,
-                        locals,
-                        moves,
-                        input,
-                        start,
-                        last,
-                        args,
-                        args +| call.imm_u64,
-                        first
-                    )
-                }
-            }
-        }
-    }
-
-    machine consumed(
-        program: @|ir|::LoweredProgram,
-        locals: @[|projection|::Place],
-        moves: @[u32],
-        input: @|codec|::CanonicalPublishInput,
-        start: u64,
-        call: u64,
-        args: u64,
-        limit: u64,
-        index: u64
-    ) -> bool
-        requires index <= input.cleanup_actions.length
-        terminates by input.cleanup_actions.length - index
-    {
-        transition {
-            index == input.cleanup_action_count -> true,
-            index >= input.cleanup_actions.length || start > call -> false,
-            _ -> {
-                let root: u64 = input.cleanup_actions[index].place_id;
-                transition consumes_root(program, locals, moves, root, start, call, args, limit) {
-                    false -> false,
-                    true -> consumed(program, locals, moves, input, start, call, args, limit, index + 1)
-                }
-            }
-        }
-    }
-
-    machine consumes_root(
-        program: @|ir|::LoweredProgram,
-        locals: @[|projection|::Place],
-        moves: @[u32],
-        root: u64,
-        index: u64,
-        call: u64,
-        args: u64,
-        limit: u64
-    ) -> bool
-        requires index <= call
-        terminates by call - index
-    {
-        transition {
-            index >= call || index >= moves.length || index >= program.insts.length -> false,
-            _ -> {
-                let load: |ir|::LoweredInst = program.insts[index];
-                let local: u64 = load.arg_a as u64;
-                let position: u64 = moves[index] as u64;
-                let resident: u64 = local -| 1;
-                let argument: u64 = position -| 1;
-                transition {
-                    load.op == |ir|::OP_LOAD_LOCAL && local != 0 && resident < locals.length && |projection|::whole(locals[resident]) == root && locals[resident].access == |tags|::ACCESS_OWNED && position != 0 && argument >= args && argument < limit && argument < program.args.length && (program.args[argument] as u64) == index + 1 ->
-                        true,
-                    _ -> consumes_root(program, locals, moves, root, index + 1, call, args, limit)
-                }
-            }
-        }
-    }
-}
-
 machine terminal(
     program: @|ir|::LoweredProgram,
     base: u64,
@@ -428,20 +310,20 @@ public machine return_discards(
         structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
         !collect(input, first, end, returned) -> false,
-        roots.inherited.count != 0 && (structural_result || !settle_inherited(input, roots, 0)) -> false,
+        !settle_inherited(input, roots, returned, 0) -> false,
         !parameters(input, first, end, roots, param_count, returned) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, true, false)
     }
 }
 
-// Inherited places already passed discard_root at their definition.
-// A call may consume them only with the checked argument positions
-// verified by transfers on both edges. A wire argument alone is not
-// evidence that this source arm moved the resident.
+// Settle each arm after publishing its operations. Owned call arguments
+// have already been checked against the precise move positions in the
+// verdict. Only this block's arguments and result can transfer its roots.
 machine settle_inherited(
     input: @mutable |codec|::CanonicalPublishInput,
     roots: BlockRoots,
+    returned: u64,
     index: u64
 ) -> bool
     requires index <= roots.inherited.places.length
@@ -455,12 +337,18 @@ machine settle_inherited(
             let at: u64 = input.cleanup_action_count;
             transition {
                 place == 0 -> false,
-                transferred(input, place, roots.first_arg, input.struct_arg_count) -> false,
+                transferred(input, place, roots.first_arg, input.struct_arg_count) -> {
+                    transition place == returned {
+                        true -> false,
+                        false -> settle_inherited(input, roots, returned, index + 1)
+                    }
+                },
+                place == returned -> settle_inherited(input, roots, returned, index + 1),
                 at >= input.cleanup_actions.length -> false,
                 _ -> {
                     input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
                     input.cleanup_action_count = at + 1;
-                    settle_inherited(input, roots, index + 1)
+                    settle_inherited(input, roots, returned, index + 1)
                 }
             }
         }
@@ -633,8 +521,12 @@ machine parameters(
         limit <= roots.first_param -> limit == roots.first_param,
         _ -> {
             let param: |codec|::PublishedStructuralParam = input.structural_params[limit - 1];
-            let retained: bool = param.place_id != returned && !consumed_here(input, roots, limit - 1);
+            let consumed: bool = consumed_here(input, roots, limit - 1);
+            let retained: bool = param.place_id != returned && !consumed;
             transition {
+                consumed && param.place_id == returned -> false,
+                (roots.consumed & bit(limit - 1 -| roots.first_param)) != 0 && transferred(input, param.place_id, roots.first_arg, input.struct_arg_count) ->
+                    false,
                 param.access == |tags|::ACCESS_OWNED && !settle(input, param, first, end, retained) -> false,
                 _ -> parameters(input, first, end, roots, limit - 1, returned)
             }

@@ -3843,14 +3843,11 @@ machine translate_program(
                                                 transition !|cleanup|::branch_discards(
                                                         @mutable workspace.input,
                                                         program,
-                                                        @workspace.local_places[..],
-                                                        @verdict.moved_into_argument[..],
                                                         source_first_op,
                                                         output_block_slot,
                                                         block_start,
                                                         true_target,
                                                         false_target,
-                                                        shape.storage == 0,
                                                         roots,
                                                         @mutable workspace.ownership
                                                     ) {
