@@ -27,3 +27,9 @@ Stage 07 checks the shift instruction's proof bit and publishes its machine-loca
 [Group bindings](production/group_bindings.omg) pair the emitted registration with the exact preparation that produced its activation. Each row keeps both call sites and the authored Product operands under the Build publication fingerprint. The host uses the zero-based row index and checks the artifact layout independently.
 
 An ignored settings reference has an immediate release. Publication leaves no usable place for a later settings operation.
+
+## Required publication inputs
+
+A lowered atomic call supplies a receiver and argument values. The typed field declaration currently collapses an atomic cell to its ordinary integer carrier. [AtomicAccess](../../../../../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md) needs the actual atomic field, its owning place and path, ordering and event. A read-modify-write returns the prior resident. Inferring an atomic declaration from a use would also admit an ordinary field. Publication refuses this input until the declaration retains that distinction.
+
+An authored assembly instruction names a graph and supplies register inputs. The graph is absent from the checked publication inputs. Stage 07 cannot reconstruct its instructions from the register values.
