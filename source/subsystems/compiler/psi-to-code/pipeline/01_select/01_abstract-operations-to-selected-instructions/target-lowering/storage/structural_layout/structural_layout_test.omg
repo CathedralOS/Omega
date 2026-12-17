@@ -8,6 +8,7 @@ use layout_types_and_alignment.omg as layout_base;
 use runtime_storage_projection.omg as storage_projection;
 use scalar_and_atomic_fields.omg as scalar_fields;
 use reference_and_primitive_projections.omg as reference_projections;
+use structural_layout_entrypoints.omg as sle;
 
 public data StructuralLayoutTestBuffers {
     pointer_slots: [|layout_base|::StorageProjection; 8];
@@ -3118,4 +3119,29 @@ public machine test_reference_leaf_paths_csr_and_fail_closed(
         @mutable out_segments[..]
     );
     require_true(!res_cyclic.ok);
+}
+
+public machine test_wired_all_structural_layout_entrypoints(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    let _s: @mutable [|layout_base|::StorageProjection; 8] = @mutable test_buffers.pointer_slots;
+
+    // 1. layout_types_and_alignment.omg
+    let vs: |layout_base|::ValueShape = |sle|::sl_valid_value_shape(16u32, 8u16);
+    require_true(vs.is_valid && vs.byte_size == 16u32 && vs.alignment == 8u16);
+
+    // 2. reference_and_primitive_projections.omg (positive 0 vs fail-closed 255)
+    require_true(|sle|::sl_is_valid_endpoint_kind(0u8));
+    require_true(!|sle|::sl_is_valid_endpoint_kind(255u8));
+
+    // 3. runtime_storage_projection.omg (positive 0 vs fail-closed 255)
+    require_true(|sle|::sl_is_valid_leaf_mode(0u8));
+    require_true(!|sle|::sl_is_valid_leaf_mode(255u8));
+
+    // 4. scalar_and_atomic_fields.omg (fail-closed empty field table)
+    let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
+    require_true(!|sle|::sl_find_live_field_by_identifier(@empty_fields[..], 0u64, 0u64, 1u32).found);
 }

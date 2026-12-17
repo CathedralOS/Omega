@@ -1,0 +1,43 @@
+// Unified entrypoints for all 4 `call_abi_input_site_and_owned` modules:
+// `borrowed_argument`, `call_abi`, `call_abi_input_site_and_owned`, and
+// `normalized_foreign`.
+
+use borrowed_argument.omg as ba;
+use call_abi.omg as cabi;
+use call_abi_input_site_and_owned.omg as ci;
+use normalized_foreign.omg as nf;
+
+// 1. borrowed_argument.omg
+public machine cabi_is_exclusive_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    |ba|::is_exclusive_borrow(access)
+}
+
+// 2. call_abi.omg
+public machine cabi_register_argument_count(
+    arguments: @[|cabi|::CallArgumentAbiDesc]
+) -> u64 {
+    |cabi|::register_argument_count(arguments)
+}
+
+// 3. call_abi_input_site_and_owned.omg
+public machine cabi_find_cleanup_call_single_pass(
+    cleanups: @[|ci|::CleanupEntry],
+    target_edge: u64,
+    action_ordinal: u64
+) -> |ci|::SingleIdResult {
+    |ci|::find_cleanup_call_single_pass(cleanups, target_edge, action_ordinal)
+}
+
+// 4. normalized_foreign.omg
+public machine cabi_abi_shape_integer(
+    byte_size: u32,
+    alignment: u16
+) -> |nf|::AbiValueShape
+    reaches none
+{
+    |nf|::abi_shape_integer(byte_size, alignment)
+}
