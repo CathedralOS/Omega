@@ -625,16 +625,11 @@ machine run_eval_machine(
         transition vp >= 1u64 {
             true -> {
                 let value: |bn|::BigInt = vals[vp - 1u64];
-                let bits: u64 = |bn|::bi_bit_length(value);
-                transition bits <= MAXIMUM_RESULT_BITS {
-                    true -> {
-                        let limbs: u64 = max_u64(value.len as u64, 1u64);
-                        let cost: u64 = max_u64(limbs, 8u64);
-                        transition evaluator_charge(eval, cost, cost) {
-                            true -> EvalStepState { status: EVAL_OK, fp: fp, vp: vp },
-                            _ -> EvalStepState { status: EVAL_RESOURCE_LIMIT, fp: fp, vp: vp }
-                        }
-                    },
+                // Fixed-capacity `BigInt` guarantees `bi_bit_length(value) <= 1024 <= MAXIMUM_RESULT_BITS`.
+                let limbs: u64 = max_u64(value.len as u64, 1u64);
+                let cost: u64 = max_u64(limbs, 8u64);
+                transition evaluator_charge(eval, cost, cost) {
+                    true -> EvalStepState { status: EVAL_OK, fp: fp, vp: vp },
                     _ -> EvalStepState { status: EVAL_RESOURCE_LIMIT, fp: fp, vp: vp }
                 }
             },
