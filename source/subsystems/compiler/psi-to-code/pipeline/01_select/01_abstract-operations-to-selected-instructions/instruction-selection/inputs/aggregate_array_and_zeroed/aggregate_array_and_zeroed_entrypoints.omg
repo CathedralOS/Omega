@@ -1,0 +1,19 @@
+// Canonical facade entrypoints for the aggregate_array_and_zeroed_inputs package.
+// Wires both sibling modules (aggregate_array_and_zeroed_inputs, aggregate_result_input).
+
+use aggregate_array_and_zeroed_inputs.omg as az;
+use aggregate_result_input.omg as ari;
+
+public machine aggregate_array_compute_aligned_stride(
+    byte_size: u64,
+    alignment: u64
+) -> u64 {
+    |az|::compute_aligned_stride(byte_size, alignment)
+}
+
+public machine aggregate_array_indirect_argument(
+    shape: |ari|::PlacementShape,
+    locations: @[|ari|::PlacementLocation]
+) -> |ari|::IndirectArgumentMatch {
+    |ari|::indirect_argument(shape, locations)
+}

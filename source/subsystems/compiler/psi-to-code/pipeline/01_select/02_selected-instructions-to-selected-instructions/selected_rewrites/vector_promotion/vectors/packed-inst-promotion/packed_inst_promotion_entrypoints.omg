@@ -1,0 +1,18 @@
+// Canonical facade entrypoints for the packed_inst_promotion package.
+// Wires both sibling modules (aarch64_bitops_pack, packed_inst_promotion).
+
+use aarch64_bitops_pack.omg as bitops;
+use packed_inst_promotion.omg as promo;
+
+public machine packed_inst_promotion_is_bitops_xor_kind(
+    kind: u8
+) -> bool {
+    |bitops|::is_bitops_xor_kind(kind)
+}
+
+public machine packed_inst_promotion_can_promote_packed_keys(
+    keys: |promo|::PackedKeyAvailability,
+    kind: u8
+) -> bool {
+    |promo|::can_promote_packed_keys(keys, kind)
+}

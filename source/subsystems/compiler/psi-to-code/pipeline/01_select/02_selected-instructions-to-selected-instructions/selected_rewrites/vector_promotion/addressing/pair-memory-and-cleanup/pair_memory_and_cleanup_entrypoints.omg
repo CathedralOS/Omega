@@ -1,0 +1,17 @@
+// Canonical facade entrypoints for the pair_memory_and_cleanup package.
+// Wires both sibling modules (cleanup, pair_memory).
+
+use cleanup.omg as cl;
+use pair_memory.omg as pm;
+
+public machine pair_memory_cleanup_is_materialize_bool(
+    kind: u8
+) -> bool {
+    |cl|::is_materialize_bool(kind)
+}
+
+public machine pair_memory_is_pair_candidate_kind(
+    kind: u8
+) -> bool {
+    |pm|::is_pair_candidate_kind(kind)
+}

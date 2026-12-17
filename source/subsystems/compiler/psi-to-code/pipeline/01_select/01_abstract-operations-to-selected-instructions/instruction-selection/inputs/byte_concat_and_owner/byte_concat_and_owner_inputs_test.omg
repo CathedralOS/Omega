@@ -1,5 +1,6 @@
 use byte_concat_and_owner_inputs.omg as bc;
 use established_view_input.omg as ev;
+use byte_concat_and_owner_entrypoints.omg as entry;
 
 public trait ByteConcatAndOwnerInputsTests {
     machine run()
@@ -496,4 +497,17 @@ public machine test_established_view_access_descriptor_and_accepts()
     mutable lin_spec: |ev|::AcceptsViewArgSpec = loan_spec;
     lin_spec.producer.is_linear = true;
     assert_true(!|ev|::accepts_view_loan(@types[..], lin_spec));
+}
+
+public machine test_wired_all_byte_concat_and_owner_entrypoints()
+    satisfies ByteConcatAndOwnerInputsTests::run
+    crashes? Trap
+{
+    mutable op: |bc|::ConcatOperandSpec;
+    let res: |bc|::ConcatCapacityResult = |entry|::byte_concat_validate_concatenation_capacity(true, true, false, true, true, 16u64, 1u64, op, op);
+    assert_true(!res.valid);
+
+    let no_steps: [u8; 0] = [];
+    let acc: |ev|::OptAccess = |entry|::byte_concat_narrow_reference_authority(|ev|::ACCESS_SHARED_BORROW, @no_steps[..]);
+    assert_true(acc.found && acc.access == |ev|::ACCESS_SHARED_BORROW);
 }

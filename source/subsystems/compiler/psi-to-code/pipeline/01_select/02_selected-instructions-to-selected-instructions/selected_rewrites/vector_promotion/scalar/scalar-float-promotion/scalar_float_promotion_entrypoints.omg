@@ -1,0 +1,18 @@
+// Canonical facade entrypoints for the scalar_float_promotion package.
+// Wires both sibling modules (block_params_and_dead_pruning, scalar_float_promotion).
+
+use block_params_and_dead_pruning.omg as bp;
+use scalar_float_promotion.omg as sfp;
+
+public machine scalar_float_promotion_can_promote_in_function(
+    boundary_settlement_count: u64,
+    has_scalar_float_keys: bool
+) -> bool {
+    |bp|::can_promote_scalar_floats_in_function(boundary_settlement_count, has_scalar_float_keys)
+}
+
+public machine scalar_float_promotion_is_supported_binary(
+    op: u8
+) -> bool {
+    |sfp|::is_supported_binary(op)
+}

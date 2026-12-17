@@ -1,0 +1,26 @@
+// Canonical facade entrypoints for the licm_and_slot_analysis package.
+// Wires both sibling modules (licm, slot_analysis).
+
+use licm.omg as lc;
+use slot_analysis.omg as sa;
+
+public machine licm_compute_hoist_headroom(
+    allocatable_vecs: u64,
+    peak_live_vecs: u64,
+    allocatable_gprs: u64,
+    peak_live_gprs: u64
+) -> |lc|::Headroom {
+    |lc|::compute_hoist_headroom(allocatable_vecs, peak_live_vecs, allocatable_gprs, peak_live_gprs)
+}
+
+public machine licm_packed_bitset_new(
+) -> |sa|::PackedIdBitset {
+    |sa|::packed_bitset_new()
+}
+
+public machine licm_packed_bitset_contains(
+    bitset: @|sa|::PackedIdBitset,
+    element_id: u32
+) -> bool {
+    |sa|::packed_bitset_contains(bitset, element_id)
+}
