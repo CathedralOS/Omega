@@ -39,7 +39,8 @@ pub(super) enum PageData<Value> {
     Chunked(Vec<Arc<ChunkRows<Value>>>),
 }
 
-type Page<Value> = (u64, Arc<PageData<Value>>);
+type PageSlot<Value> = Arc<PageData<Value>>;
+type Page<Value> = (u64, PageSlot<Value>);
 
 #[inline]
 fn chunk_index_for<Value>(
@@ -520,25 +521,23 @@ impl<Value> LocationMap<Value> {
         mut same: impl FnMut(&Value, &Value) -> bool,
         mut visit: impl FnMut(&DescriptorLocation, Option<&Value>, Option<&Value>),
     ) {
-        let left = self.pages.iter().map(|(number, page)| (number, page));
-        let right = other.pages.iter().map(|(number, page)| (number, page));
-        visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
-            (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
-            (Some(a), Some(b)) => {
-                visit_page_differences(a.as_ref(), b.as_ref(), &mut same, &mut visit);
-            }
-            (Some(page), None) => {
-                for (key, value) in page.iter() {
-                    visit(key, Some(value), None);
+        self.pages
+            .for_each_difference(&other.pages, &mut |_, a, b| match (a, b) {
+                (Some(a), Some(b)) => {
+                    visit_page_differences(a.as_ref(), b.as_ref(), &mut same, &mut visit);
                 }
-            }
-            (None, Some(page)) => {
-                for (key, value) in page.iter() {
-                    visit(key, None, Some(value));
+                (Some(page), None) => {
+                    for (key, value) in page.iter() {
+                        visit(key, Some(value), None);
+                    }
                 }
-            }
-            (None, None) => unreachable!(),
-        });
+                (None, Some(page)) => {
+                    for (key, value) in page.iter() {
+                        visit(key, None, Some(value));
+                    }
+                }
+                (None, None) => unreachable!(),
+            });
     }
 
     #[cfg(test)]

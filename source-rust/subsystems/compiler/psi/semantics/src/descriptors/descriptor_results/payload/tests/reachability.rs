@@ -63,6 +63,15 @@ fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
     let incoming = IncomingFlow {
         offsets: std::iter::once(0).chain(0..positions.len()).collect(),
         edges: (0..positions.len() - 1).map(|source| (source, 0)).collect(),
+        incoming_edge_ids: (0..positions.len() - 1).collect(),
+        forward_offsets: (0..positions.len())
+            .chain(std::iter::once(positions.len() - 1))
+            .collect(),
+        forward_targets: (1..positions.len()).collect(),
+        def_roots: Vec::new(),
+        param_roots: Vec::new(),
+        derivation_nodes: Vec::new(),
+        entry_reachable: std::sync::OnceLock::new(),
         positions,
     };
     let check = |graph: &Graph, reachable: bool| {
@@ -78,6 +87,11 @@ fn long_payload_paths_resolve_entry_and_every_feasible_predecessor() {
         assert_eq!(predecessors.contains(position(1)), reachable);
         assert_eq!(predecessors.includes_edge(position(1), 0), reachable);
         assert!(predecessors.contains(position(2)));
+        let edge_mask = query
+            .predecessor_edge_mask_with_incoming(&incoming, position(last))
+            .unwrap();
+        assert_eq!((edge_mask[0] & 1) != 0, reachable);
+        assert_ne!((edge_mask[0] & 2), 0);
     };
     let mut graph = Graph::default();
     check(&graph, true);

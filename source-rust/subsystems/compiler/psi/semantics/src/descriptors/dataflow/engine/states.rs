@@ -114,6 +114,8 @@ impl RankLink {
 pub(crate) struct RankTable<'flow> {
     rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
     links: Box<[RankLink]>,
+    /// Per-block `[start..end)` slice bounds in `rows` when block IDs are dense.
+    block_offsets: Box<[u32]>,
 }
 
 impl<'flow> RankTable<'flow> {
@@ -133,15 +135,53 @@ impl<'flow> RankTable<'flow> {
             links[row].rank_for_row = std::num::NonZeroUsize::new(rank + 1);
             links[rank].row_for_rank = row;
         }
-        Some(Self { rows, links })
+        let block_offsets = if let Some(&((last_block, _), _)) = rows.last()
+            && let Ok(max_slot) = usize::try_from(last_block.get() - 1)
+            && max_slot < rows.len().saturating_mul(4).max(64)
+            && rows.len() <= u32::MAX as usize
+        {
+            let mut offsets = vec![0u32; max_slot + 2];
+            for &((block, _), _) in rows {
+                let slot = (block.get() - 1) as usize;
+                offsets[slot + 1] += 1;
+            }
+            for slot in 0..=max_slot {
+                offsets[slot + 1] += offsets[slot];
+            }
+            offsets.into_boxed_slice()
+        } else {
+            Box::new([])
+        };
+        Some(Self {
+            rows,
+            links,
+            block_offsets,
+        })
     }
 
     #[inline]
     pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<usize> {
-        let row = self
-            .rows
-            .binary_search_by_key(position, |&(key, _)| key)
-            .ok()?;
+        let row = if !self.block_offsets.is_empty() {
+            let slot = usize::try_from(position.0.get() - 1).ok()?;
+            if slot + 1 >= self.block_offsets.len() {
+                return None;
+            }
+            let start = self.block_offsets[slot] as usize;
+            let end = self.block_offsets[slot + 1] as usize;
+            let direct = start.saturating_add(position.1 as usize);
+            if direct < end && self.rows[direct].0 == *position {
+                direct
+            } else {
+                start
+                    + self.rows[start..end]
+                        .binary_search_by_key(&position.1, |&((_, ord), _)| ord)
+                        .ok()?
+            }
+        } else {
+            self.rows
+                .binary_search_by_key(position, |&(key, _)| key)
+                .ok()?
+        };
         Some(self.links[row].rank())
     }
 
