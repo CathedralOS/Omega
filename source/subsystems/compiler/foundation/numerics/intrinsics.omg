@@ -87,7 +87,6 @@ public const FLOAT_BUILTIN_FMA_TOWARD_NEGATIVE: u8 = 28u8;
 public const FLOAT_BUILTIN_COUNT: u8 = 29u8;
 public const FLOAT_BUILTIN_NONE: u8 = 255u8;
 
-const BUILTIN_NAME_POOL_LEN: u64 = 541u64;
 const BUILTIN_NAME_POOL: [u8; 541] = "minimummaximumsquare_rootmultiply_then_addfused_multiply_addis_nanis_finiteis_infiniteis_normalis_subnormalclassifyadd_toward_zeroadd_toward_positiveadd_toward_negativesubtract_toward_zerosubtract_toward_positivesubtract_toward_negativemultiply_toward_zeromultiply_toward_positivemultiply_toward_negativedivide_toward_zerodivide_toward_positivedivide_toward_negativesquare_root_toward_zerosquare_root_toward_positivesquare_root_toward_negativefused_multiply_add_toward_zerofused_multiply_add_toward_positivefused_multiply_add_toward_negative";
 
 const BUILTIN_NAME_START: [u64; 29] = [
@@ -634,12 +633,8 @@ public machine float_builtin_from_name(
             true -> {
                 let start: u64 = BUILTIN_NAME_START[row_index];
                 let len: u64 = BUILTIN_NAME_LEN[row_index];
-                match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
-                    true ->
-                        match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
-                            true -> row_index as u8,
-                            _ -> scan(name, row_index + 1u64)
-                        },
+                match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
+                    true -> row_index as u8,
                     _ -> scan(name, row_index + 1u64)
                 }
             },
@@ -671,10 +666,7 @@ public machine float_builtin_write_name(
     {
         let start: u64 = BUILTIN_NAME_START[row_index];
         let len: u64 = BUILTIN_NAME_LEN[row_index];
-        match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
-            true -> |cb|::write_bytes(out, pos, @BUILTIN_NAME_POOL[start..(start + len)]),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        }
+        |cb|::write_bytes(out, pos, @BUILTIN_NAME_POOL[start..(start + len)])
     }
 }
 
