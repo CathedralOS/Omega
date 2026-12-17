@@ -1,5 +1,12 @@
 use wasm_envelope.omg as env;
+use wasm_entrypoints.omg as wasm_ep;
 use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use lowering/atomics_and_memory64.omg as am;
+use lowering/cfg/graph.omg as cfgg;
+use lowering/cfg/structure.omg as cfgs;
+use lowering/cfg_stackifier.omg as cfgst;
+use lowering/lower_activation.omg as lact;
 
 public trait WasmEnvelopeTests {
     machine run()
@@ -75,4 +82,27 @@ public machine test_validate_wasm_envelope()
     let bad_atomic_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(bad_atomic_spec);
     require_ok(bad_atomic_res.status == |env|::WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY);
     require_ok(bad_atomic_res.checked_subpackages == 3u64);
+}
+
+public machine test_wired_all_wasm_direct_modules()
+    satisfies WasmEnvelopeTests::run
+    crashes? Trap
+{
+    require_ok(|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 1u8));
+    // Negative twin: invalid section id (99) fails closed.
+    require_ok(!|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 99u8));
+
+    // Exercise CFG graph, structure, stackifier parallel copies, and activation layout.
+    let empty_terms: [|ir|::AbstractTerminatorEntry; 0] = [];
+    mutable ord: |cfgg|::Order;
+    require_ok(!|wasm_ep|::wasm_cfg_order(@empty_terms[..], 0u64, 0u64, @mutable ord));
+    mutable plan: |cfgs|::Plan;
+    require_ok(!|wasm_ep|::wasm_cfg_structure(@empty_terms[..], 0u64, 0u64, @mutable plan));
+    let empty_pairs: [|cfgst|::CopyPair; 0] = [];
+    mutable copy_ops: [|am|::WasmOp; 4];
+    let pcopy: |cfgst|::ParallelCopyResult = |wasm_ep|::wasm_emit_parallel_edge_copies(@empty_pairs[..], @mutable copy_ops[..]);
+    require_ok(pcopy.ok && pcopy.op_count == 0u64);
+    let empty_sizes: [u64; 0] = [];
+    let coro: |lact|::WorkerCoroutineLayoutPlan = |wasm_ep|::wasm_compute_worker_coroutine_layout(1u64, @empty_sizes[..], 0u8, 0u64, 0u64, 0u64, 16u64);
+    require_ok(coro.ok);
 }
