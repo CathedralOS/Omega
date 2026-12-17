@@ -1,8 +1,11 @@
 //! Owners retained only while deriving the policy of a checked occurrence.
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::publication::AcceptedTerminalSource;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::TypedTrees;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) struct PolicySource<'a> {
     pub(super) carried_types: super::carried_types::CarriedTypes,
     pub(super) declarations: &'a source_compiler::CheckedPackageDeclarations,
@@ -12,6 +15,7 @@ pub(super) struct PolicySource<'a> {
     pub(super) evaluation: &'a crate::build_execution::EvaluatedBuild,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'a> PolicySource<'a> {
     pub(super) fn checked(
         declarations: &'a source_compiler::CheckedPackageDeclarations,

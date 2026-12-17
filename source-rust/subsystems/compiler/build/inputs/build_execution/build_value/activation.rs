@@ -20,14 +20,20 @@
 //! this shape is checked here; the checker judges the program against it.
 
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::data::{DataDefinition, DataMember};
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::domain::DomainIssuance;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::name::Identifier;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::types::{
     DomainConstraintSubject, TypeReferenceHandle,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 use super::is_exact_toolchain_build_prelude_data;
 
 /// Source-free description of one field on the toolchain `BuildPlan` declaration.
@@ -110,6 +116,7 @@ pub(super) fn admit_toolchain_build_activation_from_summary(
 }
 
 /// Return the toolchain Build declaration after checking its fields and issuance seal.
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn admit_toolchain_build_activation(
     typed: &TypedTrees,
 ) -> Result<&DataDefinition, Vec<Diagnostic>> {
@@ -178,6 +185,7 @@ pub(super) fn admit_toolchain_build_activation(
     Ok(build)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn require_toolchain_field(
     typed: &TypedTrees,
     build: &DataDefinition,
@@ -219,6 +227,7 @@ fn require_toolchain_field(
 /// domain, the prelude's own, whose issuers are those its access policy
 /// plans. The checker admits no source issuer for such a domain, so the only
 /// `BuildPlan` a script can hold is the one it was lent.
+#[cfg(feature = "legacy-typed-trees")]
 fn is_issued_seal(typed: &TypedTrees, reference: TypeReferenceHandle) -> bool {
     let Some((symbol, domain)) = typed.single_domain_constrained_named(reference) else {
         return false;
@@ -237,8 +246,8 @@ fn is_issued_seal(typed: &TypedTrees, reference: TypeReferenceHandle) -> bool {
             .is_some_and(|definition| matches!(definition.issuance(), DomainIssuance::Planned(_)))
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+mod legacy_tests {
     use super::*;
     use std::sync::Arc;
 
@@ -431,6 +440,11 @@ public data BuildPlan<'storage> {
             );
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn admit_from_summary_validates_build_plan_and_refuses_forgeries_without_typed_trees() {

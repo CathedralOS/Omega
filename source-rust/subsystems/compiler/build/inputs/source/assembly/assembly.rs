@@ -101,6 +101,7 @@ impl BuildStageAcquisition {
     }
 
     /// Caller bindings belong to the particular capture and typed source map that selected them.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn supplied_libraries_for(
         &self,
         capture: &crate::CapturedLocalSource,

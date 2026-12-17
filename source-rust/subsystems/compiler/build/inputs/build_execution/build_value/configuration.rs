@@ -217,7 +217,7 @@ fn elf_interpreter_selections(
     Ok(selections)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use crate::build_execution::build_value::BuildValueAdmission;

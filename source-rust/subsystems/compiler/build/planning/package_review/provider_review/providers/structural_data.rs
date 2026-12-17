@@ -1,17 +1,23 @@
 //! Reconcile a structural boundary value with its reviewed data declaration.
 //! That declaration carries ownership and the domains written on its fields.
+#[cfg(feature = "legacy-typed-trees")]
 use arena::IdSet;
 use semantic_vocabulary::{PackageKeyIdentity, StructuralTypeId};
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::publication::AcceptedTerminalSource;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::data::DataDefinition;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::types::{
     DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use terminal_psi::{
-    BoundaryStructuralResultDeclaration, StructuralMultiplicity, StructuralPathQualification,
-    StructuralPathSegment, StructuralTypeShape,
+    BoundaryStructuralResultDeclaration, StructuralPathQualification, StructuralPathSegment,
 };
+use terminal_psi::{StructuralMultiplicity, StructuralTypeShape};
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn declared_data(
     accepted: &AcceptedTerminalSource,
     root: StructuralTypeId,
@@ -48,6 +54,7 @@ pub(super) fn declared_data(
 /// Source-free summary of a nominal data declaration used by
 /// [`multiplicity_retained_from_summary`] without touching `TypedTrees`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(super) struct SourceFreeStructuralDataSummary {
     pub is_public: bool,
     pub owner_package: Option<PackageKeyIdentity>,
@@ -58,6 +65,7 @@ pub(super) struct SourceFreeStructuralDataSummary {
 /// Check that a published structural type retains its declared non-unrestricted
 /// multiplicity directly from `TerminalModule` + source-free summary metadata
 /// without touching legacy `TypedTrees`.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(super) fn multiplicity_retained_from_summary(
     module: &terminal_psi::TerminalModule,
     structural_type: StructuralTypeId,
@@ -108,6 +116,7 @@ pub(super) fn multiplicity_retained_from_summary(
         )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn multiplicity_retained(
     accepted: &AcceptedTerminalSource,
     structural_type: StructuralTypeId,
@@ -148,6 +157,7 @@ pub(super) fn multiplicity_retained(
     )
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 fn reference_result_multiplicity_matches(
     declared_access: language_core::ReferenceAccess,
     actual_access: terminal_psi::StructuralAccess,
@@ -175,6 +185,7 @@ fn reference_result_multiplicity_matches(
         }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn result_multiplicity_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
@@ -215,6 +226,7 @@ pub(super) fn result_multiplicity_retained(
 /// refinement parents so they match the ancestor-closed sets Terminal Psi
 /// publishes on structural results and fields, checking visibility on every
 /// domain along the chain.
+#[cfg(feature = "legacy-typed-trees")]
 fn expand_declared_domains(
     source: &source_compiler::representations::source_state::TypedTrees,
     roots: impl IntoIterator<Item = (symbols::SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
@@ -271,6 +283,7 @@ fn expand_declared_domains(
     true
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn result_domains_retained(
     accepted: &AcceptedTerminalSource,
     result: &BoundaryStructuralResultDeclaration,
@@ -345,6 +358,7 @@ pub(super) fn result_domains_retained(
     declared == published
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn field_domains_retained(
     accepted: &AcceptedTerminalSource,
     root: StructuralTypeId,
@@ -464,6 +478,7 @@ pub(super) fn field_domains_retained(
     checked.is_some() && fields.remaining == 0
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct FieldDomains<'a> {
     accepted: &'a AcceptedTerminalSource,
     private_owner: Option<PackageKeyIdentity>,
@@ -475,6 +490,7 @@ struct FieldDomains<'a> {
     empty: IdSet<StructuralTypeId>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl FieldDomains<'_> {
     fn consume_pending(&mut self, coordinate: (u32, u32, u32)) -> Option<()> {
         let index = lookup_sorted_by(&self.pending, |(p, c)| {
@@ -726,6 +742,7 @@ impl FieldDomains<'_> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,
@@ -758,6 +775,7 @@ fn lookup_sorted_by<T>(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn lookup_sorted_by_key<T, K: Ord>(
     slice: &[T],
     target: &K,
@@ -766,6 +784,7 @@ fn lookup_sorted_by_key<T, K: Ord>(
     lookup_sorted_by(slice, |entry| key(entry).cmp(target))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
     let Some(last) = slice.last() else {
         return Err(0);

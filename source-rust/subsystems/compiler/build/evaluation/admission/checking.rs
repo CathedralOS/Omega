@@ -2,11 +2,15 @@
 //! its actual constant reads when a returned Build rejoins the Product.
 
 use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
+#[cfg(feature = "legacy-typed-trees")]
 use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use package_compilation::PackageCompilationInputs;
+#[cfg(feature = "legacy-typed-trees")]
 use std::sync::Arc;
 
+#[cfg(feature = "legacy-typed-trees")]
 const BUILD_SOURCE_JUDGMENT: StageMeta = StageMeta::new(
     "build-source-judgment",
     "TypedTrees",
@@ -22,6 +26,7 @@ chargeable, while a cloned history of either occurrence is counted only once.
 Provider-dependent folding still requires a provider-aware producer and is
 refused before an unsupported rejoin can be treated as settled.
 */
+#[cfg(feature = "legacy-typed-trees")]
 pub fn settle_rejoined_build_slice(
     constants: &BuildConstants,
     interpreter_providers: &source_compiler::InterpretedProviderSelections,
@@ -140,7 +145,7 @@ impl RejoinableConstIndex {
         Self { entries }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "legacy-typed-trees"))]
     pub(crate) fn from_typed(
         typed: &source_compiler::representations::source_state::TypedTrees,
     ) -> Self {
@@ -266,6 +271,7 @@ its invocation and its evaluation receipts are dropped here. Its verdict stands,
 and the constants it read are anchored again on the unowned sources Build runs,
 so the check under the real owner compares the same full set.
 */
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn check_subject_before_execution(
     check_only: &source_compiler::representations::source_state::TypedTrees,
     executed: &source_compiler::representations::source_state::TypedTrees,
@@ -337,6 +343,7 @@ pub(crate) fn check_subject_before_execution(
 
 /// Anchor a constant read by the check-only judgment on the same file Build
 /// runs. The two files must differ only in the provisional owner.
+#[cfg(feature = "legacy-typed-trees")]
 fn unbind_provisional_owner(
     read: source_compiler::publication::ConstantRead,
     unowned: &source_compiler::representations::source_inputs::SourceMap,
@@ -381,6 +388,7 @@ fn unbind_provisional_owner(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn prepare_admitted_build(
     typed: &source_compiler::representations::source_state::TypedTrees,
     entry: symbols::SymbolHandle,
@@ -448,8 +456,8 @@ pub(crate) fn prepare_admitted_build(
     ))
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+mod legacy_tests {
     use super::settle_rejoined_build_slice;
     use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
 
@@ -795,6 +803,20 @@ mod tests {
         assert_eq!(requests, vec![request]);
         assert_eq!(accounting.receipts().len(), 1);
         accounting.validate_charges().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_admission_error(refusal: &diagnostics::Diagnostic) {
+        assert_eq!(refusal.severity, diagnostics::DiagnosticSeverity::Error);
+        assert_eq!(
+            refusal.refusal_kind,
+            Some(diagnostics::BuildRefusalKind::BuildAdmissionInvalid.into()),
+            "{refusal:?}"
+        );
     }
 
     #[test]

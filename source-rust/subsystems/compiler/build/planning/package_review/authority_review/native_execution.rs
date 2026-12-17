@@ -1,12 +1,16 @@
 //! Report operations that load native images or enter foreign code distinctly,
 //! retaining package ownership and call paths for each operation.
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::input::PolicySource;
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use language_core::core_vocabulary::{CoreVocabulary, UnsafeAtom};
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, ServiceId, TargetMachineCallable as Callable,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use terminal_semantics::callable_values::{
     CallableBoundaryImplementation, reachable_callable_invocations,
 };
@@ -24,6 +28,7 @@ pub struct ReviewedNativeExecutionOperation {
     pub call_paths: Vec<Vec<PackageReviewNominalIdentity>>,
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct NativeExecutionInventory {
     pub report: ReviewedNativeExecution,
     pub services: Vec<ServiceId>,
@@ -60,6 +65,7 @@ pub(in crate::planning::package_review) fn classify_native_execution_services(
     (load_services, foreign_services)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn native_execution(
         &self,
@@ -205,6 +211,7 @@ fn contains_sorted_str(sorted: &[String], target: &str) -> bool {
         .is_ok()
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn contains_sorted<T: Ord>(sorted: &[T], target: &T) -> bool {
     let Some(first) = sorted.first() else {
         return false;
@@ -229,6 +236,7 @@ fn contains_sorted<T: Ord>(sorted: &[T], target: &T) -> bool {
     sorted[1..last_index].binary_search(target).is_ok()
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn collect_boundary_call_paths(
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
@@ -366,6 +374,7 @@ fn collect_boundary_call_paths(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 struct DiscoveredBoundaryCallSpan {
     target_slot: usize,
     step_start: usize,
@@ -373,11 +382,13 @@ struct DiscoveredBoundaryCallSpan {
 }
 
 #[derive(Debug, Default)]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 struct FlatBoundaryCallTraces {
     steps: Vec<Callable>,
     spans: Vec<DiscoveredBoundaryCallSpan>,
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl FlatBoundaryCallTraces {
     fn trace_steps(&self, span: DiscoveredBoundaryCallSpan) -> &[Callable] {
         &self.steps[span.step_start..span.step_end]
@@ -387,11 +398,13 @@ impl FlatBoundaryCallTraces {
 // Raw IDs are nonzero u64 identities, not array indices. The usual dense
 // namespace needs no lookup table. Bound its size by the input, and compact
 // sparse identities once before traversing from any root.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 enum CallableSlots {
     Dense { machines: usize, boundaries: usize },
     Sparse(Box<[Callable]>),
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl CallableSlots {
     fn new(
         roots: &[MachineId],
@@ -467,6 +480,7 @@ impl CallableSlots {
 }
 
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 struct CallVertex {
     edge_start: usize,
     edge_end: usize,
@@ -478,6 +492,7 @@ struct CallVertex {
 
 /// Keep CSR neighbors, the queue and parent links in slot space. Resolve
 /// identities only when emitting a path into the shared step slab.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 fn collect_raw_boundary_call_paths(
     roots: &[MachineId],
     targets: &[BoundaryMachineId],

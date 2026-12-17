@@ -1,14 +1,16 @@
 //! Keep the checked native operations behind the service names in a fresh
 //! package audit, including operations in private machines.
 mod admission;
+#[cfg(feature = "legacy-typed-trees")]
 use super::super::input::PolicySource;
 pub use admission::{ReviewedUnsafeAdmission, ReviewedUnsafePath};
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
 use language_core::core_vocabulary::UnsafeAtom;
 use review_evidence::record::PackageReviewNominalIdentity;
-use semantic_vocabulary::{
-    OperationId, PackageKeyIdentity, ServiceId, TargetMachineCallable as Callable,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use semantic_vocabulary::TargetMachineCallable as Callable;
+use semantic_vocabulary::{OperationId, PackageKeyIdentity, ServiceId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedUnsafeAuthority {
@@ -45,12 +47,14 @@ pub enum ReviewedUnsafeOrigin {
     },
 }
 
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct UnsafeInventory {
     pub report: ReviewedUnsafeAuthority,
     /// Concrete services, including parents, accounted for by checked operations.
     pub services: Vec<ServiceId>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn unsafe_authority(
         &self,

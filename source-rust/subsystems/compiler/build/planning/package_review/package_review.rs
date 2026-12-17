@@ -2,17 +2,20 @@
 mod authority_review;
 mod declaration_review;
 mod input;
+#[cfg(feature = "legacy-typed-trees")]
 mod policy;
 mod preparations;
 mod provider_review;
 
+#[cfg(feature = "legacy-typed-trees")]
 use authority_review::{authority, hosted_services, terminal_permissions};
-use declaration_review::{
-    callables, carried_types, contracts, declarations, numeric, representations, services,
-    telescope,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use declaration_review::{callables, contracts, numeric, representations, telescope};
+use declaration_review::{carried_types, declarations, services};
+use provider_review::providers;
+#[cfg(feature = "legacy-typed-trees")]
 use provider_review::{
-    calling, native_bindings, provider_grants, provider_rows, providers, semantic_bindings,
+    calling, native_bindings, provider_grants, provider_rows, semantic_bindings,
 };
 
 pub use authority_review::native_execution::{
@@ -27,9 +30,10 @@ pub use declaration_review::services::ReviewedServiceDeclaration as SourceFreeSe
 pub use preparations::ReviewedPreparation;
 
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
+use package_compilation::BuildSourceCustody;
 use package_compilation::{
-    BuildSourceCustody, CheckedSourceCustody, IndependentComponentDescription,
-    RestrictedBuildRequest,
+    CheckedSourceCustody, IndependentComponentDescription, RestrictedBuildRequest,
 };
 use review_evidence::record::{PackagePolicyBaseline, SemanticBindingReviewCandidate};
 use target::TargetProfile;
@@ -77,6 +81,7 @@ impl crate::PlannedProduct {
 /// Source-checked package judgment (and its provider review) retained across the
 /// discovery and bound passes of one candidate review so the bound pass re-runs
 /// only the stages whose inputs actually changed when semantic bindings arrive.
+#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub struct RetainedPackageSourceReview {
     source: compiler::CheckedPackageSource,
     providers: compiler::ReviewedPackageProviders,
@@ -84,6 +89,7 @@ pub struct RetainedPackageSourceReview {
 }
 
 impl crate::ProductStage<'_> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn review_policy(
         &self,
         profile: TargetProfile,
@@ -99,6 +105,7 @@ impl crate::ProductStage<'_> {
             })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn review_policy_retaining_source(
         &self,
         profile: TargetProfile,
@@ -117,6 +124,7 @@ impl crate::ProductStage<'_> {
             })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn review_policy_from_source(
         &self,
         profile: TargetProfile,
@@ -143,6 +151,7 @@ impl crate::ProductStage<'_> {
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn collect_policy(
         &self,
         profile: TargetProfile,
@@ -153,6 +162,7 @@ impl crate::ProductStage<'_> {
         self.collect_policy_from_owned_source(profile, checked, accounting)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn collect_policy_retaining_source(
         &self,
         profile: TargetProfile,
@@ -185,6 +195,7 @@ impl crate::ProductStage<'_> {
         ))
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn collect_policy_from_retained_providers(
         &self,
         profile: TargetProfile,
@@ -204,6 +215,7 @@ impl crate::ProductStage<'_> {
         )
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn collect_policy_from_owned_source(
         &self,
         profile: TargetProfile,
@@ -232,6 +244,7 @@ impl crate::ProductStage<'_> {
         )
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn review_package_inputs(
         &self,
     ) -> Result<&package_compilation::PackageCompilationInputs, Vec<Diagnostic>> {
@@ -244,6 +257,7 @@ impl crate::ProductStage<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "legacy-typed-trees")]
     fn project_checked_policy(
         &self,
         profile: TargetProfile,
@@ -360,6 +374,7 @@ pub(super) fn entry_contract_services_from_entries<'a>(
 /// `module.interfaces.services` without being owned by the root package or
 /// cited by its callable reach rows. Account for them by exact source file and
 /// boundary schema path.
+#[cfg(feature = "legacy-typed-trees")]
 fn entry_contract_services(
     typed: &source_compiler::representations::source_state::TypedTrees,
     targets: &[source_compiler::compile_product::source_targets::SourceTarget],

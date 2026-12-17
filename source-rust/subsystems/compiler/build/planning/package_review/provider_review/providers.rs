@@ -2,28 +2,41 @@
 //! A package may disclose its public requirement without installing a
 //! realization.
 
+#[cfg(feature = "legacy-typed-trees")]
 mod crash_and_callables;
+#[cfg(feature = "legacy-typed-trees")]
 mod preparation;
+#[cfg(feature = "legacy-typed-trees")]
 mod projection;
+#[cfg(feature = "legacy-typed-trees")]
 mod reference_outputs;
+#[cfg(feature = "legacy-typed-trees")]
 mod requirements;
 mod structural_data;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) use crash_and_callables::service_method_policy;
 
-use super::super::declarations::unavailable;
-use super::super::provider_rows::ChoiceKey;
 use super::super::services::ReviewedService;
+#[cfg(feature = "legacy-typed-trees")]
+use super::super::{declarations::unavailable, provider_rows::ChoiceKey};
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use review_evidence::record::{
     PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyProviderPlan,
     PackagePolicyTraitShape, PackageReviewNominalIdentity, PackageReviewSynchronousInvocation,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use semantic_vocabulary::{BoundaryMachineId, PackageKeyIdentity, ServiceId};
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::signature::StateSignature;
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
+#[cfg(feature = "legacy-typed-trees")]
 use terminal_psi::{BoundaryMachineDeclaration, TerminalMachine, UnoptimizedMachineBehavior};
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) struct ReviewedProviders {
     pub slots: Vec<SymbolHandle>,
     pub bodies: Vec<semantic_vocabulary::MachineId>,
@@ -36,6 +49,7 @@ pub(in crate::planning::package_review) struct ReviewedProviders {
     services: Vec<ServiceId>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ReviewedProviders {
     /// A package may publish a foreign service ceiling without installing a
     /// provider for it. Account for that declaration only when the completed
@@ -146,6 +160,7 @@ impl ReviewedProviders {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
@@ -153,6 +168,7 @@ pub(in crate::planning::package_review) fn symbol_key(symbol: SymbolHandle) -> (
 /// A pair from the complete publication roster; this includes default supplies
 /// that the checked target selected from a dependency's Build.
 #[derive(Clone)]
+#[cfg(feature = "legacy-typed-trees")]
 struct AuthoredProvider {
     subject: SymbolHandle,
     provider: SymbolHandle,
@@ -169,6 +185,7 @@ struct AuthoredProvider {
     >,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AuthoredProvider {
     fn key(&self) -> ChoiceKey<'_> {
         ChoiceKey {
@@ -181,6 +198,7 @@ impl AuthoredProvider {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in crate::planning::package_review) struct AcceptedDeclarations<'module> {
     pub(in crate::planning::package_review) accepted:
         &'module source_compiler::publication::AcceptedTerminalSource,
@@ -191,6 +209,7 @@ pub(in crate::planning::package_review) struct AcceptedDeclarations<'module> {
     services: &'module [ReviewedService],
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'module> AcceptedDeclarations<'module> {
     pub(in crate::planning::package_review) fn new(
         accepted: &'module source_compiler::publication::AcceptedTerminalSource,
@@ -440,6 +459,7 @@ pub(in crate::planning::package_review) fn surface_service_name_from_reviewed(
         })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn lookup_sorted_by_key<T, K: Ord>(
     slice: &[T],
     target: &K,
@@ -473,6 +493,7 @@ fn lookup_sorted_by_key<T, K: Ord>(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
     let Some(first) = slice.first() else {
         return false;
