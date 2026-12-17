@@ -323,7 +323,9 @@ impl TerminalExecution<'_> {
             let descriptor = descriptor.detached_descriptor();
             self.element_view_values.insert(result.place, descriptor)?;
         }
-        self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
+        if result_kind != 2 {
+            self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
+        }
         self.structural_values.insert(result.place, copied)?;
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
