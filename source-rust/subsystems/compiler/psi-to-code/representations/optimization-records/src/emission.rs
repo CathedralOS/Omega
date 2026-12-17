@@ -1,6 +1,6 @@
 //! Compare the final code of the allocation finalist against ordinary recovery.
 //! Only replace a completed ordinary plan. A failed probe has no authority.
-use std::{collections::BTreeMap, sync::Mutex};
+use std::sync::Mutex;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Cost {
@@ -35,8 +35,35 @@ struct Pair {
 #[derive(Default)]
 struct State {
     phase: Phase,
-    pairs: BTreeMap<u64, Pair>,
+    // Sorted by ascending machine id; preserves deterministic iteration without
+    // per-node BTreeMap heap allocations.
+    pairs: Vec<(u64, Pair)>,
 }
+
+impl State {
+    fn index_of(&self, id: u64) -> Result<usize, usize> {
+        self.pairs.binary_search_by_key(&id, |&(key, _)| key)
+    }
+
+    fn ensure_pair(&mut self, id: u64) {
+        if self.pairs.last().is_none_or(|&(last, _)| last < id) {
+            self.pairs.push((id, Pair::default()));
+            return;
+        }
+        if let Err(insert_at) = self.index_of(id) {
+            self.pairs.insert(insert_at, (id, Pair::default()));
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<&Pair> {
+        self.index_of(id).ok().map(|index| &self.pairs[index].1)
+    }
+
+    fn get_mut(&mut self, id: u64) -> Option<&mut Pair> {
+        self.index_of(id).ok().map(|index| &mut self.pairs[index].1)
+    }
+}
+
 #[derive(Default)]
 pub struct Comparison(Mutex<State>);
 impl Comparison {
@@ -52,17 +79,17 @@ impl Comparison {
     pub fn finalist(&self, id: u64) {
         let mut s = self.0.lock().unwrap();
         if s.phase == Phase::Candidate {
-            s.pairs.entry(id).or_default();
+            s.ensure_pair(id);
         }
     }
     pub fn measuring(&self, id: u64) -> bool {
         let s = self.0.lock().unwrap();
-        s.phase != Phase::Publish && s.pairs.contains_key(&id)
+        s.phase != Phase::Publish && s.index_of(id).is_ok()
     }
     pub fn record(&self, id: u64, cost: Cost) {
         let mut s = self.0.lock().unwrap();
         let phase = s.phase;
-        let Some(p) = s.pairs.get_mut(&id) else {
+        let Some(p) = s.get_mut(id) else {
             return;
         };
         let slot = match phase {
@@ -78,8 +105,8 @@ impl Comparison {
         let mut s = self.0.lock().unwrap();
         s.phase = Phase::Ordinary;
         s.pairs
-            .values()
-            .any(|p| p.candidate.is_some() && !p.ambiguous)
+            .iter()
+            .any(|(_, p)| p.candidate.is_some() && !p.ambiguous)
     }
     pub fn finish(&self) -> Vec<(u64, Cost, Cost)> {
         let mut s = self.0.lock().unwrap();
@@ -87,12 +114,12 @@ impl Comparison {
         s.pairs
             .iter()
             .filter(|(_, p)| !p.ambiguous)
-            .filter_map(|(&id, p)| Some((id, p.candidate?, p.ordinary?)))
+            .filter_map(|&(id, ref p)| Some((id, p.candidate?, p.ordinary?)))
             .collect()
     }
     pub fn prefer_ordinary(&self, id: u64) -> bool {
         let s = self.0.lock().unwrap();
-        let Some(p) = s.pairs.get(&id) else {
+        let Some(p) = s.get(id) else {
             return false;
         };
         if p.ambiguous {
@@ -133,4 +160,35 @@ fn compare_only_complete_unambiguous_pairs() {
     assert_eq!(s.probe_name(), None);
     assert!(s.prefer_ordinary(1) && s.prefer_ordinary(4));
     assert!(!s.prefer_ordinary(3));
+}
+
+#[test]
+fn out_of_order_finalists_preserve_sorted_finish_and_dedup() {
+    let comparison = Comparison::default();
+    let fast = Cost {
+        instructions: 3,
+        ..Cost::default()
+    };
+    let slow = Cost {
+        instructions: 9,
+        ..Cost::default()
+    };
+    for id in [30u64, 10, 20, 10, 20] {
+        comparison.finalist(id);
+    }
+    assert!(comparison.measuring(10) && comparison.measuring(20) && comparison.measuring(30));
+    assert!(!comparison.measuring(15));
+    comparison.record(30, slow);
+    comparison.record(10, fast);
+    comparison.record(20, slow);
+    assert!(comparison.baseline());
+    comparison.record(20, fast);
+    comparison.record(30, fast);
+    comparison.record(10, slow);
+    assert_eq!(
+        comparison.finish(),
+        [(10, fast, slow), (20, slow, fast), (30, slow, fast)]
+    );
+    assert!(!comparison.prefer_ordinary(10));
+    assert!(comparison.prefer_ordinary(20) && comparison.prefer_ordinary(30));
 }
