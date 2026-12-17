@@ -113,6 +113,11 @@ pub(crate) fn lower_machine_bodies(
     let mut scratch = BodyLoweringScratch::default();
     let plans = context.machine_plans.clone();
 
+    for &plan in &plans {
+        if let Some(signature) = signatures.get(plan.machine_id) {
+            super::indexed::prepare(context, plan, signature)?;
+        }
+    }
     for plan in plans {
         let signature = signatures
             .get(plan.machine_id)
@@ -257,7 +262,7 @@ impl SlotScope {
             .find_map(|&(bound_sym, slot)| (bound_sym == symbol_id).then_some(slot))
     }
 
-    fn lookup_name(&self, name: &str) -> Option<usize> {
+    pub(super) fn lookup_name(&self, name: &str) -> Option<usize> {
         self.name_slots
             .iter()
             .rev()
@@ -280,6 +285,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     active_spec: Option<SpecId>,
     spec_type_args: &'a [u32],
     pub(super) scope: &'a mut SlotScope,
+    evidence: super::indexed::EvidenceScope,
     has_result: bool,
     pub(super) result_type: Option<ValueType>,
     return_reference_access: Option<language_core::ReferenceAccess>,
@@ -308,6 +314,21 @@ fn lower_single_machine(
     })?;
 
     scratch.reset_for_machine(signature);
+    if context
+        .indexed
+        .theorems
+        .iter()
+        .any(|row| row.0 == plan.machine_id)
+    {
+        return Ok((
+            Body {
+                assembly_target_requirement: Default::default(),
+                slots: signature.parameters.clone(),
+                statements: Vec::new(),
+            },
+            None,
+        ));
+    }
 
     let states = context.syntax.items.state_handles(machine_decl.states);
     let Some(&state_handle) = states.get(plan.state_index) else {
@@ -401,8 +422,11 @@ fn lower_single_machine(
         _ => None,
     };
 
+    let evidence =
+        super::indexed::EvidenceScope::new(context, plan.machine_id, machine_decl, state)?;
     let mut lowerer = BodyLowerer {
         context,
+        evidence,
         signatures,
         source: plan.source,
         machine_id: plan.machine_id,
@@ -1204,6 +1228,49 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .clone();
         match node {
             StatementNode::LocalData(local) => {
+                if super::indexed::family(self.context, local.type_reference).is_some() {
+                    if local.relevance != language_core::BindingRelevance::Erased
+                        || local.is_mutable
+                        || !local.initial_value.is_valid()
+                    {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement(
+                                "indexed evidence must be an immutable erased binding",
+                            ),
+                        ));
+                    }
+                    let applied = self.evidence.initialize(
+                        self.context,
+                        self.scope,
+                        self.machine_id,
+                        local.type_reference,
+                        local.initial_value,
+                    )?;
+                    let symbol = self
+                        .context
+                        .resolved
+                        .local_symbol(self.context.dense_index, statement_handle)
+                        .map(|symbol| symbol.raw());
+                    let ty = ValueType::plain(ScalarType::Boolean);
+                    let slot = self.scope.push_local(
+                        ty,
+                        symbol,
+                        local.name.as_str(self.context.syntax).to_owned(),
+                    );
+                    self.evidence.held.push((slot, applied));
+                    out.push(Statement::Witness {
+                        slot,
+                        term: Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(true),
+                            result: Some(ty),
+                            source: self.origin_for_expression(local.initial_value),
+                        },
+                    });
+                    return Ok(());
+                }
                 let raw_type_id = self
                     .context
                     .local_statement_type(statement_handle, local.type_reference)
@@ -1312,7 +1379,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
 
                 if local.initial_value.is_valid() {
-                    let mut init_expr = self.lower_expression(local.initial_value)?;
+                    let mut init_expr = self.lower_expression_into(
+                        local.initial_value,
+                        local.type_reference,
+                        Some(value_type),
+                    )?;
+                    if let ValueType::Record(record, ..) = value_type
+                        && self
+                            .context
+                            .records
+                            .get(record)
+                            .is_some_and(|ty| ty.erased.iter().any(|field| field.value_index))
+                        && !matches!(init_expr.kind, ExpressionKind::Record { .. })
+                    {
+                        let source = init_expr.source;
+                        let indices = self
+                            .record_witnesses(record, None, local.type_reference, None, source)?
+                            .into_iter()
+                            .map(|(field, term)| {
+                                (field, crate::body::ValueIndexExpectation::Expression(term))
+                            })
+                            .collect();
+                        init_expr = Expression {
+                            call_context: None,
+                            result: init_expr.result,
+                            source,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(init_expr),
+                                indices,
+                            },
+                        };
+                    }
                     let init_is_ref_descriptor = matches!(
                         init_expr.result,
                         Some(ValueType::Record(rec_id, _, _))
@@ -1498,6 +1595,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
+                    if let Some(ValueType::Record(record, ..)) = target_expr.result
+                        && let Some(record) = self.context.records.get(record)
+                        && record.erased.iter().any(|field| field.value_index)
+                    {
+                        let indices = record
+                            .erased
+                            .iter()
+                            .filter(|field| field.value_index)
+                            .map(|field| {
+                                (
+                                    field.id,
+                                    crate::body::ValueIndexExpectation::SameAsSlot(slot),
+                                )
+                            })
+                            .collect();
+                        value = Expression {
+                            call_context: None,
+                            source: value.source,
+                            result: value.result,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(value),
+                                indices,
+                            },
+                        };
+                    }
                     if self.scope.is_borrowed(slot) || self.scope.is_homed(slot) {
                         let slot_home = if self.scope.is_homed(slot)
                             && let Some(ValueType::Scalar(scalar, _)) = target_expr.result
@@ -2169,9 +2291,51 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     pub(super) fn lower_expression(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
+        self.lower_expression_into(handle, Default::default(), None)
+    }
+
+    fn lower_expression_into(
+        &mut self,
+        handle: ExpressionHandle,
+        destination: syntax_trees::types::TypeReferenceHandle,
+        expected: Option<ValueType>,
+    ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let node = self.context.syntax.expressions.expression(handle).clone();
-        let result_type = if matches!(node, ExpressionNode::Call(_)) {
+        let result_type = if let ExpressionNode::StructLiteral(literal) = &node
+            && let Some(ValueType::Record(record_id, ..)) = expected
+            && self
+                .context
+                .records
+                .get(record_id)
+                .is_some_and(|record| record.erased.iter().any(|field| field.value_index))
+        {
+            let owner = self
+                .context
+                .type_reference_type(destination)
+                .and_then(|ty| self.context.typed.type_pool.row(ty))
+                .and_then(|row| self.context.item_for_symbol(row.data_first))
+                .and_then(|handle| self.context.syntax.items.item(handle).as_data());
+            if owner.is_none_or(|data| {
+                data.name.as_str(self.context.syntax)
+                    != literal.constructor_name.as_str(self.context.syntax)
+            }) || (literal.application_type.is_valid()
+                && matches!(
+                    self.context
+                        .syntax
+                        .type_references
+                        .type_reference(literal.application_type),
+                    syntax_trees::types::TypeReferenceNode::Generic { .. }
+                ))
+            {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("indexed constructor does not match its destination"),
+                ));
+            }
+            expected
+        } else if matches!(node, ExpressionNode::Call(_)) {
             self.expression_value_type(handle).ok().flatten()
         } else {
             self.expression_value_type(handle)?
@@ -2689,6 +2853,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.lower_match_expression(match_expr, result_type, source)
             }
             ExpressionNode::Name { members, .. } => {
+                if !self.evidence.held.is_empty()
+                    && let [ident] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                    && let Some(slot) = self.scope.lookup_name(ident.as_str(self.context.syntax))
+                    && self.evidence.held.iter().any(|(held, _)| *held == slot)
+                {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("runtime use of erased indexed evidence"),
+                    ));
+                }
                 let symbol = self
                     .context
                     .effective_expression_symbol(self.active_spec, handle);
@@ -3993,6 +4172,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .to_vec();
                 for arg_handle in arg_handles {
                     let arg_pos = arguments.len();
+                    if let CallTarget::Machine(target_id) = callee
+                        && let Some(slot) = self.evidence.argument(
+                            self.context,
+                            self.scope,
+                            self.machine_id,
+                            target_id,
+                            &call,
+                            arg_pos,
+                            arg_handle,
+                        )?
+                    {
+                        arguments.push(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Slot(slot),
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: self.origin_for_expression(arg_handle),
+                        });
+                        continue;
+                    }
                     let arg_expr = self.lower_expression(arg_handle)?;
                     let adapted = self.adapt_call_argument(
                         arg_handle,
@@ -4093,6 +4291,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         arguments.push(lowered_val);
                     }
                 }
+                if let CallTarget::Machine(target) = callee
+                    && self
+                        .context
+                        .indexed
+                        .theorems
+                        .iter()
+                        .any(|row| row.0 == target)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::TheoremApplication {
+                            source: terminal_psi::TheoremSource::Named(target),
+                            arguments,
+                            fields: Vec::new(),
+                            sums: Vec::new(),
+                            instantiation: Vec::new(),
+                        },
+                        result: None,
+                        source,
+                    });
+                }
                 let call_context = Some(terminal_psi::CallAcknowledgement {
                     origin: terminal_psi::CallOrigin::Authored,
                     suspend_modality: call.operational_acknowledgement.suspend_modality,
@@ -4172,14 +4391,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let erased = self.record_witnesses(
+                        record_id,
+                        Some(case_index),
+                        destination,
+                        Some(&literal_fields),
+                        source,
+                    )?;
                     let payload_names = &metadata.case_field_names[case_index];
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
                         let field_name = field.name.as_str(self.context.syntax);
+                        if self.is_erased_field(record_id, Some(case_index), field_name) {
+                            continue;
+                        }
                         let field_index = payload_names
                             .iter()
                             .position(|name| name == field_name)
-                            .unwrap_or(ordinal);
+                            .or_else(|| erased.is_empty().then_some(ordinal))
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression("unknown field in erased constructor"),
+                                )
+                            })?;
                         let mut value = self.lower_expression(field.value)?;
                         if let Some(Some(expected_ty)) = case_field_types.get(field_index)
                             && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
@@ -4215,7 +4451,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             mutable_omission,
                             case: case_index,
                             fields,
-                            erased: Vec::new(),
+                            erased,
                         },
                         result: result_type,
                         source,
@@ -4223,6 +4459,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     // Record construction: `Point { x: 1, y: 2 }` or nominal trait record
                     // construction: `Increment { apply: next }`.
+                    let erased = self.record_witnesses(
+                        record_id,
+                        None,
+                        destination,
+                        Some(&literal_fields),
+                        source,
+                    )?;
                     let target_trait_name = self
                         .context
                         .trait_name_for_record(record_id)
@@ -4241,11 +4484,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
                         let field_name = field.name.as_str(self.context.syntax);
+                        if self.is_erased_field(record_id, None, field_name) {
+                            continue;
+                        }
                         let field_index = metadata
                             .field_names
                             .iter()
                             .position(|name| name == field_name)
-                            .unwrap_or(ordinal);
+                            .or_else(|| erased.is_empty().then_some(ordinal))
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression("unknown field in erased constructor"),
+                                )
+                            })?;
                         // Fail-closed nominal trait check: a callable field projected from
                         // another nominal trait (`Other { apply: source.apply }`) must not be
                         // rebound to a different trait, and a named machine must satisfy the
@@ -4364,7 +4617,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             mutable_omission,
                             package_witnesses: Vec::new(),
                             fields,
-                            erased: Vec::new(),
+                            erased,
                         },
                         result: result_type,
                         source,
@@ -5963,6 +6216,124 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             })
             .map(|plan| plan.machine_id)
+    }
+
+    fn is_erased_field(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        case: Option<usize>,
+        name: &str,
+    ) -> bool {
+        self.context.records.get(record_id).is_some_and(|record| {
+            record
+                .erased
+                .iter()
+                .any(|field| !field.value_index && field.case == case && field.identity == name)
+        })
+    }
+
+    /// A value index comes from the application at the destination, while a
+    /// written erased field comes from the literal. Both use declaration IDs.
+    fn record_witnesses(
+        &mut self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        case: Option<usize>,
+        destination: syntax_trees::types::TypeReferenceHandle,
+        literal: Option<&[syntax_trees::expression::TableStructLiteralField]>,
+        source: SourceOrigin,
+    ) -> Checked<Vec<(semantic_vocabulary::StructuralFieldId, Expression)>> {
+        use syntax_trees::types::TypeReferenceNode;
+        let machine_id = self.machine_id;
+        let invalid = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Expression("missing or invalid erased constructor argument"),
+            )
+        };
+        let record = self.context.records.get(record_id).ok_or_else(invalid)?;
+        if record.erased.is_empty() {
+            return Ok(Vec::new());
+        }
+        let syntax = self.context.syntax;
+        let mut witnesses = Vec::with_capacity(record.erased.len());
+        for position in 0..record.erased.len() {
+            let field = &self
+                .context
+                .records
+                .get(record_id)
+                .ok_or_else(invalid)?
+                .erased[position];
+            if field.case != case {
+                continue;
+            }
+            let (id, expected) = (field.id, field.value_type);
+            let handle = if field.value_index {
+                if !destination.is_valid() {
+                    return Err(invalid());
+                }
+                let TypeReferenceNode::Generic { arguments, .. } =
+                    syntax.type_references.type_reference(destination)
+                else {
+                    return Err(invalid());
+                };
+                let owner = self
+                    .context
+                    .type_reference_type(destination)
+                    .and_then(|ty| self.context.typed.type_pool.row(ty))
+                    .and_then(|row| self.context.item_for_symbol(row.data_first))
+                    .ok_or_else(invalid)?;
+                let syntax_trees::item::Item::Data(data) = syntax.items.item(owner) else {
+                    return Err(invalid());
+                };
+                let parameters = syntax.items.type_parameters(data.type_parameters);
+                let arguments = syntax.type_references.type_reference_handles(*arguments);
+                if arguments.len() != parameters.len() {
+                    return Err(invalid());
+                }
+                let name = field
+                    .identity
+                    .strip_prefix("value_index::")
+                    .ok_or_else(invalid)?;
+                let index = parameters
+                    .iter()
+                    .position(|param| param.name.as_str(syntax) == name)
+                    .ok_or_else(invalid)?;
+                match syntax.type_references.type_reference(arguments[index]) {
+                    TypeReferenceNode::ConstExpression(handle) => *handle,
+                    node => {
+                        let argument = node
+                            .nominal_selection(&syntax.type_references)
+                            .ok_or_else(invalid)?;
+                        let value =
+                            self.lower_runtime_value_static_arg(&argument, Some(expected), source)?;
+                        if value.result != Some(expected) {
+                            return Err(invalid());
+                        }
+                        witnesses.push((id, value));
+                        continue;
+                    }
+                }
+            } else {
+                let Some(fields) = literal else {
+                    continue;
+                };
+                let mut matching = fields
+                    .iter()
+                    .filter(|written| written.name.as_str(syntax) == field.identity);
+                let (Some(written), None) = (matching.next(), matching.next()) else {
+                    return Err(invalid());
+                };
+                written.value
+            };
+            let mut value = self.lower_expression(handle)?;
+            self.coerce_literal_expression(handle, &mut value, expected);
+            if value.result != Some(expected) {
+                return Err(invalid());
+            }
+            witnesses.push((id, value));
+        }
+        Ok(witnesses)
     }
 
     fn lower_runtime_value_static_arg(

@@ -135,7 +135,12 @@ impl<'p> Converter<'p, '_> {
         });
         Ok(())
     }
+}
 
+impl<'p, Source> SignatureBuilder<'p, Source>
+where
+    Self: IndexedSource<'p>,
+{
     /// `premises` then `goal`, each premise stated under the ones before
     /// it. All are given under one context.
     pub(super) fn implication(&mut self, premises: &[TermHandle], goal: TermHandle) -> TermHandle {
@@ -383,7 +388,7 @@ impl<'p> Converter<'p, '_> {
             // An Identity over data, read as a law's is, with each index
             // and payload value the term it stands for.
             Proposition::DeclarationIdentity(_) => {
-                components.push(self.equality_at(id, proposition, &[], None, scope.inputs)?);
+                components.push(self.index_identity(id, proposition, scope.inputs)?);
                 return Ok(());
             }
             _ => {}

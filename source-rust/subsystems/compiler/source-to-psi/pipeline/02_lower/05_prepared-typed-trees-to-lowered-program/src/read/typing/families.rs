@@ -53,7 +53,7 @@ use semantic_vocabulary::{
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
 
-pub(crate) use evidence_uses::{EvidenceTerm, EvidenceUse};
+pub(crate) use evidence_uses::{Construction, EvidenceTerm, EvidenceUse};
 
 use crate::body::ValueType;
 

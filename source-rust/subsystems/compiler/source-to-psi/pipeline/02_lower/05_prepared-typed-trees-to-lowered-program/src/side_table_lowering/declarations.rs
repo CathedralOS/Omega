@@ -54,6 +54,11 @@ pub(crate) fn lower_declarations_and_signatures(
     // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) referenced in user declarations so
     // records containing atomic cell fields lower with canonical `StorageShape::AtomicCell`.
     preregister_builtin_atomic_records(context, &data_items, &machine_sources);
+    for &(symbol, handle) in &data_items {
+        if let Item::Data(data) = context.syntax.items.item(handle) {
+            super::indexed::declare(context, bootstrap_machine, symbol, data)?;
+        }
+    }
 
     // Pass 2: Reserve StructuralTypeId slots for all monomorphic Data declarations so
     // self-referential or forward-referenced record/sum fields resolve cleanly. Generic
@@ -351,6 +356,18 @@ pub(crate) fn lower_declarations_and_signatures(
             && machine_references_skipped_data(context, decl, &skipped_data_symbols)
     };
 
+    // The induction reader checks nested steps in the case scope of the theorem.
+    // Standalone runtime machines have no binding for the enclosing indices.
+    let mut induction_steps = Vec::new();
+    if !context.indexed.records.is_empty() {
+        for &(_, source) in &machine_sources {
+            if let Some(machine) = context.machine_decl(source)
+                && super::indexed::is_theorem(context, machine)
+            {
+                induction_steps.extend(machine.nested_machines.handles());
+            }
+        }
+    }
     if context.prepared.specialization_count() > 0 {
         let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
         for spec_slot in 0..context.prepared.specialization_count() {
@@ -366,6 +383,9 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let spec_type_args = context.prepared.specialization_type_args(spec_id);
+            if matches!(source, MachineSource::Item(handle) if induction_steps.contains(&handle)) {
+                continue;
+            }
             if let Some(decl) = context.machine_decl(source) {
                 if is_imported_proof_machine(context, decl) {
                     continue;
@@ -377,6 +397,20 @@ pub(crate) fn lower_declarations_and_signatures(
                 {
                     continue;
                 }
+            }
+            // Induction is universal in the indices. Its recursive citations
+            // and concrete uses share a single theorem contract.
+            if !context.indexed.records.is_empty()
+                && context
+                    .machine_decl(source)
+                    .is_some_and(|decl| super::indexed::is_theorem(context, decl))
+                && let Some(existing) = context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.source == source)
+            {
+                context.bind_spec_machine(spec_id, existing.machine_id);
+                continue;
             }
             plan_machine_states(
                 context,
@@ -858,6 +892,20 @@ fn lower_machine_signature_inner(
         let param_handles = context.syntax.items.state_parameters(state.parameters);
         for &param_handle in param_handles {
             let param = context.syntax.items.state_parameter(param_handle);
+            if super::indexed::family(context, param.type_reference).is_some() {
+                if param.relevance != language_core::BindingRelevance::Erased {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Parameter("runtime use of indexed evidence"),
+                    ));
+                }
+                erased.push(parameters.len());
+                parameters.push(crate::body::ValueType::plain(
+                    semantic_vocabulary::ScalarType::Boolean,
+                ));
+                continue;
+            }
             let raw_type_id = context
                 .type_reference_type(param.type_reference)
                 .ok_or_else(|| {

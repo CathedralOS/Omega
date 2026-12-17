@@ -20,9 +20,12 @@ use lowered_program_to_checked_program::{
 };
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
-use prepared_typed_trees_to_lowered_program::{SideTableLoweringInput, lower_from_side_tables};
+use prepared_typed_trees_to_lowered_program::{
+    SideTableLoweringInput, side_table_lowering::lower_with_mathematics,
+};
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::compilation::CompilationForPublication;
+use terminal_check_tables::mathematics::MathematicalSignature;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 use typed_trees_to_prepared_typed_trees::{
@@ -678,6 +681,10 @@ pub struct SideTableLoweredCompilation {
 
 impl SideTableLoweredCompilation {
     pub(crate) fn from_elaboration(elaboration: Elaboration) -> Self {
+        Self::with_mathematics(elaboration, MathematicalSignature::default())
+    }
+
+    fn with_mathematics(elaboration: Elaboration, mathematics: MathematicalSignature) -> Self {
         let prepared = PreparedCompilation {
             root_purpose: RootPurpose::Execution,
             synchronization_providers: Vec::new(),
@@ -688,7 +695,7 @@ impl SideTableLoweredCompilation {
             witnesses: Vec::new(),
             specializations: arena::IdTable::default(),
             selection_witnesses: Vec::new(),
-            mathematics: Default::default(),
+            mathematics,
         };
         Self {
             program: TerminalCompilation::Prepared(prepared),
@@ -727,26 +734,28 @@ pub fn lower_syntax_to_psi_via_side_tables(
     request: SideTablePipelineRequest,
     stats: Option<&mut FrontendStageStats>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_syntax_to_psi_via_side_tables_inner(request, stats, None, None)
+    lower_syntax_to_psi_via_side_tables_with_policies(
+        request,
+        &SideTablePolicyBindings::default(),
+        stats,
+    )
 }
 
-/// Runs Stages `02 -> 03 -> 04 -> 05` over frozen [`syntax_trees::SyntaxTrees`] and additive
-/// side-tables, settling explicit fixed-layout and domain-access policy bindings during Stage 04
-/// before lowering and dropping all frontend tables at the Stage 05 translation cliff.
+/// Lower a bare Psi module with fixed-layout and domain-access policy bindings.
+/// Checking and publication keep the compilation's mathematical signature.
 pub fn lower_syntax_to_psi_via_side_tables_with_policies(
     request: SideTablePipelineRequest,
     policies: &SideTablePolicyBindings,
     stats: Option<&mut FrontendStageStats>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies))
-}
-
-fn lower_syntax_to_psi_via_side_tables_with_usage(
-    request: SideTablePipelineRequest,
-    stats: Option<&mut FrontendStageStats>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_syntax_to_psi_via_side_tables_inner(request, stats, declaration_usage, None)
+    let (elaboration, mathematics) =
+        lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies))?;
+    if !mathematics.is_empty() {
+        return Err(vec![Diagnostic::error(
+            "indexed evidence needs the compilation's mathematical signature".to_owned(),
+        )]);
+    }
+    Ok(elaboration)
 }
 
 fn lower_syntax_to_psi_via_side_tables_inner(
@@ -754,7 +763,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     mut stats: Option<&mut FrontendStageStats>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     policies: Option<&SideTablePolicyBindings>,
-) -> Result<Elaboration, Vec<Diagnostic>> {
+) -> Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>> {
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_syntax(&request.resolution.syntax);
     }
@@ -873,15 +882,15 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     };
 
     // Stage 05: translation cliff -> canonical Terminal Psi (`Elaboration`).
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+    let input = SideTableLoweringInput {
         syntax: &typed_program.ast,
         dense_index: &typed_program.dense_index,
         resolved: &typed_program.resolved,
         typed: &typed_program.typed,
         prepared: &prepared,
         entry_specialization,
-    })
-    .map_err(|refusal| {
+    };
+    let (elaboration, mathematics) = lower_with_mathematics(input).map_err(|refusal| {
         vec![Diagnostic::error(format!(
             "side-table lowering refused ({:?}) at {:?}: {}",
             refusal.reason, refusal.site, refusal.detail
@@ -907,7 +916,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     drop(prepared);
     drop(typed_program);
 
-    Ok(elaboration)
+    Ok((elaboration, mathematics))
 }
 
 /// Runs the complete additive side-table pipeline (`Stages 02 -> 06`), dropping all frontend
@@ -930,9 +939,9 @@ pub fn check_syntax_via_side_tables_with_policies(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let elaboration =
-        lower_syntax_to_psi_via_side_tables_with_policies(request, policies, Some(&mut stats))?;
-    let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
+    let (elaboration, mathematics) =
+        lower_syntax_to_psi_via_side_tables_inner(request, Some(&mut stats), None, Some(policies))?;
+    let compilation = SideTableLoweredCompilation::with_mathematics(elaboration, mathematics);
     let (checked, advisories) = judge_publication(compilation, optimization, proof_policy)?;
 
     stats.record_baseline(started.elapsed());
@@ -1259,15 +1268,20 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let mut elaboration = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-        lower_syntax_to_psi_via_side_tables_with_usage(request, Some(&mut stats), declaration_usage)
+    let (mut elaboration, mathematics) = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
+        lower_syntax_to_psi_via_side_tables_inner(
+            request,
+            Some(&mut stats),
+            declaration_usage,
+            None,
+        )
     })?;
     qualify_machine_identities_with_logical_paths(
         &mut elaboration,
         &parsed.syntax.trees,
         &parsed.files,
     );
-    let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
+    let compilation = SideTableLoweredCompilation::with_mathematics(elaboration, mathematics);
     let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         judge_publication(compilation, optimization, proof_policy)
     })?;

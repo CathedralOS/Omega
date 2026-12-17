@@ -5,7 +5,7 @@ pub(in crate::read) mod applications;
 pub(in crate::read) mod carriers;
 pub(in crate::read) mod casts;
 pub(in crate::read) mod constant_values;
-pub(in crate::read) mod families;
+pub(crate) mod families;
 pub(in crate::read) mod float_meaning;
 #[path = "generics/nominal_applications.rs"]
 pub(in crate::read) mod nominal_applications;

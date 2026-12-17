@@ -205,38 +205,14 @@ impl Program<'_> {
         }
         let (symbol_to_machine, entered_to_machine) = build_symbol_indices(self);
         let mut converter = Converter {
-            program: self,
-            bodies,
             satisfactions,
             symbol_to_machine,
             entered_to_machine,
             named_definitions: vec![Read::Unread; self.typed.mathematical_definitions().len()],
-            named_machine_families: Vec::new(),
-            signature: MathematicalSignature::default(),
             type_parameters: vec![None; self.mathematical_type_binders.len()],
-            data: Vec::new(),
-            boolean: None,
-            function_types: Default::default(),
             machines,
             functions,
-            fueled: Vec::new(),
-            equations: Vec::new(),
-            unfolding: None,
-            within: None,
-            result_as: None,
-            callable_scope: Vec::new(),
-            bound_values: Vec::new(),
-            generic_premises: Vec::new(),
-            held: Vec::new(),
-            witness_functions: Vec::new(),
-            pointwise_laws: Vec::new(),
-            stating_premises: false,
-            integers: None,
-            families: Vec::new(),
-            generic: Vec::new(),
-            named_records: Vec::new(),
-            declaring: Vec::new(),
-            owner_law_buckets: OwnerLawBucketIndex::default(),
+            ..SignatureBuilder::new(self, bodies)
         };
         let mut refused = Vec::new();
         let diagnostic = MachineId::new(1).expect("1 is nonzero");
@@ -721,9 +697,11 @@ struct HeldPremise {
     proof: Option<TermHandle>,
 }
 
-struct Converter<'p, 't> {
+type Converter<'p, 't> = SignatureBuilder<'p, &'p Program<'t>>;
+
+struct SignatureBuilder<'p, Source> {
     type_parameters: Vec<Option<u32>>,
-    program: &'p Program<'t>,
+    program: Source,
     bodies: &'p IdTable<MachineId, Body>,
     satisfactions: &'p [Satisfaction],
     /// Sorted `((arena_index, generation), earliest MachineId)` lookup over `program.symbols`.
@@ -778,6 +756,163 @@ struct Converter<'p, 't> {
     declaring: Vec<StructuralTypeId>,
     /// Lazy-synced owner-bucket index over `signature.laws` for O(owner_laws) obligation lookup.
     owner_law_buckets: OwnerLawBucketIndex,
+}
+
+impl<'p, Source> SignatureBuilder<'p, Source> {
+    fn new(program: Source, bodies: &'p IdTable<MachineId, Body>) -> Self {
+        Self {
+            program,
+            bodies,
+            satisfactions: &[],
+            symbol_to_machine: Vec::new(),
+            entered_to_machine: Vec::new(),
+            named_definitions: Vec::new(),
+            named_machine_families: Vec::new(),
+            signature: MathematicalSignature::default(),
+            type_parameters: Vec::new(),
+            data: Vec::new(),
+            boolean: None,
+            function_types: Default::default(),
+            machines: IdTable::default(),
+            functions: IdTable::default(),
+            fueled: Vec::new(),
+            equations: Vec::new(),
+            unfolding: None,
+            within: None,
+            result_as: None,
+            callable_scope: Vec::new(),
+            bound_values: Vec::new(),
+            generic_premises: Vec::new(),
+            held: Vec::new(),
+            witness_functions: Vec::new(),
+            pointwise_laws: Vec::new(),
+            stating_premises: false,
+            integers: None,
+            families: Vec::new(),
+            generic: Vec::new(),
+            named_records: Vec::new(),
+            declaring: Vec::new(),
+            owner_law_buckets: OwnerLawBucketIndex::default(),
+        }
+    }
+
+    fn constant(&mut self, declaration: u32) -> TermHandle {
+        self.signature.arena.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        })
+    }
+
+    fn variable(&mut self, index: u32) -> TermHandle {
+        self.signature.arena.insert(Term::Variable(index))
+    }
+
+    fn push(&mut self, declaration: Declaration, kind: SignatureEntryKind, name: String) -> u32 {
+        let position = self.signature.declarations.len() as u32;
+        self.signature.declarations.push(declaration);
+        self.signature.entries.push(SignatureEntry { kind, name });
+        position
+    }
+}
+
+/// The family rules consume lowered clauses and citations. Only non-integer indices
+/// need the general reader's data and identity vocabulary.
+trait IndexedSource<'p> {
+    fn records(&self) -> &'p [FamilyRecord];
+    fn family_name(&self, declaration: SymbolHandle) -> String;
+    fn theorem_source(&self, id: MachineId) -> Checked<(SymbolHandle, &'p crate::MachineNames)>;
+    fn index_data(&mut self, id: MachineId, record: StructuralTypeId) -> Checked<u32>;
+    fn index_identity(
+        &mut self,
+        id: MachineId,
+        proposition: &Proposition,
+        inputs: &[(StructuralCaseSubject, TermHandle)],
+    ) -> Checked<TermHandle>;
+}
+
+impl<'p> IndexedSource<'p> for Converter<'p, '_> {
+    fn records(&self) -> &'p [FamilyRecord] {
+        &self.program.families
+    }
+    fn family_name(&self, declaration: SymbolHandle) -> String {
+        self.name(declaration)
+    }
+    fn theorem_source(&self, id: MachineId) -> Checked<(SymbolHandle, &'p crate::MachineNames)> {
+        Ok((
+            self.program.machine_symbol(id)?,
+            self.program.machine_names(id)?,
+        ))
+    }
+    fn index_data(&mut self, id: MachineId, record: StructuralTypeId) -> Checked<u32> {
+        self.data(id, record)
+    }
+    fn index_identity(
+        &mut self,
+        id: MachineId,
+        proposition: &Proposition,
+        inputs: &[(StructuralCaseSubject, TermHandle)],
+    ) -> Checked<TermHandle> {
+        self.equality_at(id, proposition, &[], None, inputs)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct IndexedDeclarations {
+    pub(crate) records: Vec<FamilyRecord>,
+    pub(crate) names: Vec<String>,
+    pub(crate) theorems: Vec<(MachineId, SymbolHandle, crate::MachineNames, FamilyTheorem)>,
+    pub(crate) uses: Vec<EvidenceUse>,
+}
+
+impl<'p> IndexedSource<'p> for SignatureBuilder<'p, &'p IndexedDeclarations> {
+    fn records(&self) -> &'p [FamilyRecord] {
+        &self.program.records
+    }
+    fn family_name(&self, declaration: SymbolHandle) -> String {
+        self.program
+            .records
+            .iter()
+            .position(|family| family.declaration == declaration)
+            .map(|position| self.program.names[position].clone())
+            .expect("declared family")
+    }
+    fn theorem_source(&self, id: MachineId) -> Checked<(SymbolHandle, &'p crate::MachineNames)> {
+        self.program
+            .theorems
+            .iter()
+            .find(|row| row.0 == id)
+            .map(|row| (row.1, &row.2))
+            .ok_or_else(|| foreign_signature(id, "missing indexed theorem"))
+    }
+    fn index_data(&mut self, id: MachineId, _: StructuralTypeId) -> Checked<u32> {
+        Err(reject_signature(id, "non-integer index in a scalar family"))
+    }
+    fn index_identity(
+        &mut self,
+        id: MachineId,
+        _: &Proposition,
+        _: &[(StructuralCaseSubject, TermHandle)],
+    ) -> Checked<TermHandle> {
+        Err(reject_signature(id, "data identity in a scalar family"))
+    }
+}
+
+impl IndexedDeclarations {
+    pub(crate) fn signature(&self, entry: MachineId) -> Checked<MathematicalSignature> {
+        let bodies = IdTable::default();
+        let mut builder = SignatureBuilder::new(self, &bodies);
+        builder.declare_integers(entry)?;
+        for family in &self.records {
+            builder.indexed_family(entry, family)?;
+        }
+        for (machine, _, _, theorem) in &self.theorems {
+            builder.family_laws(*machine, theorem)?;
+        }
+        for usage in &self.uses {
+            builder.evidence_laws(entry, usage)?;
+        }
+        Ok(builder.signature)
+    }
 }
 
 const OWNER_LAW_INLINE_THRESHOLD: usize = 16;
@@ -976,13 +1111,6 @@ impl<'p> Converter<'p, '_> {
             .ok_or_else(|| foreign_signature(machine, "mathematical machine has no read body"))
     }
 
-    fn constant(&mut self, declaration: u32) -> TermHandle {
-        self.signature.arena.insert(Term::Constant {
-            declaration,
-            levels: Vec::new(),
-        })
-    }
-
     fn variables(&mut self, count: usize) -> Vec<TermHandle> {
         (0..count)
             .rev()
@@ -1035,19 +1163,8 @@ impl<'p> Converter<'p, '_> {
             })
     }
 
-    fn variable(&mut self, index: u32) -> TermHandle {
-        self.signature.arena.insert(Term::Variable(index))
-    }
-
     fn name(&self, symbol: SymbolHandle) -> String {
         self.program.typed.symbols.name(symbol).to_owned()
-    }
-
-    fn push(&mut self, declaration: Declaration, kind: SignatureEntryKind, name: String) -> u32 {
-        let position = self.signature.declarations.len() as u32;
-        self.signature.declarations.push(declaration);
-        self.signature.entries.push(SignatureEntry { kind, name });
-        position
     }
 
     pub(super) fn machine_for_symbol(&self, symbol: SymbolHandle) -> Option<MachineId> {

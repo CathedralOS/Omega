@@ -3577,6 +3577,103 @@ fn dimensional_stack_audit_and_voice_period_tracking_twins() {
 }
 
 #[test]
+fn value_indexed_data_checks_authored_erased_fields() {
+    let program = "data Entry [copy] requires value < limit { limit [erased]: u32; value: u32; }
+        machine main() -> u32 {
+            let item: Entry = Entry { value: 8, limit: 9 };
+            item.value
+        }";
+    assert_sealed_psi_artifact(&publish_additive_portable(program, false).unwrap());
+    for changed in ["limit: 8", "limit: 7", "value: 9"] {
+        assert!(publish_additive_portable(&program.replace("limit: 9", changed), false).is_err());
+    }
+}
+
+#[test]
+fn value_indexed_data_checks_copied_indices() {
+    let program = "data Index<Limit: u32> [copy] requires value < Limit { value: u32; }
+        machine probe(limit:u32, other:u32)->u32 requires limit>=9 && other>=9 {
+            let indexed:Index<limit> = Index{value:8};
+            let kept:Index<limit> = indexed;
+            kept.value
+        }
+        machine main()->u32 { probe(9,10) }";
+    assert_sealed_psi_artifact(&publish_additive_portable(program, false).unwrap());
+    assert!(
+        publish_additive_portable(
+            &program.replace("kept:Index<limit>", "kept:Index<other>"),
+            false
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn value_indexed_data_publication_and_refusals() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for family in [
+        "runtime_index_application",
+        "source_indexed_family",
+        "source_indexed_binary_tree",
+        "source_indexed_type_parameter",
+    ] {
+        for variant in ["", "local/"] {
+            let path = format!("samples/spec/language/{family}/{variant}main.omg");
+            let artifact = publish_sample_entry_with_imports(&root, &path, &library_root)
+                .unwrap_or_else(|errors| panic!("{path}: {errors:?}"));
+            assert_sealed_psi_artifact(&artifact);
+        }
+        let path = format!("samples/spec/language/{family}/invalid_local/main.omg");
+        let errors = publish_sample_entry_with_imports(&root, &path, &library_root)
+            .err()
+            .unwrap_or_else(|| panic!("{path} published"));
+        let expected = if family == "runtime_index_application" {
+            CheckingRefusalKind::UnprovedDataDomain
+        } else {
+            CheckingRefusalKind::UnprovedLaw
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.refusal_kind == Some(RefusalKind::Checking(expected))),
+            "{path} must reach the constructor obligation: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn value_indexed_data_refuses_mismatched_evidence_and_invalid_induction() {
+    let source = std::fs::read_to_string(
+        repo_root().join("samples/spec/language/source_indexed_type_parameter/main.omg"),
+    )
+    .unwrap();
+    assert_sealed_psi_artifact(&publish_additive_portable(&source, false).unwrap());
+    for (original, changed) in [
+        (
+            "kept [erased]: Vector<bool, 1, 7>",
+            "kept [erased]: Vector<bool, 1, 8>",
+        ),
+        ("bounded::<bool, 1, 7>", "bounded::<bool, 1, 8>"),
+        ("tail: nil", "tail: true"),
+        (
+            "::<T, previous, previous_total>(tail)",
+            "::<T, previous, previous>(tail)",
+        ),
+        ("terminates by Length", "terminates by Total"),
+        ("<= 10 * embed(Length)", "<= 9 * embed(Length)"),
+    ] {
+        assert!(source.contains(original));
+        let invalid = source.replacen(original, changed, 1);
+        assert!(
+            publish_additive_portable(&invalid, false).is_err(),
+            "accepted {changed}"
+        );
+    }
+}
+
+#[test]
 fn stage05_tail_deref_inferred_service_width_named_const_and_record_const_twins() {
     let root = repo_root();
     let library_root = root.join("source").join("library");

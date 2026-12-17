@@ -18,6 +18,9 @@ mod build_ops;
 mod context;
 mod contracts;
 mod declarations;
+#[path = "indexed/indexed.rs"]
+mod indexed;
+use terminal_check_tables::mathematics::MathematicalSignature;
 
 #[cfg(test)]
 mod tests;
@@ -1019,6 +1022,7 @@ pub fn lower_from_side_tables_with_extra_roots(
         extra_root_symbols,
         &[],
         terminal_codec::TerminalPublication::Portable,
+        None,
     )?;
     Ok((elaboration, extra_roots))
 }
@@ -1043,6 +1047,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
         extra_root_symbols,
         provider_conformance_symbols,
         terminal_codec::TerminalPublication::Portable,
+        None,
     )?;
     Ok((elaboration, extra_roots, conformance_members))
 }
@@ -1101,8 +1106,26 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         &[],
         &[],
         publication,
+        None,
     )?;
     Ok((elaboration, calls, stats))
+}
+
+/// Lower a compilation with its proof-only declarations. A bare module cannot
+/// carry the induction and constructor laws that Stage 06 must judge.
+pub fn lower_with_mathematics(
+    input: SideTableLoweringInput<'_>,
+) -> Checked<(Elaboration, MathematicalSignature)> {
+    let mut mathematics = MathematicalSignature::default();
+    let (elaboration, ..) = lower_from_side_tables_internal(
+        input,
+        IntegerType::supported_address_representation(),
+        &[],
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+        Some(&mut mathematics),
+    )?;
+    Ok((elaboration, mathematics))
 }
 
 fn lower_from_side_tables_internal(
@@ -1111,6 +1134,7 @@ fn lower_from_side_tables_internal(
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[u32],
     publication: terminal_codec::TerminalPublication,
+    mathematics: Option<&mut MathematicalSignature>,
 ) -> Checked<(
     Elaboration,
     Vec<SideTableCallSite>,
@@ -1221,6 +1245,19 @@ fn lower_from_side_tables_internal(
     let (bodies, scratch_stats) =
         lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
 
+    if !context.indexed.records.is_empty() {
+        let output = mathematics.ok_or_else(|| {
+            refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Type(
+                    "indexed evidence requires a compilation-wide mathematical signature",
+                ),
+            )
+        })?;
+        *output = context.indexed.signature(entry)?;
+    }
+
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let mut elaboration = crate::elaboration::lower_side_table_program(
         entry,
@@ -1232,6 +1269,57 @@ fn lower_from_side_tables_internal(
         publication,
     )?;
 
+    if !context.indexed.theorems.is_empty() {
+        // Associate a kernel law only with the very contract from which it
+        // was built. A routed contract can have different premises or goals.
+        for machine in &elaboration.module.machines {
+            let id = machine.id;
+            let plan = context
+                .machine_plans
+                .get(id.get() as usize - 1)
+                .filter(|plan| plan.machine_id == id)
+                .ok_or_else(|| {
+                    refuse(
+                        id,
+                        Construct::Machine,
+                        Unserved::Machine("missing source plan for indexed law"),
+                    )
+                })?;
+            let declaration = context.machine_decl(plan.source).ok_or_else(|| {
+                refuse(
+                    id,
+                    Construct::Machine,
+                    Unserved::Machine("missing source declaration for indexed law"),
+                )
+            })?;
+            elaboration.machines.push(indexed::machine_symbol(id));
+            elaboration.names.push(crate::MachineNames {
+                machine: declaration.name.as_str(context.syntax).to_owned(),
+                declared: Some(declaration.name.source_span()),
+                ..Default::default()
+            });
+            if let Some((_, _, _, theorem)) =
+                context.indexed.theorems.iter().find(|row| row.0 == id)
+            {
+                let tables = elaboration.tables.machines.get_mut(id).ok_or_else(|| {
+                    refuse(
+                        id,
+                        Construct::Machine,
+                        Unserved::Machine("missing induction tables"),
+                    )
+                })?;
+                tables.has_body_law_contract = machine.contract.requires.is_empty()
+                    && machine.contract.source_checked_requires.is_empty()
+                    && machine.contract.membership_requires.is_empty()
+                    && machine
+                        .contract
+                        .ensures
+                        .iter()
+                        .map(|clause| &clause.proposition)
+                        .eq(&theorem.ensures);
+            }
+        }
+    }
     // Populate per-machine checked declarations and operational envelopes so Stage 06
     // (`effects/ceilings.rs` and `psi/semantics/invocations/callable_envelopes.rs`)
     // verifies every lowered machine's operational contract.
