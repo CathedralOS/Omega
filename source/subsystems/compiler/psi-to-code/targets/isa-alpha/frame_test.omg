@@ -2555,3 +2555,232 @@ machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
         }
     }
 }
+
+machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    // 1. ObserveStorageLocation::Alignment capping via `(addr | limit) & (0 -% (addr | limit))`.
+    mutable code: [u8; 2048];
+    let align_len: u64 = emit_alignment_tape(@mutable code[..], 16u64);
+    // addr = 0x100 (256, aligned to 256) capped at limit 16 -> 16
+    check_reg(@code[..], align_len, 256u64, 0u64, 17u8, 16u64);
+    // addr = 24 (aligned to 8) < limit 16 -> 8
+    check_reg(@code[..], align_len, 24u64, 0u64, 17u8, 8u64);
+    // addr = 13 (odd) -> 1
+    check_reg(@code[..], align_len, 13u64, 0u64, 17u8, 1u64);
+    // addr = 0 -> capped at limit 16 -> 16
+    check_reg(@code[..], align_len, 0u64, 0u64, 17u8, 16u64);
+
+    // Negative twins for alignment & fence: non-power-of-two limit, zero limit, fence with result.
+    mutable t_bad: |tape|::Tape;
+    require_true(!|operations|::emit_observe_storage_alignment(@mutable t_bad, @mutable code[..], 16u8, 0u64, 17u8));
+    require_true(!|operations|::emit_observe_storage_alignment(@mutable t_bad, @mutable code[..], 16u8, 12u64, 17u8));
+    require_true(|operations|::emit_atomic_fence(false));
+    require_true(!|operations|::emit_atomic_fence(true));
+
+    // 2. End-to-end 1-byte signed (i8) and 8-byte unsigned (u64) atomic ops on `eval_alpha_tape`:
+    //   - i8 Store(-10) -> FetchAdd(30) returns -10, cell = 20 -> Swap(120) returns 20, cell = 120
+    //   - i8 FetchAdd(20) wraps 120 + 20 -> -116 -> CAS(-116, 5) succeeds -> CAS(99, 42) fails -> cell = 5
+    let i8_len: u64 = emit_i8_atomic_sequence(@mutable code[..]);
+    check_reg(@code[..], i8_len, 0u64, 0u64, 0u8, 5u64);
+
+    // Each u64 RMW op (FetchOr, FetchXor, FetchAnd, FetchSub) runs in its own tape
+    // checking both the returned previous value and the updated cell contents.
+    let or_len: u64 = emit_u64_rmw_check(@mutable code[..], |operations|::ALPHA_ATOMIC_FETCH_OR, 3855u64, 240u64);
+    check_reg(@code[..], or_len, 0u64, 0u64, 0u8, 4095u64);
+    let xor_len: u64 = emit_u64_rmw_check(@mutable code[..], |operations|::ALPHA_ATOMIC_FETCH_XOR, 4095u64, 255u64);
+    check_reg(@code[..], xor_len, 0u64, 0u64, 0u8, 3840u64);
+    let and_len: u64 = emit_u64_rmw_check(@mutable code[..], |operations|::ALPHA_ATOMIC_FETCH_AND, 3855u64, 3840u64);
+    check_reg(@code[..], and_len, 0u64, 0u64, 0u8, 3840u64);
+    let sub_len: u64 = emit_u64_rmw_check(@mutable code[..], |operations|::ALPHA_ATOMIC_FETCH_SUB, 3840u64, 256u64);
+    check_reg(@code[..], sub_len, 0u64, 0u64, 0u8, 3584u64);
+
+    // 3. 2-byte (u16) and 4-byte (u32) atomic Store + FetchAdd + Load verify little-endian multi-byte encoding.
+    let u16_len: u64 = emit_narrow_add_load(@mutable code[..], 2u8, 65530u64, 10u64);
+    check_reg(@code[..], u16_len, 0u64, 0u64, 0u8, 4u64);
+    let u32_len: u64 = emit_narrow_add_load(@mutable code[..], 4u8, 4294967290u64, 10u64);
+    check_reg(@code[..], u32_len, 0u64, 0u64, 0u8, 4u64);
+
+    // 4. Negative twins: write-only borrow refuses observing ops (Load/Swap/RMW/CAS) but allows Store; invalid width/kind fail closed.
+    require_true(|operations|::emit_atomic_access(@mutable t_bad, @mutable code[..], |operations|::ALPHA_ATOMIC_STORE, 4u8, false, 1u8, 16u8, 17u8, 18u8, true));
+    require_true(!|operations|::emit_atomic_access(@mutable t_bad, @mutable code[..], |operations|::ALPHA_ATOMIC_LOAD, 4u8, false, 1u8, 16u8, 17u8, 18u8, true));
+    require_true(!|operations|::emit_atomic_access(@mutable t_bad, @mutable code[..], |operations|::ALPHA_ATOMIC_CAS, 4u8, false, 1u8, 16u8, 17u8, 18u8, true));
+    require_true(!|operations|::emit_atomic_access(@mutable t_bad, @mutable code[..], |operations|::ALPHA_ATOMIC_LOAD, 3u8, false, 1u8, 16u8, 17u8, 18u8, false));
+    require_true(!|operations|::emit_atomic_access(@mutable t_bad, @mutable code[..], 99u8, 8u8, false, 1u8, 16u8, 17u8, 18u8, false));
+
+    machine emit_alignment_tape(
+        out: @mutable [u8],
+        limit: u64
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit_observe_storage_alignment(@mutable t, out, 16u8, limit, 17u8));
+        |tape|::byte(@mutable t, out, |tape|::HALT);
+        |tape|::byte(@mutable t, out, 17u8);
+        let len: u64 = t.length;
+        require_true(len <= out.length);
+        t.length = 0u64;
+        t.writing = true;
+        require_true(|operations|::emit_observe_storage_alignment(@mutable t, out, 16u8, limit, 17u8));
+        |tape|::byte(@mutable t, out, |tape|::HALT);
+        |tape|::byte(@mutable t, out, 17u8);
+        require_true(t.length == len);
+        len
+    }
+
+    machine emit_i8_body(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        // Store -10 (i8) at R1.
+        |tape|::immediate(t, out, 18u8, 18446744073709551606u64);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_STORE, 1u8, true, 1u8, 18u8, 0u8, 0u8, false));
+        // FetchAdd 30 -> old = -10, cell = 20.
+        |tape|::immediate(t, out, 19u8, 30u64);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_FETCH_ADD, 1u8, true, 1u8, 19u8, 0u8, 20u8, false));
+        |tape|::pair(t, out, |tape|::JEQ, 20u8, 18u8);
+        let ok1: u64 = |tape|::forward(t, out);
+        |tape|::byte(t, out, |tape|::TRAP);
+        |tape|::resolve(t, out, ok1);
+        // Swap 120 -> old = 20, cell = 120.
+        |tape|::immediate(t, out, 19u8, 120u64);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_SWAP, 1u8, true, 1u8, 19u8, 0u8, 20u8, false));
+        |tape|::immediate(t, out, 18u8, 20u64);
+        |tape|::pair(t, out, |tape|::JEQ, 20u8, 18u8);
+        let ok2: u64 = |tape|::forward(t, out);
+        |tape|::byte(t, out, |tape|::TRAP);
+        |tape|::resolve(t, out, ok2);
+        // FetchAdd 20 -> old = 120, cell wraps to -116 (0xFFFFFFFFFFFFFF8C).
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_FETCH_ADD, 1u8, true, 1u8, 18u8, 0u8, 20u8, false));
+        // CAS(expected=-116, repl=5) -> succeeds, old == -116, cell = 5.
+        |tape|::immediate(t, out, 18u8, 18446744073709551500u64);
+        |tape|::immediate(t, out, 19u8, 5u64);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_CAS, 1u8, true, 1u8, 18u8, 19u8, 20u8, false));
+        |tape|::pair(t, out, |tape|::JEQ, 20u8, 18u8);
+        let ok3: u64 = |tape|::forward(t, out);
+        |tape|::byte(t, out, |tape|::TRAP);
+        |tape|::resolve(t, out, ok3);
+        // CAS(expected=99, repl=42) -> fails, returns 5, cell stays 5.
+        |tape|::immediate(t, out, 18u8, 99u64);
+        |tape|::immediate(t, out, 19u8, 42u64);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_CAS, 1u8, true, 1u8, 18u8, 19u8, 20u8, false));
+        // Load final value into R0 and HALT.
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_LOAD, 1u8, true, 1u8, 0u8, 0u8, 0u8, false));
+        |tape|::byte(t, out, |tape|::HALT);
+        |tape|::byte(t, out, 0u8);
+    }
+
+    machine emit_i8_atomic_sequence(
+        out: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_i8_body(@mutable t, out);
+        let len: u64 = t.length;
+        require_true(len <= out.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_i8_body(@mutable t, out);
+        require_true(t.length == len);
+        len
+    }
+
+    machine emit_u64_rmw_body(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        kind: u8,
+        initial: u64,
+        operand: u64
+    )
+        crashes? Trap
+    {
+        |tape|::immediate(t, out, 18u8, initial);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_STORE, 8u8, false, 1u8, 18u8, 0u8, 0u8, false));
+        |tape|::immediate(t, out, 19u8, operand);
+        require_true(|operations|::emit_atomic_access(t, out, kind, 8u8, false, 1u8, 19u8, 0u8, 20u8, false));
+        // Verify returned old value in R20 == initial.
+        |tape|::pair(t, out, |tape|::JEQ, 20u8, 18u8);
+        let ok_old: u64 = |tape|::forward(t, out);
+        |tape|::byte(t, out, |tape|::TRAP);
+        |tape|::resolve(t, out, ok_old);
+        require_true(|operations|::emit_atomic_access(t, out, |operations|::ALPHA_ATOMIC_LOAD, 8u8, false, 1u8, 0u8, 0u8, 0u8, false));
+        |tape|::byte(t, out, |tape|::HALT);
+        |tape|::byte(t, out, 0u8);
+    }
+
+    machine emit_u64_rmw_check(
+        out: @mutable [u8],
+        kind: u8,
+        initial: u64,
+        operand: u64
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_u64_rmw_body(@mutable t, out, kind, initial, operand);
+        let len: u64 = t.length;
+        require_true(len <= out.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_u64_rmw_body(@mutable t, out, kind, initial, operand);
+        require_true(t.length == len);
+        len
+    }
+
+    machine emit_narrow_add_load(
+        out: @mutable [u8],
+        width_bytes: u8,
+        initial: u64,
+        delta: u64
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        |tape|::immediate(@mutable t, out, 18u8, initial);
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_STORE, width_bytes, false, 1u8, 18u8, 0u8, 0u8, false));
+        |tape|::immediate(@mutable t, out, 19u8, delta);
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_FETCH_ADD, width_bytes, false, 1u8, 19u8, 0u8, 20u8, false));
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_LOAD, width_bytes, false, 1u8, 0u8, 0u8, 0u8, false));
+        |tape|::byte(@mutable t, out, |tape|::HALT);
+        |tape|::byte(@mutable t, out, 0u8);
+        let len: u64 = t.length;
+        require_true(len <= out.length);
+        t.length = 0u64;
+        t.writing = true;
+        |tape|::immediate(@mutable t, out, 18u8, initial);
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_STORE, width_bytes, false, 1u8, 18u8, 0u8, 0u8, false));
+        |tape|::immediate(@mutable t, out, 19u8, delta);
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_FETCH_ADD, width_bytes, false, 1u8, 19u8, 0u8, 20u8, false));
+        require_true(|operations|::emit_atomic_access(@mutable t, out, |operations|::ALPHA_ATOMIC_LOAD, width_bytes, false, 1u8, 0u8, 0u8, 0u8, false));
+        |tape|::byte(@mutable t, out, |tape|::HALT);
+        |tape|::byte(@mutable t, out, 0u8);
+        require_true(t.length == len);
+        len
+    }
+
+    machine check_reg(
+        buf: @[u8],
+        len: u64,
+        in_r16: u64,
+        in_r17: u64,
+        out_reg: u8,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, in_r16, in_r17, out_reg);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+}
