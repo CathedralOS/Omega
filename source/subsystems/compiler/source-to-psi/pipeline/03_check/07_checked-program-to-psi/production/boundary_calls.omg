@@ -350,6 +350,9 @@ public machine emit(
                     |args|::Emitted { .. },
                 !selected && inst.selection != 0 -> |args|::Emitted { .. },
                 owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
+                // Intern the result after its formals, in signature order.
+                old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
+                    |args|::Emitted { .. },
                 _ -> {
                     let id: u64 = match old == 0 {
                         false -> old,

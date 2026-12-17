@@ -118,6 +118,8 @@ machine scalar_argument(
     let at: u64 = input.arg_count;
     transition {
         value == 0 || at >= input.args.length -> false,
+        // Boundary formals have a public type even when passed as SSA scalars.
+        declare && |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> false,
         declare && !|codec|::push_boundary_scalar_param(input, carrier) -> false,
         _ -> {
             input.args[at] = value;
