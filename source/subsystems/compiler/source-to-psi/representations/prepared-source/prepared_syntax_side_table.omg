@@ -39,8 +39,10 @@ public const SYM_FLAG_NONE: u8 = 0u8;
 public const SYM_FLAG_COPYABLE: u8 = 1u8;
 public const SYM_FLAG_BODYLESS: u8 = 2u8;
 public const SYM_FLAG_CONFORMANCE: u8 = 4u8;
+public const SYM_FLAG_BOUNDARY_CONTRACT: u8 = 8u8;
 public const SYM_FLAG_PARAM_COUNT_KNOWN: u8 = 16u8;
 public const SYM_FLAG_TEMPLATE_VALIDATED: u8 = 32u8;
+public const SYM_FLAG_MEASURE: u8 = 64u8;
 
 // Fail-closed Stage 04 refusal kinds.
 public const PREP_REFUSAL_NONE: u8 = 0u8;
@@ -176,6 +178,9 @@ public data CallTarget [copy] {
     // The callee expression on the source page supplies this runtime value.
     case Value(symbol: u32, signature: u32);
     case Boundary(application: u32);
+    // The symbol retains invocation obligations and the operand range
+    // indexes the checked constant arguments in open_arguments.
+    case BoundaryContract(symbol: u32, signature: u32, first: u32, count: u32);
     case Selection(request: u32);
     // One-based position of the checked operand in TypedSyntaxSideTable.static_types.
     case Layout(type_argument: u32, alignment: bool);
@@ -209,6 +214,7 @@ public data OpenTarget [copy] {
     // Select the implementation with the receiver binder, then specialize
     // the selected method with its own (separate) ordered operands.
     case Requirement(symbol: u32, receiver: u32, first: u32, count: u32, arity: u32);
+    case BoundaryContract(symbol: u32, signature: u32, first: u32, count: u32);
     case Boundary(application: u32);
 }
 

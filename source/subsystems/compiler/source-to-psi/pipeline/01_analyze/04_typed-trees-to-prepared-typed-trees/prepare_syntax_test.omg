@@ -370,6 +370,53 @@ public machine test_signed_difference_and_named_operands()
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, second);
     require_ok(value.kind == |pside|::CONST_INT && value.i64_val == -128i64);
 
+    // Signed mathematical subtraction preserves a negative difference.
+    // The unsigned carrier cannot represent that same result.
+    let signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    let unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
+    typed.expr_types[2] = signed;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -1i64);
+    typed.expr_types[2] = unsigned;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+    // -10i + 52i and 50u - 8u both land on 42.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-10), .. };
+    tables.expressions.nodes[1] = make_uint_node(52);
+    let difference: |exprs|::ExpressionNode = tables.expressions.nodes[2];
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(1),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    typed.expr_types[0] = signed;
+    typed.expr_types[1] = signed;
+    typed.expr_types[2] = signed;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
+    tables.expressions.nodes[0] = make_uint_node(50);
+    tables.expressions.nodes[1] = make_uint_node(8);
+    tables.expressions.nodes[2] = difference;
+    typed.expr_types[0] = unsigned;
+    typed.expr_types[1] = unsigned;
+    typed.expr_types[2] = unsigned;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
+    tables.expressions.nodes[0] = make_uint_node(0);
+    tables.expressions.nodes[1] = make_uint_node(1);
+    typed.expr_types[0] = |tside|::TYPE_NONE;
+    typed.expr_types[1] = |tside|::TYPE_NONE;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+
     // An anonymous difference must fit its declared destination even if unused.
     match first > 0 && first as u64 <= typed.sym_types.length {
         false -> require_ok(false),
@@ -1503,6 +1550,227 @@ public machine test_domain_predicate_prepares_the_selected_membership()
     };
 }
 
+public machine test_indexed_scalar_entry_keeps_the_declared_bound()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Below");
+    let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name, true, 0, 0, 5);
+    let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, domain, name, false, 0, 0, 5);
+    let binder: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, domain, name, false, 0, 0, 5);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length && binder > 0 && (binder as u64) <= typed.sym_types.length);
+    typed.sym_types[(binder - 1) as u64] = |tside|::TYPE_U8;
+    typed.sym_types[(domain - 1) as u64] = |tside|::TYPE_U8;
+    typed.domain_predicates[(domain - 1) as u64] = |tside|::DomainPredicate {
+        subject: subject,
+        indices: make_span(0, 1),
+        direct_const_indices: true,
+        facts: make_span(0, 1),
+        ..
+    };
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = make_name_node();
+    resolved.expr_syms[0] = subject;
+    resolved.expr_syms[1] = binder;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Less,
+            ..
+        }
+    };
+    typed.fact_values[0] = make_handle(2);
+    tables.expressions.nodes[3] = make_uint_node(4);
+    tables.expressions.nodes[4] = make_uint_node(3);
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(4),
+            semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(1, 1), .. },
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+            ..
+        }
+    };
+    typed.expr_types[5] = |tside|::TYPE_U8;
+    typed.membership_domains[5] = domain;
+    tables.expressions.count = 6;
+    tables.type_references.arguments[0] = make_handle(0);
+    tables.type_references.arguments[1] = make_handle(1);
+    tables.type_references.argument_count = 2;
+    tables.type_references.nodes[0] = |type_nodes|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(3) };
+    tables.type_references.count = 2;
+    resolved.type_syms[0] = binder;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(5) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable clauses: |machines|::ClausePage;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[3].u64_val == 4 && prepared.expr_const[5].kind == |pside|::CONST_NONE);
+    tables.expressions.nodes[4] = make_uint_node(4);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    tables.expressions.nodes[4] = make_uint_node(3);
+    tables.type_references.arguments[1].generation = 2;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+}
+
+public machine test_selected_boundary_contract_requires_its_declared_owner()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Service");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 7);
+    let member: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, owner, name, true, 0, 0, 7);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length && member > 0 && (member as u64) <= typed.sym_types.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let declared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    typed.sym_types[(member - 1) as u64] = declared;
+    typed.expr_types[0] = |tside|::TYPE_UNIT;
+    typed.call_targets[0] = member;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target_is_static: true, .. }
+    };
+    tables.expressions.count = 1;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable clauses: |machines|::ClausePage;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |pside|::set_sym_param_count(@mutable prepared, member, 0);
+    |pside|::set_sym_flag_bits(@mutable prepared, member, |pside|::SYM_FLAG_BOUNDARY_CONTRACT);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.specs.count == 0 && typed.boundary_count == 0);
+    match prepared.calls[0].target {
+        |pside|::CallTarget::BoundaryContract { symbol, signature, count,.. } -> require_ok(symbol == member && signature == declared && count == 0),
+        _ -> require_ok(false)
+    };
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = false;
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // The caller forwards its own bound. Closing two applications must
+    // produce distinct constants without changing the declaration.
+    let parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, member, name, false, 0, 8, 9);
+    let caller: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 1, 10, 11);
+    let maximum: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, caller, name, false, 1, 12, 13);
+    require_ok(parameter > 0 && (parameter as u64) <= typed.sym_types.length && maximum > 0 && (maximum as u64) <= typed.sym_types.length);
+    require_ok(caller > 0 && (caller as u64) <= resolved.type_parameters.length && member > 0 && (member as u64) <= resolved.type_parameters.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.type_parameters[(member - 1) as u64] = make_span(0, 1);
+    resolved.type_parameters[(caller - 1) as u64] = make_span(1, 1);
+    typed.sym_types[(parameter - 1) as u64] = |tside|::TYPE_U64;
+    typed.sym_types[(maximum - 1) as u64] = |tside|::TYPE_U64;
+    tables.text.sources[0].generation = 1;
+    tables.generics.types[0] = |decl|::TypeParameter {
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0) },
+        ..
+    };
+    tables.generics.types[1] = tables.generics.types[0];
+    tables.generics.type_count = 2;
+    let requirement: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |decl|::GenericParameters { type_parameters: make_span(0, 1), .. },
+        ..
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::register_boundary_contract(@tables, @resolved, requirement, member, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.static_count = 1;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    resolved.static_syms[0] = maximum;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::register_boundary_contract(@tables, @resolved, requirement, member, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 1);
+    let symbols: [u32; 1] = [0];
+    let present: [bool; 1] = [true];
+    let bounds: [u64; 2] = [64, 128];
+    let smaller: u32 = |pside|::register_application_with_consts(
+        @mutable prepared,
+        caller,
+        1,
+        false,
+        17,
+        @symbols[..],
+        @symbols[..],
+        @present[..],
+        @bounds[0..1]
+    );
+    let larger: u32 = |pside|::register_application_with_consts(
+        @mutable prepared,
+        caller,
+        1,
+        false,
+        18,
+        @symbols[..],
+        @symbols[..],
+        @present[..],
+        @bounds[1..2]
+    );
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.closed_count == 2);
+    check_bound(@prepared, smaller, 64);
+    check_bound(@prepared, larger, 128);
+
+    typed.sym_types[(maximum - 1) as u64] = |tside|::TYPE_BOOL;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::register_boundary_contract(@tables, @resolved, requirement, member, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.open_count == 0);
+
+    machine check_bound(
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        spec: u32,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match |pside|::closed_call_target(prepared, spec, 0) {
+            |pside|::CallTarget::BoundaryContract { first, count,.. } -> {
+                let index: u64 = first as u64;
+                require_ok(count == 1 && index < prepared.open_arguments.length);
+                match prepared.open_arguments[index] {
+                    |pside|::OpenArgument::Constant { value } -> require_ok(value == expected),
+                    _ -> require_ok(false)
+                }
+            },
+            _ -> require_ok(false)
+        }
+    }
+}
+
 public machine test_generic_binders_at_page_end()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
@@ -1620,6 +1888,69 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, bad_body, fn_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_measure_selection_preserves_component_order_and_rejects_stale_handles()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Steps");
+    let measure: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MEASURE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 5);
+    let caller: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 1, 6, 11);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(measure > 0 && (measure as u64) <= typed.sym_types.length && caller > 0 && (caller as u64) <= resolved.ranking_views.length);
+    typed.sym_types[(measure - 1) as u64] = |tside|::TYPE_U64;
+    let view: |rside|::RankingViewSelection = |rside|::RankingViewSelection::Declaration { symbol: measure };
+    resolved.ranking_views[(caller - 1) as u64] = view;
+    typed.ranking_expression_custody[(caller - 1) as u64] = |tside|::RankingExpressionCustody { view: view, subjects: make_span(2, 1), .. };
+    tables.expressions.path_count = 1;
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = make_name_node();
+    tables.expressions.nodes[2] = make_name_node();
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.expression_handles[1] = make_handle(0);
+    tables.expressions.expression_handles[2] = make_handle(2);
+    tables.expressions.handle_count = 3;
+    let declaration: |decl|::MeasureDefinition = |decl|::MeasureDefinition {
+        name: make_span(0, 1),
+        lexicographic: true,
+        body: make_span(0, 2),
+        ..
+    };
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_measure(@tables, @resolved, @typed, declaration, measure, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::has_sym_flag_bits(@prepared, measure, |pside|::SYM_FLAG_MEASURE));
+    require_ok(tables.expressions.expression_handles[0].arena_index == 2 && tables.expressions.expression_handles[1].arena_index == 1);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    tables.expressions.expression_handles[1].generation = 2;
+    |prep|::prepare_measure(@tables, @resolved, @typed, declaration, measure, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE && !|pside|::has_sym_flag_bits(@prepared, measure, |pside|::SYM_FLAG_MEASURE));
+
+    let computed: |decl|::MeasureDefinition = |decl|::MeasureDefinition {
+        name: make_span(0, 1),
+        body: make_span(0, 1),
+        parameter: make_handle(0),
+        return_type: make_handle(0),
+        ..
+    };
+    typed.sym_types[(measure - 1) as u64] = |tside|::TYPE_I8;
+    typed.expr_types[1] = |tside|::TYPE_I8;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_measure(@tables, @resolved, @typed, computed, measure, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[1].i64_val == -1i64);
+    typed.expr_types[1] = |tside|::TYPE_U8;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_measure(@tables, @resolved, @typed, computed, measure, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
 }
 
 public machine test_ranking_cast_preserves_fractional_intermediates()
@@ -2522,6 +2853,21 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     let cv128: |pside|::ConstValue = |pside|::argument_const_value(@prepared.specs, arg128);
     require_ok(cv64.kind == |pside|::CONST_UINT && cv64.u64_val == 64u64 && cv128.kind == |pside|::CONST_UINT && cv128.u64_val == 128u64);
 
+    // The same tuple on the applied name must reuse the same specialization.
+    let original_call: |exprs|::ExpressionNode = tables.expressions.nodes[3];
+    tables.text.sources[0].generation = 1;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        application: |exprs|::StaticSymbolApplication { arguments: make_span(0, 1), .. },
+        ..
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true, .. }
+    };
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[3]) == spec64);
+    tables.expressions.nodes[2] = make_name_node();
+    tables.expressions.nodes[3] = original_call;
+
     // Negative twin 1: boundary generic call with wrong static argument count (0 instead of 1) fails closed.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
         value: |exprs|::TableCallExpression {
@@ -2903,6 +3249,42 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
         |pside|::CallTarget::Machine { spec } -> require_ok(spec == helper_spec),
         _ -> require_ok(false)
     };
+
+    // Writing the trait and passing its provider explicitly selects the
+    // same implementation. The provider is not a method type argument.
+    tables.text.sources[0].generation = 1;
+    resolved.expr_syms[0] = sum_sym;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(0),
+            target_is_static: true,
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.static_count = 1;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    resolved.static_syms[0] = ops_sym;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, empty_decl, impl_sym, 3, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 4, @mutable prepared);
+    let provider_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 4, false, 101, @conf_args[..]);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    match |pside|::closed_call_target(@prepared, provider_spec, 1) {
+        |pside|::CallTarget::Machine { spec } -> require_ok(spec != 0 && spec == |pside|::find_monomorphic_spec(@prepared.specs, impl_sym)),
+        _ -> require_ok(false)
+    };
+
+    // A binder belonging to another caller cannot select this method.
+    resolved.static_syms[0] = cb_sym;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 4, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH && prepared.open_count == 0);
+    resolved.expr_syms[0] = ops_sym;
+    resolved.static_syms[0] = 0;
 
     // The receiver occupies a slot in apply, not a slot in combine.
     // A literal supplied to the requirement must reach the selected method.

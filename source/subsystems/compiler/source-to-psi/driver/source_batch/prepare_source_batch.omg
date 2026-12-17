@@ -69,6 +69,10 @@ public machine prepare_file_headers(
                             },
                             _ -> {}
                         },
+                    |parser|::Root::Measure { declaration } -> {
+                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MEASURE);
+                        |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
+                    },
                     |parser|::Root::Domain { declaration } -> {
                         let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
                         |stage04_prepare|::prepare_predicates(
@@ -210,21 +214,14 @@ machine prepare_roots(
                         _ -> {}
                     },
                 |parser|::Root::Measure { declaration } -> {
-                    // Preserve the declaration until ranking can apply its body.
-                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
-                    let first: u64 = declaration.name.start.arena_index as u64;
-                    let end: u64 = first + (declaration.name.count as u64);
-                    match first > 0 && declaration.name.count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
-                        true ->
-                            |pside|::record_refusal(
-                                prepared,
-                                |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE,
-                                roots.tables.expressions.path_members[end - 2].source_span.span.start,
-                                roots.tables.expressions.path_members[end - 2].source_span.span.end,
-                                sym
-                            ),
-                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym)
-                    };
+                    // Bind computed calls after every machine header is available.
+                    match !declarations {
+                        true -> {
+                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                            |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
+                        },
+                        false -> {}
+                    }
                 },
                 |parser|::Root::Constant { declaration } ->
                     match declarations {
@@ -249,11 +246,11 @@ machine prepare_roots(
                             )
                     },
                 |parser|::Root::Trait { declaration } ->
-                    match !declarations && declaration.is_boundary {
+                    match declaration.is_boundary {
                         true -> {
                             let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
                             match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_boundary_requirement_clauses(roots, resolved, typed, declaration.machines, owner, 0u32, prepared),
+                                true -> prepare_boundary_requirements(roots, resolved, typed, declaration.machines, owner, declarations, 0u32, prepared),
                                 false -> {}
                             };
                         },
@@ -281,12 +278,13 @@ machine prepare_roots(
         sym
     }
 
-    machine prepare_boundary_requirement_clauses(
+    machine prepare_boundary_requirements(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
+        declarations: bool,
         offset: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
@@ -296,20 +294,22 @@ machine prepare_roots(
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|pside|::is_ok(prepared) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.signatures.used as u64) || at > roots.signatures.items.length ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
                 let slot: u64 = at - 1u64;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
-                match symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
-                        && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
-                    // Stage 03 checks the signature as a machine. Use the same
-                    // contract walk here so only typed guarantees reach preparation.
-                    true ->
-                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, roots.signatures.items[slot], symbol, prepared),
-                    false -> {}
+                let requirement: |machine_decl|::Machine = roots.signatures.items[slot];
+                match {
+                    id == 0 || id > typed.boundary_owner.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    declarations && typed.boundary_owner[id - 1] == 0 ->
+                        |stage04_prepare|::register_boundary_contract(@roots.tables, resolved, requirement, symbol, prepared),
+                    !declarations && typed.boundary_owner[id - 1] == owner && requirement.clauses.count > 0 ->
+                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                    _ -> {}
                 };
-                prepare_boundary_requirement_clauses(roots, resolved, typed, signatures, owner, offset + 1u32, prepared)
+                prepare_boundary_requirements(roots, resolved, typed, signatures, owner, declarations, offset + 1u32, prepared)
             }
         }
     }
