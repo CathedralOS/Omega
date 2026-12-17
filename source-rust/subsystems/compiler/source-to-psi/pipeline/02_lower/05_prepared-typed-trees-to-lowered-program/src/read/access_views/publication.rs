@@ -45,31 +45,42 @@ pub(crate) fn publish_access_view_storage(
             byte_alignment: layout_align,
         });
         if fields.len() > 16 && view.fields.len() > 2 {
+            const EMPTY_SLOT: u32 = u32::MAX;
             let capacity = fields.len().saturating_mul(2).max(32).next_power_of_two();
             let mask = capacity - 1;
-            let mut field_slots: Vec<Option<usize>> = vec![None; capacity];
+            let mut field_slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
             let hasher = arena::BuildIndexHasher;
             for (field_index, row) in fields.iter().enumerate() {
                 use std::hash::BuildHasher;
+                let field_slot =
+                    u32::try_from(field_index).expect("access view field table exceeded u32 limit");
+                assert!(
+                    field_slot != EMPTY_SLOT,
+                    "access view field table exceeded u32 limit"
+                );
                 let mut slot_position = (hasher.hash_one(row.id) as usize) & mask;
                 loop {
-                    match field_slots[slot_position] {
-                        None => {
-                            field_slots[slot_position] = Some(field_index);
-                            break;
-                        }
-                        Some(existing_index) if fields[existing_index].id == row.id => break,
-                        Some(_) => {
-                            slot_position = (slot_position + 1) & mask;
-                        }
+                    let existing_slot = field_slots[slot_position];
+                    if existing_slot == EMPTY_SLOT {
+                        field_slots[slot_position] = field_slot;
+                        break;
                     }
+                    if fields[existing_slot as usize].id == row.id {
+                        break;
+                    }
+                    slot_position = (slot_position + 1) & mask;
                 }
             }
             for field in &view.fields {
                 use std::hash::BuildHasher;
                 let mut slot_position = (hasher.hash_one(field.view_field_id) as usize) & mask;
                 let mut found_index = None;
-                while let Some(field_index) = field_slots[slot_position] {
+                loop {
+                    let field_slot = field_slots[slot_position];
+                    if field_slot == EMPTY_SLOT {
+                        break;
+                    }
+                    let field_index = field_slot as usize;
                     if fields[field_index].id == field.view_field_id {
                         found_index = Some(field_index);
                         break;

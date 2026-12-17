@@ -2057,10 +2057,12 @@ fn mix_lower_key_u64(raw_value: u64) -> usize {
     mixed as usize
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct SeenLoopValues {
     entries: Vec<ValueId>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl SeenLoopValues {
@@ -2072,14 +2074,20 @@ impl SeenLoopValues {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![None; slot_capacity];
+        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, &value) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("seen loop values table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "seen loop values table exceeded u32 limit"
+            );
             let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & slot_mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = entry_slot;
         }
         self.slots = next_slots;
     }
@@ -2101,20 +2109,23 @@ impl SeenLoopValues {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
         loop {
-            match self.slots[slot_index] {
-                Some(entry_index) => {
-                    if self.entries[entry_index] == value {
-                        return false;
-                    }
-                    slot_index = (slot_index + 1) & slot_mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(value);
-                    self.slots[slot_index] = Some(entry_index);
-                    return true;
-                }
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("seen loop values table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "seen loop values table exceeded u32 limit"
+                );
+                self.entries.push(value);
+                self.slots[slot_index] = next_slot;
+                return true;
             }
+            if self.entries[entry_slot as usize] == value {
+                return false;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
         }
     }
 }
@@ -2125,7 +2136,7 @@ struct ErasedFieldIndexTable {
         (PlaceId, semantic_vocabulary::StructuralFieldId),
         semantic_vocabulary::ScalarTerm,
     )>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl ErasedFieldIndexTable {
@@ -2138,14 +2149,20 @@ impl ErasedFieldIndexTable {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![None; slot_capacity];
+        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("erased field index table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "erased field index table exceeded u32 limit"
+            );
             let mut slot_index = Self::key_hash(entry_key) & slot_mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & slot_mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = entry_slot;
         }
         self.slots = next_slots;
     }
@@ -2163,7 +2180,11 @@ impl ErasedFieldIndexTable {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = Self::key_hash(*key) & slot_mask;
         loop {
-            let entry_index = self.slots[slot_index]?;
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == *key {
                 return Some(&self.entries[entry_index].1);
             }
@@ -2197,21 +2218,25 @@ impl ErasedFieldIndexTable {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = Self::key_hash(key) & slot_mask;
         loop {
-            match self.slots[slot_index] {
-                Some(entry_index) => {
-                    if self.entries[entry_index].0 == key {
-                        self.entries[entry_index].1 = term;
-                        return;
-                    }
-                    slot_index = (slot_index + 1) & slot_mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, term));
-                    self.slots[slot_index] = Some(entry_index);
-                    return;
-                }
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot = u32::try_from(entry_index)
+                    .expect("erased field index table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "erased field index table exceeded u32 limit"
+                );
+                self.entries.push((key, term));
+                self.slots[slot_index] = next_slot;
+                return;
             }
+            let entry_index = entry_slot as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = term;
+                return;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
         }
     }
 }

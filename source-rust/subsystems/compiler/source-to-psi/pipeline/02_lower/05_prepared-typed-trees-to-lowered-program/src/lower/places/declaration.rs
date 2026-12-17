@@ -1379,6 +1379,7 @@ impl Records<'_> {
 }
 
 const PRIMITIVE_CARRIER_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn scalar_type_hash(scalar_key: ScalarType) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, scalar_key)
@@ -1387,7 +1388,7 @@ fn scalar_type_hash(scalar_key: ScalarType) -> u64 {
 #[derive(Default)]
 struct PrimitiveCarrierMap {
     entries: Vec<(ScalarType, StructuralTypeId)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl PrimitiveCarrierMap {
@@ -1405,7 +1406,11 @@ impl PrimitiveCarrierMap {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == scalar_key {
                 return Some(entry_index);
             }
@@ -1414,14 +1419,20 @@ impl PrimitiveCarrierMap {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (scalar_key, _)) in self.entries.iter().copied().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("primitive carrier map exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "primitive carrier map exceeded u32 limit"
+            );
             let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -1438,12 +1449,18 @@ impl PrimitiveCarrierMap {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let entry_slot =
+                    u32::try_from(entry_index).expect("primitive carrier map exceeded u32 limit");
+                assert!(
+                    entry_slot != EMPTY_SLOT,
+                    "primitive carrier map exceeded u32 limit"
+                );
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = entry_slot;
             }
         } else if self.entries.len() > PRIMITIVE_CARRIER_INLINE_LIMIT {
             self.rebuild_slots(64);

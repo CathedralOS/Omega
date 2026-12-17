@@ -16,10 +16,12 @@ pub(crate) struct FieldOpening {
 
 type FieldOpeningKey = (MachineId, u32, u32);
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FieldOpenings {
     entries: Vec<(FieldOpeningKey, FieldOpening)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl FieldOpenings {
@@ -38,14 +40,20 @@ impl FieldOpenings {
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![None; slot_capacity];
+        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
         let slot_mask = slot_capacity - 1;
         for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("field openings table exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "field openings table exceeded u32 limit"
+            );
             let mut slot_index = Self::key_hash(*entry_key) & slot_mask;
-            while next_slots[slot_index].is_some() {
+            while next_slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & slot_mask;
             }
-            next_slots[slot_index] = Some(entry_index);
+            next_slots[slot_index] = entry_slot;
         }
         self.slots = next_slots;
     }
@@ -60,7 +68,11 @@ impl FieldOpenings {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = Self::key_hash(key) & slot_mask;
         loop {
-            let entry_index = self.slots[slot_index]?;
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == key {
                 return Some(entry_index);
             }
@@ -127,20 +139,24 @@ impl FieldOpenings {
         let slot_mask = self.slots.len() - 1;
         let mut slot_index = Self::key_hash(key) & slot_mask;
         loop {
-            match self.slots[slot_index] {
-                Some(entry_index) => {
-                    if self.entries[entry_index].0 == key {
-                        return self.entries[entry_index].1 == opening;
-                    }
-                    slot_index = (slot_index + 1) & slot_mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, opening));
-                    self.slots[slot_index] = Some(entry_index);
-                    return true;
-                }
+            let entry_slot = self.slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("field openings table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "field openings table exceeded u32 limit"
+                );
+                self.entries.push((key, opening));
+                self.slots[slot_index] = next_slot;
+                return true;
             }
+            let entry_index = entry_slot as usize;
+            if self.entries[entry_index].0 == key {
+                return self.entries[entry_index].1 == opening;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
         }
     }
 }
