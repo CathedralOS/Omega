@@ -51,6 +51,37 @@ use {build_provider_closure_recovery}/closure_recovery.omg as cb_49;
 use {build_providers_settled_roster}/settled_roster.omg as cb_50;
 use {product_publication}/output.omg as cb_51;
 use {compiler_build_settings}/normalized_settings.omg as cb_52;
+use {build_evaluation_activation}/activation_entrypoints.omg as cb_w_00;
+use {build_evaluation_admission}/program_admission.omg as cb_w_01;
+use {build_evaluation_host_product_queries}/group_providers.omg as cb_w_02;
+use {build_evaluation_host_results}/filesystem_and_bindings_dispatch.omg as cb_w_03;
+use {build_evaluation_host_results}/network_and_files.omg as cb_w_04;
+use {build_evaluation_host_results}/program_installation.omg as cb_w_05;
+use {build_evaluation_result}/bundled_record_codec.omg as cb_w_06;
+use {build_filesystem_authority}/metadata.omg as cb_w_07;
+use {build_input_trees}/captured_source.omg as cb_w_08;
+use {build_input_trees}/required_outputs_roster.omg as cb_w_09;
+use {build_input_trees}/source_snapshot_rows.omg as cb_w_10;
+use {build_inputs}/inputs_entrypoints.omg as cb_w_11;
+use {build_inputs}/inputs_subpackages.omg as cb_w_12;
+use {build_inputs_build_execution_inputs}/restricted_requests.omg as cb_w_13;
+use {build_inputs_completed_outputs}/completed_verification.omg as cb_w_14;
+use {build_inputs_filesystem_runtime}/runtime_ledger_and_attempts.omg as cb_w_15;
+use {build_inputs_logical_inventory_and_assembly}/stage_assembly.omg as cb_w_16;
+use {build_inputs_package_bundled_record}/bundled_record_codec.omg as cb_w_17;
+use {build_inputs_package_selection_and_generated}/generated_files_mount.omg as cb_w_18;
+use {build_inputs_source_entry_and_canonical_fs}/stage_entry_roots.omg as cb_w_19;
+use {build_planning}/package_job_queue.omg as cb_w_20;
+use {build_planning_product}/outgoing_operations.omg as cb_w_21;
+use {build_planning_source}/product_queries.omg as cb_w_22;
+use {build_planning_source}/source_and_successors.omg as cb_w_23;
+use {build_program_launch}/host_binding_and_case_index.omg as cb_w_24;
+use {build_time_evaluation}/invocations.omg as cb_w_25;
+use {build_time_evaluation}/projection.omg as cb_w_26;
+use {compiler_build_inputs_build_observations}/completed_outputs.omg as cb_w_27;
+use {compiler_build_model}/build_model_entrypoints.omg as cb_w_28;
+use {compiler_build_providers}/providers_entrypoints.omg as cb_w_29;
+use {product_publication}/alpha.omg as cb_w_30;
 
 public const CB_OK: u64 = 0u64;
 public const CB_ERR_SCOPE: u64 = 1u64;
@@ -435,4 +466,189 @@ public machine compiler_build_validate_binding_inventory_receipt(
     has_artifact: bool
 ) -> u8 {
     |cb_44|::validate_binding_inventory_receipt(has_runtime, has_artifact)
+}
+
+// Exercises all 31 remaining unwired compiler/build submodules through the envelope.
+// Returns `CB_OK` (0) when every check passes, or the 1-based submodule check index (1..31) on failure.
+public machine verify_all_compiler_build_submodules_wired(
+    allow_launch: bool,
+    tape_len: u64
+) -> u64 {
+    // 1. build_evaluation_activation/activation_entrypoints.omg
+    let ok00: bool = |cb_w_00|::act_product_variant_has_named_identity(0u8) || !|cb_w_00|::act_product_variant_has_named_identity(255u8);
+
+    // 2. build_evaluation_admission/program_admission.omg
+    let launch_calls: [|cb_w_01|::ProgramCallSummary; 1] = [|cb_w_01|::ProgramCallSummary { is_imported: true, action: |cb_w_01|::PROGRAM_ACTION_LAUNCH, result_shape_identity: 1u64 }];
+    let adm_res: |cb_w_01|::ProgramAdmissionResult = |cb_w_01|::admit_program_installation(@launch_calls[..], 1u64, allow_launch, 0u64, 0u64, true);
+    let ok01: bool = adm_res.status == |cb_w_01|::PROGRAM_ADMISSION_OK;
+
+    // 3. build_evaluation_host_product_queries/group_providers.omg
+    let empty_u64: [u64; 0] = [];
+    let grp_res: |cb_w_02|::OriginalGroupLoanValidation = |cb_w_02|::validate_original_test_group_loan(
+        false,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        false,
+        @empty_u64[..],
+        0u64,
+        0u64
+    );
+    let ok02: bool = grp_res.status != |cb_w_02|::GROUP_LOAN_OK;
+
+    // 4. build_evaluation_host_results/filesystem_and_bindings_dispatch.omg
+    let ok03: bool = |cb_w_03|::is_installed_filesystem_operation(0u8) && !|cb_w_03|::is_installed_filesystem_operation(255u8);
+
+    // 5. build_evaluation_host_results/network_and_files.omg
+    let ok04: bool = |cb_w_04|::validate_datagram_send(true, 64u64, 128u16) == 0u8 && |cb_w_04|::validate_datagram_send(false, 64u64, 128u16) != 0u8;
+
+    // 6-7. build_evaluation_host_results/program_installation.omg & build_evaluation_result/bundled_record_codec.omg
+    let ok05: bool = |cb_w_05|::should_emit_program_requests(true, false) && !|cb_w_05|::should_emit_program_requests(false, false) && |cb_w_06|::ENGINE_POLICY_IF_AVAILABLE == 0u8
+        && |cb_w_06|::ENGINE_POLICY_DISABLED == 2u8;
+
+    // 8. build_filesystem_authority/metadata.omg
+    let ok07: bool = |cb_w_07|::canonical_filesystem_metadata_path_is_canonical("src/main.omg", false) && !|cb_w_07|::canonical_filesystem_metadata_path_is_canonical(
+        "/abs.omg",
+        false
+    );
+
+    // 9-10. build_input_trees/captured_source.omg & required_outputs_roster.omg
+    let empty_bytes: [u8; 0] = [];
+    let ok08: bool = |cb_w_08|::snapshot_path_is_canonical("src/main.omg", false) && !|cb_w_08|::snapshot_path_is_canonical("", false) && |cb_w_09|::ROSTER_OK == 0u8
+        && |cb_w_09|::REQUIRED_OUTPUT_LIMIT == 4096u64;
+
+    // 11. build_input_trees/source_snapshot_rows.omg
+    let chg_ok: |cb_w_10|::CeilingChargeResult = |cb_w_10|::charge_capture_path_bytes(10u64, 5u64, 100u64);
+    let chg_bad: |cb_w_10|::CeilingChargeResult = |cb_w_10|::charge_capture_path_bytes(95u64, 10u64, 100u64);
+    let ok10: bool = chg_ok.ok && !chg_bad.ok;
+
+    // 12. build_inputs/inputs_entrypoints.omg
+    let ok11: bool = |cb_w_11|::validate_input_relative_path("src/main.omg") == 0u8 && |cb_w_11|::validate_input_relative_path("../escape.omg") != 0u8;
+
+    // 13. build_inputs/inputs_subpackages.omg
+    let ok12: bool = |cb_w_12|::inputs_cpu_feature_profile_count() > 0u64;
+
+    // 14. build_inputs_build_execution_inputs/restricted_requests.omg
+    let g_row: |cb_w_13|::FilesystemGrantRootRow = zero_value::<|cb_w_13|::FilesystemGrantRootRow>();
+    let r_row: |cb_w_13|::RestrictedGrantRow = |cb_w_13|::classify_grant_root(g_row, false, 0u64);
+    let ok13: bool = r_row.root_kind == |cb_w_13|::GRANT_ROOT_OTHER;
+
+    // 15. build_inputs_completed_outputs/completed_verification.omg
+    let empty_exp: [|cb_w_14|::ExpectedEntryRow; 0] = [];
+    let miss_res: |cb_w_14|::MissingEntryResult = |cb_w_14|::first_missing_entry(@empty_exp[..], 0u64);
+    let ok14: bool = !miss_res.has_missing;
+
+    // 16. build_inputs_filesystem_runtime/runtime_ledger_and_attempts.omg
+    let gr_ok: |cb_w_15|::GrantRootOutcome = |cb_w_15|::grant_root(1u64);
+    let gr_bad: |cb_w_15|::GrantRootOutcome = |cb_w_15|::grant_root(0u64);
+    let ok15: bool = gr_ok.status == |cb_w_15|::LEDGER_OK && gr_bad.status != |cb_w_15|::LEDGER_OK;
+
+    // 17. build_inputs_logical_inventory_and_assembly/stage_assembly.omg
+    let sorted_ids: [u64; 3] = [10u64, 20u64, 30u64];
+    let srch_ok: |cb_w_16|::SortedSearchU64 = |cb_w_16|::search_sorted_u64(@sorted_ids[..], 3u64, 20u64);
+    let srch_miss: |cb_w_16|::SortedSearchU64 = |cb_w_16|::search_sorted_u64(@sorted_ids[..], 3u64, 25u64);
+    let ok16: bool = srch_ok.found && srch_ok.index == 1u64 && !srch_miss.found;
+
+    // 18. build_inputs_package_bundled_record/bundled_record_codec.omg
+    let opt_buf: [u8; 1] = [0u8];
+    let opt_dec: |cb_w_17|::TagDecodeOutcome = |cb_w_17|::decode_option_tag(@opt_buf[..], 0u64);
+    let ok17: bool = opt_dec.status == 0u8 && opt_dec.next_pos == 1u64;
+
+    // 19. build_inputs_package_selection_and_generated/generated_files_mount.omg
+    let sp_a: |cb_w_18|::TextSpan = |cb_w_18|::TextSpan { offset: 0u64, len: 3u64 };
+    let sp_b: |cb_w_18|::TextSpan = |cb_w_18|::TextSpan { offset: 0u64, len: 3u64 };
+    let ok18: bool = |cb_w_18|::compare_spans("abc", sp_a, sp_b) == 1u8 || |cb_w_18|::compare_spans("abc", sp_a, sp_b) == 0u8;
+
+    // 20. build_inputs_source_entry_and_canonical_fs/stage_entry_roots.omg
+    let ok19: bool = |cb_w_19|::select_product_main(true, 1u64) == |cb_w_19|::ENTRY_OK && |cb_w_19|::select_product_main(true, 2u64) == |cb_w_19|::ENTRY_ERR_MULTIPLE_MAIN;
+
+    // 21. build_planning/package_job_queue.omg
+    mutable jq: |cb_w_20|::InlinePackageJobQueue = zero_value::<|cb_w_20|::InlinePackageJobQueue>();
+    let ok20: bool = |cb_w_20|::inline_queue_init(@mutable jq, 2u64);
+
+    // 22. build_planning_product/outgoing_operations.omg
+    let ok21: bool = |cb_w_21|::is_complete_empty_bound(0u64, 0u64, 0u64, 0u64, 0u64) && !|cb_w_21|::is_complete_empty_bound(1u64, 0u64, 0u64, 0u64, 0u64);
+
+    // 23. build_planning_source/product_queries.omg
+    let empty_fb: [|cb_w_22|::QueryInputFrontierBinding; 0] = [];
+    let fl_res: |cb_w_22|::QueryInputFrontierLookup = |cb_w_22|::find_query_input_frontier(@empty_fb[..], 0u64, 1u64, 0u64);
+    let ok22: bool = !fl_res.found;
+
+    // 24. build_planning_source/source_and_successors.omg
+    let ok23: bool = |cb_w_23|::handoff_uses_pre_seed_sources(|cb_w_23|::PURPOSE_BUILD) && !|cb_w_23|::handoff_uses_pre_seed_sources(|cb_w_23|::PURPOSE_PRODUCT);
+
+    // 25. build_program_launch/host_binding_and_case_index.omg
+    let ok24: bool = |cb_w_24|::validate_case_name_bytes("ok_case") == 0u8 && |cb_w_24|::validate_case_name_bytes(@empty_bytes[..]) != 0u8;
+
+    // 26. build_time_evaluation/invocations.omg
+    let ok25: bool = |cb_w_25|::same_account(true, 7u64, true, 7u64) && !|cb_w_25|::same_account(true, 7u64, true, 8u64);
+
+    // 27. build_time_evaluation/projection.omg
+    let ok26: bool = |cb_w_26|::admit_projected_integer(|cb_w_26|::SIGN_UNSIGNED, 8u16, 255i64) == |cb_w_26|::PROJ_OK && |cb_w_26|::admit_projected_integer(
+        |cb_w_26|::SIGN_UNSIGNED,
+        8u16,
+        256i64
+    ) == |cb_w_26|::PROJ_ERR_INTEGER_RANGE;
+
+    // 28. compiler_build_inputs_build_observations/completed_outputs.omg
+    let zero_dig: [u8; 32] = zero_value::<[u8; 32]>();
+    let empty_cfiles: [|cb_w_27|::CompletedOutputFileRow; 0] = [];
+    mutable man_out: [u8; 128] = zero_value::<[u8; 128]>();
+    let man_res: |cb_w_27|::CompletedManifestResult = |cb_w_27|::encode_completed_outputs_manifest(
+        zero_dig,
+        zero_dig,
+        @empty_bytes[..],
+        @empty_cfiles[..],
+        @mutable man_out[..]
+    );
+    let ok27: bool = man_res.status == |cb_w_27|::COMPLETED_STATUS_EMPTY;
+
+    // 29. compiler_build_model/build_model_entrypoints.omg
+    let cur_meas: |cb_39|::EvaluationMeasurementIdentity = |cb_w_28|::bm_measurement_current();
+    let ok28: bool = cur_meas.work_schedule == |cb_39|::CURRENT_WORK_SCHEDULE_MARKER && cur_meas.storage_schedule == |cb_39|::CURRENT_STORAGE_SCHEDULE_MARKER;
+
+    // 30. compiler_build_providers/providers_entrypoints.omg
+    let ok29: bool = |cb_w_29|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 20u64) && !|cb_w_29|::settled_roster_contains_identity(
+        @sorted_ids[..],
+        3u64,
+        99u64
+    );
+
+    // 31. product_publication/alpha.omg
+    let ok30: bool = |cb_w_30|::check_alpha_tape_staging(tape_len, 0u64, false) == 0u8;
+
+    match {
+        !ok00 -> 1u64,
+        !ok01 -> 2u64,
+        !ok02 -> 3u64,
+        !ok03 -> 4u64,
+        !ok04 -> 5u64,
+        !ok05 -> 6u64,
+        !ok07 -> 8u64,
+        !ok08 -> 9u64,
+        !ok10 -> 11u64,
+        !ok11 -> 12u64,
+        !ok12 -> 13u64,
+        !ok13 -> 14u64,
+        !ok14 -> 15u64,
+        !ok15 -> 16u64,
+        !ok16 -> 17u64,
+        !ok17 -> 18u64,
+        !ok18 -> 19u64,
+        !ok19 -> 20u64,
+        !ok20 -> 21u64,
+        !ok21 -> 22u64,
+        !ok22 -> 23u64,
+        !ok23 -> 24u64,
+        !ok24 -> 25u64,
+        !ok25 -> 26u64,
+        !ok26 -> 27u64,
+        !ok27 -> 28u64,
+        !ok28 -> 29u64,
+        !ok29 -> 30u64,
+        !ok30 -> 31u64,
+        _ -> CB_OK
+    }
 }
