@@ -4,6 +4,7 @@
 
 use {compiler_checked_output}/counts.omg as out_counts;
 use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
+use foundation_entrypoints.omg as fe;
 
 public const SPAN_COLLECT_OK: u8 = 0u8;
 public const SPAN_COLLECT_TRUNCATED: u8 = 1u8;
@@ -121,4 +122,35 @@ public machine collect_unique_span_keys(
             }
         }
     }
+}
+
+public machine foundation_scalar_bin_is_valid(
+    op: u8
+) -> bool {
+    |fe|::fe_scalar_bin_is_valid(op)
+}
+
+public machine foundation_segment_tag_from_byte(
+    tag: u8
+) -> u8 {
+    |fe|::fe_segment_tag_from_byte(tag)
+}
+
+public machine foundation_par_chunk_count(
+    slice_len: u64,
+    chunk_size: u64
+) -> u64 {
+    |fe|::fe_par_chunk_count(slice_len, chunk_size)
+}
+
+public machine foundation_full_prop_is_atomic(
+    kind: u8
+) -> bool {
+    |fe|::fe_full_prop_is_atomic(kind)
+}
+
+public machine foundation_full_prop_rank(
+    kind: u8
+) -> u8 {
+    |fe|::fe_full_prop_rank(kind)
 }

@@ -1,0 +1,194 @@
+// Unified entrypoints for `compiler_foundation` modules across check-site,
+// compiler-identity, declaration-identity, hash-table, measurements, numerics,
+// semantic-records (proofs, scalars, storage), and worker-budget.
+
+use {compiler_hash_table}/fnv_table.omg as fnv_ht;
+use check-site/check_site.omg as cs;
+use compiler-identity/compiler_identity.omg as ci;
+use declaration-identity/primitive.omg as prim;
+use hash_table.omg as ht;
+use measurements/compile_timings.omg as ct;
+use measurements/counters.omg as cnt;
+use numerics/core_integer_operators.omg as cio;
+use numerics/float_facts.omg as ff;
+use numerics/scalar_predicates.omg as sp;
+use semantic-records/proofs/clause_identity.omg as clid;
+use semantic-records/proofs/proof_terms_ops.omg as pto;
+use semantic-records/scalars/float_integer_conversions.omg as fic;
+use semantic-records/scalars/packed_operations.omg as po;
+use semantic-records/scalars/scalars.omg as sc;
+use semantic-records/scalars/value_operations.omg as vo;
+use semantic-records/storage/authored_storage.omg as astor;
+use semantic-records/storage/storage_records.omg as srec;
+use semantic-records/storage/structural_path_encoding.omg as spe;
+use worker-budget/parallel.omg as par;
+
+// 1. check-site/check_site.omg
+public machine fe_check_site_equals(
+    a: @|cs|::CompilerCheckSite,
+    b: @|cs|::CompilerCheckSite
+) -> bool {
+    |cs|::check_site_equals(a, b)
+}
+
+// 2. compiler-identity/compiler_identity.omg
+public machine fe_compiler_identity_is_zero(
+    id: @|ci|::CompilerIdentity
+) -> bool {
+    |ci|::compiler_identity_is_zero(id)
+}
+
+public machine fe_cargo_outputs_contains(
+    probe: |ci|::CargoOutputProbe
+) -> bool {
+    |ci|::cargo_outputs_contains(probe)
+}
+
+// 3. declaration-identity/primitive.omg
+public machine fe_prim_simple(
+    tag: u8
+) -> |prim|::PrimitiveType {
+    |prim|::prim_simple(tag)
+}
+
+// 4. hash_table.omg
+public machine fe_init_span_hash_table(
+) -> |fnv_ht|::FnvTableState {
+    |ht|::init_span_hash_table()
+}
+
+public machine fe_hash_span_key(
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32
+) -> u64
+    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
+{
+    |ht|::hash_span_key(source_pool, span_start, span_len, parent_decl)
+}
+
+// 5. measurements/compile_timings.omg
+public machine fe_timings_init_disabled(
+    t: @mutable |ct|::CompileTimings
+) {
+    |ct|::timings_init_disabled(t);
+}
+
+public machine fe_timings_is_enabled(
+    t: @|ct|::CompileTimings
+) -> bool {
+    |ct|::timings_is_enabled(t)
+}
+
+// 6. measurements/counters.omg
+public machine fe_work_counters_zero(
+) -> |cnt|::CompileWorkCounters {
+    |cnt|::work_counters_zero()
+}
+
+public machine fe_record_kernel_verification(
+    c: @mutable |cnt|::CompileWorkCounters
+) {
+    |cnt|::record_kernel_verification(c);
+}
+
+// 7. numerics/core_integer_operators.omg
+public machine fe_scalar_bin_is_valid(
+    op: u8
+) -> bool {
+    |cio|::scalar_bin_is_valid(op)
+}
+
+// 8. numerics/float_facts.omg
+public machine fe_float_facts_from_bits(
+    bits: u8
+) -> |ff|::FloatFactFlags {
+    |ff|::float_facts_from_bits(bits)
+}
+
+// 9. numerics/scalar_predicates.omg
+public machine fe_pred_op_compare_i64(
+    op: u8,
+    left: i64,
+    right: i64
+) -> |sp|::EvalScalarResult {
+    |sp|::pred_op_compare_i64(op, left, right)
+}
+
+// 10. semantic-records/proofs/clause_identity.omg
+public machine fe_clause_carrier_eq(
+    a: |clid|::ClauseCarrier,
+    b: |clid|::ClauseCarrier
+) -> bool {
+    |clid|::clause_carrier_eq(a, b)
+}
+
+// 11. semantic-records/proofs/proof_terms_ops.omg
+public machine fe_zero_proof_term_span(
+) -> |pto|::ByteSliceSpan {
+    |pto|::zero_span()
+}
+
+// 12. semantic-records/scalars/float_integer_conversions.omg
+public machine fe_fixed_integer_type(
+    scalar: |sc|::ScalarTypeDesc
+) -> |fic|::FixedIntegerResult {
+    |fic|::fixed_integer_type(scalar)
+}
+
+// 13. semantic-records/scalars/packed_operations.omg
+public machine fe_packed_int_binary_plain(
+    tag: u8
+) -> |po|::PackedIntegerBinaryOp {
+    |po|::packed_int_binary_plain(tag)
+}
+
+// 14. semantic-records/scalars/value_operations.omg
+public machine fe_full_prop_is_atomic(
+    kind: u8
+) -> bool {
+    |vo|::full_prop_is_atomic(kind)
+}
+
+public machine fe_full_prop_rank(
+    kind: u8
+) -> u8 {
+    |vo|::full_prop_rank(kind)
+}
+
+// 15. semantic-records/storage/authored_storage.omg
+public machine fe_validate_authored_bit_fragments(
+    fragments: @[|astor|::AuthoredBitFragment],
+    source_width: u64,
+    record_size: u64
+) -> bool {
+    |astor|::validate_authored_bit_fragments(fragments, source_width, record_size)
+}
+
+// 16. semantic-records/storage/storage_records.omg
+public machine fe_atomic_cell_boolean(
+) -> |srec|::AtomicCellType {
+    |srec|::atomic_cell_boolean()
+}
+
+public machine fe_atomic_cell_is_supported(
+    cell: |srec|::AtomicCellType
+) -> bool {
+    |srec|::atomic_cell_is_supported(cell)
+}
+
+// 17. semantic-records/storage/structural_path_encoding.omg
+public machine fe_segment_tag_from_byte(
+    tag: u8
+) -> u8 {
+    |spe|::segment_tag_from_byte(tag)
+}
+
+// 18. worker-budget/parallel.omg
+public machine fe_par_chunk_count(
+    slice_len: u64,
+    chunk_size: u64
+) -> u64 {
+    |par|::par_chunk_count(slice_len, chunk_size)
+}

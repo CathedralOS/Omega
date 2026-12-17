@@ -1,5 +1,22 @@
 use {compiler_checked_output}/counts.omg as out_counts;
 use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
+use check-site/check_site.omg as cs;
+use compiler-identity/compiler_identity.omg as ci;
+use declaration-identity/primitive.omg as prim;
+use measurements/compile_timings.omg as ct;
+use measurements/counters.omg as cnt;
+use numerics/core_integer_operators.omg as cio;
+use numerics/float_facts.omg as ff;
+use numerics/scalar_predicates.omg as sp;
+use semantic-records/proofs/clause_identity.omg as clid;
+use semantic-records/proofs/proof_terms_ops.omg as pto;
+use semantic-records/scalars/float_integer_conversions.omg as fic;
+use semantic-records/scalars/packed_operations.omg as po;
+use semantic-records/scalars/scalars.omg as sc;
+use semantic-records/storage/authored_storage.omg as astor;
+use semantic-records/storage/storage_records.omg as srec;
+use semantic-records/storage/structural_path_encoding.omg as spe;
+use foundation_entrypoints.omg as fe;
 use foundation_wiring.omg as fw;
 
 public trait FoundationWiringTests {
@@ -137,4 +154,103 @@ public machine test_bounded_span_collection_and_dirty_reset()
         @mutable out[..]
     );
     require_true(grow_res.status == |fw|::SPAN_COLLECT_NEED_GROW);
+}
+
+public machine test_wired_all_foundation_entrypoints()
+    satisfies FoundationWiringTests::run
+    crashes? Trap
+{
+    // 1. check-site/check_site.omg
+    let site_a: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 10u32, column: 2u32, .. };
+    let site_b: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 11u32, column: 2u32, .. };
+    require_true(|fe|::fe_check_site_equals(@site_a, @site_a));
+    require_true(!|fe|::fe_check_site_equals(@site_a, @site_b));
+
+    // 2. compiler-identity/compiler_identity.omg
+    let zero_id: |ci|::CompilerIdentity = |ci|::CompilerIdentity { .. };
+    require_true(|fe|::fe_compiler_identity_is_zero(@zero_id));
+    let empty_probe: |ci|::CargoOutputProbe = |ci|::CargoOutputProbe { .. };
+    require_true(!|fe|::fe_cargo_outputs_contains(empty_probe));
+
+    // 3. declaration-identity/primitive.omg
+    let pf32: |prim|::PrimitiveType = |fe|::fe_prim_simple(|prim|::PRIM_F32);
+    require_true(pf32.tag == |prim|::PRIM_F32 && pf32.int_width == 0u16);
+
+    // 4. hash_table.omg
+    let ht_state: |fnv_tbl|::FnvTableState = |fe|::fe_init_span_hash_table();
+    require_true(ht_state.entry_count == 0u64);
+    let sample_bytes: [u8; 4] = [97u8, 98u8, 99u8, 100u8];
+    require_true(|fe|::fe_hash_span_key(@sample_bytes[..], 0u64, 4u64, 1u32) != 0u64);
+
+    // 5. measurements/compile_timings.omg
+    mutable timings: |ct|::CompileTimings = zero_value::<|ct|::CompileTimings>();
+    |fe|::fe_timings_init_disabled(@mutable timings);
+    require_true(!|fe|::fe_timings_is_enabled(@timings));
+
+    // 6. measurements/counters.omg
+    mutable counters: |cnt|::CompileWorkCounters = |fe|::fe_work_counters_zero();
+    require_true(counters.kernel_verifications == 0u64);
+    |fe|::fe_record_kernel_verification(@mutable counters);
+    require_true(counters.kernel_verifications == 1u64);
+
+    // 7. numerics/core_integer_operators.omg
+    require_true(|fe|::fe_scalar_bin_is_valid(|cio|::SCALAR_BIN_EQUAL));
+    require_true(!|fe|::fe_scalar_bin_is_valid(255u8));
+
+    // 8. numerics/float_facts.omg
+    let flt: |ff|::FloatFactFlags = |fe|::fe_float_facts_from_bits(|ff|::FLT_KNOWN_FINITE | 128u8);
+    require_true(flt.bits == |ff|::FLT_KNOWN_FINITE);
+
+    // 9. numerics/scalar_predicates.omg
+    let cmp_ok: |sp|::EvalScalarResult = |fe|::fe_pred_op_compare_i64(|sp|::PRED_OP_LESS, 1i64, 2i64);
+    require_true(cmp_ok.some && cmp_ok.value.bool_val);
+    let cmp_bad: |sp|::EvalScalarResult = |fe|::fe_pred_op_compare_i64(255u8, 1i64, 2i64);
+    require_true(!cmp_bad.some);
+
+    // 10. semantic-records/proofs/clause_identity.omg
+    let ca: |clid|::ClauseCarrier = |clid|::ClauseCarrier { kind: |clid|::CARRIER_SCALAR_BOOL, id_or_format: 0u32 };
+    let cb: |clid|::ClauseCarrier = |clid|::ClauseCarrier { kind: |clid|::CARRIER_SCALAR_INT, id_or_format: 0u32 };
+    require_true(|fe|::fe_clause_carrier_eq(ca, ca));
+    require_true(!|fe|::fe_clause_carrier_eq(ca, cb));
+
+    // 11. semantic-records/proofs/proof_terms_ops.omg
+    let zspan: |pto|::ByteSliceSpan = |fe|::fe_zero_proof_term_span();
+    require_true(zspan.start == 0u16 && zspan.len == 0u16);
+
+    // 12. semantic-records/scalars/float_integer_conversions.omg
+    let bad_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc { kind: 255u8, .. };
+    require_true(|fe|::fe_fixed_integer_type(bad_scalar).status != |fic|::FIC_OK);
+
+    // 13. semantic-records/scalars/packed_operations.omg
+    let pib: |po|::PackedIntegerBinaryOp = |fe|::fe_packed_int_binary_plain(0u8);
+    require_true(pib.tag == 0u8 && pib.immediate == 0u8);
+
+    // 14. semantic-records/scalars/value_operations.omg
+    require_true(|fe|::fe_full_prop_is_atomic(0u8) && |fw|::foundation_full_prop_is_atomic(0u8));
+    require_true(|fe|::fe_full_prop_rank(0u8) == 0u8 && |fe|::fe_full_prop_rank(255u8) == 255u8);
+    require_true(|fw|::foundation_full_prop_rank(255u8) == 255u8);
+
+    // 15. semantic-records/storage/authored_storage.omg
+    let empty_frags: [|astor|::AuthoredBitFragment; 0] = [];
+    require_true(!|fe|::fe_validate_authored_bit_fragments(@empty_frags[..], 8u64, 1u64));
+
+    // 16. semantic-records/storage/storage_records.omg
+    let ac_bool: |srec|::AtomicCellType = |fe|::fe_atomic_cell_boolean();
+    require_true(|fe|::fe_atomic_cell_is_supported(ac_bool));
+    let ac_bad: |srec|::AtomicCellType = |srec|::AtomicCellType { kind: 255u8, .. };
+    require_true(!|fe|::fe_atomic_cell_is_supported(ac_bad));
+
+    // 17. semantic-records/storage/structural_path_encoding.omg
+    require_true(|fe|::fe_segment_tag_from_byte(|spe|::SEG_TAG_FIELD) == |spe|::SEG_TAG_FIELD);
+    require_true(|fe|::fe_segment_tag_from_byte(255u8) == |spe|::SEG_TAG_NONE);
+
+    // 18. worker-budget/parallel.omg
+    require_true(|fe|::fe_par_chunk_count(10u64, 4u64) == 3u64);
+    require_true(|fe|::fe_par_chunk_count(10u64, 0u64) == 0u64);
+
+    // Facade re-exports on foundation_wiring.omg
+    require_true(|fw|::foundation_scalar_bin_is_valid(|cio|::SCALAR_BIN_EQUAL));
+    require_true(!|fw|::foundation_scalar_bin_is_valid(255u8));
+    require_true(|fw|::foundation_segment_tag_from_byte(|spe|::SEG_TAG_FIELD) == |spe|::SEG_TAG_FIELD);
+    require_true(|fw|::foundation_par_chunk_count(10u64, 4u64) == 3u64);
 }
