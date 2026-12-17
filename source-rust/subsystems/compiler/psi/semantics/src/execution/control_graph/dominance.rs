@@ -175,6 +175,115 @@ fn dominance_forest_from_immediate(immediate: &[u32], ordered: &[usize]) -> Vec<
     nodes
 }
 
+fn dominance_forest_from_immediate_identity(immediate: &[u32]) -> Vec<DominanceInterval> {
+    let count = immediate.len().saturating_sub(1);
+    let mut first_child = vec![UNSET; count + 1];
+    let mut next_sibling = vec![UNSET; count + 1];
+    for position in 1..=count {
+        let parent = immediate[position] as usize;
+        next_sibling[position] = first_child[parent];
+        first_child[parent] = position as u32;
+    }
+    let mut nodes: Vec<_> = (0..count)
+        .map(|_| DominanceInterval {
+            parent: None,
+            traversal_start: 0,
+            traversal_end: 0,
+            depth: 0,
+        })
+        .collect();
+    let mut clock = 0u32;
+    let mut pending = vec![(0u32, first_child[0])];
+    while let Some((parent, child)) = pending.last_mut() {
+        if *child == UNSET {
+            if *parent != 0 {
+                nodes[(*parent - 1) as usize].traversal_end = clock;
+            }
+            pending.pop();
+            continue;
+        }
+        let position = *child;
+        *child = next_sibling[position as usize];
+        let depth = if *parent == 0 {
+            1
+        } else {
+            nodes[(*parent - 1) as usize].depth + 1
+        };
+        let node = &mut nodes[(position - 1) as usize];
+        node.parent = parent
+            .checked_sub(1)
+            .and_then(|rank| std::num::NonZeroU32::new(rank + 1));
+        node.traversal_start = clock;
+        node.depth = depth;
+        clock += 1;
+        pending.push((position, first_child[position as usize]));
+    }
+    nodes
+}
+
+/// Compute traversal intervals for a graph already numbered in reverse
+/// postorder (`0..count`) with unique root `0` and flat `u32` CSR predecessors.
+/// Avoids per-block `Vec`s, `positions`, `slots`, and `roots` allocations.
+pub(super) fn dominance_forest_rpo_u32_csr(
+    predecessor_offsets: &[u32],
+    predecessors: &[u32],
+    count: usize,
+) -> Option<Vec<DominanceInterval>> {
+    if count >= (UNSET - 1) as usize
+        || predecessor_offsets.len() != count + 1
+        || predecessor_offsets.first().copied() != Some(0)
+        || predecessor_offsets.last().copied().map(|v| v as usize) != Some(predecessors.len())
+        || predecessor_offsets.windows(2).any(|pair| pair[0] > pair[1])
+    {
+        return None;
+    }
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let count_u32 = count as u32;
+    if predecessors.iter().any(|&pred| pred >= count_u32) {
+        return None;
+    }
+    // Position zero is the virtual entry; RPO block `b` has rank `b + 1`.
+    let mut immediate = vec![UNSET; count + 1];
+    immediate[0] = 0;
+    immediate[1] = 0;
+    loop {
+        let mut changed = false;
+        for block in 1..count {
+            let position = (block + 1) as u32;
+            let start = predecessor_offsets[block] as usize;
+            let end = predecessor_offsets[block + 1] as usize;
+            let mut common = UNSET;
+            for &pred in &predecessors[start..end] {
+                let pred_rank = pred + 1;
+                if immediate[pred_rank as usize] == UNSET {
+                    continue;
+                }
+                common = if common == UNSET {
+                    pred_rank
+                } else {
+                    intersect(common, pred_rank, &immediate)
+                };
+            }
+            if common != UNSET && common >= position {
+                return None;
+            }
+            if immediate[position as usize] != common {
+                immediate[position as usize] = common;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if immediate.contains(&UNSET) {
+        return None;
+    }
+    Some(dominance_forest_from_immediate_identity(&immediate))
+}
+
 /// Compute traversal intervals for the same prepared graph as [`immediate_dominators`].
 pub fn dominance_forest(
     predecessors: &[Vec<usize>],
@@ -282,5 +391,57 @@ mod tests {
         assert!(dominance_forest(&[vec![0]], &[0], &[false]).is_none());
         assert!(dominance_forest(&[vec![], vec![0]], &[0, 0], &[true, false]).is_none());
         assert!(dominance_forest(&[vec![], vec![0]], &[1, 0], &[true, false]).is_none());
+        assert!(dominance_forest_rpo_u32_csr(&[], &[], 0).is_none());
+        assert!(
+            dominance_forest_rpo_u32_csr(&[0], &[], 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(dominance_forest_rpo_u32_csr(&[0, 2, 1], &[0, 0], 2).is_none());
+        assert!(dominance_forest_rpo_u32_csr(&[0, 0, 1], &[2], 2).is_none());
+        assert!(dominance_forest_rpo_u32_csr(&[0, 0, 1], &[1], 2).is_none());
+        assert!(dominance_forest_rpo_u32_csr(&[0, 0, 0], &[], 2).is_none());
+    }
+
+    #[test]
+    fn rpo_u32_csr_matches_dominance_forest_past_64_blocks() {
+        // 72-block chain with diamond branches and loop back-edges, already in RPO 0..72.
+        let count = 72usize;
+        let mut pred_vecs = vec![Vec::new(); count];
+        for (block, preds) in pred_vecs.iter_mut().enumerate().skip(1) {
+            if block == 71 {
+                preds.push(69);
+                preds.push(70);
+            } else if block == 70 {
+                preds.push(68);
+            } else {
+                preds.push(block - 1);
+            }
+            if block % 10 == 0 && block + 3 < 70 {
+                // Loop back-edge from block + 3 -> block (higher RPO -> lower RPO).
+                preds.push(block + 3);
+            }
+        }
+        let mut offsets = Vec::with_capacity(count + 1);
+        let mut flat = Vec::new();
+        offsets.push(0u32);
+        for preds in &pred_vecs {
+            flat.extend(preds.iter().map(|&p| p as u32));
+            offsets.push(flat.len() as u32);
+        }
+        let ordered: Vec<usize> = (0..count).collect();
+        let mut roots = vec![false; count];
+        roots[0] = true;
+        let reference = dominance_forest(&pred_vecs, &ordered, &roots).unwrap();
+        let fast = dominance_forest_rpo_u32_csr(&offsets, &flat, count).unwrap();
+        assert_eq!(reference.len(), fast.len());
+        for (a, b) in reference.iter().zip(&fast) {
+            assert_eq!(a.immediate_dominator(), b.immediate_dominator());
+            assert_eq!(a.traversal_start(), b.traversal_start());
+            assert_eq!(a.depth(), b.depth());
+        }
+        assert_eq!(fast[71].immediate_dominator(), Some(68));
+        assert!(fast[68].dominates(&fast[71]));
+        assert!(!fast[69].dominates(&fast[71]));
     }
 }
