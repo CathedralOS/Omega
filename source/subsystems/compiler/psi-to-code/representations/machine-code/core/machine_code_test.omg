@@ -10,6 +10,7 @@ use layout/layout_requirements.omg as lr;
 use layout/relaxation_policy.omg as rp;
 use storage_frames.omg as sf;
 use layout/text_section.omg as ts;
+use machine_code_core_entrypoints.omg as mcc_ep;
 
 public data MachineCodeTestBufs {
     template: [u8; 8];
@@ -891,4 +892,67 @@ public machine test_calls_and_boundary_contracts(
     require_true(!|sf|::validate_frame_unwind(48u64, 0u64, 48u64, @bufs.restores[0u64..1u64], 2u64));
     let bad_rules: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(|rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[0u64..1u64], 2u64, |rp|::ARCH_X86_64);
     require_true(bad_rules.status == |rp|::LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION);
+}
+
+public machine test_wired_all_machine_code_core_entrypoints(
+    bufs: @mutable MachineCodeTestBufs
+)
+    satisfies MachineCodeCoreTests::run
+    crashes? Trap
+{
+    let prov: |bnd|::OptProviderExecutionRecord = |mcc_ep|::mcc_provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    require_true(prov.found);
+    require_true(|mcc_ep|::mcc_structural_arg_has_direct_placement(|cl|::STRUCT_ARG_PLACEMENT));
+    require_true(!|mcc_ep|::mcc_structural_arg_has_direct_placement(|cl|::STRUCT_ARG_BLOCK_PARAMETER));
+    let fg: |be|::FieldGeometry = |mcc_ep|::mcc_branch_field_geometry(|be|::FIELD_RELATIVE32);
+    require_true(fg.width == 4u64);
+    let img_ok: |enc|::OptImageAddressFields = |mcc_ep|::mcc_image_address_fields_shifted(
+        |enc|::ImageAddressFields {
+            kind: |enc|::IMG_ADDR_X86_64_REL32,
+            offset_a: 8u64,
+            offset_b: 16u64
+        },
+        4u64
+    );
+    require_true(img_ok.found);
+    mutable d1: [u8; 32];
+    mutable d2: [u8; 32];
+    d1[0u64] = 9u8;
+    d2[0u64] = 9u8;
+    require_true(|mcc_ep|::mcc_digest32_eq(@d1, @d2));
+    d2[0u64] = 10u8;
+    require_true(!|mcc_ep|::mcc_digest32_eq(@d1, @d2));
+    let exit_enc: |er|::ExitInstructionEncoding = |mcc_ep|::mcc_exit_instruction_encoding_from_row(0u8, 0u8, 1u16, 2u32, false, 0u32, 4u16, 0u32);
+    require_true(exit_enc.code_len == 4u16);
+    let frags: [|frg|::FunctionFragment; 1] = [|frg|::FunctionFragment { machine: 77u64, has_attachment: false, attachment: 0u64, byte_count: 16u64, bytes: |lay|::SliceRange { start: 0u64, end: 16u64 }, blocks: |lay|::SliceRange { start: 0u64, end: 1u64 } }];
+    let fidx: |lay|::OptIndex = |mcc_ep|::mcc_fragment_plan_function(@frags[..], 77u64);
+    require_true(fidx.found && fidx.index == 0u64);
+    require_true(|mcc_ep|::mcc_range_valid(|lay|::SliceRange { start: 2u64, end: 6u64 }, 8u64));
+    require_true(!|mcc_ep|::mcc_range_valid(|lay|::SliceRange { start: 6u64, end: 10u64 }, 8u64));
+    let callee: |lay|::OptIndex = |mcc_ep|::mcc_layout_row_machine_callee(|lr|::EncodedLayoutRow {
+        id: 1u32,
+        op_kind: |lr|::OP_CALL,
+        has_callee: true,
+        callee_or_boundary: 99u64,
+        ordinal: 0u32
+    });
+    require_true(callee.found && callee.index == 99u64);
+    bufs.opts[0u64] = |rp|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
+    let rules: |rp|::SelectedLayoutRules = |mcc_ep|::mcc_select_layout_rules(
+        |rp|::PHASE_FUNCTION_RELATIVE_LAYOUT,
+        @bufs.opts[0u64..1u64],
+        1u64,
+        |rp|::ARCH_X86_64
+    );
+    require_true(rules.status == |rp|::LAYOUT_CAT_OK && rules.elide_fallthrough_jumps);
+    bufs.text_funcs[0u64] = |ts|::PlacedFunctionFragment {
+        source_function_index: 0u64,
+        machine: 88u64,
+        section_offset: 0u64,
+        byte_count: 16u64,
+        blocks: |lay|::SliceRange { start: 0u64, end: 1u64 }
+    };
+    let tidx: |lay|::OptIndex = |mcc_ep|::mcc_text_section_function(@bufs.text_funcs[0u64..1u64], 88u64);
+    require_true(tidx.found && tidx.index == 0u64);
+    require_true(|mcc_ep|::mcc_local_slot_reserved_size_bytes(8u32, 16u16, 8u16) == 16u64);
 }

@@ -1,0 +1,110 @@
+// Package facade wiring all 12 canonical `machine_code_core` modules:
+// `boundary`, `calls`, `encoding/{branch_encoding, encoding_records, import_code}`,
+// `exit_requirements`, `fragments`, `layout/{layout, layout_requirements,
+// relaxation_policy, text_section}`, and `storage_frames`.
+
+use boundary.omg as bnd;
+use calls.omg as cl;
+use encoding/branch_encoding.omg as be;
+use encoding/encoding_records.omg as enc;
+use encoding/import_code.omg as imp;
+use exit_requirements.omg as er;
+use fragments.omg as frg;
+use layout/layout.omg as lay;
+use layout/layout_requirements.omg as lr;
+use layout/relaxation_policy.omg as rp;
+use layout/text_section.omg as ts;
+use storage_frames.omg as sf;
+
+public machine mcc_provider_execution_record_new(
+    plan_id: u64,
+    exec_id: u64,
+    exec_fp: u64,
+    root_id: u64,
+    contract_fp: u64
+) -> |bnd|::OptProviderExecutionRecord {
+    |bnd|::provider_execution_record_new(plan_id, exec_id, exec_fp, root_id, contract_fp)
+}
+
+public machine mcc_structural_arg_has_direct_placement(
+    kind: u8
+) -> bool {
+    |cl|::structural_arg_has_direct_placement(kind)
+}
+
+public machine mcc_branch_field_geometry(
+    field: u8
+) -> |be|::FieldGeometry {
+    |be|::field_geometry(field)
+}
+
+public machine mcc_image_address_fields_shifted(
+    fields: |enc|::ImageAddressFields,
+    by: u64
+) -> |enc|::OptImageAddressFields {
+    |enc|::image_address_fields_shifted(fields, by)
+}
+
+public machine mcc_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |imp|::digest32_eq(a, b)
+}
+
+public machine mcc_exit_instruction_encoding_from_row(
+    state_tag: u8,
+    disp_tag: u8,
+    alt_family: u16,
+    alt_variant: u32,
+    has_address: bool,
+    code_start: u32,
+    code_len: u16,
+    footprint_handle: u32
+) -> |er|::ExitInstructionEncoding {
+    |er|::exit_instruction_encoding_from_row(state_tag, disp_tag, alt_family, alt_variant, has_address, code_start, code_len, footprint_handle)
+}
+
+public machine mcc_fragment_plan_function(
+    functions: @[|frg|::FunctionFragment],
+    machine_id: u64
+) -> |lay|::OptIndex {
+    |frg|::fragment_plan_function(functions, machine_id)
+}
+
+public machine mcc_range_valid(
+    r: |lay|::SliceRange,
+    pool_len: u64
+) -> bool {
+    |lay|::range_valid(r, pool_len)
+}
+
+public machine mcc_layout_row_machine_callee(
+    row: |lr|::EncodedLayoutRow
+) -> |lay|::OptIndex {
+    |lr|::layout_row_machine_callee(row)
+}
+
+public machine mcc_select_layout_rules(
+    phase: u8,
+    opts: @[u16],
+    len: u64,
+    arch: u8
+) -> |rp|::SelectedLayoutRules {
+    |rp|::select_layout_rules(phase, opts, len, arch)
+}
+
+public machine mcc_text_section_function(
+    functions: @[|ts|::PlacedFunctionFragment],
+    machine_id: u64
+) -> |lay|::OptIndex {
+    |ts|::text_section_function(functions, machine_id)
+}
+
+public machine mcc_local_slot_reserved_size_bytes(
+    size_bytes: u32,
+    alignment_bytes: u16,
+    abi_alignment_bytes: u16
+) -> u64 {
+    |sf|::local_slot_reserved_size_bytes(size_bytes, alignment_bytes, abi_alignment_bytes)
+}
