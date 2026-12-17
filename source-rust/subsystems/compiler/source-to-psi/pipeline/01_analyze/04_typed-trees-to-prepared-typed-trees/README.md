@@ -11,7 +11,14 @@ specializations, unresolved fields and unsupported shapes.
 Generic calls that initialize a constant have no enclosing machine. Stage 04
 walks the entire initializer and records each call's specialization by
 expression slot. Two calls inside an array can use distinct static arguments
-even if they name the same imported machine.
+even if they name the same imported machine. A machine passed as an argument
+also belongs to the initializer's reachable declarations.
+
+Before product lowering, the driver runs deferred initializers through the
+checked Psi evaluator. Each settled value is available to later initializers.
+Stage 04 then completes any remaining constants that depend on those values,
+including arrays made of generated rows. Integer fields of aggregate results retain the
+Build integer carrier until Stage 05 applies each field's declared type.
 
 Specialization reports invalid static arguments at the call site. Any request it
 cannot handle stays on the owning declaration for lowering to report if the

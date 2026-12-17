@@ -106,9 +106,10 @@ pub fn prepare_constants_from_side_tables(
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
 ) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
-    let mut requests = Vec::new();
+    let mut settled_calls = false;
+    let mut pending_values = false;
     for &item_handle in &syntax.roots.items {
-        let Item::Const(_) = syntax.items.item(item_handle) else {
+        let Item::Const(constant) = syntax.items.item(item_handle) else {
             continue;
         };
         let Some(symbol) = resolved.item_symbol(dense_index, item_handle) else {
@@ -121,17 +122,44 @@ pub fn prepare_constants_from_side_tables(
         // The initializer is the checked caller. Seed its compilation from
         // a prepared callee, and let lowering root all of its applications.
         let Some(entry_specialization) = prepared.initializer_callees(symbol_id).next() else {
+            pending_values = true;
             continue;
         };
-        requests.push(SideTableExecutionRequest::Initializer {
+        let request = SideTableExecutionRequest::Initializer {
             symbol_id,
             item_handle,
             entry_specialization,
-        });
+        };
+        // Publish each checked value before lowering the next initializer.
+        // A later table can index this one without executing its builder at
+        // every lookup and charging that work again to the later invocation.
+        if let Err(mut diagnostics) =
+            settle_side_table_demands(syntax, dense_index, resolved, typed, prepared, &[request])
+        {
+            for diagnostic in &mut diagnostics {
+                diagnostic
+                    .source_span
+                    .get_or_insert(constant.name.source_span());
+                diagnostic.message.insert_str(
+                    0,
+                    &format!(
+                        "while evaluating constant `{}`, ",
+                        constant.name.as_str(syntax)
+                    ),
+                );
+            }
+            return Err(diagnostics);
+        }
+        settled_calls = true;
     }
-
-    if !requests.is_empty() {
-        settle_side_table_demands(syntax, dense_index, resolved, typed, prepared, &requests)?;
+    if settled_calls && pending_values {
+        typed_trees_to_prepared_typed_trees::complete_dependent_constants(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+        );
     }
 
     let context = SideTableContext {

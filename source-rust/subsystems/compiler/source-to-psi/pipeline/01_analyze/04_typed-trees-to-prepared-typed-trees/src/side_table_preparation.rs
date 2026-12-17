@@ -327,9 +327,31 @@ pub fn prepare_syntax_side_table_with_adapters(
         if explicit_static_args.len() != callee_template.generic_param_count {
             return;
         }
+        let record_call = |prepared: &mut PreparedSideTable, callee| {
+            prepared.record_initializer_call(constant_symbol, slot, callee);
+            let offset = usize::from(call.receiver.is_valid() && !call.target_is_static);
+            for (position, &argument) in syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .iter()
+                .enumerate()
+            {
+                if let ExpressionNode::Name { .. } = syntax.expressions.expression(argument)
+                    && let Some(symbol) = resolved.expression_symbol(dense_index, argument)
+                    && let Some(target) = prepared.find_monomorphic_specialization(symbol.raw())
+                {
+                    prepared.record_initializer_callback(
+                        constant_symbol,
+                        callee,
+                        offset + position,
+                        target,
+                    );
+                }
+            }
+        };
         if explicit_static_args.is_empty() {
             if let Some(target) = prepared.find_monomorphic_specialization(callee_symbol_id) {
-                prepared.record_initializer_call(constant_symbol, slot, target);
+                record_call(&mut prepared, target);
             }
             return;
         }
@@ -359,7 +381,7 @@ pub fn prepare_syntax_side_table_with_adapters(
                 0,
                 0,
             ) {
-                prepared.record_initializer_call(constant_symbol, slot, spec_id);
+                record_call(&mut prepared, spec_id);
                 if prepared.specialization_count() > existing_count {
                     worklist.push(spec_id);
                 }
@@ -2211,6 +2233,34 @@ fn simple_expr_name(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Optio
 // =============================================================================
 // Pass 2: Compile-time constant evaluation
 // =============================================================================
+
+/// Calls can supply elements of a previously unfinished aggregate. Reopen
+/// only declarations still missing a value, preserving evaluated helpers,
+/// folded subexpressions and the ordinary cycle and arithmetic checks.
+pub fn complete_dependent_constants(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+) {
+    let mut index = DeclarationIndex::default();
+    for &item in &syntax.roots.items {
+        if let Item::Const(constant) = syntax.items.item(item)
+            && let Some(symbol) = resolved.item_symbol(dense_index, item)
+        {
+            index.consts.push(ConstDeclRecord {
+                symbol_id: symbol.raw(),
+                initializer: constant.value(),
+            });
+            if prepared.symbol_const_id(symbol.raw()).is_none() {
+                prepared.set_const_eval_state(symbol.raw(), ConstEvalState::Unvisited);
+            }
+        }
+    }
+    index.consts.sort_unstable_by_key(|record| record.symbol_id);
+    evaluate_all_constants(syntax, dense_index, resolved, typed, &index, prepared);
+}
 
 fn evaluate_all_constants(
     syntax: &SyntaxTrees,

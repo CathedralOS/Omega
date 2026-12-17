@@ -1,0 +1,61 @@
+machine build_table(
+    seed: u64
+) -> [u64; 8]
+    requires seed <= 7u64
+{
+    mutable table: [u64; 8];
+    fill(@mutable table, seed, 8u64);
+    table
+
+    machine fill(
+        table: @mutable [u64; 8],
+        seed: u64,
+        remaining: u64
+    )
+        requires remaining <= 8u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let index: u64 = 8u64 - remaining;
+                table[index] = match index {
+                    0u64 -> 0xffffffffffffffffu64,
+                    7u64 -> 0x8000000000000000u64,
+                    _ -> index ^ seed
+                };
+                fill(table, seed, remaining - 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+const TABLE: [u64; 8] = build_table(7u64);
+const TABLES: [[u64; 8]; 2] = [TABLE, TABLE];
+
+data Transform = machine(value: i64) -> i64 reaches none;
+
+machine negative(
+    value: i64
+) -> i64 {
+    0i64 -% value
+}
+
+machine signed_pair(
+    transform: Transform
+) -> [i64; 2] {
+    [transform(1i64), 2i64]
+}
+
+const SIGNED: [i64; 2] = signed_pair(negative);
+
+machine read(
+    index: u64
+) -> u64 {
+    TABLES[0u64][index & 7u64]
+}
+
+machine main(
+) -> bool {
+    read(0u64) == 0xffffffffffffffffu64 && read(5u64) == 2u64 && read(7u64) == 0x8000000000000000u64 && SIGNED[0] == -1i64
+}
