@@ -430,7 +430,31 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let lex: OmegaExpressionSyntax = self.parser.expressions[left_expr];
         transition lex.kind {
             OmegaExpressionKind::Binary -> diff_pair_left_op(self.parser.binary_expressions[lex.payload0], right_expr, acc_offset, lit_kind)
+            OmegaExpressionKind::Path -> sum_pair_slots(
+                self.rank_param_slot(source, state, left_expr),
+                self.rank_param_slot(source, state, right_expr),
+                acc_offset, lit_kind)
             _ -> unsupported()
+        }
+    }
+    machine sum_pair_slots(a_slot: i32, b_slot: i32, acc_offset: i32, lit_kind: i32) {
+        transition (a_slot >= 0) && (b_slot >= 0) {
+            true -> sum_pair_types(a_slot, b_slot, self.parameter_type(source, a_slot),
+                self.parameter_type(source, b_slot), acc_offset, lit_kind)
+            _ -> unsupported()
+        }
+    }
+    machine sum_pair_types(a_slot: i32, b_slot: i32, akind: i32, bkind: i32, acc_offset: i32, lit_kind: i32) {
+        transition (akind == bkind) && (omega_unsigned_width(akind) > 0) &&
+            ((lit_kind == 0) || (lit_kind == akind)) {
+            true -> sum_pair_commit(a_slot, b_slot, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine sum_pair_commit(a_slot: i32, b_slot: i32, acc_offset: i32) {
+        transition a_slot == b_slot {
+            true -> remember(a_slot, 0, -1, 2, acc_offset)
+            _ -> remember(a_slot, 16, b_slot, 1, acc_offset)
         }
     }
     machine diff_pair_left_op(lrow: OmegaBinaryExpressionSyntax, right_expr: i32, acc_offset: i32, lit_kind: i32) {
@@ -1183,7 +1207,26 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             13 -> check_slice_len_rank(scale, offset)
             14 -> check_weighted_pair_field(slot, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], scale, offset)
             15 -> check_sub_slice(slot, kind, limit, scale, offset)
+            16 -> check_sum_pair(slot, limit, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine check_sum_pair(slot: i32, b_slot: i32, offset: i32) {
+        let pkind: i32 = self.parameter_types[slot];
+        let half_max: i32 = self.max_linear_rank_base(omega_unsigned_width(pkind), 2, offset);
+        transition (b_slot >= 0) && (offset >= 0) && (offset <= 65535) && (half_max >= 0) &&
+            (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, half_max, -1, 0) == 1) &&
+            (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, half_max, -1, 0) == 1) {
+            true -> return 1
+            _ -> check_sum_pair_u64(slot, b_slot, offset, pkind)
+        }
+    }
+    machine check_sum_pair_u64(slot: i32, b_slot: i32, offset: i32, pkind: i32) {
+        transition (omega_unsigned_width(pkind) == 64) && (offset >= 0) && (offset <= 65535) &&
+            (omega_word_upper_at_most_small(self.entry_word_upper(state, slot, 0, -1), 1073741823) == 1) &&
+            (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823) == 1) {
+            true -> return 1
+            _ -> reject()
         }
     }
     machine check_slice_len_rank(scale: i32, offset: i32) {
@@ -1662,7 +1705,65 @@ machine OmegaScalarCompiler::base_rank_change(
         15 -> sub_slice(arg_value, entry_slot, self.rank_limits[caller],
             self.rank_limit_offsets[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
+        16 -> sum_pair(entry_slot, self.rank_limits[caller],
+            self.rank_limits[target] - self.state_first_parameter(target))
         _ -> return OmegaRankChange::Unknown
+    }
+    machine sum_pair(caller_a: i32, caller_b: i32, target_b_offset: i32) {
+        transition (caller_b >= 0) && (target_b_offset >= 0) && (target_b_offset < count) &&
+            (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
+            true -> sum_pair_eval(caller_a, caller_b, self.parser.call_arguments[first + target_b_offset])
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sum_pair_eval(caller_a: i32, caller_b: i32, b_actual: i32) {
+        transition true {
+            true -> sum_pair_combine(caller_a, caller_b, b_actual,
+                self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0),
+                self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, caller_b, 0))
+        }
+    }
+    machine sum_pair_combine(caller_a: i32, caller_b: i32, b_actual: i32,
+        a_change: OmegaRankChange, b_change: OmegaRankChange) {
+        transition a_change {
+            OmegaRankChange::Strict -> sum_pair_b_le(caller_b, b_actual, b_change)
+            OmegaRankChange::Equal -> sum_pair_b_eq(b_change)
+            _ -> sum_pair_b_strict(caller_a, b_change)
+        }
+    }
+    machine sum_pair_b_le(caller_b: i32, b_actual: i32, b_change: OmegaRankChange) {
+        transition b_change {
+            OmegaRankChange::Strict -> return OmegaRankChange::Strict
+            OmegaRankChange::Equal -> return OmegaRankChange::Strict
+            _ -> sum_pair_noninc(caller_b, self.immutable_value_source(b_actual))
+        }
+    }
+    machine sum_pair_b_eq(b_change: OmegaRankChange) {
+        transition b_change {
+            OmegaRankChange::Strict -> return OmegaRankChange::Strict
+            OmegaRankChange::Equal -> return OmegaRankChange::Equal
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sum_pair_b_strict(caller_a: i32, b_change: OmegaRankChange) {
+        transition b_change {
+            OmegaRankChange::Strict -> sum_pair_noninc(caller_a, self.immutable_value_source(actual))
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sum_pair_noninc(slot: i32, val: i32) {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::Place -> sum_pair_place_le(slot, val)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine sum_pair_place_le(slot: i32, val: i32) {
+        transition (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[val], self.place_offsets[val],
+                slot, 0, guard, truth, 0) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
     }
     machine sub_slice(value: i32, current: i32, caller_slice: i32, shift: i32, target_slice_offset: i32) {
         transition (caller_slice >= 0) && (shift >= 1) && (self.rank_limit_offsets[target] == shift) &&

@@ -36,6 +36,7 @@ machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], s
         transition operator {
             OmegaBinaryOperatorKind::Less -> save(slot, offset, term, OmegaSumRelation::Strict)
             OmegaBinaryOperatorKind::LessEqual -> save(slot, offset, term, OmegaSumRelation::AtMost)
+            OmegaBinaryOperatorKind::Equal -> save(slot, offset, term, OmegaSumRelation::Equal)
             _ -> unsupported()
         }
     }
@@ -971,7 +972,8 @@ machine OmegaScalarCompiler::slice_term_zero_addend_subrange(
     }
     machine check_param(arg: i32) {
         return (arg >= 0) &&
-            (((self.interval_literal(sub.start) == 0) && (strict == 0) && (self.same_unsigned_value(arg, sub.end) == 1)) ||
+            ((((sub.start < 0) || (self.interval_literal(sub.start) == 0)) &&
+              (sub.end >= 0) && (strict == 0) && (self.same_unsigned_value(arg, sub.end) == 1)) ||
              (self.prove_actual_slice_index(source, state, before, arg, slice_expr, guard, truth, strict) == 1));
     }
 }

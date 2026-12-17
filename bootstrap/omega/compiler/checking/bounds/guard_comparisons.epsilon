@@ -943,43 +943,70 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
         }
     }
     machine call_slice_origin(u: i32, state: i32, next_strength: i32) {
-        transition (state >= 0) && (right_offset == 8) &&
-            ((self.immutable_slice_length_cell(state, right, 8, -1) == 1) ||
-             ((right >= 65536) && (right < 81920) &&
-              (self.parser.local_data_statements[right - 65536].is_mutable == 0) &&
-              (omega_slice_element(self.view_cell_type(right)) > 0))) {
-            true -> call_slice_kind(self.immutable_value_source(u), next_strength)
+        transition (state >= 0) &&
+            (((right_offset == 8) &&
+              ((self.immutable_slice_length_cell(state, right, 8, -1) == 1) ||
+               ((right >= 65536) && (right < 81920) &&
+                (self.parser.local_data_statements[right - 65536].is_mutable == 0) &&
+                (omega_slice_element(self.view_cell_type(right)) > 0)))) ||
+             ((right_offset == 0) && (self.stable_predicate(state, u) == 1))) {
+            true -> call_slice_kind(state, self.immutable_value_source(u), next_strength)
             _ -> return 0
         }
     }
-    machine call_slice_kind(origin: i32, next_strength: i32) {
+    machine call_slice_kind(state: i32, origin: i32, next_strength: i32) {
         transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::Call -> call_slice_callee(self.value_payloads[origin],
+            OmegaCheckedValueKind::Call -> call_slice_callee(state, self.value_payloads[origin],
                 self.parser.call_expressions[self.parser.expressions[origin].payload0], next_strength)
-            OmegaCheckedValueKind::MatchExpr -> return self.match_expr_at_slice_length_direct(
+            OmegaCheckedValueKind::MatchExpr -> call_match_slice(origin, next_strength)
+            _ -> return 0
+        }
+    }
+    machine call_match_slice(origin: i32, next_strength: i32) {
+        transition right_offset == 8 {
+            true -> return self.match_expr_at_slice_length_direct(
                 self.value_states[origin], self.parser.expressions[origin], right, next_strength)
             _ -> return 0
         }
     }
-    machine call_slice_callee(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32) {
+    machine call_slice_callee(state: i32, callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
-            true -> call_slice_scan(callee, crow, next_strength, 0)
+            true -> call_slice_dispatch(state, callee, crow, next_strength)
             _ -> return 0
         }
     }
-    machine call_slice_scan(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32) {
+    machine call_slice_dispatch(state: i32, callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32) {
+        transition right_offset == 8 {
+            true -> call_slice_scan(state, callee, crow, next_strength, 0)
+            _ -> call_slice_param(state, callee, crow, next_strength, self.result_param_upper[callee])
+        }
+    }
+    machine call_slice_scan(state: i32, callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
-            true -> call_slice_check(callee, crow, next_strength, offset,
+            true -> call_slice_check(state, callee, crow, next_strength, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> call_slice_param(state, callee, crow, next_strength, self.result_param_upper[callee])
+        }
+    }
+    machine call_slice_param(state: i32, callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, param_off: i32) {
+        transition (param_off >= 0) && (param_off < crow.argument_count) &&
+            (self.result_param_strict[callee] >= next_strength) {
+            true -> call_slice_param_arg(state, self.parser.call_arguments[crow.first_argument + param_off])
             _ -> return 0
         }
     }
-    machine call_slice_check(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32, b: OmegaResultFieldBound) {
+    machine call_slice_param_arg(state: i32, arg: i32) {
+        transition right_offset == 8 {
+            true -> return self.slice_length_operand(arg, right)
+            _ -> return (self.stable_predicate(state, arg) == 1) && (self.ordered_right_read(arg, right, 0) == 1)
+        }
+    }
+    machine call_slice_check(state: i32, callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= next_strength) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], right) == 1) {
             true -> return 1
-            _ -> call_slice_scan(callee, crow, next_strength, offset + 1)
+            _ -> call_slice_scan(state, callee, crow, next_strength, offset + 1)
         }
     }
 }
@@ -2738,8 +2765,10 @@ machine OmegaScalarCompiler::guard_sum_at_length(
     }
     machine diff_resolved(row: OmegaBinaryExpressionSyntax, base_strict: i32) {
         let m: i32 = self.interval_literal(row.right);
+        let ms: i32 = self.interval_literal(subject);
         let gap: i32 = (strength == 1) && (base_strict == 0);
-        transition (m >= 0) && (m >= gap) && (self.match_diff_offset(index, subject, m - gap) == 1) {
+        transition ((m >= 0) && (m >= gap) && (self.match_diff_offset(index, subject, m - gap) == 1)) ||
+            ((ms >= 0) && (ms >= gap) && (self.match_diff_offset(index, row.right, ms - gap) == 1)) {
             true -> return 1
             _ -> symbolic_sum(row, base_strict)
         }
