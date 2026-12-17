@@ -42,7 +42,7 @@ const BUILD_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Build];
 const PRODUCT_AND_BUILD: &[DependencyPurpose] =
     &[DependencyPurpose::Product, DependencyPurpose::Build];
 const IN_PENDING_MASK: u8 = 0x80;
-const UNRESOLVED_TARGET: usize = usize::MAX;
+const UNRESOLVED_TARGET: u32 = u32::MAX;
 
 pub(crate) const fn purposes_for_mask(mask: u8) -> &'static [DependencyPurpose] {
     match mask {
@@ -58,19 +58,23 @@ pub(crate) fn derive_purpose_masks(
 ) -> Result<Vec<u8>, PackageOccurrenceRosterError> {
     let packages = source.packages();
     let requests = source.dependency_requests();
+    if packages.len() >= UNRESOLVED_TARGET as usize || requests.len() > u32::MAX as usize {
+        return Err(PackageOccurrenceRosterError::AllocationFailed);
+    }
     let mut purposes = Vec::new();
     crate::reserve!(purposes, packages.len(), PackageOccurrenceRosterError);
     purposes.resize(packages.len(), 0u8);
-    let position = |key: &PackageKey| {
+    let position = |key: &PackageKey| -> Result<u32, PackageOccurrenceRosterError> {
         crate::resolution::graph::ResolvedSourceIdentity::index_in(packages, key)
+            .map(|index| index as u32)
             .ok_or(PackageOccurrenceRosterError::UnknownPackage)
     };
     let root = position(source.root().selected().key())?;
-    purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
+    purposes[root as usize] = purpose_mask_bit(DependencyPurpose::Product);
     if !requests.is_empty() {
         // Both `packages` and `requests` are sorted by requester `PackageKey`;
         // build per-package edge ranges in one O(V + E) lockstep pass.
-        let mut edge_ranges = Vec::new();
+        let mut edge_ranges: Vec<(u32, u32)> = Vec::new();
         crate::reserve!(edge_ranges, packages.len(), PackageOccurrenceRosterError);
         let mut request_cursor = 0usize;
         for package in packages {
@@ -80,27 +84,30 @@ pub(crate) fn derive_purpose_masks(
             {
                 request_cursor += 1;
             }
-            let start = request_cursor;
+            let start = request_cursor as u32;
             while request_cursor < requests.len()
                 && requests[request_cursor].requester() == package_key
             {
                 request_cursor += 1;
             }
-            edge_ranges.push((start, request_cursor));
+            edge_ranges.push((start, request_cursor as u32));
         }
 
-        let mut edge_targets = Vec::new();
+        let mut edge_targets: Vec<u32> = Vec::new();
         crate::reserve!(edge_targets, requests.len(), PackageOccurrenceRosterError);
         edge_targets.resize(requests.len(), UNRESOLVED_TARGET);
 
-        let mut pending = Vec::new();
+        let mut pending: Vec<u32> = Vec::new();
         crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
-        purposes[root] |= IN_PENDING_MASK;
+        purposes[root as usize] |= IN_PENDING_MASK;
         pending.push(root);
-        while let Some(requester) = pending.pop() {
+        while let Some(requester_u32) = pending.pop() {
+            let requester = requester_u32 as usize;
             purposes[requester] &= !IN_PENDING_MASK;
             let requester_mask = purposes[requester];
-            let (start, end) = edge_ranges[requester];
+            let (start_u32, end_u32) = edge_ranges[requester];
+            let start = start_u32 as usize;
+            let end = end_u32 as usize;
             for (edge_index, request) in requests[start..end].iter().enumerate() {
                 let global_edge_index = start + edge_index;
                 let contribution = if request.purpose().is_product() {
@@ -108,16 +115,17 @@ pub(crate) fn derive_purpose_masks(
                 } else {
                     purpose_mask_bit(DependencyPurpose::Build)
                 };
-                let mut selected = edge_targets[global_edge_index];
-                if selected == UNRESOLVED_TARGET {
-                    selected = position(request.selected().key())?;
-                    edge_targets[global_edge_index] = selected;
+                let mut selected_u32 = edge_targets[global_edge_index];
+                if selected_u32 == UNRESOLVED_TARGET {
+                    selected_u32 = position(request.selected().key())?;
+                    edge_targets[global_edge_index] = selected_u32;
                 }
+                let selected = selected_u32 as usize;
                 if purposes[selected] & contribution != contribution {
                     purposes[selected] |= contribution;
                     if purposes[selected] & IN_PENDING_MASK == 0 {
                         purposes[selected] |= IN_PENDING_MASK;
-                        pending.push(selected);
+                        pending.push(selected_u32);
                     }
                 }
             }
