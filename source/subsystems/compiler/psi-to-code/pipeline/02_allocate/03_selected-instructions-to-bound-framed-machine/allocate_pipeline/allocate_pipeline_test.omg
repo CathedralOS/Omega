@@ -970,3 +970,25 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
         }
     }
 }
+
+public machine test_call_result_words_interfere_and_reach_return(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.vreg_count = 6;
+    bufs.selected.instructions[1].high_result_vreg = 5;
+    bufs.selected.terminators[0].high_result_vreg = 5;
+    let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(valid == |bound_ir|::ALLOC_OK);
+    let call: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1];
+    let term: |bound_ir|::BoundTerminatorEntry = bufs.bound.terminators[0];
+    require_ok(call.high_result.present && term.high_result.present);
+    require_ok(call.high_result.preg != call.destination_preg);
+    require_ok(term.condition_preg == call.destination_preg && term.high_result.preg == call.high_result.preg);
+    bufs.selected.instructions[1].high_result_vreg = 4;
+    bufs.selected.terminators[0].high_result_vreg = 4;
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
+}

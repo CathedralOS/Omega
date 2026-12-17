@@ -5696,3 +5696,94 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         }
     }
 }
+
+public machine test_direct_result_pair_swaps_and_spills(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[0].destination_preg = 2;
+    bufs.bound.instructions[0].high_result = |bound_ir|::ResultHome { present: true, preg: 0, .. };
+    bufs.bound.terminators[1].condition_preg = 2;
+    bufs.bound.terminators[1].high_result = |bound_ir|::ResultHome { present: true, preg: 0, .. };
+    let x64: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64.admitted);
+    let x: u64 = bufs.workspace.state.call_patch_offsets[0] +| 4;
+    // mov r11,rax / mov rax,rdx / mov rdx,r11
+    let x_swap: [u8; 9] = [0x49, 0x89, 0xc3, 0x48, 0x89, 0xd0, 0x4c, 0x89, 0xda];
+    require_ok(matches(@bufs.workspace.text_bytes[..], x, @x_swap[..], 0));
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instructions[0].destination_preg = 1;
+    bufs.bound.instructions[0].high_result = |bound_ir|::ResultHome { present: true, preg: 0, .. };
+    bufs.bound.terminators[1].condition_preg = 1;
+    bufs.bound.terminators[1].high_result = |bound_ir|::ResultHome { present: true, preg: 0, .. };
+    let arm: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm.admitted);
+    let a: u64 = bufs.workspace.state.call_patch_offsets[0] +| 4;
+    // mov x15,x0 / mov x0,x1 / mov x1,x15
+    let a_swap: [u8; 12] = [
+        0xef,
+        0x03,
+        0x00,
+        0xaa,
+        0xe0,
+        0x03,
+        0x01,
+        0xaa,
+        0xe1,
+        0x03,
+        0x0f,
+        0xaa
+    ];
+    require_ok(matches(@bufs.workspace.text_bytes[..], a, @a_swap[..], 0));
+    bufs.bound.instructions[0].high_result = |bound_ir|::ResultHome {
+        present: true,
+        preg: |bound_ir|::PHYS_REG_NONE,
+        spill_slot: 1
+    };
+    bufs.bound.functions[0].spill_slot_count = 1;
+    let spilled: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(spilled.admitted);
+    bufs.bound.instructions[0].high_result.spill_slot = 2;
+    let bad: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad.admitted);
+
+    machine matches(
+        text: @[u8],
+        start: u64,
+        expected: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= expected.length
+        terminates by expected.length - index
+    {
+        let at: u64 = start +| index;
+        transition {
+            index == expected.length -> true,
+            at >= text.length || text[at] != expected[index] -> false,
+            _ -> matches(text, start, expected, index + 1)
+        }
+    }
+}

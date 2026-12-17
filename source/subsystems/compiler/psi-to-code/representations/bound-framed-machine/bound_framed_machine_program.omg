@@ -118,6 +118,14 @@ public data CallArgument [copy] {
     spill_slot: u16;
 }
 
+// The upper word of a direct integer aggregate has an independent
+// allocation. Physical register zero is valid, so presence is explicit.
+public data ResultHome [copy] {
+    present: bool;
+    preg: u8;
+    spill_slot: u16;
+}
+
 public data BoundInstructionEntry [copy] {
     opcode: u8;
     trapping: TrappingInteger;
@@ -125,6 +133,7 @@ public data BoundInstructionEntry [copy] {
     word_extension: |arithmetic|::IntegerWordExtension;
     register_class: u8;
     destination_preg: u8;
+    high_result: ResultHome;
     source_left_preg: u8;
     source_right_preg: u8;
     destination_spill_slot: u16;
@@ -148,6 +157,7 @@ public data BoundInstructionEntry [copy] {
 public data BoundTerminatorEntry [copy] {
     terminator_kind: u8;
     condition_preg: u8;
+    high_result: ResultHome;
     condition_spill_slot: u16;
     branch_condition_kind: u64;
     taken_target_block: u64;

@@ -212,6 +212,9 @@ public data SelectedInstructionEntry [copy] {
     word_extension: |arithmetic|::IntegerWordExtension;
     register_class: u8;
     destination_vreg: u64;
+    // A direct integer aggregate may occupy both ABI result registers.
+    // Zero denotes an absent upper word, as with the scalar operand IDs.
+    high_result_vreg: u64;
     source_left_vreg: u64;
     source_right_vreg: u64;
     immediate_value: u64;
@@ -279,6 +282,9 @@ public machine extension(
 public data SelectedTerminatorEntry [copy] {
     terminator_kind: u8;
     condition_vreg: u64;
+    // A direct integer aggregate may occupy both ABI result registers.
+    // Zero denotes an absent upper word, as with the scalar operand IDs.
+    high_result_vreg: u64;
     branch_condition_kind: u64;
     taken_target_block: u64;
     fallthrough_target_block: u64;

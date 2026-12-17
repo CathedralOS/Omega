@@ -1871,6 +1871,97 @@ machine select_x86_mul_variant(
     }
 }
 
+// Transfer a direct integer result between the ABI bank (RAX/RDX or
+// X0/X1) and allocated homes. A return may repeat a source. A call
+// defines two distinct homes. Load spills before, and store after,
+// the parallel move so neither register can clobber an incoming word.
+machine transfer_result_pair(
+    text: @mutable [u8],
+    arch: u8,
+    returning: bool,
+    low: u8,
+    high: |bound_ir|::ResultHome,
+    slots: u64,
+    offset: u64,
+    ws: @mutable EmitScratch
+) -> u64 {
+    let x86: bool = arch == |bound_ir|::BOUND_ARCH_X86_64;
+    let second: u8 = match x86 {
+        true -> 2,
+        false -> 1
+    };
+    let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+    let spilled: bool = high.preg == |bound_ir|::PHYS_REG_NONE;
+    let upper: u8 = match spilled {
+        true -> scratch.right,
+        false -> high.preg
+    };
+    transition {
+        !x86 && arch != |bound_ir|::BOUND_ARCH_AARCH64 -> INVALID_OFFSET,
+        spilled != (high.spill_slot != |bound_ir|::SPILL_SLOT_NONE) || (high.spill_slot as u64) > slots -> INVALID_OFFSET,
+        returning -> {
+            let start: u64 = match spilled {
+                true -> emit_spill_load(text, arch, upper, high.spill_slot, offset, ws),
+                false -> offset
+            };
+            parallel(text, x86, low, upper, 0, second, scratch.right, start, ws)
+        },
+        low == upper -> INVALID_OFFSET,
+        _ -> {
+            let end: u64 = parallel(text, x86, 0, second, low, upper, scratch.right, offset, ws);
+            match spilled {
+                true -> emit_spill_store(text, arch, upper, high.spill_slot, end, ws),
+                false -> end
+            }
+        }
+    }
+
+    machine parallel(
+        text: @mutable [u8],
+        x86: bool,
+        a: u8,
+        b: u8,
+        x: u8,
+        y: u8,
+        scratch: u8,
+        offset: u64,
+        ws: @mutable EmitScratch
+    ) -> u64 {
+        transition {
+            x != b -> {
+                let first: u64 = move_word(text, x86, a, x, offset, ws);
+                move_word(text, x86, b, y, first, ws)
+            },
+            y != a -> {
+                let first: u64 = move_word(text, x86, b, y, offset, ws);
+                move_word(text, x86, a, x, first, ws)
+            },
+            _ -> {
+                let saved: u64 = move_word(text, x86, a, scratch, offset, ws);
+                let first: u64 = move_word(text, x86, b, y, saved, ws);
+                move_word(text, x86, scratch, x, first, ws)
+            }
+        }
+    }
+
+    machine move_word(
+        text: @mutable [u8],
+        x86: bool,
+        src: u8,
+        dst: u8,
+        offset: u64,
+        ws: @mutable EmitScratch
+    ) -> u64 {
+        transition {
+            offset > REL32_SPAN -> INVALID_OFFSET,
+            src == dst -> offset,
+            x86 && dst < 16 && src < 16 -> append_x86_copy_i64(text, dst, src, offset, ws),
+            !x86 && dst < 31 && src < 31 -> append_u32_le_text(ARM64_OPC_ORR_X | ((src as u32) << 16) | (31u32 << 5) | (dst as u32), offset, text),
+            _ -> INVALID_OFFSET
+        }
+    }
+}
+
 machine append_x86_copy_i64(
     text_store: @mutable [u8],
     dst: u8,
@@ -7185,12 +7276,33 @@ machine emit_hosted_image(
                                     true -> 10u8,
                                     false -> 14u8
                                 };
-                                let after_term_reload: u64 = match term_spilled {
+                                let after_low_reload: u64 = match term_spilled {
                                     true -> {
                                         term_entry.condition_preg = term_scratch;
                                         emit_spill_load(text_store, prog.target_arch, term_scratch, term_entry.condition_spill_slot, after_insts.text_len, ws)
                                     },
                                     false -> after_insts.text_len
+                                };
+                                let after_term_reload: u64 = match term_entry.high_result.present {
+                                    false -> after_low_reload,
+                                    true -> {
+                                        let low: u8 = term_entry.condition_preg;
+                                        term_entry.condition_preg = 0;
+                                        match term_entry.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && prog.scalar_calls.shadow_bytes == 0 {
+                                            true ->
+                                                transfer_result_pair(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    true,
+                                                    low,
+                                                    term_entry.high_result,
+                                                    spill_slot_count,
+                                                    after_low_reload,
+                                                    ws
+                                                ),
+                                            false -> INVALID_OFFSET
+                                        }
+                                    }
                                 };
                                 transition after_term_reload > REL32_SPAN {
                                     true ->
@@ -7376,6 +7488,13 @@ machine emit_hosted_image(
                     },
                     false -> {}
                 };
+                let low: u8 = inst.destination_preg;
+                match inst.high_result.present {
+                    true -> {
+                        inst.destination_preg = 0;
+                    },
+                    false -> {}
+                };
                 transition after_call_marshal > REL32_SPAN {
                     true -> EncodeCursor {
                             status: EMIT_REFUSAL_CODE_ENCODING,
@@ -7402,9 +7521,24 @@ machine emit_hosted_image(
                         transition encoded_cursor.status != EMIT_OK {
                             true -> encoded_cursor,
                             false -> {
+                                let after_pair: u64 = match {
+                                    !inst.high_result.present -> encoded_cursor.text_len,
+                                    inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || prog.scalar_calls.shadow_bytes != 0 -> INVALID_OFFSET,
+                                    _ ->
+                                        transfer_result_pair(
+                                            text_store,
+                                            prog.target_arch,
+                                            false,
+                                            low,
+                                            inst.high_result,
+                                            spill_slot_count,
+                                            encoded_cursor.text_len,
+                                            ws
+                                        )
+                                };
                                 let final_len: u64 = match spill_dst {
-                                    true -> emit_spill_store(text_store, prog.target_arch, result_reg, destination_slot, encoded_cursor.text_len, ws),
-                                    false -> encoded_cursor.text_len
+                                    true -> emit_spill_store(text_store, prog.target_arch, result_reg, destination_slot, after_pair, ws),
+                                    false -> after_pair
                                 };
                                 let next_cursor: EncodeCursor = match final_len > REL32_SPAN {
                                     true ->

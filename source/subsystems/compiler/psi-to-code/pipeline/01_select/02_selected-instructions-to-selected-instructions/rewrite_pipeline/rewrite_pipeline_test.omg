@@ -325,6 +325,7 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
     // Unknown branch_condition_kind on conditional branch must fail closed instead of inventing COND_NE.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        high_result_vreg: 0,
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
         condition_vreg: 3u64,
         branch_condition_kind: 99u64,
@@ -598,6 +599,7 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
         ..
     };
     bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        high_result_vreg: 0,
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
         condition_vreg: 3u64,
         branch_condition_kind: 2u64,
@@ -629,6 +631,7 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
         ..
     };
     bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        high_result_vreg: 0,
         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
         condition_vreg: 5u64,
         branch_condition_kind: 2u64,
