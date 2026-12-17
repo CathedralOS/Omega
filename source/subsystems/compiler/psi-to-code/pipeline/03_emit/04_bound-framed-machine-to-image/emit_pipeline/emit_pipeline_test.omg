@@ -2190,6 +2190,35 @@ public machine test_parameter_move_precedes_first_branch_target(
     require_ok(arm.admitted && first >= 4u64 && first <= 4096u64);
     require_ok(bufs.workspace.text_bytes[first - 4u64] == 243u8 && bufs.workspace.text_bytes[first - 3u64] == 3u8 && bufs.workspace.text_bytes[first - 2u64] == 0u8
         && bufs.workspace.text_bytes[first - 1u64] == 170u8);
+
+    // Private input 16 is the first stacked argument. Its ABI carrier
+    // occupies four bytes, but its sign bit is bit 23.
+    bufs.bound.functions[0].parameter_count = 16;
+    bufs.bound.functions[0].parameter_move_mask = 32768;
+    bufs.bound.parameter_moves[15] = |bound_ir|::ParameterMove {
+        source: |bound_ir|::PHYS_REG_NONE,
+        destination: 19,
+        stack_bytes: 4,
+        carrier: |arithmetic|::ClosedIntegerDesc {
+            carrier: |arithmetic|::CARRIER_FIXED,
+            sign: |arithmetic|::SIGN_SIGNED,
+            bits: 24
+        },
+        ..
+    };
+    let stacked_arm: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let start24: u64 = bufs.workspace.state.block_offsets[0];
+    require_ok(stacked_arm.admitted && start24 >= 8 && start24 <= 4096);
+    // SBFM X19, X19, #0, #23.
+    require_ok(bufs.workspace.text_bytes[start24 - 4] == 0x73 && bufs.workspace.text_bytes[start24 - 3] == 0x5e && bufs.workspace.text_bytes[start24 - 2] == 0x40
+        && bufs.workspace.text_bytes[start24 - 1] == 0x93);
+    bufs.bound.parameter_moves[15].stack_bytes = 2;
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
 }
 
 public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(

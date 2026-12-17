@@ -799,7 +799,8 @@ machine arm64_stack_parameter(
     };
     let carrier: |arithmetic|::ClosedIntegerDesc = param.carrier;
     transition {
-        reg > 30 || frame_bytes > 4095 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED -> INVALID_OFFSET,
+        reg > 30 || frame_bytes > 4095 || carrier.bits >(param.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
+            INVALID_OFFSET,
         spilled && (param.spill_slot as u64) > frame.spill_slot_count -> INVALID_OFFSET,
         !spilled && (param.spill_slot != |bound_ir|::SPILL_SLOT_NONE || (frame.callee_saved_mask & (1u32 << (reg as u32))) == 0) -> INVALID_OFFSET,
         _ -> {
@@ -807,7 +808,7 @@ machine arm64_stack_parameter(
             let loaded: u64 = arm64_memory(text, true, param.stack_bytes, off, 31, reg, pos);
             let normalized: u64 = match carrier.bits == 64 {
                 true -> loaded,
-                false -> append_aarch64_integer_input(text, reg, reg, carrier.bits, carrier.sign == |arithmetic|::SIGN_SIGNED, loaded, workspace)
+                false -> append_aarch64_integer_input(text, reg, reg, carrier.bits, carrier.sign == |arithmetic|::SIGN_SIGNED, loaded)
             };
             match spilled {
                 true -> emit_spill_store(text, |bound_ir|::BOUND_ARCH_AARCH64, reg, param.spill_slot, normalized, workspace),
@@ -2137,10 +2138,10 @@ machine encode_integer_form(
             let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(operand);
             transition {
                 arch == |selected_ir|::SEL_ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
-                    let first: u64 = append_aarch64_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace);
+                    let first: u64 = append_aarch64_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len);
                     let second: u64 = match {
                         unary -> first,
-                        rhs <= 30 -> append_aarch64_integer_input(text_store, rhs, layout.right, operand_bits, operand_signed, first, workspace),
+                        rhs <= 30 -> append_aarch64_integer_input(text_store, rhs, layout.right, operand_bits, operand_signed, first),
                         _ -> INVALID_OFFSET
                     };
                     // The AArch64 table numbers unsigned carriers first. The target vocabulary numbers signed carriers first.
@@ -4347,51 +4348,32 @@ machine encode_aarch64_cmp_rr_word(
     }
 }
 
+// Both explicit extensions and inputs recovered from a wider ABI carrier
+// select bits [0, width). SBFM replicates the payload sign bit.
 machine append_aarch64_integer_input(
     text_store: @mutable [u8],
     src: u8,
     dst: u8,
     bits: u16,
     signed: bool,
-    pos: u64,
-    workspace: @mutable EmitScratch
+    pos: u64
 ) -> u64
-    requires src <= 30u8 && dst <= 30u8
+    requires src <= 30 && dst <= 30
 {
-    transition pos > REL32_SPAN {
-        true -> INVALID_OFFSET,
-        false ->
-            match {
-                bits == 64u16 -> {
-                    let mov_w: u32 = ARM64_OPC_ORR_X | ((src as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
-                    append_u32_le_text(mov_w, pos, text_store)
-                },
-                bits == 8u16 && !signed -> {
-                    let w: u32 = ARM64_OPC_UBFM_X | (7u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                bits == 16u16 && !signed -> {
-                    let w: u32 = ARM64_OPC_UBFM_X | (15u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                bits == 32u16 && !signed -> {
-                    let w: u32 = ARM64_OPC_MOV_W | ((src as u32) << 16u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                bits == 8u16 && signed -> {
-                    let w: u32 = ARM64_OPC_SBFM_X | (7u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                bits == 16u16 && signed -> {
-                    let w: u32 = ARM64_OPC_SBFM_X | (15u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                bits == 32u16 && signed -> {
-                    let w: u32 = ARM64_OPC_SBFM_X | (31u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
-                    append_u32_le_text(w, pos, text_store)
-                },
-                _ -> INVALID_OFFSET
-            }
+    let source: u32 = src as u32;
+    let destination: u32 = dst as u32;
+    transition {
+        pos > REL32_SPAN || bits == 0 || bits > 64 -> INVALID_OFFSET,
+        bits == 64 -> append_u32_le_text(ARM64_OPC_ORR_X | (source << 16) | (31u32 << 5) | destination, pos, text_store),
+        bits == 32 && !signed -> append_u32_le_text(ARM64_OPC_MOV_W | (source << 16) | destination, pos, text_store),
+        _ -> {
+            let opcode: u32 = match signed {
+                true -> ARM64_OPC_SBFM_X,
+                false -> ARM64_OPC_UBFM_X
+            };
+            let word: u32 = opcode | (((bits - 1) as u32) << 10) | (source << 5) | destination;
+            append_u32_le_text(word, pos, text_store)
+        }
     }
 }
 
@@ -4661,15 +4643,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    let base: u32 = match form.signed {
-                        true -> ARM64_OPC_SBFM_X,
-                        false -> ARM64_OPC_UBFM_X
-                    };
-                    let word: u32 = match op == |selected_ir|::SEL_OP_ZEXT_U32 {
-                        true -> ARM64_OPC_MOV_W | ((lhs as u32) << 16u32) | (dst as u32),
-                        false -> base | (((form.bits - 1) as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
-                    };
-                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, text_store);
+                    let next_len: u64 = append_aarch64_integer_input(text_store, lhs, dst, form.bits as u16, form.signed, cursor.text_len);
                     match next_len > REL32_SPAN {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
