@@ -1835,6 +1835,7 @@ impl Storage<'_> {
         let block_count = self.graph.block_count();
         let plan = self.forming();
         plan.last_root_writes = Some(std::sync::OnceLock::new());
+        plan.written_roots = super::InlineBitset::new();
         plan.block_log_ranges.clear();
         plan.block_log_ranges.resize(block_count, 0..0);
         let mut raw_entries: Vec<(usize, PlaceId, usize)> = Vec::with_capacity(plan.log.len());
@@ -1853,6 +1854,7 @@ impl Storage<'_> {
             for address in 0..row.backing.address_count() {
                 let root = row.backing.address(address).root;
                 if previous.replace(root) != Some(root) {
+                    plan.written_roots.insert(index(root.get()));
                     raw_entries.push((slot, root, log_index));
                 }
             }

@@ -508,6 +508,7 @@ impl<'a> Storage<'a> {
     /// whether that name is true; what is known of it can, so the access is
     /// returned resting on each such name, and the caller proves it true at
     /// the point (`CaseGoal`).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn judged(
         &self,
@@ -518,6 +519,35 @@ impl<'a> Storage<'a> {
         (block, up_to): (BlockId, usize),
         how: Touching<'_>,
         point: ProgramPoint,
+        concerns: Construct,
+    ) -> Checked<Checked<Vec<ValueId>>> {
+        let mut reaching_pool = ReachingPool::default();
+        self.judged_with_pool(
+            references,
+            tables,
+            used,
+            named,
+            (block, up_to),
+            how,
+            point,
+            &mut reaching_pool,
+            None,
+            concerns,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn judged_with_pool(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        used: &[Lineage],
+        named: &[Lineage],
+        (block, up_to): (BlockId, usize),
+        how: Touching<'_>,
+        point: ProgramPoint,
+        reaching_pool: &mut ReachingPool,
+        mut solved_init: Option<&mut SolvedInitialization>,
         concerns: Construct,
     ) -> Checked<Checked<Vec<ValueId>>> {
         let opened_inputs = match concerns {
@@ -572,9 +602,9 @@ impl<'a> Storage<'a> {
             }
         }
         let used = if captured.is_empty() { used } else { &captured };
-        let mut reaching_pool = ReachingPool::default();
         let initialized = |references: &mut DescriptorAnalysis<'a>,
                            reaching_pool: &mut ReachingPool,
+                           solved_init: Option<&mut SolvedInitialization>,
                            leaf: &Lineage,
                            mode| {
             let mut budget =
@@ -582,12 +612,13 @@ impl<'a> Storage<'a> {
             budget.initialization = mode;
             budget.used = Some(point);
             let result = self
-                .reaching(
+                .reaching_with_solved(
                     references,
                     tables,
                     Asked::Contents(leaf),
                     (block, up_to),
                     &mut budget,
+                    solved_init,
                     concerns,
                 )
                 .map(|reached| reached != Reached::Unestablished);
@@ -598,30 +629,37 @@ impl<'a> Storage<'a> {
             let missing = if index == 0 && matches!(how, Touching::Dispatch(_)) {
                 !initialized(
                     references,
-                    &mut reaching_pool,
+                    reaching_pool,
+                    solved_init.as_deref_mut(),
                     place,
                     Initialization::Discriminant,
                 )?
             } else {
-                let mut state = (&mut *references, &mut reaching_pool);
+                let mut state = (
+                    &mut *references,
+                    &mut *reaching_pool,
+                    solved_init.as_deref_mut(),
+                );
                 self.any_leaf(
                     place,
                     concerns,
                     &mut state,
-                    |(references, reaching_pool), array| {
+                    |(references, reaching_pool, solved_init), array| {
                         self.cleanup_writes.is_empty()
                             && initialized(
                                 references,
                                 reaching_pool,
+                                solved_init.as_deref_mut(),
                                 array,
                                 Initialization::WholeArray,
                             )
                             .unwrap_or(false)
                     },
-                    |(references, reaching_pool), leaf| {
+                    |(references, reaching_pool, solved_init), leaf| {
                         Ok(!initialized(
                             references,
                             reaching_pool,
+                            solved_init.as_deref_mut(),
                             leaf,
                             Initialization::Leaf,
                         )?)

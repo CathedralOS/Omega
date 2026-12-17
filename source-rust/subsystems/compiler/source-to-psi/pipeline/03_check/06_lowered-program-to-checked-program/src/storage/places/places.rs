@@ -133,7 +133,8 @@ pub(crate) use loans::{IndexOracle, IndexRelation};
 use log::{Logged, MutationSource, Stored};
 use reaching::{
     Asked, BlockObservations, BoundaryDepth, BytePredicateState, EntryFallback, Initialization,
-    Observations, ObservedRead, QueryKind, Reached, ReachingKey, Shape, Supply, case_selection,
+    Observations, ObservedRead, QueryKind, Reached, ReachingKey, Shape, SolvedInitialization,
+    Supply, case_selection,
 };
 pub(crate) use reaching::{Reaching, ReachingPool};
 use terminal_semantics::descriptor_results::DescriptorAnalysis;
@@ -484,6 +485,8 @@ pub(crate) struct StoragePlan {
     /// Per-block write indices grouped by physical root in a flat two-level CSR
     /// so `reaching_writes_rev` indexes by block and root in O(1)/O(log R).
     writes_by_block: log::BlockWriteIndex,
+    /// Physical roots that appear in at least one row of `self.log`.
+    written_roots: InlineBitset,
     /// Per-block `[begin..end)` ranges in `self.log` for multi-root queries.
     block_log_ranges: Vec<std::ops::Range<usize>>,
     /// Only the completed log can cache the last write to each logical root.
@@ -672,6 +675,7 @@ impl<'a> Storage<'a> {
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),
             writes_by_block: log::BlockWriteIndex::default(),
+            written_roots: InlineBitset::new(),
             block_log_ranges: Vec::new(),
             last_root_writes: None,
             cleanup_writes: Vec::new(),

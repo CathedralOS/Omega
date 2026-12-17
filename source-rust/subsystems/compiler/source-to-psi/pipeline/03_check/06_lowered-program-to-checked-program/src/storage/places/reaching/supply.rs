@@ -106,6 +106,7 @@ impl<'a> Storage<'a> {
     }
 
     /// What one reaching store supplies to the place asked about.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn supplied(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -114,13 +115,14 @@ impl<'a> Storage<'a> {
         asked: Asked<'_>,
         watched: &Backing,
         budget: &mut Reaching,
+        mut solved_init: Option<&mut SolvedInitialization>,
         concerns: Construct,
     ) -> Checked<Supply> {
         let mut weakened = false;
         loop {
             let row = &self.log[row_index];
             if matches!(row.stored, Stored::MayChange(_)) {
-                let prior = self.reaching_backing_supply(
+                let prior = self.reaching_backing_supply_with_solved(
                     references,
                     tables,
                     asked,
@@ -128,6 +130,7 @@ impl<'a> Storage<'a> {
                     (row.block, row.position - 1),
                     0,
                     budget,
+                    solved_init,
                     concerns,
                 )?;
                 return Ok(prior.without_identity());
@@ -162,13 +165,14 @@ impl<'a> Storage<'a> {
                 if let Stored::Moved(source) = &row.stored
                     && !row.backing.definitely_contains(watched)
                 {
-                    return self.reaching_supply(
+                    return self.reaching_supply_with_solved(
                         references,
                         tables,
                         Asked::Contents(source),
                         row.block,
                         row.position - 1,
                         budget,
+                        solved_init,
                         concerns,
                     );
                 }
@@ -260,7 +264,7 @@ impl<'a> Storage<'a> {
                     )
                     .is_some()
                 {
-                    return self.reaching_backing_supply(
+                    return self.reaching_backing_supply_with_solved(
                         references,
                         tables,
                         asked,
@@ -268,6 +272,7 @@ impl<'a> Storage<'a> {
                         (row.block, before),
                         0,
                         budget,
+                        solved_init,
                         concerns,
                     );
                 }
@@ -358,7 +363,7 @@ impl<'a> Storage<'a> {
                         row_index = index;
                         continue;
                     }
-                    return self.reaching_backing_supply(
+                    return self.reaching_backing_supply_with_solved(
                         references,
                         tables,
                         asked,
@@ -366,13 +371,14 @@ impl<'a> Storage<'a> {
                         (row.block, row.position - 1),
                         0,
                         budget,
+                        solved_init,
                         concerns,
                     );
                 }
                 if matches!(row.stored, Stored::Vacated) {
                     if self.vacancy_closed_before_use(references, tables, row, budget, concerns)? {
                         return Ok(self
-                            .reaching_backing_supply(
+                            .reaching_backing_supply_with_solved(
                                 references,
                                 tables,
                                 asked,
@@ -380,6 +386,7 @@ impl<'a> Storage<'a> {
                                 (row.block, row.position - 1),
                                 0,
                                 budget,
+                                solved_init,
                                 concerns,
                             )?
                             .without_identity());
@@ -414,7 +421,7 @@ impl<'a> Storage<'a> {
                     // others. Let each address find its own last store.
                     let joined = budget.add_equation();
                     for captured in watched.captured_regions() {
-                        let supply = self.reaching_backing_supply(
+                        let supply = self.reaching_backing_supply_with_solved(
                             references,
                             tables,
                             asked,
@@ -422,6 +429,7 @@ impl<'a> Storage<'a> {
                             (row.block, row.position),
                             0,
                             budget,
+                            solved_init.as_deref_mut(),
                             concerns,
                         )?;
                         budget.add_supply(joined, supply.without_identity());
@@ -429,7 +437,7 @@ impl<'a> Storage<'a> {
                     return Ok(Supply::transfer(joined));
                 }
                 return Ok(self
-                    .reaching_backing_supply(
+                    .reaching_backing_supply_with_solved(
                         references,
                         tables,
                         asked,
@@ -437,6 +445,7 @@ impl<'a> Storage<'a> {
                         (row.block, row.position - 1),
                         0,
                         budget,
+                        solved_init,
                         concerns,
                     )?
                     .without_identity());
@@ -603,8 +612,15 @@ impl<'a> Storage<'a> {
                         };
                         let before = row.position - 1;
                         let supply = self
-                            .reaching_supply(
-                                references, tables, asked, row.block, before, budget, concerns,
+                            .reaching_supply_with_solved(
+                                references,
+                                tables,
+                                asked,
+                                row.block,
+                                before,
+                                budget,
+                                solved_init,
+                                concerns,
                             )?
                             .within(beneath.len());
                         return Ok(if weakened {
@@ -660,12 +676,27 @@ impl<'a> Storage<'a> {
                             at,
                             concerns,
                         )?;
-                        self.reaching_backing_supply(
-                            references, tables, asked, &backing, at, depth, budget, concerns,
+                        self.reaching_backing_supply_with_solved(
+                            references,
+                            tables,
+                            asked,
+                            &backing,
+                            at,
+                            depth,
+                            budget,
+                            solved_init,
+                            concerns,
                         )?
                     } else {
-                        self.reaching_supply(
-                            references, tables, asked, row.block, before, budget, concerns,
+                        self.reaching_supply_with_solved(
+                            references,
+                            tables,
+                            asked,
+                            row.block,
+                            before,
+                            budget,
+                            solved_init,
+                            concerns,
                         )?
                     }
                     .within(beneath.len());

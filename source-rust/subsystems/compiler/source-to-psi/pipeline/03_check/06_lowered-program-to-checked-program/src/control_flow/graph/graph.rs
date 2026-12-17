@@ -216,6 +216,18 @@ impl Graph {
     pub(crate) fn entry(&self) -> BlockId {
         self.entry
     }
+    /// Whether every control-flow path from the virtual root to `block` enters
+    /// through `self.entry` (so `block` is reachable from `entry` and has no
+    /// disconnected entry root reaching it).
+    pub(crate) fn dominated_by_entry(&self, block: BlockId) -> Checked<bool> {
+        let entry_slot = index(self.entry.get());
+        let block_slot = index(block.get());
+        let block_dom = self
+            .dominance
+            .get(block_slot)
+            .ok_or_else(|| self.refuse(Construct::Block(block)))?;
+        Ok(self.dominance[entry_slot].dominates(block_dom))
+    }
     pub(crate) fn block_count(&self) -> usize {
         self.incoming_offsets.len().saturating_sub(1)
     }
