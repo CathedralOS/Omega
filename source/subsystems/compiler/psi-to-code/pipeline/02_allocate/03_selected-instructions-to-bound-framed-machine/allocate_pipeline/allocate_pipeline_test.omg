@@ -694,6 +694,17 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     require_ok(bufs.bound.parameter_moves[4].spill_slot != 0u16 && bufs.bound.parameter_moves[4].spill_slot != bufs.bound.parameter_moves[7].spill_slot);
     require_ok(bufs.bound.instructions[5].source_right_spill_slot == bufs.bound.parameter_moves[4].spill_slot);
 
+    // A fixed arithmetic form still needs the same argument reload.
+    bufs.selected.instructions[5].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
+    bufs.selected.instructions[5].writes_flags = true;
+    bufs.selected.instructions[5].saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_ADD,
+        carrier: |arithmetic|::SAT_U64
+    };
+    let fixed: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(fixed == |bound_ir|::ALLOC_OK && bufs.bound.parameter_moves[4].spill_slot != 0);
+    require_ok(bufs.bound.instructions[5].source_right_spill_slot == bufs.bound.parameter_moves[4].spill_slot);
+
     machine accumulate(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         index: u64

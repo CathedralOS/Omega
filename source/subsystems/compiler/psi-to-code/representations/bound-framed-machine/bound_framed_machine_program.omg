@@ -15,6 +15,29 @@ public const BOUND_CODEC_ALPHA: u8 = 3u8;
 public const PHYS_REG_NONE: u8 = 255u8;
 public const SPILL_SLOT_NONE: u16 = 0u16;
 
+// When a function needs stack homes, reserve reload registers before
+// choosing physical homes. Fixed integer forms need a distinct destination
+// because their staged inputs and arithmetic scratch can all be live.
+public data SpillRegisters [copy] {
+    left: u8;
+    right: u8;
+    result: u8;
+}
+
+public machine spill_registers(
+    arch: u8
+) -> SpillRegisters {
+    match {
+        arch == BOUND_ARCH_X86_64 -> SpillRegisters { left: 10, right: 11, result: 0 },
+        arch == BOUND_ARCH_AARCH64 -> SpillRegisters { left: 14, right: 15, result: 13 },
+        _ -> SpillRegisters {
+                left: PHYS_REG_NONE,
+                right: PHYS_REG_NONE,
+                result: PHYS_REG_NONE
+            }
+    }
+}
+
 // Stage 03 allocation refusal codes (0 = admitted).
 public const ALLOC_OK: u32 = 0u32;
 public const ALLOC_REFUSAL_NOT_ADMITTED: u32 = 300u32;
