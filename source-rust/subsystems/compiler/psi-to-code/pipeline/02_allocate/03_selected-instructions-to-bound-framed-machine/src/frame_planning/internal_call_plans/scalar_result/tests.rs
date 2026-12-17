@@ -55,3 +55,67 @@ fn scalar_call_result_requires_the_exact_call_definition_and_value() {
         );
     }
 }
+
+#[test]
+fn wide_call_result_requires_the_value_slot_and_exact_internal_shape() {
+    use calling_conventions::ValueShape;
+    use selected_instructions::{LocalStorageSlotId, SelectedLocalStorageSlot};
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+
+    let result = operation_operands::values::AbstractResult {
+        value: ValueId::new(19).unwrap(),
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 128).unwrap()),
+    };
+    let shape = ValueShape::for_internal_scalar(result.scalar_type).unwrap();
+    let slot = SelectedLocalStorageSlot {
+        id: LocalStorageSlotId::WideScalar {
+            value: result.value,
+        },
+        byte_size: shape.byte_size,
+        alignment: shape.alignment,
+    };
+    let matches = |slot| super::wide_slot_matches(&[slot], result, shape);
+    assert!(matches(slot.clone()));
+    assert!(!matches(SelectedLocalStorageSlot {
+        id: LocalStorageSlotId::WideScalar {
+            value: ValueId::new(20).unwrap()
+        },
+        ..slot.clone()
+    }));
+    assert!(!matches(SelectedLocalStorageSlot {
+        byte_size: 8,
+        ..slot.clone()
+    }));
+    assert!(!matches(SelectedLocalStorageSlot {
+        alignment: 4,
+        ..slot.clone()
+    }));
+    assert!(!super::wide_slot_matches(&[], result, shape));
+    assert!(!super::wide_slot_matches(
+        &[slot],
+        result,
+        ValueShape::integer(8, 8)
+    ));
+}
+
+#[test]
+fn each_register_limb_belongs_to_its_call_and_its_own_position() {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    let instruction = SelectedInstructionId(9);
+    let mut limb = VirtualRegister {
+        id: VirtualRegisterId(4),
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        class: register_model::RegisterClassId(0),
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand: 2,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    assert!(super::limb_is_exact(&limb, instruction, 1));
+    assert!(!super::limb_is_exact(&limb, instruction, 0));
+    assert!(!super::limb_is_exact(&limb, SelectedInstructionId(8), 1));
+    limb.scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+    assert!(!super::limb_is_exact(&limb, instruction, 1));
+}

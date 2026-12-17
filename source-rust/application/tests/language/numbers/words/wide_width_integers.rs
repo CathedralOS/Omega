@@ -198,6 +198,52 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn forwarded_record_borrow_preserves_register_and_indirect_wide_results() {
+    // Forwarding an incoming reference exercises the physical internal
+    // call plan. Passing only a caller-local record bypasses that check.
+    let source = r"
+data Pair {
+    signed: i128;
+    unsigned: u128;
+}
+
+machine signed_value(p: @Pair, flag: bool) -> i128 {
+    transition flag { true -> p.signed, false -> 0i128 }
+}
+
+machine unsigned_value(p: @Pair, flag: bool) -> u128 {
+    transition flag { true -> p.unsigned, false -> 0u128 }
+}
+
+machine verify(p: @Pair, flag: bool) -> bool {
+    signed_value(p, flag) == -154742504910672534362390636i128
+        && unsigned_value(p, flag) == 170141183460469231731687303715884105729u128
+}
+
+machine main() crashes? Trap {
+    let pair: Pair = Pair {
+        signed: -154742504910672534362390636i128,
+        unsigned: 170141183460469231731687303715884105729u128,
+    };
+    transition verify(@pair, true) {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+";
+    program::assert_silent_return(source);
+    // The same i128 result uses a register pair on System V and a
+    // caller-provided result slot on Windows x64.
+    for target in ["linux_x86_64", "windows_x86_64"] {
+        let (output, detail) = program::invoke(source, &["build", "--target", target]);
+        assert!(
+            output.status.success(),
+            "build failed on {target}:\n{detail}"
+        );
+    }
+}
+
+#[test]
 fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
