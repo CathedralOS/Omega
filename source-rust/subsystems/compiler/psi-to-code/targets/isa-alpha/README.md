@@ -59,6 +59,7 @@ CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
 IEEE 754 `f32`/`f64` scalar carriers (constants, locals, fields, views,
 references, `IeeeFloatCompare`, `IeeeFloatClassify`, `FloatResultPolicy`
 `Trapping`/`Saturating`, and `NearestIeeeFloatArithmetic` `Add`, `Subtract`,
+`Multiply`, `Divide`, `SquareRoot`, `MultiplyThenAdd`,
 predicates `IsNan`/`IsInfinite`/`IsFinite`/`IsNormal`/`IsSubnormal`, `Negate`,
 `Minimum`, `Maximum`, `Compare`, scalar `Classify`, `ConvertFormat`
 `f32 <-> f64`, `FromInteger`, and `TruncateToInteger`
