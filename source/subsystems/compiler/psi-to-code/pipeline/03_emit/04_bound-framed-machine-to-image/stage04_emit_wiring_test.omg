@@ -2,9 +2,15 @@
 // packages (`emit_pipeline`, `encoding-and-layout`, `image`, `image-emission`,
 // and `native-artifact`) through `stage04_emit_entrypoints.omg`.
 
+use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
+use {backend_native_artifact}/artifact_identity_v20.omg as na_aid;
+use {backend_native_artifact}/fragment_and_receipt_publication.omg as na_frp;
+use {backend_native_artifact}/hosted_builtins_and_settlement_identity.omg as na_hbsi;
+use {backend_native_artifact}/native_artifact_replay.omg as na_replay;
+use {backend_native_artifact}/publication_and_identities.omg as na_pi;
 use stage04_emit_entrypoints.omg as s04_ep;
 
 public trait Stage04EmitWiringTests {
@@ -50,12 +56,33 @@ public machine test_wired_stage04_emit_subpackages()
     // 4. native-artifact (`backend_native_artifact`)
     require_ok(|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 2u64, 32u64));
     require_ok(!|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 1u64, 16u64));
+
+    // 5. cohort fragment object publication through Stage 04 facade
+    let cohort_ok: |na_frp|::CohortFragmentPublishInput = |na_frp|::CohortFragmentPublishInput {
+        has_program_entry: false,
+        has_physical_entry: false,
+        private_composition_ok: true,
+        installed_root_provision_ok: true,
+        has_runtime: true,
+        borrowed_storage_layouts_ok: true
+    };
+    let cohort_bad: |na_frp|::CohortFragmentPublishInput = |na_frp|::CohortFragmentPublishInput {
+        has_program_entry: true,
+        has_physical_entry: false,
+        private_composition_ok: true,
+        installed_root_provision_ok: true,
+        has_runtime: false,
+        borrowed_storage_layouts_ok: true
+    };
+    require_ok(|s04_ep|::stage04_publish_cohort_fragment_object(@cohort_ok) == |na_frp|::PUB_OK);
+    require_ok(|s04_ep|::stage04_publish_cohort_fragment_object(@cohort_bad) == |na_frp|::PUB_ERR_COHORT_ENTRY_FORBIDDEN);
 }
 
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
     workspace: |emit_pipe|::EmitPipelineWorkspace;
     image_output: [u8; 65536];
+    enc: |de|::DomainDigestEncoder;
 }
 
 public data Stage04EmitPipelineTestFn = machine(bufs: @mutable Stage04EmitPipelineBufs) crashes? Trap;
@@ -166,4 +193,238 @@ public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
         @mutable bufs.image_output[..]
     );
     require_ok(!not_admitted.admitted && not_admitted.status == |emit_pipe|::EMIT_REFUSAL_NOT_ADMITTED);
+}
+
+public machine test_wired_stage04_emit_verify_and_publish_executable(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
+    bufs.bound.admitted = true;
+    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.entry_machine_id = 1u64;
+    bufs.bound.function_count = 1u64;
+    bufs.bound.block_count = 1u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        ..
+    };
+    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 0u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 19u64,
+        ..
+    };
+    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 1u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 23u64,
+        ..
+    };
+    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 3u8,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+
+    mutable psi_fp: [u8; 32];
+    mutable closure_dig: [u8; 32];
+    mutable manifest_id: [u8; 32];
+    mutable policy_comm: [u8; 32];
+    mutable review_id: [u8; 32];
+    mutable art_id: [u8; 32];
+    mutable sym_dig: [u8; 32];
+    mutable inv_dig: [u8; 32];
+    mutable zero32: [u8; 32];
+    psi_fp[0u64] = 1u8;
+    closure_dig[0u64] = 2u8;
+    manifest_id[0u64] = 3u8;
+    policy_comm[0u64] = 4u8;
+    review_id[0u64] = 5u8;
+    art_id[0u64] = 6u8;
+    sym_dig[0u64] = 7u8;
+    inv_dig[0u64] = 8u8;
+
+    let psi_id: |na_replay|::TerminalPsiId = |na_replay|::TerminalPsiId { vocabulary_marker: 2u64, program_fingerprint: psi_fp };
+    let tgt: |na_hbsi|::TargetIdentityDescriptor = |na_hbsi|::TargetIdentityDescriptor {
+        architecture: 2u8,
+        object_format: 2u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let adm_ok: |na_replay|::ProgramAdmissionInput = |na_replay|::ProgramAdmissionInput {
+        has_runtime_plan: false,
+        runtime_plan_matches_image: true,
+        component_count: 0u64,
+        terminal_psi: psi_id,
+        provider_psi: psi_id,
+        object_psi: psi_id,
+        provider_entry: 1u64,
+        object_entry: 1u64,
+        target: tgt,
+        object_target: tgt,
+        has_object_profile: true,
+        object_profile_id: 2u64,
+        provider_profile_id: 2u64,
+        has_object_selected_closure: true,
+        object_selected_closure: closure_dig,
+        provider_selected_closure: closure_dig,
+        has_boundary_coverage: true
+    };
+    let review: |na_replay|::AuthorityClosureReviewRecord = |na_replay|::AuthorityClosureReviewRecord {
+        terminal_artifact_identity: manifest_id,
+        target: tgt,
+        selected_provider_closure: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        review_identity: review_id
+    };
+    let excl_none: |na_replay|::BehaviorExclusionReceiptRecord = |na_replay|::BehaviorExclusionReceiptRecord {
+        present: false,
+        artifact_identity: zero32,
+        terminal_psi: psi_id,
+        selected_provider_closure: zero32,
+        terminal_authority_closure_review: zero32,
+        has_realization_identity: false,
+        realization_identity: zero32
+    };
+    let replay_ok: |na_replay|::RetainedArtifactReplayHeader = |na_replay|::RetainedArtifactReplayHeader {
+        manifest_semantic: psi_id,
+        manifest_artifact_identity: manifest_id,
+        object_psi: psi_id,
+        image_psi: psi_id,
+        target: tgt,
+        object_target: tgt,
+        image_target: tgt,
+        selected_provider_closure_report_identity: 11u64,
+        selected_provider_closure_digest: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        closure_review: review,
+        behavior_exclusion: excl_none,
+        has_boundary_coverage: false,
+        coverage_terminal: psi_id,
+        evidence_scope_kind: |na_aid|::SCOPE_UNAVAILABLE,
+        has_execution_scope: false,
+        terminal_entry_valid: true,
+        retained_identity: art_id,
+        recomputed_identity: art_id
+    };
+    let pub_in: |na_frp|::ExecutablePublicationInput = |na_frp|::ExecutablePublicationInput {
+        native_artifact_identity: art_id,
+        final_symbol_digest: sym_dig,
+        callback_report_fp: 101u64,
+        inventory_digest: inv_dig,
+        inventory_report_fp: 202u64
+    };
+    let file_ok: [u8; 3] = [97u8, 112u8, 112u8];
+    let file_bad: [u8; 5] = [97u8, 47u8, 98u8, 99u8, 100u8];
+    let out_path: [u8; 8] = [47u8, 98u8, 105u8, 110u8, 47u8, 97u8, 112u8, 112u8];
+    let sem_bytes: [u8; 4] = [10u8, 20u8, 30u8, 40u8];
+    let tgt_wire: [u8; 2] = [2u8, 2u8];
+    let no_dem: [|na_replay|::BoundaryCoverageDemandRow; 0] = [];
+    let no_ref: [|na_replay|::BoundaryCoverageReferenceRow; 0] = [];
+    let no_ops: [u64; 0] = [];
+    let fma_clean: [|na_replay|::MachineFmaFlagRow; 1] = [|na_replay|::MachineFmaFlagRow { machine_id: 1u64, has_nearest_ieee_fma: false }];
+    let fma_bad: [|na_replay|::MachineFmaFlagRow; 1] = [|na_replay|::MachineFmaFlagRow { machine_id: 1u64, has_nearest_ieee_fma: true }];
+
+    // Positive: emit Mach-O + verify admission/authority/coverage/FMA + seal receipt
+    let ok_pub: |s04_ep|::Stage04VerifiedPublication = |s04_ep|::stage04_emit_verify_and_publish_executable(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.enc,
+        adm_ok,
+        replay_ok,
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @fma_clean[..],
+        @no_ops[..],
+        @pub_in,
+        @file_ok[..],
+        @out_path[..],
+        @sem_bytes[..],
+        @tgt_wire[..]
+    );
+    require_ok(ok_pub.status == |s04_ep|::STAGE04_PUBLISH_OK);
+    require_ok(ok_pub.receipt.status == |na_frp|::PUB_OK);
+    require_ok(ok_pub.receipt.container_byte_count == ok_pub.emitted.image_byte_length);
+    require_ok(!|na_pi|::bytes32_eq(ok_pub.receipt.container_digest, zero32));
+    require_ok(!|na_pi|::bytes32_eq(ok_pub.receipt.installation_evidence_digest, zero32));
+
+    // Negative 1: IEEE FMA refusal blocks publication
+    let fma_fail: |s04_ep|::Stage04VerifiedPublication = |s04_ep|::stage04_emit_verify_and_publish_executable(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.enc,
+        adm_ok,
+        replay_ok,
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @fma_bad[..],
+        @no_ops[..],
+        @pub_in,
+        @file_ok[..],
+        @out_path[..],
+        @sem_bytes[..],
+        @tgt_wire[..]
+    );
+    require_ok(fma_fail.status == |s04_ep|::STAGE04_PUBLISH_ERR_IEEE_FMA);
+
+    // Negative 2: non-local filename refuses receipt sealing
+    let bad_name: |s04_ep|::Stage04VerifiedPublication = |s04_ep|::stage04_emit_verify_and_publish_executable(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.enc,
+        adm_ok,
+        replay_ok,
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @fma_clean[..],
+        @no_ops[..],
+        @pub_in,
+        @file_bad[..],
+        @out_path[..],
+        @sem_bytes[..],
+        @tgt_wire[..]
+    );
+    require_ok(bad_name.status == |s04_ep|::STAGE04_PUBLISH_ERR_RECEIPT_FAILED);
 }
