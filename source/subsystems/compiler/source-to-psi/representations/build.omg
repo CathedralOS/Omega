@@ -25,6 +25,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/lookup_and_source_queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/source_inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/names/display_and_root_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/names/paths_and_copying" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tokens" }));
