@@ -1198,6 +1198,46 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
     require_ok(!bad_align.admitted && bad_align.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 }
 
+public machine test_packed_memory_spilled_pointer_value_and_result(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    check_target(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
+
+    machine check_target(
+        bufs: @mutable EmitTestBuffers,
+        arch: u8,
+        profile: u8
+    )
+        crashes? Trap
+    {
+        seed_spill_and_mem_program(arch, @mutable bufs.bound);
+        bufs.bound.functions[0].spill_slot_count = 2;
+        bufs.bound.instructions[2].memory_width_bytes = 7;
+        bufs.bound.instructions[2].source_left_preg = |bound_ir|::PHYS_REG_NONE;
+        bufs.bound.instructions[2].source_left_spill_slot = 1;
+        bufs.bound.instructions[2].source_right_preg = |bound_ir|::PHYS_REG_NONE;
+        bufs.bound.instructions[2].source_right_spill_slot = 2;
+        bufs.bound.instructions[3].memory_width_bytes = 7;
+        bufs.bound.instructions[3].source_left_preg = |bound_ir|::PHYS_REG_NONE;
+        bufs.bound.instructions[3].source_left_spill_slot = 1;
+        bufs.bound.instructions[3].destination_preg = |bound_ir|::PHYS_REG_NONE;
+        bufs.bound.instructions[3].destination_spill_slot = 2;
+        let image: |emitter|::EmittedNativeImage = emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]);
+        require_ok(image.admitted && image.encoded_instruction_count == 6);
+
+        // A malformed bound row cannot use the byte scratch as the pointer.
+        let regs: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+        bufs.bound.instructions[3].source_left_preg = regs.right;
+        bufs.bound.instructions[3].source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+        let invalid: |emitter|::EmittedNativeImage = emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]);
+        require_ok(!invalid.admitted && invalid.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    }
+}
+
 public machine test_spilled_integer_inputs_and_result(
     bufs: @mutable EmitTestBuffers
 )
@@ -5001,6 +5041,66 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
         @mutable bufs.image_output[..]
     );
     require_ok(!bad_x64.admitted && bad_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_packed_load_before_jump_observes_successor_flags(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        destination_preg: 0,
+        source_left_preg: 7,
+        memory_width_bytes: 3,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2,
+        ..
+    };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 9,
+        ..
+    };
+    bufs.bound.blocks[2].block_id = 9;
+    let dead: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(dead.admitted);
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        reads_flags: true,
+        destination_preg: 0,
+        ..
+    };
+    let live: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!live.admitted && live.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING && live.refusal_site == 0);
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        writes_flags: true,
+        source_left_preg: 0,
+        ..
+    };
+    let replaced: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(replaced.admitted);
 }
 
 public machine test_zero_materialization_respects_live_x86_flags(

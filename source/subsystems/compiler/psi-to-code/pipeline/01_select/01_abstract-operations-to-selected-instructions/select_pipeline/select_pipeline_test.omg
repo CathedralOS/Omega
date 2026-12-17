@@ -1232,6 +1232,36 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
+public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    let types: [u8; 4] = [
+        |abstract_ir|::integer_type(24, true),
+        |abstract_ir|::integer_type(37, false),
+        |abstract_ir|::integer_type(48, false),
+        |abstract_ir|::integer_type(56, false)
+    ];
+    mutable layout: |record|::Layout = |record|::layout(@types[..]);
+    layout.indirect = true;
+    let regs: [u64; 4] = [1, 2, 3, 4];
+    let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
+    out.instruction_count = 0;
+    require_ok(|indirect|::returned(@layout, out, 5, @regs[..], 10));
+    require_ok(|selected_ir|::selected_program_count_opcode(out, |selected_ir|::SEL_OP_STORE_MEM) == 4);
+    require_ok(out.instruction_count == 8 && out.instructions[1].memory_width_bytes == 3 && out.instructions[7].memory_width_bytes == 7);
+    out.instruction_count = 0;
+    require_ok(|indirect|::project(@layout, out, 10, 6));
+    require_ok(out.instruction_count == 8);
+    require_ok(out.instructions[0].opcode == |selected_ir|::SEL_OP_LOAD_MEM && out.instructions[0].memory_width_bytes == 3);
+    require_ok(out.instructions[1].word_extension.signed && out.instructions[1].word_extension.bits == 24);
+    require_ok(out.instructions[2].memory_width_bytes == 5 && out.instructions[2].memory_offset == (layout.offsets[1] as u32));
+    require_ok(out.instructions[4].memory_width_bytes == 6 && out.instructions[6].memory_width_bytes == 7);
+    require_ok(|selected_ir|::selected_program_count_opcode(out, |selected_ir|::SEL_OP_OR_RR) == 0);
+}
+
 public machine test_record_result_places_signed_and_padded_fields_in_one_register(
     bufs: @mutable SelectTestBufs
 )

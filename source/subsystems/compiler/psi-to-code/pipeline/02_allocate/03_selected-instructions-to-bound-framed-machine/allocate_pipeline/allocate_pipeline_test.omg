@@ -729,6 +729,55 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     }
 }
 
+public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scratch(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    check_target(bufs, |selected_ir|::SEL_ARCH_X86_64, |frame_proto|::ABI_SYSV_AMD64);
+    check_target(bufs, |selected_ir|::SEL_ARCH_AARCH64, |frame_proto|::ABI_AAPCS64);
+
+    machine check_target(
+        bufs: @mutable AllocateTestBuffers,
+        arch: u8,
+        abi: u8
+    )
+        crashes? Trap
+    {
+        build_two_param_add_and_call(arch, @mutable bufs.selected);
+        bufs.selected.arguments.count = 0;
+        bufs.selected.vreg_count = 3;
+        bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_STORE_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            source_left_vreg: 1,
+            source_right_vreg: 2,
+            memory_width_bytes: 7,
+            memory_offset: 3,
+            ..
+        };
+        bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            source_left_vreg: 1,
+            destination_vreg: 3,
+            memory_width_bytes: 7,
+            memory_offset: 3,
+            ..
+        };
+        bufs.selected.terminators[0].condition_vreg = 3;
+        let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, abi, @mutable bufs.bound);
+        require_ok(status == |bound_ir|::ALLOC_OK);
+        let regs: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+        let store: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
+        let load: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1];
+        require_ok(load.memory_width_bytes == 7 && store.memory_width_bytes == 7 && store.memory_offset == 3);
+        require_ok(store.source_left_preg == load.source_left_preg && load.source_left_preg != load.destination_preg);
+        require_ok(store.source_left_preg != regs.right && store.source_right_preg != regs.right && load.destination_preg != regs.right);
+    }
+}
+
 public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     bufs: @mutable AllocateTestBuffers
 )

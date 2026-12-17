@@ -1041,6 +1041,16 @@ machine scan_reverse(
                 },
                 false -> {}
             };
+            // The byte loop needs its scratch even when the pointer
+            // or value dies here. Protect both operands and the result.
+            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |selected_ir|::packed_memory(inst.opcode, inst.memory_width_bytes) {
+                true -> {
+                    let scratch: u64 = pinned_mask(state, state.spills.right, 0);
+                    state.has_fixed_registers = true;
+                    exclude_views(@mutable state.problem, word * 64, through | reads | written, scratch);
+                },
+                false -> {}
+            };
             match emit && call {
                 true -> {
                     state.graph.crossing[word] = state.graph.crossing[word] | through;
