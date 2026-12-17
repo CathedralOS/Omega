@@ -13,6 +13,7 @@ use super::{
 };
 use crate::compile_product::retained_application;
 use crate::declaration_selection::ProductOperandRole;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::{
@@ -227,6 +228,7 @@ pub(crate) fn capture_provider_selection_from_side_tables(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The closed application `identity` carries, as a consumer can form it
 /// again; `None` for a declaration that applies nothing.
 fn captured(
@@ -248,6 +250,7 @@ fn captured(
     .map(Some)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Forms a retained application again among `program`'s declarations and
 /// returns it with the identity it has here.
 ///
@@ -276,6 +279,7 @@ fn applied(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// A dependency may supply defaults for declarations outside this Product's source closure.
 /// Resolve each loaded subject and its provider against the receiving declarations.
 pub(crate) fn rejoin_provider_defaults(
@@ -290,6 +294,7 @@ pub(crate) fn rejoin_provider_defaults(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// A dependency may publish defaults for schemas the receiver never loaded.
 /// Explicit choices must rejoin their designated declarations.
 pub(crate) fn rejoin_in_scope(
@@ -324,6 +329,7 @@ pub(crate) fn rejoin_in_scope(
     Ok(selections)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Record the exact source declarations and closed arguments selected by Build.
 pub(crate) fn capture_provider_selection(
     typed: &TypedTrees,
@@ -414,6 +420,7 @@ pub(crate) fn capture_provider_selection(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Find the selection in the receiving program using its original source and identity.
 fn rejoin_provider_selection(
     retained: &RetainedProviderSelection,

@@ -23,6 +23,7 @@ use crate::declaration_selection::ExecutedNativeBinding;
 use crate::declaration_selection::NativeBindingFormation;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
     NativeBindingFormations, ProductDeclarationLookup, ProductRequestAuthors,
@@ -373,6 +374,7 @@ pub fn capture_package_intents_from_side_tables(
     Ok((declarations, intents))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn service_commitments<'program>(
     typed: &'program TypedTrees,
 ) -> impl FnMut(&crate::source_state::trait_definition::TraitDefinition) -> Result<[u8; 32], Diagnostic>
@@ -393,6 +395,7 @@ pub(in super::super) fn service_commitments<'program>(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The boundary trait and the requirement a binding request names.
 fn requirement(
     typed: &TypedTrees,
@@ -483,6 +486,7 @@ fn request_span_key(request: &ProductDeclarationRequest) -> (usize, usize, usize
     (span.source_id.0, span.span.start, span.span.end)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The bindings the Build of the package being compiled made, in the order
 /// it made them. Every request it authored must name a requirement,
 /// executed or not. Two bindings of one requirement for one target from one
@@ -639,6 +643,7 @@ pub fn collect(
     Ok(selections)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// A package's bindings as it hands them to its consumers: one declaration
 /// row per authored binding, and one intent per executed binding naming its
 /// declaration row, target and locator.
@@ -814,6 +819,7 @@ pub fn capture_package_intents(
     Ok((declarations, intents))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The bindings a dependency handed over, among the declarations of this
 /// typing. A requirement whose source this compilation did not load binds
 /// nothing here. One it did load must be the same declaration, visible

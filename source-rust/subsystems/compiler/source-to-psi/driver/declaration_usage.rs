@@ -1,9 +1,13 @@
 //! Advisory unused-declaration tracking merged across the Build and Product stages of one build.
 
 use super::advisories::{AdvisoryKey, merge_sorted_advisories};
+#[cfg(feature = "legacy-typed-trees")]
 use crate::compile_time_invocations::from_supplied_roots;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::machine::MachinePurpose;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::references::{ComputationDependencyRows, collect_program_declarations};
 use crate::source_state::source_subjects;
 use crate::source_state::trait_definition::Supply;
@@ -77,6 +81,7 @@ impl DeclarationUsageAdvisories {
     /// `domain`) in `subjects` for `purpose`, marking each one used if it is reachable
     /// from `roots`, `supplies`, any `public` declaration in `subjects`, or any
     /// conformance in `subjects`.
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn observe(
         &mut self,
         program: &TypedTrees,

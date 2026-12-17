@@ -18,6 +18,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 use typed_trees::expression::BuildSelectionRequest;
 use typed_trees::product_operand::{
@@ -288,6 +289,7 @@ fn enum_exclusion_occurrence_key(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn admit(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
@@ -374,6 +376,7 @@ pub(in super::super) fn admit(
     Ok(exclusions)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn admit_service_exclusions(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
@@ -425,6 +428,7 @@ fn admit_service_exclusions(
     Ok(exclusions)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn excluded_service(
     typed: &TypedTrees,
     declarations: &ProductDeclarationLookup<'_>,
@@ -490,6 +494,7 @@ fn excluded_service(
     ))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn evaluated_case(
     typed: &TypedTrees,
     vocabulary: ExclusionVocabulary,

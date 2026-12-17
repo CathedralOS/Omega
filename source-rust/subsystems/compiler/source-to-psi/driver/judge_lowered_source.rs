@@ -4,6 +4,7 @@
 use crate::driver::prepare_typed_source;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use checked_program_to_psi as production;
+#[cfg(feature = "legacy-typed-trees")]
 use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
@@ -17,6 +18,7 @@ use lowered_source_publication::{
     LoweredSourcePublication,
 };
 use optimization::PsiOptimizationSelections;
+#[cfg(feature = "legacy-typed-trees")]
 use prepared_source::PreparedTypedTrees;
 use prepared_typed_trees_to_lowered_program::{
     CompilationLowering, LoweredRosterClosure, RosterClosureLowering,
@@ -27,6 +29,7 @@ use typed_trees_to_prepared_typed_trees as preparation;
 /// Typed source with its constant inputs materialized. An authored Build settles those
 /// inputs using its source consent and sponsorship. A nested call arrives with its
 /// arguments already materialized by the caller.
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) struct SettledSource {
     pub(crate) program: crate::source_state::TypedTrees,
     pub(crate) values: Vec<prepared_source::ValueInputs>,
@@ -35,6 +38,7 @@ pub(crate) struct SettledSource {
     pub(crate) demanded: Option<crate::source_state::references::DeclarationSelection>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl SettledSource {
     pub(crate) fn materialized_call_in_scope(
         program: crate::source_state::TypedTrees,
@@ -159,11 +163,13 @@ impl SettledSource {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct FrozenSource {
     pub program: PreparedTypedTrees,
     pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl FrozenSource {
     /// Judge one exact invocation in this frozen program. The program is a
     /// shared snapshot, so several callers frozen together are each judged

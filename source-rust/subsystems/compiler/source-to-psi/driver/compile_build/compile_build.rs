@@ -5,7 +5,9 @@ use crate::driver::judge_lowered_source;
 use crate::driver::prepare_typed_source::{
     InvocationProviders, SourceAdmission, SourcePreparationFailure, SourcePreparationRequest,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::driver::resolve_and_type::ResolveAndTypeRequest;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::{CompileTimings, ParsedStageSources, SourcePreparation};
 use checked_program_to_psi as production;
@@ -50,10 +52,12 @@ pub struct BuildSourceCheck<'a> {
 }
 
 /// The complete typed source of one Build invocation.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct TypedBuildInterval {
     pub program: Arc<TypedTrees>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl TypedBuildInterval {
     /// Returns the admitted source map carried by this Build interval without
     /// requiring callers to inspect legacy `TypedTrees` internals.

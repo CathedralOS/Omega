@@ -170,6 +170,7 @@ pub(super) fn lowering_targets(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn prepare_roster(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: crate::source_state::TypedTrees,
@@ -651,6 +652,7 @@ pub(super) fn prepare_roster(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Every default a target may choose: the source's own `provider_defaults`
 /// machines, then the defaults dependency Builds retained, one row each.
 pub(super) fn product_provider_defaults(
@@ -673,6 +675,7 @@ pub(super) fn product_provider_defaults(
     Ok(defaults)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Resolve the exact authored Product path before preparing or judging its body.
 fn inspection_root(
     typed: &crate::source_state::TypedTrees,

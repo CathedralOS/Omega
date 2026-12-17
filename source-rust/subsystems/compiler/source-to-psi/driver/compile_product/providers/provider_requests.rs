@@ -12,6 +12,7 @@ use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 
 /// Side-table counterpart of [`admit_product_provider_requests`]: admits
@@ -173,6 +174,7 @@ pub(in super::super) fn prepare_product_applications_from_side_tables(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn admit_product_provider_requests(
     typed: &mut TypedTrees,
     activation: Option<SymbolHandle>,
@@ -200,6 +202,7 @@ pub(in super::super) fn admit_product_provider_requests(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Form each operand in its authored scope and apply the exact executed environment.
 pub(in super::super) fn prepare_product_applications(
     typed: &mut TypedTrees,
@@ -262,6 +265,7 @@ pub(in super::super) fn prepare_product_applications(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn product_formation_authors(
     typed: &TypedTrees,
     declared: &[Arc<ProductDeclarationRequest>],
@@ -281,6 +285,7 @@ pub(in super::super) fn product_formation_authors(
     formation_authors(typed, &declared, &occurrences)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn prepare_application_request(
     typed: &mut TypedTrees,
     source: &crate::source_state::product_operand::ProductSourceLookups,
@@ -312,6 +317,7 @@ fn prepare_application_request(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn formation_authors(
     typed: &crate::source_state::TypedTrees,
     declared: &[&Arc<ProductDeclarationRequest>],

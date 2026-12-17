@@ -8,6 +8,7 @@ use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -210,6 +211,7 @@ struct FormedSubject {
     declaration: SymbolHandle,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn subject(
     typed: &TypedTrees,
     declarations: &ProductDeclarationLookup<'_>,
@@ -341,6 +343,7 @@ fn subject(
     }))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// A grant names a provider the Build selects; when every row that selects
 /// it is keyed to a target, the grant records those targets, so a target the
 /// provider is not selected for neither uses nor refuses it.

@@ -11,6 +11,7 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state::TypedTrees;
 
 /// Side-table counterpart of [`FixedLayoutTargetScope`] keyed by Stage 02 [`SymbolId`]s,
@@ -223,6 +224,7 @@ pub fn layout_target_scopes_from_side_tables(
         .collect())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The targets whose layouts this source prepares, each with the exact roots
 /// whose storage it lays out: the entries bound for that target, the Build's
 /// own provider selections for it, and the dependency defaults that target

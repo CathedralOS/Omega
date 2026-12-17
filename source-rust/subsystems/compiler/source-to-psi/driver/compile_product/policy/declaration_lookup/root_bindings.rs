@@ -4,6 +4,7 @@
 use crate::compile_product::entries::entry_roots::SideTableRootBinding;
 use crate::declaration_selection::ProductEntryBinding;
 use crate::declaration_selection::RootBindingSelection;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
@@ -203,6 +204,7 @@ pub fn collect_root_bindings_from_side_tables(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn collect_root_bindings(
     typed: &TypedTrees,
     executed: &[ProductEntryBinding],

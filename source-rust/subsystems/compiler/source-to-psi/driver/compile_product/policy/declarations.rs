@@ -7,6 +7,7 @@ use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{ProductDeclarationLookup, ProductRequestAuthors};
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -190,6 +191,7 @@ pub struct AdmittedProductDeclarations {
     pub test_groups: Vec<TestGroupRegistration>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// `formations` pairs every authored service-audit and test-group request with
 /// the Build machine that wrote it, so each executed event can be rejoined to
 /// its exact source occurrence and author.
@@ -304,6 +306,7 @@ impl<'request> AuthoredFormations<'request> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// The authored formation index an executed event ran, refused unless the event
 /// came from the exact root Build activation and rejoins one source
 /// occurrence written by the same Build machine.
@@ -364,6 +367,7 @@ fn executed_index(
         })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn admit_service_audits(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
@@ -438,6 +442,7 @@ impl ServiceClosure {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// A Build that was not supplied a dependency's file names that dependency's
 /// service as a Product declaration. Every such authored reference resolves
 /// here, once the product's dependencies are admitted, to one exact boundary
@@ -499,6 +504,7 @@ fn admit_deferred_services(
     Ok(resolved)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Resolve every authored group, then retain the exact registrations reached by Build.
 fn admit_test_groups(
     typed: &TypedTrees,
@@ -623,6 +629,7 @@ fn admit_test_groups(
     Ok(groups)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn test_group_operands(
     typed: &TypedTrees,
     declarations: &ProductDeclarationLookup<'_>,
@@ -693,6 +700,7 @@ fn test_group_operands(
     Ok((requirement, adapter))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn audit_service(
     typed: &TypedTrees,
     declarations: &ProductDeclarationLookup<'_>,
@@ -743,6 +751,7 @@ fn audit_service(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn occurrence(typed: &TypedTrees, request: &ProductDeclarationRequest) -> (usize, usize, usize) {
     let span = typed.symbols.rejoin_product_occurrence(request.source_span);
     (span.source_id.0, span.span.start, span.span.end)

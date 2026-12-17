@@ -2,6 +2,7 @@
 // than in canonical provider planning. This reads declarations and proves no body.
 use super::entry_roots::SideTableRootBinding;
 use crate::RootBinding;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_signature_shapes::{BoundCallableShape, ParameterOccurrence};
 use crate::source_state::product_operand::core_arrival_requirement;
@@ -250,6 +251,7 @@ fn unique_trait_machine_signature<'syntax>(
     Ok(signature)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Resolve every bound slot's owner and name, and project each bound entry's
 /// calling shape and address model onto the semantic arrival requirement, so
 /// that the checker proves every row's arrival requirement, not only the
@@ -352,6 +354,7 @@ pub fn bound_program_entry_shapes(
     Ok(shapes)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn target_arrival_requirement<'program>(
     typed: &'program TypedTrees,
     profile: &crate::compile_product::source_targets::SourceTarget,

@@ -24,6 +24,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
 use symbols::root_grants::AuthoredRootGrant;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::TypedTrees;
 
 /// Side-table counterpart of [`AdmittedNativeExportMachine`] keyed by Stage 02 [`SymbolId`].
@@ -139,6 +140,7 @@ pub(crate) struct AdmittedProductPolicy {
     pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn capture_package_native_bindings(
     typed: &mut TypedTrees,
     package: semantic_vocabulary::PackageKeyIdentity,
@@ -173,6 +175,7 @@ pub(crate) fn capture_package_native_bindings(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn admit_product_policy(
     typed: &mut TypedTrees,
     activation: Option<SymbolHandle>,
@@ -314,6 +317,7 @@ pub(in super::super) fn admit_product_policy(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn resolve_native_exports(
     typed: &TypedTrees,
     exports: &[crate::declaration_selection::ExecutedNativeExport],

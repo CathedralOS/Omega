@@ -1361,6 +1361,7 @@ pub(crate) enum ProductEntry<'a> {
     },
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn admit_test_discovery(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
@@ -2035,6 +2036,7 @@ fn prepare_lower_and_check_with_mode(
     }))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[allow(clippy::too_many_arguments)]
 fn observe_product_declaration_usage(
     program: &crate::source_state::FrozenTypedTrees,
@@ -2140,6 +2142,7 @@ fn observe_product_declaration_usage(
     Ok(declaration_usage)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Predicts default layouts for the Product's roots from the unprepared source.
 fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
@@ -2178,6 +2181,7 @@ fn predicted_default_layouts(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 /// Rolls back a mispredicted preparation and its accounting charges, then
 /// re-prepares from `unprepared` with no predicted layouts.
 fn prepare_unpredicted(
@@ -2236,6 +2240,7 @@ struct PreparedProduct {
     )>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn demanded_for_roster(
     program: &crate::source_state::TypedTrees,
     roster: &lowered_source_publication::source_roster::SourceCompilationRoster,
@@ -2312,6 +2317,7 @@ fn demanded_for_roster(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn lower_product_closure_demanded<'source>(
     source: &'source prepared_source::PreparedTypedTrees,
     roster: lowered_source_publication::source_roster::SourceCompilationRoster,
@@ -2370,6 +2376,7 @@ struct JudgedSource {
     )>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn has_unsafe_atom_service_reach(trees: &crate::source_state::FrozenTypedTrees) -> bool {
     trees.service_reaches.all_definitions().any(|(_, row)| {
         matches!(

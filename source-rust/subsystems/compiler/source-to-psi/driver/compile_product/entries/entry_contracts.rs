@@ -3,6 +3,7 @@
 
 use crate::compile_product::source_targets::SourceTarget;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationEnvironment};
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::{FrozenTypedTrees, ProductSourceIdentity};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
@@ -146,6 +147,7 @@ impl SelectedProgramEntryContractSource {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn find_entry_contract_schema<'program>(
     typed: &'program crate::source_state::TypedTrees,
     owned_source_id: source_text::SourceId,
@@ -177,6 +179,7 @@ fn find_entry_contract_schema<'program>(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn selected_program_entry_schema_symbol(
     typed: &crate::source_state::TypedTrees,
     profile: &SourceTarget,
@@ -192,6 +195,7 @@ pub(crate) fn selected_program_entry_schema_symbol(
     find_entry_contract_schema(typed, file.source_id, default_schema).map(|schema| schema.symbol)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn select_program_entry_contract(
     typed: &Arc<FrozenTypedTrees>,
     profile: &SourceTarget,
@@ -350,6 +354,7 @@ pub fn selected_program_entry_boundary_from_side_tables(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn selected_program_entry_boundary(
     typed: &crate::source_state::TypedTrees,
     exact_sources: &[(source_text::SourceId, [u8; 32])],
