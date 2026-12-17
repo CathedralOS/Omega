@@ -145,7 +145,16 @@ pub fn prepare_syntax_side_table_with_options(
     );
 
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
-    prepare_domain_predicates(syntax, dense_index, resolved, typed, &index, &mut prepared);
+    let mut non_const_exprs = vec![0u64; dense_index.table_counts().expression_count.div_ceil(64)];
+    prepare_domain_predicates(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        &index,
+        &mut prepared,
+        &mut non_const_exprs,
+    );
 
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
@@ -213,8 +222,8 @@ pub fn prepare_syntax_side_table_with_options(
                     record.declaration_index,
                     record.is_nested,
                     &[argument],
-                    record.body_expression_base,
-                    record.body_expression_count,
+                    0,
+                    0,
                 ) && previous < prepared.specialization_count()
                 {
                     worklist.push(spec_id);
@@ -240,8 +249,8 @@ pub fn prepare_syntax_side_table_with_options(
                 record.symbol_id,
                 record.declaration_index,
                 record.is_nested,
-                record.body_expression_base,
-                record.body_expression_count,
+                0,
+                0,
             )
         {
             worklist.push(spec_id);
@@ -314,8 +323,8 @@ pub fn prepare_syntax_side_table_with_options(
                 callee_template.declaration_index,
                 callee_template.is_nested,
                 &const_call_type_args,
-                callee_template.body_expression_base,
-                callee_template.body_expression_count,
+                0,
+                0,
             ) && prepared.specialization_count() > existing_count
             {
                 worklist.push(spec_id);
@@ -341,8 +350,8 @@ pub fn prepare_syntax_side_table_with_options(
                 record.declaration_index,
                 record.is_nested,
                 &request.type_args,
-                record.body_expression_base,
-                record.body_expression_count,
+                0,
+                0,
             ) && prepared.specialization_count() > existing_count
             {
                 worklist.push(spec_id);
@@ -358,72 +367,6 @@ pub fn prepare_syntax_side_table_with_options(
         }
     }
 
-    // Also seed monomorphic operator machines (`machine == ...`) and data cleanup machines
-    // (`data T dropped by drop_t`) when compiling from explicit requests so Stage 04 closes
-    // their bodies and Stage 05 plans them alongside reachable call targets.
-    if !worklist.is_empty() {
-        let mut cleanup_names: Vec<String> = Vec::new();
-        for item in syntax.root_items() {
-            if let Item::Data(definition) = item
-                && let Some(ref cleanup_selection) = definition.cleanup_selection
-            {
-                let full_path: String = cleanup_selection
-                    .path
-                    .iter()
-                    .map(|ident| ident.as_str(syntax))
-                    .collect::<Vec<_>>()
-                    .join("::");
-                if !full_path.is_empty() && !cleanup_names.contains(&full_path) {
-                    cleanup_names.push(full_path);
-                }
-                if let Some(last) = cleanup_selection.path.last() {
-                    let leaf = last.as_str(syntax).to_owned();
-                    if !leaf.is_empty() && !cleanup_names.contains(&leaf) {
-                        cleanup_names.push(leaf);
-                    }
-                }
-            }
-        }
-        let implicit_records: Vec<MachineTemplateRecord> = index
-            .machines
-            .iter()
-            .copied()
-            .filter(|record| {
-                if record.is_bodyless
-                    || record.generic_param_count != 0
-                    || record.enclosing_generic_param_count != 0
-                {
-                    return false;
-                }
-                let MachineBodySource::RootItem(item_handle) = record.body_source else {
-                    return false;
-                };
-                let Item::Machine(machine_decl) = syntax.items.item(item_handle) else {
-                    return false;
-                };
-                if machine_decl.spelling.is_some() {
-                    return true;
-                }
-                let machine_name = machine_decl.name.as_str(syntax);
-                cleanup_names.iter().any(|name| name == machine_name)
-            })
-            .collect();
-        for record in implicit_records {
-            let existing_count = prepared.specialization_count();
-            if let Some(spec_id) = prepared.register_specialization(
-                record.symbol_id,
-                record.declaration_index,
-                record.is_nested,
-                &[],
-                record.body_expression_base,
-                record.body_expression_count,
-            ) && prepared.specialization_count() > existing_count
-            {
-                worklist.push(spec_id);
-            }
-        }
-    }
-
     close_specializations(
         syntax,
         dense_index,
@@ -432,6 +375,7 @@ pub fn prepare_syntax_side_table_with_options(
         &mut index,
         &mut prepared,
         &mut worklist,
+        &mut non_const_exprs,
     );
 
     prepared
@@ -472,8 +416,6 @@ struct MachineTemplateRecord {
     enclosing_generic_param_count: usize,
     enclosing_type_params_start: u32,
     enclosing_type_params_len: u32,
-    body_expression_base: u32,
-    body_expression_count: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -543,6 +485,9 @@ struct DeclarationIndex {
     default_headers: Vec<Machine>,
     enclosing_type_params: Vec<TypeParameter>,
     conformance_methods: Vec<ConformanceMethodRecord>,
+    data_items: Vec<(u32, ItemHandle)>,
+    trait_items: Vec<(u32, ItemHandle)>,
+    fixed_array_extent_calls: Vec<ExpressionHandle>,
     atomic_type_symbols: Vec<u32>,
     build_facet_type_symbols: Vec<(u32, BuildFacetKind)>,
 }
@@ -598,18 +543,41 @@ impl DeclarationIndex {
             );
         }
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
-            let type_name = match node {
-                TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
-                TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax)),
-                _ => None,
-            };
-            if let Some(name) = type_name
-                && is_builtin_atomic_type_name(name)
-                && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
-            {
-                index.atomic_type_symbols.push(symbol.raw());
+            match node {
+                TypeReferenceNode::Named(ident) => {
+                    if is_builtin_atomic_type_name(ident.as_str(syntax))
+                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                    {
+                        index.atomic_type_symbols.push(symbol.raw());
+                    }
+                }
+                TypeReferenceNode::Generic { base_name, .. } => {
+                    if is_builtin_atomic_type_name(base_name.as_str(syntax))
+                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                    {
+                        index.atomic_type_symbols.push(symbol.raw());
+                    }
+                }
+                TypeReferenceNode::FixedArray {
+                    length: FixedArrayLength::Expression(length),
+                    ..
+                } => {
+                    if let TypeReferenceNode::ConstExpression(expression) =
+                        syntax.type_references.type_reference(*length)
+                        && matches!(
+                            syntax.expressions.expression(*expression),
+                            ExpressionNode::Call(_)
+                        )
+                    {
+                        index.fixed_array_extent_calls.push(*expression);
+                    }
+                }
+                _ => {}
             }
         }
+        index
+            .trait_items
+            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
         for call in &typed.trait_default_calls {
             let symbol_id = synthesized_conformance_method_symbol(
                 call.conformance_symbol,
@@ -627,11 +595,7 @@ impl DeclarationIndex {
             let Some(application) = typed.type_pool.row(call.trait_application) else {
                 continue;
             };
-            let Some(&trait_item) = syntax.roots.items.iter().find(|&&item| {
-                resolved
-                    .item_symbol(dense_index, item)
-                    .is_some_and(|symbol| symbol.raw() == application.data_first)
-            }) else {
+            let Some(trait_item) = index.trait_by_symbol(application.data_first) else {
                 continue;
             };
             let Item::Trait(definition) = syntax.items.item(trait_item) else {
@@ -659,12 +623,6 @@ impl DeclarationIndex {
                 nested_machines: body.nested_machines,
                 ..Machine::default()
             });
-            let (body_expression_base, body_expression_count) = compute_machine_expression_span(
-                syntax,
-                dense_index,
-                &index.default_headers[header],
-                Some(body),
-            );
             let trait_params = syntax.items.type_parameters(definition.type_parameters);
             let method_params = syntax.items.type_parameters(declaration.type_parameters);
             index.machines.push(MachineTemplateRecord {
@@ -681,22 +639,23 @@ impl DeclarationIndex {
                 enclosing_generic_param_count: 0,
                 enclosing_type_params_start: 0,
                 enclosing_type_params_len: 0,
-                body_expression_base,
-                body_expression_count,
             });
-            let mut enclosing = trait_params.to_vec();
-            enclosing.extend_from_slice(method_params);
-            for nested in body.nested_machines.handles() {
-                index.index_item(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    nested,
-                    true,
-                    enclosing.len(),
-                    &enclosing,
-                );
+            if !body.nested_machines.is_empty() {
+                let mut enclosing = Vec::with_capacity(trait_params.len() + method_params.len());
+                enclosing.extend_from_slice(trait_params);
+                enclosing.extend_from_slice(method_params);
+                for nested in body.nested_machines.handles() {
+                    index.index_item(
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        nested,
+                        true,
+                        enclosing.len(),
+                        &enclosing,
+                    );
+                }
             }
         }
         index.consts.sort_unstable_by_key(|record| record.symbol_id);
@@ -710,6 +669,9 @@ impl DeclarationIndex {
                 record.member_index,
             )
         });
+        index
+            .data_items
+            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
         index.atomic_type_symbols.sort_unstable();
         index.atomic_type_symbols.dedup();
         index
@@ -742,10 +704,16 @@ impl DeclarationIndex {
 
         match syntax.items.item(item_handle) {
             Item::Data(data) => {
-                if symbol_id != NONE_SENTINEL
-                    && let Some(facet) = BuildFacetKind::from_data_name(data.name.as_str(syntax))
-                {
-                    self.build_facet_type_symbols.push((symbol_id, facet));
+                if symbol_id != NONE_SENTINEL {
+                    self.data_items.push((symbol_id, item_handle));
+                    if let Some(facet) = BuildFacetKind::from_data_name(data.name.as_str(syntax)) {
+                        self.build_facet_type_symbols.push((symbol_id, facet));
+                    }
+                }
+            }
+            Item::Trait(_) => {
+                if symbol_id != NONE_SENTINEL {
+                    self.trait_items.push((symbol_id, item_handle));
                 }
             }
             Item::Const(constant) => {
@@ -760,12 +728,12 @@ impl DeclarationIndex {
                 let own_params = syntax.items.type_parameters(machine.type_parameters);
                 let generic_param_count = own_params.len();
                 if symbol_id != NONE_SENTINEL {
-                    let (body_expression_base, body_expression_count) =
-                        compute_machine_expression_span(syntax, dense_index, machine, None);
                     let enclosing_type_params_start = self.enclosing_type_params.len() as u32;
                     let enclosing_type_params_len = enclosing_params.len() as u32;
-                    self.enclosing_type_params
-                        .extend_from_slice(enclosing_params);
+                    if !enclosing_params.is_empty() {
+                        self.enclosing_type_params
+                            .extend_from_slice(enclosing_params);
+                    }
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
                         declaration_index: item_slot,
@@ -776,26 +744,26 @@ impl DeclarationIndex {
                         enclosing_generic_param_count,
                         enclosing_type_params_start,
                         enclosing_type_params_len,
-                        body_expression_base,
-                        body_expression_count,
                     });
                 }
-                let child_enclosing = enclosing_generic_param_count + generic_param_count;
-                let mut child_params =
-                    Vec::with_capacity(enclosing_params.len() + own_params.len());
-                child_params.extend_from_slice(enclosing_params);
-                child_params.extend_from_slice(own_params);
-                for nested_handle in machine.nested_machines.handles() {
-                    self.index_item(
-                        syntax,
-                        dense_index,
-                        resolved,
-                        typed,
-                        nested_handle,
-                        true,
-                        child_enclosing,
-                        &child_params,
-                    );
+                if !machine.nested_machines.is_empty() {
+                    let child_enclosing = enclosing_generic_param_count + generic_param_count;
+                    let mut child_params =
+                        Vec::with_capacity(enclosing_params.len() + own_params.len());
+                    child_params.extend_from_slice(enclosing_params);
+                    child_params.extend_from_slice(own_params);
+                    for nested_handle in machine.nested_machines.handles() {
+                        self.index_item(
+                            syntax,
+                            dense_index,
+                            resolved,
+                            typed,
+                            nested_handle,
+                            true,
+                            child_enclosing,
+                            &child_params,
+                        );
+                    }
                 }
             }
             Item::Conformance(conformance) => {
@@ -809,10 +777,8 @@ impl DeclarationIndex {
                     .and_then(|&type_ref| dense_index.type_reference_slot(type_ref))
                     .and_then(|slot| typed.type_reference_type(slot))
                     .map_or(NONE_SENTINEL, |type_id| type_id.raw());
-                let conformance_type_param_count = syntax
-                    .items
-                    .type_parameters(conformance.type_parameters)
-                    .len();
+                let conf_params = syntax.items.type_parameters(conformance.type_parameters);
+                let conformance_type_param_count = conf_params.len();
 
                 for (member_index, member) in syntax
                     .items
@@ -828,9 +794,6 @@ impl DeclarationIndex {
                     };
                     let method_symbol_id =
                         synthesized_conformance_method_symbol(symbol_id, member_index);
-                    let (body_expression_base, body_expression_count) =
-                        compute_machine_expression_span(syntax, dense_index, machine, None);
-                    let conf_params = syntax.items.type_parameters(conformance.type_parameters);
                     let method_params = syntax.items.type_parameters(machine.type_parameters);
                     let method_param_count = method_params.len();
                     self.machines.push(MachineTemplateRecord {
@@ -846,25 +809,25 @@ impl DeclarationIndex {
                         enclosing_generic_param_count: 0,
                         enclosing_type_params_start: 0,
                         enclosing_type_params_len: 0,
-                        body_expression_base,
-                        body_expression_count,
                     });
-                    let child_enclosing = conformance_type_param_count + method_param_count;
-                    let mut child_params =
-                        Vec::with_capacity(conf_params.len() + method_params.len());
-                    child_params.extend_from_slice(conf_params);
-                    child_params.extend_from_slice(method_params);
-                    for nested_handle in machine.nested_machines.handles() {
-                        self.index_item(
-                            syntax,
-                            dense_index,
-                            resolved,
-                            typed,
-                            nested_handle,
-                            true,
-                            child_enclosing,
-                            &child_params,
-                        );
+                    if !machine.nested_machines.is_empty() {
+                        let child_enclosing = conformance_type_param_count + method_param_count;
+                        let mut child_params =
+                            Vec::with_capacity(conf_params.len() + method_params.len());
+                        child_params.extend_from_slice(conf_params);
+                        child_params.extend_from_slice(method_params);
+                        for nested_handle in machine.nested_machines.handles() {
+                            self.index_item(
+                                syntax,
+                                dense_index,
+                                resolved,
+                                typed,
+                                nested_handle,
+                                true,
+                                child_enclosing,
+                                &child_params,
+                            );
+                        }
                     }
                     self.conformance_methods.push(ConformanceMethodRecord {
                         method_symbol_id,
@@ -877,6 +840,22 @@ impl DeclarationIndex {
             }
             _ => {}
         }
+    }
+
+    #[inline]
+    fn trait_by_symbol(&self, symbol_id: u32) -> Option<ItemHandle> {
+        let position = self
+            .trait_items
+            .binary_search_by_key(&symbol_id, |&(id, _)| id)
+            .ok()?;
+        Some(self.trait_items[position].1)
+    }
+
+    #[inline]
+    fn data_items_for_symbol(&self, symbol_id: u32) -> &[(u32, ItemHandle)] {
+        let start = self.data_items.partition_point(|&(id, _)| id < symbol_id);
+        let end = self.data_items.partition_point(|&(id, _)| id <= symbol_id);
+        &self.data_items[start..end]
     }
 
     #[inline]
@@ -1088,30 +1067,6 @@ fn finite_arguments(
     values.sort_unstable();
     values.dedup();
     Some(values)
-}
-
-/// Computes the dense `[base, base + count)` expression slot range spanned by a
-/// machine's states without cloning any syntax nodes.
-fn compute_machine_expression_span(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    machine: &Machine,
-    default_body: Option<syntax_trees::item::MachineBody>,
-) -> (u32, u32) {
-    let mut minimum_slot: Option<u32> = None;
-    let mut maximum_slot: Option<u32> = None;
-
-    visit_machine_expressions(syntax, machine, default_body, &mut |expression| {
-        if let Some(slot) = dense_index.expression_slot(expression) {
-            minimum_slot = Some(minimum_slot.map_or(slot, |current| current.min(slot)));
-            maximum_slot = Some(maximum_slot.map_or(slot, |current| current.max(slot)));
-        }
-    });
-
-    match (minimum_slot, maximum_slot) {
-        (Some(start), Some(end)) => (start, end - start + 1),
-        _ => (0, 0),
-    }
 }
 
 // =============================================================================
@@ -1816,8 +1771,8 @@ fn seed_reflection_visitor_specializations(
             visitor_template.declaration_index,
             visitor_template.is_nested,
             &visitor_args,
-            visitor_template.body_expression_base,
-            visitor_template.body_expression_count,
+            0,
+            0,
         ) && prepared.specialization_count() > before_count
         {
             worklist.push(visitor_spec_id);
@@ -2233,25 +2188,10 @@ fn prepare_called_extents(
     prepared: &mut PreparedSideTable,
 ) {
     let mut settled = false;
-    for (_, reference) in syntax.type_references.iter_type_references() {
-        let TypeReferenceNode::FixedArray {
-            length: FixedArrayLength::Expression(length),
-            ..
-        } = reference
-        else {
-            continue;
-        };
-        let TypeReferenceNode::ConstExpression(expression) =
-            syntax.type_references.type_reference(*length)
-        else {
-            continue;
-        };
-        if matches!(
-            syntax.expressions.expression(*expression),
-            ExpressionNode::Call(_)
-        ) && let Some(slot) = dense.expression_slot(*expression)
+    for &expression in &index.fixed_array_extent_calls {
+        if let Some(slot) = dense.expression_slot(expression)
             && let Some(result) =
-                extent_result(syntax, dense, resolved, index, providers, *expression)
+                extent_result(syntax, dense, resolved, index, providers, expression)
             && let Some(value) = evaluate_const_expression(
                 syntax, dense, resolved, typed, index, prepared, result, false, 0,
             )
@@ -2386,6 +2326,37 @@ fn byte_aligned_record_size(
     observed_extent.then_some(bytes)
 }
 
+#[inline]
+fn is_marked_non_const(bits: &[u64], slot: u32) -> bool {
+    let word = (slot as usize) >> 6;
+    bits.get(word)
+        .is_some_and(|mask| (*mask & (1u64 << (slot & 63))) != 0)
+}
+
+#[inline]
+fn mark_non_const(bits: &mut [u64], slot: u32) {
+    let word = (slot as usize) >> 6;
+    if let Some(mask) = bits.get_mut(word) {
+        *mask |= 1u64 << (slot & 63);
+    }
+}
+
+#[inline]
+fn expression_span_bounds(syntax: &SyntaxTrees, expression: ExpressionHandle) -> (u64, u64) {
+    let source_span = syntax.expressions.source_span(expression);
+    (source_span.span.start as u64, source_span.span.end as u64)
+}
+
+#[inline]
+fn resolved_expression_symbol_by_slot(resolved: &ResolvedSideTable, slot: u32) -> Option<u32> {
+    resolved
+        .expr_syms
+        .as_slice()
+        .get(slot as usize)
+        .copied()
+        .filter(|&raw| raw != NONE_SENTINEL)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_const_expression(
     syntax: &SyntaxTrees,
@@ -2398,7 +2369,7 @@ fn evaluate_const_expression(
     require_const: bool,
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
-    evaluate_const_expression_in_env(
+    evaluate_const_expression_in_env_tracked(
         syntax,
         dense_index,
         resolved,
@@ -2409,6 +2380,7 @@ fn evaluate_const_expression(
         require_const,
         owner_symbol_id,
         &[],
+        None,
     )
 }
 
@@ -2425,19 +2397,90 @@ fn evaluate_const_expression_in_env(
     owner_symbol_id: u32,
     spec_const_env: &[(&str, ConstValueId)],
 ) -> Option<ConstValueId> {
+    evaluate_const_expression_in_env_tracked(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+        prepared,
+        expression,
+        require_const,
+        owner_symbol_id,
+        spec_const_env,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_const_expression_in_env_tracked(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    expression: ExpressionHandle,
+    require_const: bool,
+    owner_symbol_id: u32,
+    spec_const_env: &[(&str, ConstValueId)],
+    mut non_const_exprs: Option<&mut [u64]>,
+) -> Option<ConstValueId> {
     if !expression.is_valid() {
         return None;
     }
     let expression_slot = dense_index.expression_slot(expression)?;
+    let track_non_const = spec_const_env.is_empty() && !require_const;
+    if track_non_const
+        && let Some(bits) = non_const_exprs.as_deref()
+        && is_marked_non_const(bits, expression_slot)
+    {
+        return None;
+    }
     if spec_const_env.is_empty()
         && let Some(existing) = prepared.expression_const_id(expression_slot)
     {
         return Some(existing);
     }
-    let source_span = syntax.expressions.source_span(expression);
-    let span_start = source_span.span.start as u64;
-    let span_end = source_span.span.end as u64;
 
+    let result = evaluate_const_expression_inner(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+        prepared,
+        expression,
+        expression_slot,
+        require_const,
+        owner_symbol_id,
+        spec_const_env,
+        non_const_exprs.as_deref_mut(),
+    );
+    if result.is_none()
+        && track_non_const
+        && let Some(bits) = non_const_exprs
+    {
+        mark_non_const(bits, expression_slot);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_const_expression_inner(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    expression: ExpressionHandle,
+    expression_slot: u32,
+    require_const: bool,
+    owner_symbol_id: u32,
+    spec_const_env: &[(&str, ConstValueId)],
+    mut non_const_exprs: Option<&mut [u64]>,
+) -> Option<ConstValueId> {
     let folded_value: Option<PreparedConstValue> = match syntax.expressions.expression(expression) {
         ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
         ExpressionNode::Integer(literal) => {
@@ -2453,6 +2496,7 @@ fn evaluate_const_expression_in_env(
                     Some(PreparedConstValue::Int(signed_value))
                 } else {
                     if require_const {
+                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
                         prepared.record_refusal(PrepareRefusal {
                             kind: PrepareRefusalKind::ConstOverflow,
                             span_start,
@@ -2467,6 +2511,7 @@ fn evaluate_const_expression_in_env(
                 Some(PreparedConstValue::Uint(unsigned_value))
             } else {
                 if require_const {
+                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
                     prepared.record_refusal(PrepareRefusal {
                         kind: PrepareRefusalKind::ConstOverflow,
                         span_start,
@@ -2540,7 +2585,7 @@ fn evaluate_const_expression_in_env(
         }
         ExpressionNode::Block(block) => {
             if block.statements.is_empty() && block.tail.is_valid() {
-                let tail_id = evaluate_const_expression_in_env(
+                let tail_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2551,6 +2596,7 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs,
                 )?;
                 if spec_const_env.is_empty() {
                     prepared.record_expression_const(expression_slot, tail_id);
@@ -2558,6 +2604,7 @@ fn evaluate_const_expression_in_env(
                 return Some(tail_id);
             }
             if require_const {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
                 prepared.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::NonConstExpression,
                     span_start,
@@ -2572,7 +2619,7 @@ fn evaluate_const_expression_in_env(
             let element_handles = syntax.expressions.expression_handles(*elements);
             let mut evaluated_elements = Vec::with_capacity(element_handles.len());
             for &element_expr in element_handles {
-                let element_id = evaluate_const_expression_in_env(
+                let element_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2583,6 +2630,7 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs.as_deref_mut(),
                 )?;
                 evaluated_elements.push(element_id);
             }
@@ -2606,7 +2654,7 @@ fn evaluate_const_expression_in_env(
             let fields = syntax.expressions.struct_fields(literal.fields);
             let mut evaluated_fields = Vec::with_capacity(fields.len());
             for field in fields {
-                let field_id = evaluate_const_expression_in_env(
+                let field_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2617,6 +2665,7 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs.as_deref_mut(),
                 )?;
                 evaluated_fields.push((field.name.as_str(syntax), field_id));
             }
@@ -2641,7 +2690,7 @@ fn evaluate_const_expression_in_env(
             return Some(value_id);
         }
         ExpressionNode::Indexed(indexed) => {
-            let index_id = evaluate_const_expression_in_env(
+            let index_id = evaluate_const_expression_in_env_tracked(
                 syntax,
                 dense_index,
                 resolved,
@@ -2652,6 +2701,7 @@ fn evaluate_const_expression_in_env(
                 require_const,
                 owner_symbol_id,
                 spec_const_env,
+                non_const_exprs.as_deref_mut(),
             )?;
             let index_val = match prepared.const_value(index_id)? {
                 PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
@@ -2659,14 +2709,17 @@ fn evaluate_const_expression_in_env(
                 _ => None,
             };
             let Some(element_index) = index_val else {
-                record_const_refusal_if_required(
-                    require_const,
-                    PrepareRefusalKind::ConstOverflow,
-                    span_start,
-                    span_end,
-                    owner_symbol_id,
-                    prepared,
-                );
+                if require_const {
+                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                    record_const_refusal_if_required(
+                        require_const,
+                        PrepareRefusalKind::ConstOverflow,
+                        span_start,
+                        span_end,
+                        owner_symbol_id,
+                        prepared,
+                    );
+                }
                 return None;
             };
             let resolved_collection = if indexed.collection.is_valid() {
@@ -2689,17 +2742,20 @@ fn evaluate_const_expression_in_env(
             if let Some(elements) = resolved_collection {
                 let handles = syntax.expressions.expression_handles(elements);
                 let Some(&element_expr) = handles.get(element_index) else {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
+                    if require_const {
+                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::ConstOverflow,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                    }
                     return None;
                 };
-                let element_id = evaluate_const_expression_in_env(
+                let element_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2710,6 +2766,7 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs,
                 )?;
                 if spec_const_env.is_empty() {
                     prepared.record_expression_const(expression_slot, element_id);
@@ -2741,6 +2798,7 @@ fn evaluate_const_expression_in_env(
                 return Some(element_id);
             }
             if require_const {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
                 prepared.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::NonConstExpression,
                     span_start,
@@ -2780,7 +2838,7 @@ fn evaluate_const_expression_in_env(
                         .find(|field| field.name.as_str(syntax) == target_name)
                 };
                 if let Some(field) = target_field {
-                    let field_id = evaluate_const_expression_in_env(
+                    let field_id = evaluate_const_expression_in_env_tracked(
                         syntax,
                         dense_index,
                         resolved,
@@ -2791,6 +2849,7 @@ fn evaluate_const_expression_in_env(
                         require_const,
                         owner_symbol_id,
                         spec_const_env,
+                        non_const_exprs,
                     )?;
                     if spec_const_env.is_empty() {
                         prepared.record_expression_const(expression_slot, field_id);
@@ -2823,6 +2882,7 @@ fn evaluate_const_expression_in_env(
                 return Some(field_id);
             }
             if require_const {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
                 prepared.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::NonConstExpression,
                     span_start,
@@ -2846,9 +2906,7 @@ fn evaluate_const_expression_in_env(
                     }
                 }
             }
-            let target_symbol = resolved
-                .expression_symbol(dense_index, expression)
-                .map(|symbol| symbol.raw())
+            let target_symbol = resolved_expression_symbol_by_slot(resolved, expression_slot)
                 .unwrap_or(NONE_SENTINEL);
             if target_symbol == NONE_SENTINEL {
                 None
@@ -2873,7 +2931,7 @@ fn evaluate_const_expression_in_env(
             }
         }
         ExpressionNode::Unary(unary) => {
-            let operand_id = evaluate_const_expression_in_env(
+            let operand_id = evaluate_const_expression_in_env_tracked(
                 syntax,
                 dense_index,
                 resolved,
@@ -2884,6 +2942,7 @@ fn evaluate_const_expression_in_env(
                 require_const,
                 owner_symbol_id,
                 spec_const_env,
+                non_const_exprs,
             )?;
             let operand_value = prepared.const_value(operand_id)?;
             match (unary.operator, operand_value) {
@@ -2912,7 +2971,7 @@ fn evaluate_const_expression_in_env(
                     None
                 }
             } else {
-                let left_id = evaluate_const_expression_in_env(
+                let left_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2923,8 +2982,9 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs.as_deref_mut(),
                 )?;
-                let right_id = evaluate_const_expression_in_env(
+                let right_id = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -2935,6 +2995,7 @@ fn evaluate_const_expression_in_env(
                     require_const,
                     owner_symbol_id,
                     spec_const_env,
+                    non_const_exprs,
                 )?;
                 let left_value = prepared.const_value(left_id)?;
                 let right_value = prepared.const_value(right_id)?;
@@ -2959,6 +3020,11 @@ fn evaluate_const_expression_in_env(
                 let untyped_division = binary.operator == BinaryOperator::Divide
                     && is_untyped_numeric_const_expr(syntax, binary.left)
                     && is_untyped_numeric_const_expr(syntax, binary.right);
+                let (span_start, span_end) = if require_const {
+                    expression_span_bounds(syntax, expression)
+                } else {
+                    (0, 0)
+                };
                 evaluate_binary_const(
                     binary.operator,
                     binary.policy,
@@ -2976,7 +3042,7 @@ fn evaluate_const_expression_in_env(
             }
         }
         ExpressionNode::Cast(cast) => {
-            let inner_id = evaluate_const_expression_in_env(
+            let inner_id = evaluate_const_expression_in_env_tracked(
                 syntax,
                 dense_index,
                 resolved,
@@ -2987,6 +3053,7 @@ fn evaluate_const_expression_in_env(
                 require_const,
                 owner_symbol_id,
                 spec_const_env,
+                non_const_exprs,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
             if is_deferred_layout_query_const(prepared, inner_value) {
@@ -2996,6 +3063,11 @@ fn evaluate_const_expression_in_env(
             let target_type = dense_index
                 .type_reference_slot(cast.target_type)
                 .and_then(|slot| typed.type_reference_type(slot));
+            let (span_start, span_end) = if require_const {
+                expression_span_bounds(syntax, expression)
+            } else {
+                (0, 0)
+            };
             evaluate_cast_const(
                 inner_value,
                 target_type,
@@ -3018,17 +3090,16 @@ fn evaluate_const_expression_in_env(
             ) {
                 return Some(value_id);
             }
+            if !require_const {
+                return None;
+            }
             // Pure compile-time machine calls in top-level `const` initializers
             // (e.g. `const PLUGIN_ENTRY: LayoutStorage<...> = make_plugin_entry()`) are
             // evaluated by the compile-time Psi evaluator rather than Stage 04 scalar folding;
             // unresolved, boundary, or effectful calls remain strictly refused fail-closed.
             let callee_sym = typed
                 .call_target_for_expression(expression_slot)
-                .or_else(|| {
-                    resolved
-                        .expression_symbol(dense_index, expression)
-                        .map(|sym| sym.raw())
-                })
+                .or_else(|| resolved_expression_symbol_by_slot(resolved, expression_slot))
                 .or_else(|| {
                     call.callee
                         .is_valid()
@@ -3056,19 +3127,19 @@ fn evaluate_const_expression_in_env(
             if is_pure_declared_machine {
                 return None;
             }
-            if require_const {
-                prepared.record_refusal(PrepareRefusal {
-                    kind: PrepareRefusalKind::NonConstExpression,
-                    span_start,
-                    span_end,
-                    related_symbol_id: owner_symbol_id,
-                    specialization: None,
-                });
-            }
+            let (span_start, span_end) = expression_span_bounds(syntax, expression);
+            prepared.record_refusal(PrepareRefusal {
+                kind: PrepareRefusalKind::NonConstExpression,
+                span_start,
+                span_end,
+                related_symbol_id: owner_symbol_id,
+                specialization: None,
+            });
             None
         }
         _ => {
             if require_const {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
                 prepared.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::NonConstExpression,
                     span_start,
@@ -3141,35 +3212,34 @@ fn evaluate_const_layout_query_call(
     {
         return None;
     }
-    let callee_name = if call.callee.is_valid() {
+    let (callee_name, static_arg) = if call.callee.is_valid() {
         match syntax.expressions.expression(call.callee) {
-            ExpressionNode::Name { members, .. } => syntax
-                .expressions
-                .identifier_path_members(*members)
-                .last()
-                .map(|ident| ident.as_str(syntax))
-                .unwrap_or(""),
-            _ => "",
+            ExpressionNode::Name {
+                members,
+                application,
+            } => {
+                let static_arg = call
+                    .machine_arguments
+                    .first()
+                    .or_else(|| application.as_ref().and_then(|app| app.arguments.first()))?;
+                let name = syntax
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()
+                    .map(|ident| ident.as_str(syntax))
+                    .unwrap_or("");
+                (name, static_arg)
+            }
+            _ => return None,
         }
     } else {
-        call.target.as_str(syntax)
+        let static_arg = call.machine_arguments.first()?;
+        (call.target.as_str(syntax), static_arg)
     };
     if !language_core::data_layout_queries::is_data_layout_query_spelling(callee_name, false, false)
     {
         return None;
     }
-    let static_arg = call.machine_arguments.first().or_else(|| {
-        if call.callee.is_valid()
-            && let ExpressionNode::Name {
-                application: Some(application),
-                ..
-            } = syntax.expressions.expression(call.callee)
-        {
-            application.arguments.first()
-        } else {
-            None
-        }
-    })?;
     let primitive_bytes = if static_arg.type_reference.is_valid() {
         dense_index
             .type_reference_slot(static_arg.type_reference)
@@ -3364,22 +3434,15 @@ fn is_callable_type(type_id: u32, typed: &TypedSideTable) -> bool {
 fn data_symbol_has_callable_field(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
+    index: &DeclarationIndex,
     data_symbol_id: u32,
     field_name: &str,
 ) -> bool {
-    for &item_handle in &syntax.roots.items {
+    for &(_, item_handle) in index.data_items_for_symbol(data_symbol_id) {
         let Item::Data(data) = syntax.items.item(item_handle) else {
             continue;
         };
-        if resolved
-            .item_symbol(dense_index, item_handle)
-            .map(|symbol| symbol.raw())
-            != Some(data_symbol_id)
-        {
-            continue;
-        }
         for member in syntax.items.data_members(data.members) {
             if let DataMember::Field(field) = member
                 && field.name.as_str(syntax) == field_name
@@ -4114,6 +4177,7 @@ fn prepare_domain_predicates(
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
+    non_const_exprs: &mut [u64],
 ) {
     for &item_handle in &syntax.roots.items {
         let Item::Domain(domain) = syntax.items.item(item_handle) else {
@@ -4150,7 +4214,7 @@ fn prepare_domain_predicates(
                 ProofFact::Membership(membership) => membership.value,
             };
             visit_expression_tree(syntax, root_expr, &mut |expr| {
-                let _ = evaluate_const_expression(
+                let _ = evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -4160,6 +4224,8 @@ fn prepare_domain_predicates(
                     expr,
                     false,
                     domain_symbol_id,
+                    &[],
+                    Some(non_const_exprs),
                 );
             });
             prepared.metrics.domain_checks_count =
@@ -4172,6 +4238,7 @@ fn prepare_domain_predicates(
 // Pass 3: Specialization closure & per-specialization dense slice population
 // =============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn close_specializations(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -4180,10 +4247,14 @@ fn close_specializations(
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut Vec<SpecId>,
+    non_const_exprs: &mut [u64],
 ) {
     let mut processed_iterations: usize = 0;
     let mut active_spec_args: Vec<u32> = Vec::new();
     let mut call_type_args: Vec<u32> = Vec::new();
+    let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
+    let mut effective_args: Vec<u32> = Vec::new();
+    let mut machine_expressions: Vec<(ExpressionHandle, u32)> = Vec::new();
 
     while let Some(caller_spec) = worklist.pop() {
         processed_iterations += 1;
@@ -4240,8 +4311,7 @@ fn close_specializations(
                 }
             };
         let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
-        let mut effective_caller_type_params =
-            Vec::with_capacity(enclosing_conf_params.len() + machine_type_params.len());
+        effective_caller_type_params.clear();
         effective_caller_type_params.extend_from_slice(enclosing_conf_params);
         effective_caller_type_params.extend_from_slice(machine_type_params);
         let spec_const_env = build_spec_const_env(
@@ -4253,41 +4323,69 @@ fn close_specializations(
             &active_spec_args,
         );
 
-        // Walk every expression in the frozen template body without cloning SyntaxTrees.
+        // Walk the frozen template body once to collect `(expression, global_slot)` and
+        // compute its dense `[base, base + count)` span, then iterate flat in memory.
         let default_body = match template_record.body_source {
             MachineBodySource::TraitDefault { signature, .. } => {
                 syntax.items.state_signature(signature).default_body
             }
             _ => None,
         };
+        machine_expressions.clear();
+        let mut minimum_slot = u32::MAX;
+        let mut maximum_slot = 0u32;
         visit_machine_expressions(syntax, machine, default_body, &mut |expression| {
-            let Some(global_slot) = dense_index.expression_slot(expression) else {
-                return;
-            };
-            let Some(local_index) = prepared.local_expression_index(caller_spec, global_slot)
+            if let Some(global_slot) = dense_index.expression_slot(expression) {
+                minimum_slot = minimum_slot.min(global_slot);
+                maximum_slot = maximum_slot.max(global_slot);
+                machine_expressions.push((expression, global_slot));
+            }
+        });
+        if machine_expressions.is_empty() {
+            continue;
+        }
+        let body_expression_base = minimum_slot;
+        let body_expression_count = maximum_slot - minimum_slot + 1;
+        let Some(spec_header) = prepared.initialize_specialization_body_span(
+            caller_spec,
+            body_expression_base,
+            body_expression_count,
+        ) else {
+            continue;
+        };
+        let spec_base = spec_header.body_expression_base;
+        let spec_count = spec_header.body_expression_count;
+
+        for &(expression, global_slot) in &machine_expressions {
+            let Some(local_index) = global_slot
+                .checked_sub(spec_base)
+                .filter(|&index| index < spec_count)
             else {
-                return;
+                continue;
             };
 
             // 1. Specialized type (substitute GenericParam when present).
-            if let Some(raw_type_id) = typed.expression_type(global_slot) {
-                let substituted = substitute_type_id(raw_type_id, typed, &active_spec_args);
-                prepared.set_specialized_type(caller_spec, local_index, substituted);
-            }
+            let specialized_type =
+                typed
+                    .expression_type(global_slot)
+                    .map_or(NONE_SENTINEL, |raw| {
+                        if active_spec_args.is_empty() {
+                            raw.raw()
+                        } else {
+                            substitute_type_id(raw, typed, &active_spec_args)
+                        }
+                    });
 
             // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
-            if let Some(symbol_id) = typed.call_target_for_expression(global_slot).or_else(|| {
-                resolved
-                    .expression_symbol(dense_index, expression)
-                    .map(|symbol| symbol.raw())
-            }) {
-                prepared.set_specialized_symbol(caller_spec, local_index, symbol_id);
-            }
+            let specialized_symbol = typed
+                .call_target_for_expression(global_slot)
+                .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
+                .unwrap_or(NONE_SENTINEL);
 
             // 3. Specialized coercion.
-            if let Some(coercion) = typed.coercion_for_expression(global_slot) {
-                prepared.set_specialized_coercion(caller_spec, local_index, coercion.kind as u32);
-            }
+            let specialized_coercion = typed
+                .coercion_for_expression(global_slot)
+                .map_or(NONE_SENTINEL, |coercion| coercion.kind as u32);
 
             // 4. Specialized constant value.
             let specialized_const = if !spec_const_env.is_empty() {
@@ -4303,12 +4401,23 @@ fn close_specializations(
                     spec_header.declaration_symbol_id,
                     &spec_const_env,
                 )
+                .or_else(|| {
+                    evaluate_const_expression_in_env_tracked(
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        index,
+                        prepared,
+                        expression,
+                        false,
+                        spec_header.declaration_symbol_id,
+                        &[],
+                        Some(non_const_exprs),
+                    )
+                })
             } else {
-                None
-            }
-            .or_else(|| prepared.expression_const_id(global_slot))
-            .or_else(|| {
-                evaluate_const_expression(
+                evaluate_const_expression_in_env_tracked(
                     syntax,
                     dense_index,
                     resolved,
@@ -4318,18 +4427,21 @@ fn close_specializations(
                     expression,
                     false,
                     spec_header.declaration_symbol_id,
+                    &[],
+                    Some(non_const_exprs),
                 )
-            });
-            if let Some(const_id) = specialized_const {
-                prepared.set_specialized_const(caller_spec, local_index, const_id);
-            }
+            };
+            prepared.set_specialized_expression(
+                caller_spec,
+                local_index,
+                specialized_type,
+                specialized_symbol,
+                specialized_coercion,
+                specialized_const.map_or(NONE_SENTINEL, ConstValueId::raw),
+            );
 
             // 5. Call site target closure and generic specialization discovery.
             if let ExpressionNode::Call(call) = syntax.expressions.expression(expression) {
-                let source_span = syntax.expressions.source_span(expression);
-                let span_start = source_span.span.start as u64;
-                let span_end = source_span.span.end as u64;
-
                 if let Some(route) = resolved.call_route_for_expression(dense_index, expression)
                     && route.is_selection()
                 {
@@ -4340,7 +4452,7 @@ fn close_specializations(
                             request_id: u32::from(route.operation),
                         },
                     );
-                    return;
+                    continue;
                 }
 
                 let inherited = typed.trait_default_call(global_slot);
@@ -4351,12 +4463,7 @@ fn close_specializations(
                             call.member_index as usize,
                         )
                     })
-                    .or_else(|| typed.call_target_for_expression(global_slot))
-                    .or_else(|| {
-                        resolved
-                            .expression_symbol(dense_index, expression)
-                            .map(|symbol| symbol.raw())
-                    })
+                    .or_else(|| (specialized_symbol != NONE_SENTINEL).then_some(specialized_symbol))
                     .or_else(|| {
                         call.callee
                             .is_valid()
@@ -4379,7 +4486,7 @@ fn close_specializations(
                                 local_index,
                                 PreparedCallTarget::Boundary { application_id: 0 },
                             );
-                            return;
+                            continue;
                         }
                     }
                     if call.receiver.is_valid() {
@@ -4391,7 +4498,7 @@ fn close_specializations(
                                 local_index,
                                 PreparedCallTarget::Boundary { application_id: 0 },
                             );
-                            return;
+                            continue;
                         }
                         let method_name = call.target.as_str(syntax);
                         let receiver_type = dense_index
@@ -4409,42 +4516,37 @@ fn close_specializations(
                                         .expressions
                                         .expression_handles(call.arguments)
                                         .is_empty();
-                            let is_builtin_atomic = matches!(
+                            let is_data_carrier = matches!(
                                 carrier_row.kind,
                                 TypeKind::Data | TypeKind::GenericInstance
-                            ) && index
-                                .is_atomic_type_symbol(carrier_row.data_first)
-                                && is_builtin_atomic_method(method_name);
-                            let is_callable_field = matches!(
-                                carrier_row.kind,
-                                TypeKind::Data | TypeKind::GenericInstance
-                            ) && data_symbol_has_callable_field(
-                                syntax,
-                                dense_index,
-                                resolved,
-                                typed,
-                                carrier_row.data_first,
-                                method_name,
                             );
-                            let is_build_facet = matches!(
-                                carrier_row.kind,
-                                TypeKind::Data | TypeKind::GenericInstance
-                            ) && index
-                                .is_build_facet_method(carrier_row.data_first, method_name);
                             if is_builtin_slice_len
-                                || is_builtin_atomic
-                                || is_callable_field
-                                || is_build_facet
+                                || (is_data_carrier
+                                    && ((index.is_atomic_type_symbol(carrier_row.data_first)
+                                        && is_builtin_atomic_method(method_name))
+                                        || index.is_build_facet_method(
+                                            carrier_row.data_first,
+                                            method_name,
+                                        )
+                                        || data_symbol_has_callable_field(
+                                            syntax,
+                                            dense_index,
+                                            typed,
+                                            index,
+                                            carrier_row.data_first,
+                                            method_name,
+                                        )))
                             {
                                 prepared.record_closed_call(
                                     caller_spec,
                                     local_index,
                                     PreparedCallTarget::Boundary { application_id: 0 },
                                 );
-                                return;
+                                continue;
                             }
                         }
                     }
+                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
                     prepared.record_refusal(PrepareRefusal {
                         kind: PrepareRefusalKind::UnresolvedCallTarget,
                         span_start,
@@ -4452,7 +4554,7 @@ fn close_specializations(
                         related_symbol_id: spec_header.declaration_symbol_id,
                         specialization: Some(caller_spec),
                     });
-                    return;
+                    continue;
                 }
 
                 // Collect explicit static type/const arguments from `call.machine_arguments`
@@ -4542,8 +4644,8 @@ fn close_specializations(
                         template.declaration_index,
                         template.is_nested,
                         &applied,
-                        template.body_expression_base,
-                        template.body_expression_count,
+                        0,
+                        0,
                     ) {
                         if prepared.specialization_count() > before {
                             worklist.push(target);
@@ -4575,6 +4677,7 @@ fn close_specializations(
                             }),
                         );
                     } else {
+                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
                         prepared.record_refusal(PrepareRefusal {
                             kind: PrepareRefusalKind::ConformanceMismatch,
                             span_start,
@@ -4582,7 +4685,7 @@ fn close_specializations(
                             related_symbol_id: default.conformance_symbol,
                             specialization: Some(caller_spec),
                         });
-                        return;
+                        continue;
                     }
                 }
                 let receiver_specialized_type = call
@@ -4770,6 +4873,7 @@ fn close_specializations(
                             )
                         })
                     {
+                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
                         prepared.record_refusal(PrepareRefusal {
                             kind: refusal_kind,
                             span_start,
@@ -4777,7 +4881,7 @@ fn close_specializations(
                             related_symbol_id: callee_symbol_id,
                             specialization: Some(caller_spec),
                         });
-                        return;
+                        continue;
                     }
                     if matches!(
                         callee_template.body_source,
@@ -4807,8 +4911,8 @@ fn close_specializations(
                             callee_template.declaration_index,
                             callee_template.is_nested,
                             &[],
-                            callee_template.body_expression_base,
-                            callee_template.body_expression_count,
+                            0,
+                            0,
                         ) {
                             if prepared.specialization_count() > before_count {
                                 worklist.push(callee_spec_id);
@@ -4880,10 +4984,7 @@ fn close_specializations(
                                     .unwrap_or(inferred);
                                 call_type_args.push(inferred);
                             }
-                            let mut effective_args = Vec::with_capacity(
-                                callee_template.enclosing_generic_param_count
-                                    + call_type_args.len(),
-                            );
+                            effective_args.clear();
                             if callee_template.enclosing_generic_param_count > 0
                                 && active_spec_args.len()
                                     >= callee_template.enclosing_generic_param_count
@@ -4900,8 +5001,8 @@ fn close_specializations(
                                 callee_template.declaration_index,
                                 callee_template.is_nested,
                                 &effective_args,
-                                callee_template.body_expression_base,
-                                callee_template.body_expression_count,
+                                0,
+                                0,
                             ) {
                                 if prepared.specialization_count() > before_count {
                                     worklist.push(callee_spec_id);
@@ -4927,6 +5028,7 @@ fn close_specializations(
                                 }
                             }
                         } else {
+                            let (span_start, span_end) = expression_span_bounds(syntax, expression);
                             prepared.record_refusal(PrepareRefusal {
                                 kind: PrepareRefusalKind::StaticArityMismatch,
                                 span_start,
@@ -4936,26 +5038,29 @@ fn close_specializations(
                             });
                         }
                     } else {
-                        let mut effective_args = Vec::with_capacity(
-                            callee_template.enclosing_generic_param_count + call_type_args.len(),
-                        );
-                        if callee_template.enclosing_generic_param_count > 0
+                        let callee_spec_args: &[u32] = if callee_template
+                            .enclosing_generic_param_count
+                            > 0
                             && active_spec_args.len()
                                 >= callee_template.enclosing_generic_param_count
                         {
+                            effective_args.clear();
                             effective_args.extend_from_slice(
                                 &active_spec_args[..callee_template.enclosing_generic_param_count],
                             );
-                        }
-                        effective_args.extend_from_slice(&call_type_args);
+                            effective_args.extend_from_slice(&call_type_args);
+                            &effective_args
+                        } else {
+                            &call_type_args
+                        };
                         let before_count = prepared.specialization_count();
                         if let Some(callee_spec_id) = prepared.register_specialization(
                             callee_template.symbol_id,
                             callee_template.declaration_index,
                             callee_template.is_nested,
-                            &effective_args,
-                            callee_template.body_expression_base,
-                            callee_template.body_expression_count,
+                            callee_spec_args,
+                            0,
+                            0,
                         ) {
                             if prepared.specialization_count() > before_count {
                                 worklist.push(callee_spec_id);
@@ -5018,8 +5123,8 @@ fn close_specializations(
                                 provider_template.declaration_index,
                                 provider_template.is_nested,
                                 &provider_spec_args,
-                                provider_template.body_expression_base,
-                                provider_template.body_expression_count,
+                                0,
+                                0,
                             ) && prepared.specialization_count() > before_count
                             {
                                 worklist.push(provider_spec_id);
@@ -5043,7 +5148,7 @@ fn close_specializations(
                     );
                 }
             }
-        });
+        }
     }
 }
 
