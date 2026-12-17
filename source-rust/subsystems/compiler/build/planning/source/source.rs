@@ -767,15 +767,6 @@ fn check_provisional_subject_via_side_tables_result(
     Ok(usage)
 }
 
-/// Judge every user machine and conformance in a provisional check-only stage
-/// via Stage 02–06 additive side-tables (`entry_specialization: None`).
-pub(super) fn check_provisional_subject_via_side_tables(
-    stage: source_compiler::BuildStageSource,
-    timings: &mut CompileTimings,
-) -> Option<source_compiler::DeclarationUsageAdvisories> {
-    check_provisional_subject_via_side_tables_result(stage, timings).ok()
-}
-
 /// Pre-check that a compiled [`source_compiler::SideTableBuildInvocation`] can
 /// be admitted by the zero-`TypedTrees` Build host before moving `execution`
 /// out of `prepare_in_project`. Admits interpreted providers, `Build::*` host

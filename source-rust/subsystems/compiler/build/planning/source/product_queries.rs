@@ -5,11 +5,17 @@ use crate::build_execution::host::bindings::{BuildProductDescription, BuildProdu
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use package_compilation::source_imports::ProductQueryInputs;
+use source_admission::RetainedDeclaration;
 use source_compiler::publication::TerminalBuildQueryOperation;
-#[allow(unused_imports)]
+use source_compiler::representations::declaration_selection::{
+    DescribedProductEntry, DescribedProductProvider, DescribedProductSchema,
+};
 use source_compiler::representations::source_inputs::SourceMap;
-#[allow(unused_imports)]
-use std::sync::Arc;
+use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
+use source_text::SourceId;
+use symbols::SymbolKind;
+use syntax_trees::SyntaxTrees;
+use syntax_trees::item::Item;
 
 impl PlanningSource {
     pub(crate) fn describe_product(
@@ -107,16 +113,270 @@ impl PlanningSource {
                 }
             }
         }
-        let description: BuildProductDescription = {
-            let _ = (&inputs, &authors, query);
-            return Err(refusal(
-                "legacy Product query description requires legacy-typed-trees".into(),
-            ));
-        };
-        #[allow(unreachable_code)]
+        let assembled = self.deferred.assemble_query(
+            &inputs,
+            &mut self.timings,
+            &mut *self.preparation.catalogue()?,
+        )?;
+        let parsed = assembled.parsed().clone();
+        let primary = parsed
+            .roots
+            .first()
+            .copied()
+            .ok_or_else(|| refusal("Product query assembled without a root source".into()))?;
+        let request = parsed.into_side_table_request(primary)?;
+        let files = request
+            .resolution
+            .sources
+            .as_deref()
+            .ok_or_else(|| refusal("Product query assembled without a source map".into()))?;
+        let description = describe_from_syntax(
+            &request.resolution.syntax,
+            files,
+            &request.resolution.top_level_bindings,
+            &authors,
+            query,
+        )
+        .map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
         Ok((description, selections))
+    }
+}
+
+fn split_qualified_path(raw: &str) -> (Option<&str>, &str) {
+    if let Some(rest) = raw.strip_prefix('|')
+        && let Some((alias, tail)) = rest.split_once("|::")
+    {
+        return (Some(alias), tail);
+    }
+    (None, raw)
+}
+
+fn resolve_target_source(
+    files: &SourceMap,
+    bindings: &[SourceScopedTopLevelBinding],
+    authors: &SourceMap,
+    occurrence: source_text::SourceSpan,
+    qualifier: Option<&str>,
+) -> Result<Option<SourceId>, String> {
+    let Some(alias) = qualifier else {
+        return Ok(None);
+    };
+    let author = authors
+        .file_at(occurrence)
+        .ok_or_else(|| "Product query lost its authored source occurrence".to_owned())?;
+    let rejoined_owner = files.rejoined_source_id(author).ok_or_else(|| {
+        format!("Product query file qualifier `|{alias}|` lost its importing file")
+    })?;
+    let matched: Vec<SourceId> = bindings
+        .iter()
+        .filter_map(|binding| {
+            if binding.reference_source() != rejoined_owner {
+                return None;
+            }
+            let (bound_alias, target_source) = binding.file_alias_target()?;
+            (bound_alias == alias).then_some(target_source)
+        })
+        .collect();
+    match matched.as_slice() {
+        [target] => Ok(Some(*target)),
+        [] => Err(format!(
+            "Product query file qualifier `|{alias}|` is not bound in scope"
+        )),
+        _ => Err(format!(
+            "Product query file qualifier `|{alias}|` is ambiguous"
+        )),
+    }
+}
+
+fn describe_from_syntax(
+    syntax: &SyntaxTrees,
+    files: &SourceMap,
+    bindings: &[SourceScopedTopLevelBinding],
+    authors: &SourceMap,
+    query: &BuildProductQuery,
+) -> Result<BuildProductDescription, String> {
+    let path_str = std::str::from_utf8(&query.path)
+        .map_err(|_| "Product query path is not valid UTF-8".to_owned())?;
+    let (qualifier, unqualified_path) = split_qualified_path(path_str);
+    let target_source =
+        resolve_target_source(files, bindings, authors, query.occurrence, qualifier)?;
+    let leaf = unqualified_path
+        .rsplit("::")
+        .next()
+        .unwrap_or(unqualified_path);
+    match query.operation {
+        TerminalBuildQueryOperation::Entry => {
+            let slot_bytes = query
+                .slot
+                .as_deref()
+                .ok_or_else(|| "Product entry query has no slot".to_owned())?;
+            let slot = std::str::from_utf8(slot_bytes)
+                .map_err(|_| "Product entry query slot is not valid UTF-8".to_owned())?;
+            let mut matches = Vec::new();
+            for &handle in syntax.root_item_handles() {
+                let Item::Machine(machine) = syntax.root_item(handle) else {
+                    continue;
+                };
+                if machine.name.as_str(syntax) != leaf {
+                    continue;
+                }
+                let span = machine.name.source_span();
+                if let Some(required_source) = target_source
+                    && span.source_id != required_source
+                {
+                    continue;
+                }
+                let Some(file) = files.get(span.source_id) else {
+                    continue;
+                };
+                if !files.source_is_selected(span.source_id)
+                    || file.dependency_scope != source_provenance::DependencyScope::Product
+                {
+                    continue;
+                }
+                matches.push((
+                    file.clone(),
+                    span.span,
+                    machine.name.as_str(syntax).to_owned(),
+                ));
+            }
+            match matches.as_slice() {
+                [(file, span, machine_name)] => {
+                    Ok(BuildProductDescription::Entry(DescribedProductEntry {
+                        declaration: RetainedDeclaration::from_source_occurrence(
+                            file.clone(),
+                            *span,
+                            SymbolKind::Machine,
+                        ),
+                        machine_name: machine_name.clone(),
+                        slot: slot.to_owned(),
+                    }))
+                }
+                [] => Err(format!(
+                    "Product entry query `{path_str}` did not match any selected Product machine"
+                )),
+                _ => Err(format!(
+                    "Product entry query `{path_str}` is ambiguous in selected Product sources"
+                )),
+            }
+        }
+        TerminalBuildQueryOperation::Schema => {
+            let mut matches = Vec::new();
+            for &handle in syntax.root_item_handles() {
+                let (name, span) = match syntax.root_item(handle) {
+                    Item::Data(data) => (data.name.as_str(syntax), data.name.source_span()),
+                    Item::TypeAlias(alias) => (alias.name.as_str(syntax), alias.name.source_span()),
+                    _ => continue,
+                };
+                if name != leaf {
+                    continue;
+                }
+                if let Some(required_source) = target_source
+                    && span.source_id != required_source
+                {
+                    continue;
+                }
+                let Some(file) = files.get(span.source_id) else {
+                    continue;
+                };
+                if !files.source_is_selected(span.source_id)
+                    || file.dependency_scope != source_provenance::DependencyScope::Product
+                {
+                    continue;
+                }
+                matches.push((file.clone(), span.span, name.to_owned()));
+            }
+            match matches.as_slice() {
+                [(file, span, canonical_path)] => {
+                    Ok(BuildProductDescription::Schema(DescribedProductSchema {
+                        declaration: RetainedDeclaration::from_source_occurrence(
+                            file.clone(),
+                            *span,
+                            SymbolKind::Data,
+                        ),
+                        canonical_path: canonical_path.clone(),
+                    }))
+                }
+                [] => Err(format!(
+                    "Product schema query `{path_str}` did not match any selected Product schema"
+                )),
+                _ => Err(format!(
+                    "Product schema query `{path_str}` is ambiguous in selected Product sources"
+                )),
+            }
+        }
+        TerminalBuildQueryOperation::Provider => {
+            let mut matches = Vec::new();
+            for &handle in syntax.root_item_handles() {
+                let (name, span, kind) = match syntax.root_item(handle) {
+                    Item::Conformance(conformance) => (
+                        conformance.trait_name.as_str(syntax),
+                        conformance.trait_name.source_span(),
+                        SymbolKind::Conformance,
+                    ),
+                    Item::Data(data) => (
+                        data.name.as_str(syntax),
+                        data.name.source_span(),
+                        SymbolKind::Data,
+                    ),
+                    Item::Machine(machine) => (
+                        machine.name.as_str(syntax),
+                        machine.name.source_span(),
+                        SymbolKind::Machine,
+                    ),
+                    _ => continue,
+                };
+                if name != leaf {
+                    continue;
+                }
+                if let Some(required_source) = target_source
+                    && span.source_id != required_source
+                {
+                    continue;
+                }
+                let Some(file) = files.get(span.source_id) else {
+                    continue;
+                };
+                if !files.source_is_selected(span.source_id)
+                    || file.dependency_scope != source_provenance::DependencyScope::Product
+                {
+                    continue;
+                }
+                matches.push((file.clone(), span.span, kind, name.to_owned()));
+            }
+            match matches.as_slice() {
+                [(file, span, kind, canonical_path)] => Ok(BuildProductDescription::Provider(
+                    DescribedProductProvider {
+                        declaration: RetainedDeclaration::from_source_occurrence(
+                            file.clone(),
+                            *span,
+                            *kind,
+                        ),
+                        canonical_path: canonical_path.clone(),
+                    },
+                )),
+                [] => Err(format!(
+                    "Product provider query `{path_str}` did not match any selected Product provider"
+                )),
+                _ => Err(format!(
+                    "Product provider query `{path_str}` is ambiguous in selected Product sources"
+                )),
+            }
+        }
+        TerminalBuildQueryOperation::Parameter => Err(format!(
+            "side-table Product parameter query `{path_str}` requires a typed parameter descriptor"
+        )),
+        TerminalBuildQueryOperation::Field => Err(format!(
+            "side-table Product field query `{path_str}` requires a typed field descriptor"
+        )),
+        TerminalBuildQueryOperation::Case => Err(format!(
+            "side-table Product case query `{path_str}` requires a typed case descriptor"
+        )),
+        TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
+            Err("description inspection belongs to its issuing Build activation".into())
+        }
     }
 }

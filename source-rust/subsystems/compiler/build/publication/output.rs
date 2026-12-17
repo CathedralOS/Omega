@@ -187,6 +187,13 @@ pub struct LoadedPsiProgram {
 }
 
 impl LoadedPsiProgram {
+    pub fn from_authorized(artifact: psi_authorization::AuthorizedTerminalArtifact) -> Self {
+        Self {
+            artifact,
+            execution_provisions: None,
+        }
+    }
+
     pub fn authorized_artifact(&self) -> &psi_authorization::AuthorizedTerminalArtifact {
         &self.artifact
     }

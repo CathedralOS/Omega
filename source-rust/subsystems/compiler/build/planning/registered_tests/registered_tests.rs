@@ -12,9 +12,10 @@ use compiler::{Artifact, CompileRequest, Program, TestSelection};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use source_compiler::registered_tests::{
-    RegisteredTests, SideTableDiscoveredTest, TestExpectations, TestInvocationInputs,
+    SideTableDiscoveredTest, TestEngineSelection, TestExpectations, TestInvocationInputs,
     discover_stage_tests_via_side_tables, publish_discovered_test_via_side_tables,
 };
+use source_declarations::declaration_selection::{BuildOperation, TestGroupConfiguration};
 use std::time::{Duration, Instant};
 use target::TargetProfile;
 
@@ -108,19 +109,14 @@ impl ProductStage<'_> {
             ..Default::default()
         };
         let t_discover = Instant::now();
-        let discovered: Option<RegisteredTests<'_>> = {
-            let _ = (disabled, selection);
-            None
-        };
+        let discovered = discover_registered_test_roots(self, profile, disabled, selection)?;
         plan.stats.discover = t_discover.elapsed();
-        if let Some(mut suite) = discovered {
-            plan.typing_checkpoint = Some(suite.typing_checkpoint());
+        if let Some((roots, notes)) = discovered {
             let assumptions: Vec<_> = assumptions
                 .iter()
                 .filter(|a| a.profile() == profile)
                 .cloned()
                 .collect();
-            let roots = std::mem::take(&mut suite.roots);
             let mut cohorts: Vec<(plan::CohortKey, Vec<(usize, _)>)> = Vec::new();
             let mut singles = Vec::new();
             if profile.is_wasm() {
@@ -148,7 +144,6 @@ impl ProductStage<'_> {
                     next_cohort_id += 1;
                     let planned = plan::PlannedTest::prepare_cohort(
                         self,
-                        &suite,
                         cohort_id,
                         items,
                         profile,
@@ -167,7 +162,6 @@ impl ProductStage<'_> {
                 for (roster_index, root) in singles {
                     plan.tests.push(plan::PlannedTest::prepare_single(
                         self,
-                        &suite,
                         roster_index,
                         root,
                         profile,
@@ -179,7 +173,7 @@ impl ProductStage<'_> {
                 }
             }
             plan.tests.sort_by_key(|test| test.roster_index);
-            plan.notes = suite.notes;
+            plan.notes = notes;
         }
         if execution == TestExecution::Compare && plan.tests.is_empty() {
             plan.notes.insert(
@@ -350,6 +344,377 @@ impl RegisteredTestPlan {
             Ok(roster.into_iter().map(|row| row.message).collect())
         }
     }
+}
+
+fn collect_syntax_test_group_registrations(
+    syntax: &syntax_trees::SyntaxTrees,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+) -> Vec<(String, source_text::SourceSpan)> {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::statement::StatementNode;
+
+    let mut out = Vec::new();
+    for &handle in syntax.root_item_handles() {
+        let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
+            continue;
+        };
+        let span = machine.name.source_span();
+        let Some(file) = files.get(span.source_id) else {
+            continue;
+        };
+        if file.dependency_scope != source_provenance::DependencyScope::Build
+            || file.origin.is_toolchain()
+        {
+            continue;
+        }
+        for &state_handle in syntax.items.state_handles(machine.states) {
+            let state = syntax.items.state(state_handle);
+            for &stmt_handle in syntax.items.statements(state.statements) {
+                let expr_handle = match syntax.statements.statement(stmt_handle) {
+                    StatementNode::Call(call_stmt) => call_stmt.expression,
+                    StatementNode::Expression(expr) => *expr,
+                    _ => continue,
+                };
+                if !expr_handle.is_valid() {
+                    continue;
+                }
+                let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
+                    continue;
+                };
+                if call.target_is_static || call.target.as_str(syntax) != "group" {
+                    continue;
+                }
+                let Some(arg) = call.machine_arguments.first() else {
+                    continue;
+                };
+                let members: Vec<&str> = arg
+                    .selected_members(syntax)
+                    .map(|ident| ident.as_str(syntax))
+                    .collect();
+                if members.is_empty() {
+                    continue;
+                }
+                let joined = members.join("::");
+                let call_span = syntax.expressions.source_span(expr_handle);
+                out.push((joined, call_span));
+            }
+        }
+    }
+    out
+}
+
+fn split_test_group_path(raw: &str) -> Option<(Option<&str>, &str, &str)> {
+    let (qualifier, rest) = if let Some(stripped) = raw.strip_prefix('|')
+        && let Some((alias, tail)) = stripped.split_once("|::")
+    {
+        (Some(alias), tail)
+    } else {
+        (None, raw)
+    };
+    let (trait_part, method_name) = rest.rsplit_once("::")?;
+    let trait_name = trait_part.rsplit("::").next().unwrap_or(trait_part);
+    (!trait_name.is_empty() && !method_name.is_empty()).then_some((
+        qualifier,
+        trait_name,
+        method_name,
+    ))
+}
+
+fn validate_test_selection(
+    selection: &TestSelection,
+    group_names: &[String],
+    configs: &[&TestGroupConfiguration],
+) -> Result<(), Vec<Diagnostic>> {
+    if selection.is_empty() {
+        return Ok(());
+    }
+    let mut available_names: Vec<&str> = group_names.iter().map(String::as_str).collect();
+    available_names.sort_unstable();
+    available_names.dedup();
+    let mut available_tags: Vec<&str> = configs
+        .iter()
+        .flat_map(|config| config.tags.iter().map(String::as_str))
+        .collect();
+    available_tags.sort_unstable();
+    available_tags.dedup();
+    let mut refusals = Vec::new();
+    for (flag, kind, requested, available) in [
+        ("--group", "group", &selection.groups, &available_names),
+        ("--tag", "tag", &selection.tags, &available_tags),
+        (
+            "--exclude-tag",
+            "tag",
+            &selection.excluded_tags,
+            &available_tags,
+        ),
+    ] {
+        for name in requested {
+            if available.binary_search(&name.as_str()).is_err() {
+                let list = if available.is_empty() {
+                    "(none)".to_owned()
+                } else {
+                    available
+                        .iter()
+                        .map(|entry| format!("`{entry}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                refusals.push(
+                    Diagnostic::error(format!(
+                        "unknown test {kind} `{name}` for {flag}; available {kind}s: {list}"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                );
+            }
+        }
+    }
+    if refusals.is_empty() {
+        Ok(())
+    } else {
+        Err(refusals)
+    }
+}
+
+fn selection_includes_group(selection: &TestSelection, group_name: &str, tags: &[String]) -> bool {
+    (selection.groups.is_empty() || selection.groups.iter().any(|group| group == group_name))
+        && (selection.tags.is_empty() || selection.tags.iter().any(|tag| tags.contains(tag)))
+        && !selection.excluded_tags.iter().any(|tag| tags.contains(tag))
+}
+
+fn engines_for_profile(
+    configured: &[source_compiler::registered_tests::TestTargetEngines],
+    profile: TargetProfile,
+) -> TestEngineSelection {
+    let target_name = profile.target_name();
+    configured
+        .iter()
+        .rev()
+        .find(|entry| entry.target.canonical_name() == target_name)
+        .map(|entry| entry.selection)
+        .unwrap_or_default()
+}
+
+fn discover_registered_test_roots(
+    stage: &ProductStage<'_>,
+    profile: TargetProfile,
+    disabled: bool,
+    selection: &TestSelection,
+) -> Result<Option<(Vec<plan::PlannedTestRoot>, Vec<String>)>, Vec<Diagnostic>> {
+    let configuration = &stage.product.evaluated().configuration;
+    let runtime_registrations: Vec<_> = configuration
+        .product_selection_requests
+        .iter()
+        .filter(|event| event.request.operation == BuildOperation::TestGroupRegistration)
+        .collect();
+    let stage_source = stage.source();
+    let mut timings = source_compiler::CompileTimings::default();
+    let request = source_compiler::SideTablePipelineRequest::from_stage_source(
+        &stage_source,
+        None,
+        &mut timings,
+    )?;
+    let syntax = &request.resolution.syntax;
+    let files = request
+        .resolution
+        .sources
+        .as_deref()
+        .unwrap_or(&stage_source.parsed.files);
+    let bindings = &request.resolution.top_level_bindings;
+    let default_config = TestGroupConfiguration {
+        tags: Vec::new(),
+        engines: Vec::new(),
+        expected: Default::default(),
+        disabled: false,
+        inputs: Default::default(),
+        providers: Vec::new(),
+    };
+
+    let mut raw_groups: Vec<(String, source_text::SourceSpan, &TestGroupConfiguration)> =
+        Vec::new();
+    if !runtime_registrations.is_empty() {
+        for event in runtime_registrations {
+            let Some(operand) = event.request.operands.first() else {
+                return Err(vec![
+                    Diagnostic::error(
+                        "registered test group is missing its trait requirement operand",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                    .with_source_span(event.request.source_span),
+                ]);
+            };
+            raw_groups.push((
+                operand.path.clone(),
+                operand.source_span,
+                event.test_group.as_ref().unwrap_or(&default_config),
+            ));
+        }
+    } else {
+        for (path, span) in collect_syntax_test_group_registrations(syntax, files) {
+            raw_groups.push((path, span, &default_config));
+        }
+    }
+    if raw_groups.is_empty() {
+        return Ok(None);
+    }
+    if disabled {
+        return Ok(Some((
+            Vec::new(),
+            vec![format!(
+                "registered tests disabled by Build (target `{}`)",
+                profile.target_name()
+            )],
+        )));
+    }
+
+    let mut parsed_groups = Vec::with_capacity(raw_groups.len());
+    let mut group_names = Vec::with_capacity(raw_groups.len());
+    let mut group_configs = Vec::with_capacity(raw_groups.len());
+    for (raw_path, operand_span, config) in &raw_groups {
+        let Some((qualifier, trait_name, method_name)) = split_test_group_path(raw_path) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "registered test group `{raw_path}` must name a trait machine requirement `Trait::method`"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                .with_source_span(*operand_span),
+            ]);
+        };
+        let group_name = format!("{trait_name}::{method_name}");
+        group_names.push(group_name.clone());
+        group_configs.push(*config);
+        parsed_groups.push((
+            *operand_span,
+            qualifier.map(str::to_owned),
+            trait_name.to_owned(),
+            method_name.to_owned(),
+            group_name,
+            *config,
+        ));
+    }
+
+    validate_test_selection(selection, &group_names, &group_configs)?;
+
+    let mut roots = Vec::new();
+    let mut notes = Vec::new();
+    let subject = stage_source.product.subject;
+    for (operand_span, qualifier, trait_name, method_name, group_name, config) in parsed_groups {
+        if config.disabled {
+            notes.push(format!("test group `{group_name}` disabled by Build"));
+            continue;
+        }
+        if !selection_includes_group(selection, &group_name, &config.tags) {
+            continue;
+        }
+        let target_source = qualifier.as_deref().and_then(|alias| {
+            let owner_source = files
+                .get(operand_span.source_id)
+                .and_then(|file| files.rejoined_source_id(file))
+                .unwrap_or(operand_span.source_id);
+            bindings
+                .iter()
+                .find_map(|binding| {
+                    if binding.reference_source() != owner_source {
+                        return None;
+                    }
+                    let (bound_alias, target) = binding.file_alias_target()?;
+                    (bound_alias == alias).then_some(target)
+                })
+                .or_else(|| {
+                    bindings.iter().find_map(|binding| {
+                        let (bound_alias, target) = binding.file_alias_target()?;
+                        (bound_alias == alias).then_some(target)
+                    })
+                })
+        });
+
+        let mut group_roots = Vec::new();
+        for &handle in syntax.root_item_handles() {
+            let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            if machine.bodyless
+                || machine.attached_data.is_some()
+                || machine.type_parameters.count() != 0
+            {
+                continue;
+            }
+            let machine_span = machine.name.source_span();
+            let Some(file) = files.get(machine_span.source_id) else {
+                continue;
+            };
+            if !files.source_is_selected(machine_span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                continue;
+            }
+            if let Some(pkg) = subject
+                && file.package_identity != Some(pkg)
+            {
+                continue;
+            }
+            let matches_requirement = syntax
+                .items
+                .satisfies_clauses(machine.satisfies)
+                .iter()
+                .any(|clause| {
+                    let clause_trait = clause.trait_name.as_str(syntax);
+                    let clause_trait_leaf =
+                        clause_trait.rsplit("::").next().unwrap_or(clause_trait);
+                    let clause_req = clause.requirement.as_ref().map(|req| req.as_str(syntax));
+                    if clause_trait_leaf != trait_name.as_str()
+                        || clause_req != Some(method_name.as_str())
+                    {
+                        return false;
+                    }
+                    let Some(required_source) = target_source else {
+                        return true;
+                    };
+                    if machine_span.source_id == required_source {
+                        return true;
+                    }
+                    if let Some(stripped) = clause_trait.strip_prefix('|')
+                        && let Some((clause_alias, _)) = stripped.split_once("|::")
+                    {
+                        return bindings.iter().any(|binding| {
+                            binding.reference_source() == machine_span.source_id
+                                && binding.file_alias_target()
+                                    == Some((clause_alias, required_source))
+                        });
+                    }
+                    true
+                });
+            if !matches_requirement {
+                continue;
+            }
+            let machine_name = machine.name.as_str(syntax).to_owned();
+            group_roots.push(plan::PlannedTestRoot {
+                group: group_name.clone(),
+                name: machine_name,
+                source_span: machine_span,
+                inputs: config.inputs.clone(),
+                expected: config.expected.clone(),
+                engines: engines_for_profile(&config.engines, profile),
+                providers: config.providers.clone(),
+            });
+        }
+        group_roots.sort_by(|left, right| {
+            (
+                left.source_span.source_id.0,
+                left.source_span.span.start,
+                left.name.as_str(),
+            )
+                .cmp(&(
+                    right.source_span.source_id.0,
+                    right.source_span.span.start,
+                    right.name.as_str(),
+                ))
+        });
+        if group_roots.is_empty() {
+            notes.push(format!("test group `{group_name}` matched 0 tests"));
+        }
+        roots.extend(group_roots);
+    }
+    Ok(Some((roots, notes)))
 }
 
 fn cohort_worker_count(bucket_len: usize) -> usize {

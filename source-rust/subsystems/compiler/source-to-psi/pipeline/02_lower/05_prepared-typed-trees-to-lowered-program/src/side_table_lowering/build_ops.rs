@@ -20,6 +20,95 @@ pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExp
     designated_statement_operation(syntax, call).is_some()
 }
 
+fn try_lower_build_facet_statement(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    expr_handle: ExpressionHandle,
+    call: &TableCallExpression,
+    is_tail: bool,
+    out: &mut Vec<Statement>,
+) -> Checked<Option<bool>> {
+    if !call.receiver.is_valid() || call.target_is_static {
+        return Ok(None);
+    }
+    let syntax = lowerer.context.syntax;
+    let method_name = call.target.as_str(syntax);
+    let expected_facet = match method_name {
+        "group" => "BuildTests",
+        "write_line" => "BuildLog",
+        "enable" | "emit_report" => "Optimizations",
+        _ => return Ok(None),
+    };
+    let is_expected_facet = lowerer
+        .context
+        .effective_expression_type(None, call.receiver)
+        .and_then(|mut ty| {
+            let pool = &lowerer.context.typed.type_pool;
+            while let Some(row) = pool.row(ty) {
+                match row.kind {
+                    typed_trees::side_table::TypeKind::Reference => {
+                        ty = typed_trees::side_table::TypeId::new(row.data_first)?;
+                    }
+                    typed_trees::side_table::TypeKind::Data
+                    | typed_trees::side_table::TypeKind::GenericInstance => {
+                        return Some(row.data_first);
+                    }
+                    _ => return None,
+                }
+            }
+            None
+        })
+        .is_some_and(|data_sym| {
+            syntax.root_item_handles().iter().any(|&item_handle| {
+                let syntax_trees::item::Item::Data(data) = syntax.root_item(item_handle) else {
+                    return false;
+                };
+                data.name.as_str(syntax) == expected_facet
+                    && lowerer
+                        .context
+                        .resolved
+                        .item_symbol(lowerer.context.dense_index, item_handle)
+                        .is_some_and(|sym| sym.raw() == data_sym)
+            })
+        });
+    if !is_expected_facet {
+        return Ok(None);
+    }
+    let _ = lowerer.lower_expression(call.receiver)?;
+    let arguments: Vec<ExpressionHandle> = syntax
+        .expressions
+        .expression_handles(call.arguments)
+        .to_vec();
+    if expected_facet == "BuildTests"
+        && (!arguments.is_empty() || !matches!(call.machine_arguments.len(), 1 | 2))
+    {
+        return Err(refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call(
+                "BuildTests::group requires 1 or 2 type arguments and 0 value arguments",
+            ),
+        ));
+    }
+    for arg in arguments {
+        let _ = lowerer.lower_expression(arg)?;
+    }
+    let call_span = syntax.expressions.source_span(expr_handle);
+    let call_origin = lowerer.origin_for_expression(expr_handle);
+    lowerer.collected_calls.push(SideTableCallSite {
+        machine: lowerer.machine_id,
+        path: format!("{expected_facet}::{method_name}"),
+        span: call_span,
+    });
+    if is_tail {
+        out.push(Statement::Arm {
+            guard: ArmGuard::Always,
+            target: Target::Unit,
+            source: call_origin,
+        });
+    }
+    Ok(Some(true))
+}
+
 fn designated_statement_operation<'a>(
     syntax: &'a SyntaxTrees,
     call: &'a TableCallExpression,
@@ -131,6 +220,11 @@ pub(super) fn try_lower_designated_build_statement(
         return Ok(false);
     };
     let Some(operation_name) = designated_statement_operation(syntax, call) else {
+        if let Some(handled) =
+            try_lower_build_facet_statement(lowerer, expr_handle, call, is_tail, out)?
+        {
+            return Ok(handled);
+        }
         return Ok(false);
     };
     let operation_name = operation_name.to_owned();

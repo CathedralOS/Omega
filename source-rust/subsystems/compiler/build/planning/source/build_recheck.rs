@@ -132,62 +132,50 @@ impl BuildRecheck {
             })
             .map(Arc::new);
         // Recheck only Build-scope sources and attach file/line/column locations.
-        let checked = (|| {
+        let checked = (|| -> Result<SourceCompletionAccounting, CompileFailure> {
+            let _ = authority;
             let stage = self.stage?.prepare(timings)?;
-            if !self.constants.folded_under_providers
-                && self.interpreter_providers.is_empty()
-                && self.libraries.is_empty()
-            {
-                let mut scratch_timings = if timings.is_enabled() {
-                    CompileTimings::enabled()
-                } else {
-                    CompileTimings::default()
-                };
-                let whole_subject_ok = self.subject_validation == BuildSubjectValidation::EntryOnly
-                    || super::check_provisional_subject_via_side_tables(
-                        stage.clone(),
-                        &mut scratch_timings,
-                    )
-                    .is_some();
-                if whole_subject_ok
-                    && let Ok(judgment) = rejoin_build_stage_via_side_tables(
-                        stage.clone(),
-                        subject,
-                        declaration,
-                        &mut scratch_timings,
-                    )
-                    && judgment
-                        .invocation
-                        .evaluated_constants
-                        .iter()
-                        .all(|read| read.value.is_some())
-                {
-                    let current_constants = BuildConstants {
-                        folded_under_providers: false,
-                        read: judgment.invocation.evaluated_constants.clone(),
-                    };
-                    if let Ok(accounting) =
-                        crate::build_execution::settle_rejoined_build_slice_from_side_tables(
-                            &self.constants,
-                            &current_constants,
-                            &judgment.invocation,
-                            self.subject_validation,
-                        )
-                    {
-                        timings.extend(&scratch_timings);
-                        return Ok(accounting);
-                    }
-                }
-            }
-            {
-                let _ = (authority, subject, declaration);
-                Err(CompileFailure::Diagnostics(vec![
+            if !self.interpreter_providers.is_empty() {
+                return Err(vec![
                     diagnostics::Diagnostic::error(
-                        "side-table Build rejoin failed and legacy TypedTrees fallback is disabled",
+                        "Build recheck with interpreted providers is not supported on the side-table path",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
+                .into());
+            }
+            if self.subject_validation != BuildSubjectValidation::EntryOnly {
+                stage
+                    .clone()
+                    .prepare_side_table(timings)?
+                    .check_whole_subject_with_timings(timings)?;
+            }
+            let judgment =
+                rejoin_build_stage_via_side_tables(stage, subject, declaration, timings)?;
+            if judgment
+                .invocation
+                .evaluated_constants
+                .iter()
+                .any(|read| read.value.is_none())
+            {
+                return Err(vec![
+                    diagnostics::Diagnostic::error(
+                        "rejoined Build constant read did not evaluate to a concrete value",
                     )
                     .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
-                ]))
+                ]
+                .into());
             }
+            let current_constants = BuildConstants {
+                folded_under_providers: false,
+                read: judgment.invocation.evaluated_constants.clone(),
+            };
+            crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+                &self.constants,
+                &current_constants,
+                &judgment.invocation,
+                self.subject_validation,
+            )
         })();
         checked.map_err(|failure| locate_failure(failure, &self.files, inputs))
     }

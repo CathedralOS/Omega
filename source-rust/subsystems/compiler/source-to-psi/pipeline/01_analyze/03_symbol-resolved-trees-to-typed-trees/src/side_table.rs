@@ -1503,6 +1503,68 @@ impl<'input> SideTableTyper<'input> {
         saved_depth
     }
 
+    fn type_build_facet_method_call(
+        &mut self,
+        owner_symbol: u32,
+        method_name: &str,
+        type_argument_count: usize,
+        argument_handles: &[ExpressionHandle],
+        _span: SourceSpan,
+    ) -> Option<TypeId> {
+        let owner_name = self
+            .data_names
+            .iter()
+            .find_map(|(sym, name)| (*sym == owner_symbol).then_some(name.as_str()))?;
+        let result_ty = match (owner_name, method_name) {
+            ("BuildTests", "group") => {
+                if !argument_handles.is_empty() || !matches!(type_argument_count, 1 | 2) {
+                    return None;
+                }
+                self.lookup_data_symbol_by_name("TestGroupSettings")
+                    .map(|sym| self.typed.type_pool.intern_data(sym))
+                    .map(|data_ty| {
+                        self.typed
+                            .type_pool
+                            .intern_reference(data_ty, REFERENCE_ACCESS_MUTABLE)
+                    })
+                    .unwrap_or(TypeId::UNIT)
+            }
+            ("BuildLog", "write_line")
+            | (
+                "TestGroupSettings",
+                "engine" | "tag" | "stdin" | "stdout" | "stderr" | "file" | "directory"
+                | "private_filesystem",
+            )
+            | ("Optimizations", "enable" | "emit_report") => TypeId::UNIT,
+            ("BuildDeclarations", "entry") => self
+                .lookup_data_symbol_by_name("ProductEntryRef")
+                .map(|sym| self.typed.type_pool.intern_data(sym))
+                .unwrap_or(TypeId::UNIT),
+            ("BuildDeclarations", "schema") => self
+                .lookup_data_symbol_by_name("ProductTypeSchema")
+                .map(|sym| self.typed.type_pool.intern_data(sym))
+                .unwrap_or(TypeId::UNIT),
+            ("BuildDeclarations", "provider") => self
+                .lookup_data_symbol_by_name("ProductProviderRef")
+                .map(|sym| self.typed.type_pool.intern_data(sym))
+                .unwrap_or(TypeId::UNIT),
+            ("RequiredOutput" | "ProductTypeSchema" | "ProductProviderRef", "path") => {
+                if !argument_handles.is_empty() {
+                    return None;
+                }
+                let byte_slice = self.typed.type_pool.intern_slice(TypeId::U8);
+                self.typed
+                    .type_pool
+                    .intern_reference(byte_slice, REFERENCE_ACCESS_SHARED)
+            }
+            _ => return None,
+        };
+        for &arg in argument_handles {
+            let _ = self.type_expression(arg, None);
+        }
+        Some(result_ty)
+    }
+
     fn lookup_data_symbol_by_name(&self, data_name: &str) -> Option<u32> {
         let leaf = data_name.rsplit("::").next().unwrap_or(data_name);
         self.data_names
@@ -7870,6 +7932,18 @@ impl<'input> SideTableTyper<'input> {
                     bindings,
                     span,
                 );
+            }
+
+            if let Some(owner) = owner_symbol
+                && let Some(result_ty) = self.type_build_facet_method_call(
+                    owner,
+                    method_name,
+                    call.machine_arguments.len(),
+                    argument_handles,
+                    span,
+                )
+            {
+                return Some(result_ty);
             }
 
             self.record_refusal(

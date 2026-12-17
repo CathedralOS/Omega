@@ -59,6 +59,7 @@ symbols = { path = "../foundation/declaration-identity" }
 numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
+syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
@@ -71,5 +72,4 @@ provider-realization = { package = "admitted-native-inputs-to-abstract-operation
 package-manager = { path = "../../package-manager" }
 host-provider-inputs = { path = "../psi-to-code/representations/admitted-native-inputs/host-providers" }
 source-compiler = { path = "../source-to-psi", features = ["test-support"] }
-syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
 tokens = { path = "../source-to-psi/representations/tokens" }
