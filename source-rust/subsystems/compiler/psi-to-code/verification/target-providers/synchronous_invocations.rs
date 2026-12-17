@@ -813,10 +813,12 @@ fn hash_schema_slot(key: &SchemaSlotKey<'_>) -> u64 {
     hasher.finish()
 }
 
+const SCHEMA_SLOT_EMPTY: u32 = u32::MAX;
+
 /// Inline-first open-addressed set detecting duplicate selected schema slots.
 struct SeenSchemaSlots<'a> {
     entries: Vec<(u64, SchemaSlotKey<'a>)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'a> SeenSchemaSlots<'a> {
@@ -854,33 +856,35 @@ impl<'a> SeenSchemaSlots<'a> {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, existing) = &self.entries[entry_index];
-                    if *entry_hash == hash && *existing == key {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, key));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == SCHEMA_SLOT_EMPTY {
+                let entry_index = self.entries.len();
+                let compact_index =
+                    u32::try_from(entry_index).expect("schema slot count fits in u32");
+                debug_assert_ne!(compact_index, SCHEMA_SLOT_EMPTY);
+                self.entries.push((hash, key));
+                slots[slot_position] = compact_index;
+                return true;
             }
+            let (entry_hash, existing) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && *existing == key {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![SCHEMA_SLOT_EMPTY; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let compact_index = u32::try_from(entry_index).expect("schema slot count fits in u32");
+            debug_assert_ne!(compact_index, SCHEMA_SLOT_EMPTY);
             let mut slot_position = (entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != SCHEMA_SLOT_EMPTY {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = compact_index;
         }
         self.slots = Some(slots);
     }

@@ -1359,10 +1359,12 @@ fn hash_virtual_register_id(register: VirtualRegisterId) -> u64 {
     mixed ^ (mixed >> 31)
 }
 
+const EXTRA_NEIGHBOR_EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct ExtraNeighborTable {
     entries: Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ExtraNeighborTable {
@@ -1376,7 +1378,11 @@ impl ExtraNeighborTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_virtual_register_id(register) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let slot_value = slots[slot_position];
+            if slot_value == EXTRA_NEIGHBOR_EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = slot_value as usize;
             if self.entries[entry_index].0 == register {
                 return Some(entry_index);
             }
@@ -1408,30 +1414,35 @@ impl ExtraNeighborTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EXTRA_NEIGHBOR_EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_register, _)) in self.entries.iter().enumerate() {
+            let compact_index =
+                u32::try_from(entry_index).expect("extra neighbor count fits in u32");
+            debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
             let mut slot_position =
                 (hash_virtual_register_id(*entry_register) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = compact_index;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let register_hash = hash_virtual_register_id(self.entries[entry_index].0);
+        let compact_index = u32::try_from(entry_index).expect("extra neighbor count fits in u32");
+        debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (register_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = compact_index;
     }
 }
 

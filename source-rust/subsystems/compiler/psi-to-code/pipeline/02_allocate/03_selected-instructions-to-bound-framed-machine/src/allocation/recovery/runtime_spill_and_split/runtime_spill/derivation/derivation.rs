@@ -695,11 +695,12 @@ fn retain_immediate_post_def_uses(
 }
 
 const RETAINED_USE_INLINE_LIMIT: usize = 16;
+const RETAINED_USE_EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct RetainedUseSet {
     entries: Vec<(SelectedInstructionId, u16)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl RetainedUseSet {
@@ -710,13 +711,16 @@ impl RetainedUseSet {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
-            if self.entries[entry_index] == key {
+        loop {
+            let slot_value = slots[slot_position];
+            if slot_value == RETAINED_USE_EMPTY_SLOT {
+                return false;
+            }
+            if self.entries[slot_value as usize] == key {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn insert(&mut self, key: (SelectedInstructionId, u16)) -> bool {
@@ -742,28 +746,34 @@ impl RetainedUseSet {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_retained_use_key(key) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(key);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
-                Some(entry_index) if self.entries[entry_index] == key => return false,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let slot_value = slots[slot_position];
+            if slot_value == RETAINED_USE_EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let compact_index =
+                    u32::try_from(entry_index).expect("retained use count fits in u32");
+                debug_assert_ne!(compact_index, RETAINED_USE_EMPTY_SLOT);
+                self.entries.push(key);
+                slots[slot_position] = compact_index;
+                return true;
             }
+            if self.entries[slot_value as usize] == key {
+                return false;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let mut slots = vec![RETAINED_USE_EMPTY_SLOT; slot_capacity].into_boxed_slice();
         let slot_mask = slot_capacity - 1;
         for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let compact_index = u32::try_from(entry_index).expect("retained use count fits in u32");
+            debug_assert_ne!(compact_index, RETAINED_USE_EMPTY_SLOT);
             let mut slot_position = (mix_retained_use_key(entry_key) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != RETAINED_USE_EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = compact_index;
         }
         self.slots = Some(slots);
     }
