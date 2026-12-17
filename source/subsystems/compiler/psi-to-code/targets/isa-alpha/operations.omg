@@ -4534,3 +4534,349 @@ public machine emit_establish_access_reference(
         }
     }
 }
+
+// =========================================================================
+// Alpha IEEE 754 binary32/binary64 compare, classify, and result policy
+// emitters (`#20263`, `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_FLOAT_F32: u8 = 0u8;
+public const ALPHA_FLOAT_F64: u8 = 1u8;
+
+public const ALPHA_FLOAT_CMP_EQ: u8 = 0u8;
+public const ALPHA_FLOAT_CMP_NE: u8 = 1u8;
+public const ALPHA_FLOAT_CMP_LT: u8 = 2u8;
+public const ALPHA_FLOAT_CMP_LE: u8 = 3u8;
+public const ALPHA_FLOAT_CMP_GT: u8 = 4u8;
+public const ALPHA_FLOAT_CMP_GE: u8 = 5u8;
+
+public const ALPHA_FLOAT_POLICY_TRAPPING: u8 = 0u8;
+public const ALPHA_FLOAT_POLICY_SATURATING: u8 = 1u8;
+
+// Splits an IEEE 754 binary32/binary64 bit pattern in `src_reg` into `sign_dst`
+// (`0` or `1`) and non-negative 64-bit magnitude `abs_dst`, optionally copying
+// the normalized bits into `masked_dst`. Clobbers only `R3..R5` plus outputs.
+machine emit_split_ieee_float(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_reg: u8,
+    format: u8,
+    sign_dst: u8,
+    abs_dst: u8,
+    write_masked: bool,
+    masked_dst: u8
+) {
+    |tape|::pair(t, out, |tape|::MOV, 5u8, src_reg);
+    match format == ALPHA_FLOAT_F32 {
+        true -> {
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::pair(t, out, |tape|::JLT, 5u8, 3u8);
+            let fix_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let nonneg: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, fix_neg);
+            |tape|::immediate(t, out, 4u8, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+            |tape|::resolve(t, out, nonneg);
+            |tape|::immediate(t, out, 4u8, 4294967296u64);
+            |tape|::pair(t, out, |tape|::MOD, 5u8, 4u8);
+            match write_masked {
+                true -> |tape|::pair(t, out, |tape|::MOV, masked_dst, 5u8),
+                false -> {}
+            };
+            |tape|::immediate(t, out, sign_dst, 0u64);
+            |tape|::pair(t, out, |tape|::MOV, abs_dst, 5u8);
+            |tape|::immediate(t, out, 4u8, 2147483648u64);
+            |tape|::pair(t, out, |tape|::JLT, 5u8, 4u8);
+            let split_done: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, sign_dst, 1u64);
+            |tape|::pair(t, out, |tape|::SUB, abs_dst, 4u8);
+            |tape|::resolve(t, out, split_done);
+        },
+        false -> {
+            match write_masked {
+                true -> |tape|::pair(t, out, |tape|::MOV, masked_dst, 5u8),
+                false -> {}
+            };
+            |tape|::immediate(t, out, sign_dst, 0u64);
+            |tape|::pair(t, out, |tape|::MOV, abs_dst, 5u8);
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::pair(t, out, |tape|::JLT, 5u8, 3u8);
+            let is_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let split_done: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_neg);
+            |tape|::immediate(t, out, sign_dst, 1u64);
+            |tape|::immediate(t, out, 4u8, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::ADD, abs_dst, 4u8);
+            |tape|::resolve(t, out, split_done);
+        }
+    };
+}
+
+// Mirrors `#20263` `ieee_float_compare`: evaluates all six IEEE 754 relations
+// (`EQ`/`NE`/`LT`/`LE`/`GT`/`GE`) for `binary32` and `binary64` with exact NaN
+// unordered semantics and `-0.0 == +0.0`. Aliasing-safe across all registers
+// `< 32`. Clobbers `R3..R5`, `R8..R11`, `R32`, and `R33`.
+public machine emit_ieee_float_compare(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    left_reg: u8,
+    right_reg: u8,
+    format: u8,
+    comparison: u8
+) -> bool {
+    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || comparison > ALPHA_FLOAT_CMP_GE;
+    transition invalid_args {
+        true -> false,
+        false -> {
+            let swapped: bool = comparison == ALPHA_FLOAT_CMP_GT || comparison == ALPHA_FLOAT_CMP_GE;
+            match swapped {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, right_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, left_reg);
+                },
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, left_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, right_reg);
+                }
+            };
+            let inf: u64 = match format == ALPHA_FLOAT_F32 {
+                true -> 2139095040u64,
+                false -> 9218868437227405312u64
+            };
+            emit_split_ieee_float(t, out, 32u8, format, 8u8, 9u8, false, 0u8);
+            emit_split_ieee_float(t, out, 33u8, format, 10u8, 11u8, false, 0u8);
+            // Unordered check: `inf < left_abs` or `inf < right_abs`.
+            |tape|::immediate(t, out, 3u8, inf);
+            |tape|::pair(t, out, |tape|::JLT, 3u8, 9u8);
+            let unord_l: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 3u8, 11u8);
+            let unord_r: u64 = |tape|::forward(t, out);
+            // Ordered equality check: both zero or identical `(sign, abs)`.
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 9u8);
+            let check_r_zero: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let check_same: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, check_r_zero);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 11u8);
+            let eq_zero: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, check_same);
+            |tape|::pair(t, out, |tape|::JEQ, 8u8, 10u8);
+            let same_sign: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let not_eq: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, same_sign);
+            |tape|::pair(t, out, |tape|::JEQ, 9u8, 11u8);
+            let eq_same: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, not_eq);
+
+            match {
+                comparison == ALPHA_FLOAT_CMP_EQ -> {
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_ne: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, eq_zero);
+                    |tape|::resolve(t, out, eq_same);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_eq: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, unord_l);
+                    |tape|::resolve(t, out, unord_r);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::resolve(t, out, done_ne);
+                    |tape|::resolve(t, out, done_eq);
+                },
+                comparison == ALPHA_FLOAT_CMP_NE -> {
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_ne: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, eq_zero);
+                    |tape|::resolve(t, out, eq_same);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_eq: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, unord_l);
+                    |tape|::resolve(t, out, unord_r);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::resolve(t, out, done_ne);
+                    |tape|::resolve(t, out, done_eq);
+                },
+                _ -> {
+                    let eq_val: u64 = match comparison == ALPHA_FLOAT_CMP_LE || comparison == ALPHA_FLOAT_CMP_GE {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    |tape|::pair(t, out, |tape|::JEQ, 8u8, 10u8);
+                    let ord_same_sign: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 8u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_opp: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, ord_same_sign);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 8u8);
+                    let both_pos: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::JLT, 11u8, 9u8);
+                    let less_neg: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_neg0: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, both_pos);
+                    |tape|::pair(t, out, |tape|::JLT, 9u8, 11u8);
+                    let less_pos: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_pos0: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, less_neg);
+                    |tape|::resolve(t, out, less_pos);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_lt1: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, eq_zero);
+                    |tape|::resolve(t, out, eq_same);
+                    |tape|::immediate(t, out, dst_reg, eq_val);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_eq: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, unord_l);
+                    |tape|::resolve(t, out, unord_r);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::resolve(t, out, done_opp);
+                    |tape|::resolve(t, out, done_neg0);
+                    |tape|::resolve(t, out, done_pos0);
+                    |tape|::resolve(t, out, done_lt1);
+                    |tape|::resolve(t, out, done_eq);
+                }
+            };
+            true
+        }
+    }
+}
+
+// Mirrors `#20263` `ieee_float_classify`: classifies a `binary32` or `binary64`
+// value into the fixed 8-byte `FloatClass` sum representation (`tag: u32` @ +0,
+// `sign: u8` @ +4 for Infinite/Normal/Subnormal/Zero; exact `0` for NaN) and
+// stores it at `dst_slot_ptr_reg`. Aliasing-safe across all registers `< 32`.
+// Clobbers `R3..R5`, `R8..R10`, and `R32`.
+public machine emit_ieee_float_classify(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    arg_reg: u8,
+    format: u8
+) -> bool {
+    transition dst_slot_ptr_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+        true -> false,
+        false -> {
+            let min_normal: u64 = match format == ALPHA_FLOAT_F32 {
+                true -> 8388608u64,
+                false -> 4503599627370496u64
+            };
+            let inf: u64 = match format == ALPHA_FLOAT_F32 {
+                true -> 2139095040u64,
+                false -> 9218868437227405312u64
+            };
+            |tape|::pair(t, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            emit_split_ieee_float(t, out, arg_reg, format, 8u8, 9u8, false, 0u8);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 9u8);
+            let is_zero: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 3u8, min_normal);
+            |tape|::pair(t, out, |tape|::JLT, 9u8, 3u8);
+            let is_subnormal: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 3u8, inf);
+            |tape|::pair(t, out, |tape|::JLT, 9u8, 3u8);
+            let is_normal: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JEQ, 9u8, 3u8);
+            let is_inf: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 10u8, 0u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_nan: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_zero);
+            |tape|::immediate(t, out, 10u8, 4u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let pack_zero: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_subnormal);
+            |tape|::immediate(t, out, 10u8, 3u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let pack_sub: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_normal);
+            |tape|::immediate(t, out, 10u8, 2u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let pack_norm: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_inf);
+            |tape|::immediate(t, out, 10u8, 1u64);
+            |tape|::resolve(t, out, pack_zero);
+            |tape|::resolve(t, out, pack_sub);
+            |tape|::resolve(t, out, pack_norm);
+            |tape|::immediate(t, out, 3u8, 4294967296u64);
+            |tape|::pair(t, out, |tape|::MUL, 8u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 10u8, 8u8);
+            |tape|::resolve(t, out, done_nan);
+            |tape|::pair(t, out, |tape|::STORE, 32u8, 10u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#20263` `float_result_policy`: applies `Trapping` (traps on Infinity
+// or NaN) or `Saturating` (clamps `+/-Inf` to `+/-MAX_FINITE` via `bits - 1`
+// when `eligible_reg != 0`, preserving finite and NaN values) for `binary32`
+// and `binary64`. Aliasing-safe across all registers `< 32`. Clobbers `R3..R5`,
+// `R8..R10`, `R32`, and `R33`.
+public machine emit_float_result_policy(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    raw_reg: u8,
+    eligible_reg: u8,
+    format: u8,
+    policy_kind: u8
+) -> bool {
+    let invalid_args: bool = dst_reg >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING
+        && eligible_reg >= 32u8);
+    transition invalid_args {
+        true -> false,
+        false -> {
+            let inf: u64 = match format == ALPHA_FLOAT_F32 {
+                true -> 2139095040u64,
+                false -> 9218868437227405312u64
+            };
+            |tape|::pair(t, out, |tape|::MOV, 32u8, raw_reg);
+            match policy_kind == ALPHA_FLOAT_POLICY_SATURATING {
+                true -> |tape|::pair(t, out, |tape|::MOV, 33u8, eligible_reg),
+                false -> {}
+            };
+            emit_split_ieee_float(t, out, 32u8, format, 8u8, 9u8, true, 10u8);
+            match policy_kind == ALPHA_FLOAT_POLICY_TRAPPING {
+                true -> {
+                    |tape|::immediate(t, out, 3u8, inf);
+                    |tape|::pair(t, out, |tape|::JLT, 9u8, 3u8);
+                    let finite: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::TRAP);
+                    |tape|::resolve(t, out, finite);
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 10u8);
+                },
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 10u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 33u8);
+                    let skip_elig: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 3u8, inf);
+                    |tape|::pair(t, out, |tape|::JEQ, 9u8, 3u8);
+                    let do_sat: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let skip_noninf: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, do_sat);
+                    |tape|::immediate(t, out, 3u8, 1u64);
+                    |tape|::pair(t, out, |tape|::SUB, dst_reg, 3u8);
+                    |tape|::resolve(t, out, skip_elig);
+                    |tape|::resolve(t, out, skip_noninf);
+                }
+            };
+            true
+        }
+    }
+}

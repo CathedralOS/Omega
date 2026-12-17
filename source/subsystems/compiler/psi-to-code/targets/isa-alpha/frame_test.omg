@@ -4742,3 +4742,234 @@ machine test_storage_and_access_references_execute_and_fail_closed()
         }
     }
 }
+
+machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    check_fail_closed(@mutable code_buf[..]);
+    check_compare(@mutable code_buf[..]);
+    check_classify(@mutable code_buf[..]);
+    check_result_policy(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(!|operations|::emit_ieee_float_compare(
+            @mutable tape_state,
+            code_buf,
+            32u8,
+            16u8,
+            17u8,
+            |operations|::ALPHA_FLOAT_F64,
+            |operations|::ALPHA_FLOAT_CMP_EQ
+        ));
+        require_true(!|operations|::emit_ieee_float_compare(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 2u8, |operations|::ALPHA_FLOAT_CMP_EQ));
+        require_true(!|operations|::emit_ieee_float_compare(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, |operations|::ALPHA_FLOAT_F32, 6u8));
+        require_true(!|operations|::emit_ieee_float_classify(@mutable tape_state, code_buf, 32u8, 16u8, |operations|::ALPHA_FLOAT_F32));
+        require_true(!|operations|::emit_ieee_float_classify(@mutable tape_state, code_buf, 16u8, 17u8, 2u8));
+        require_true(!|operations|::emit_float_result_policy(
+            @mutable tape_state,
+            code_buf,
+            32u8,
+            16u8,
+            0u8,
+            |operations|::ALPHA_FLOAT_F64,
+            |operations|::ALPHA_FLOAT_POLICY_TRAPPING
+        ));
+        require_true(!|operations|::emit_float_result_policy(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            32u8,
+            |operations|::ALPHA_FLOAT_F64,
+            |operations|::ALPHA_FLOAT_POLICY_SATURATING
+        ));
+        require_true(!|operations|::emit_float_result_policy(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, |operations|::ALPHA_FLOAT_F64, 2u8));
+    }
+
+    machine check_compare(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let f32_neg0_dirty: u64 = 18446744071562067968u64; // 0xFFFF_FFFF_8000_0000
+        let f32_pos0: u64 = 0u64;
+        let f32_neg2: u64 = 3221225472u64; // 0xC000_0000
+        let f32_neg1: u64 = 3212836864u64; // 0xBF80_0000
+        let f32_pos1: u64 = 1065353216u64; // 0x3F80_0000
+        let f32_nan: u64 = 2143289345u64; // 0x7FC0_0001
+
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_EQ, f32_neg0_dirty, f32_pos0, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_NE, f32_neg0_dirty, f32_pos0, 0u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_LT, f32_neg0_dirty, f32_pos0, 0u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_LE, f32_neg0_dirty, f32_pos0, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_LT, f32_neg2, f32_neg1, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_GT, f32_neg1, f32_neg2, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_LT, f32_neg1, f32_pos1, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_GE, f32_pos1, f32_neg1, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_EQ, f32_nan, f32_nan, 0u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_NE, f32_nan, f32_nan, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_CMP_LE, f32_nan, f32_pos0, 0u64);
+
+        let f64_ninf: u64 = 18442240474082181120u64; // 0xFFF0_0000_0000_0000
+        let f64_nmax: u64 = 18442240474082181119u64; // 0xFFEF_FFFF_FFFF_FFFF
+        let f64_neg0: u64 = 9223372036854775808u64; // 0x8000_0000_0000_0000
+        let f64_pinf: u64 = 9218868437227405312u64; // 0x7FF0_0000_0000_0000
+        let f64_nan: u64 = 9221120237041090561u64; // 0x7FF8_0000_0000_0001
+
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_LT, f64_ninf, f64_nmax, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_GT, f64_pinf, f64_ninf, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_EQ, f64_neg0, 0u64, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_GE, f64_pinf, f64_pinf, 1u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_LT, f64_pinf, f64_nan, 0u64);
+        check_cmp_one(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_CMP_NE, f64_pinf, f64_nan, 1u64);
+    }
+
+    machine check_cmp_one(
+        code_buf: @mutable [u8],
+        format: u8,
+        cmp: u8,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_compare(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, cmp));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_classify(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let sign_bit_out: u64 = 4294967296u64;
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 18446744073705357313u64, 0u64);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 2139095040u64, 1u64);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 4286578688u64, 1u64 + sign_bit_out);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 1065353216u64, 2u64);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 2147483649u64, 3u64 + sign_bit_out);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F32, 2147483648u64, 4u64 + sign_bit_out);
+
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F64, 18444492273895866369u64, 0u64);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F64, 18442240474082181120u64, 1u64 + sign_bit_out);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F64, 9227875636482146304u64, 2u64 + sign_bit_out);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F64, 1u64, 3u64);
+        check_cls_one(code_buf, |operations|::ALPHA_FLOAT_F64, 0u64, 4u64);
+    }
+
+    machine check_cls_one(
+        code_buf: @mutable [u8],
+        format: u8,
+        bits: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 64u64);
+        require_true(|operations|::emit_ieee_float_classify(@mutable tape_state, code_buf, 18u8, 16u8, format));
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::LOAD, 19u8, 18u8);
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 19u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, bits, 0u64, 19u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_result_policy(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let f32_nmax_dirty: u64 = 18446744073701163007u64;
+        let f32_nmax: u64 = 4286578687u64;
+        let f32_pinf: u64 = 2139095040u64;
+        let f32_nan: u64 = 2143289345u64;
+        check_policy_ok(code_buf, |operations|::ALPHA_FLOAT_F32, |operations|::ALPHA_FLOAT_POLICY_TRAPPING, f32_nmax_dirty, 0u64, f32_nmax);
+        check_policy_traps(code_buf, |operations|::ALPHA_FLOAT_F32, f32_pinf);
+        check_policy_traps(code_buf, |operations|::ALPHA_FLOAT_F32, f32_nan);
+
+        let f64_pinf: u64 = 9218868437227405312u64;
+        let f64_pmax: u64 = 9218868437227405311u64;
+        let f64_ninf: u64 = 18442240474082181120u64;
+        let f64_nmax: u64 = 18442240474082181119u64;
+        let f64_nan: u64 = 9221120237041090561u64;
+        check_policy_ok(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_POLICY_SATURATING, f64_pinf, 1u64, f64_pmax);
+        check_policy_ok(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_POLICY_SATURATING, f64_ninf, 1u64, f64_nmax);
+        check_policy_ok(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_POLICY_SATURATING, f64_nan, 1u64, f64_nan);
+        check_policy_ok(code_buf, |operations|::ALPHA_FLOAT_F64, |operations|::ALPHA_FLOAT_POLICY_SATURATING, f64_pinf, 0u64, f64_pinf);
+    }
+
+    machine check_policy_ok(
+        code_buf: @mutable [u8],
+        format: u8,
+        policy: u8,
+        raw: u64,
+        eligible: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_float_result_policy(@mutable tape_state, code_buf, 16u8, 16u8, 17u8, format, policy));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, raw, eligible, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_policy_traps(
+        code_buf: @mutable [u8],
+        format: u8,
+        raw: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_float_result_policy(@mutable tape_state, code_buf, 16u8, 16u8, 0u8, format, |operations|::ALPHA_FLOAT_POLICY_TRAPPING));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, raw, 0u64, 16u8);
+                require_true(!res.ok);
+            }
+        }
+    }
+}
