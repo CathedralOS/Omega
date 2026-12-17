@@ -105,9 +105,13 @@ data WorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     scope_symbol: u32;
+    // The next sibling in the expression handle page, if any.
+    next: u32;
+    remaining: u32;
 }
 
 data WorkStack {
+    in_contract: bool;
     postcondition_owner: u32;
     deferred_guarantee: bool;
     lexicographic: bool;
@@ -156,7 +160,7 @@ machine push_work(
             let slot: u64 = stack.len;
             transition slot < WORKLIST_CAP {
                 true -> {
-                    stack.items[slot] = WorkItem { kind: kind, handle: handle, scope_symbol: scope_symbol };
+                    stack.items[slot] = WorkItem { kind: kind, handle: handle, scope_symbol: scope_symbol, .. };
                     stack.len = slot + 1u64;
                 },
                 false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
@@ -1048,6 +1052,9 @@ public machine index_type_alias(
                         true -> {
                             let target: u32 = |declarations|::simple_type_name(source, tables, definition.expansion, resolved);
                             resolved.alias_target_name[(alias_sym - 1) as u64] = target;
+                            let expansion: u64 = definition.expansion.arena_index as u64;
+                            resolved.callable_alias[(alias_sym - 1) as u64] = expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
+                                && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Callable;
                             resolved.data_lifetime_count[(alias_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
                         },
                         false -> {}
@@ -2422,6 +2429,108 @@ machine record_call(
     };
 }
 
+// names/bodies/expression_paths/calls.rs selects a machine parameter
+// for F::ensures. The projection names its contract, never a body call.
+machine resolve_callback_relation(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    generation: u32,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool
+    requires slot < MAX_EXPR_SYMS
+{
+    let receiver: u64 = call.receiver.arena_index as u64;
+    let callee: u64 = call.callee.arena_index as u64;
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    let target: u32 = match call.target_is_static && receiver != 0 {
+        true -> intern_identifier(source, @tables.expressions.path_text, call.target, resolved),
+        false -> SYMBOL_NONE
+    };
+    transition {
+        receiver == 0 || !|rside|::name_equals(@resolved.names, target, "ensures") -> false,
+        receiver > tables.expressions.count || receiver > tables.expressions.nodes.length || receiver > MAX_EXPR_SYMS || call.receiver.generation != generation -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            true
+        },
+        _ ->
+            match tables.expressions.nodes[receiver - 1] {
+                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                    let binder: u32 = candidate(resolved, scope, name.source_span.source_id, id).symbol;
+                    transition {
+                        members.count != 1 || |exprs|::has_application(application) || application.member.arena_index != 0 -> false,
+                        binder == 0 || (binder as u64) > MAX_SYMBOLS || resolved.symbol_kind[(binder - 1) as u64] != KIND_GENERIC_PARAM -> false,
+                        !machine_parameter(tables, resolved, (binder - 1) as u64) || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> {
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, binder, 0);
+                            true
+                        },
+                        callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation -> {
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, binder, 0);
+                            true
+                        },
+                        _ -> {
+                            resolved.expr_syms[receiver - 1] = binder;
+                            resolved.expr_syms[callee - 1] = binder;
+                            resolved.expr_syms[slot] = binder;
+                            resolved.call_routes[slot].kind = |rside|::CALL_CALLBACK_RELATION;
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+
+    machine machine_parameter(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @ResolvedSyntaxSideTable,
+        slot: u64
+    ) -> bool
+        requires slot < MAX_SYMBOLS
+    {
+        let index: u64 = resolved.symbol_decl_index[slot] as u64;
+        transition index < tables.generics.types.length && index < (tables.generics.type_count as u64) {
+            false -> false,
+            true ->
+                match tables.generics.types[index].kind {
+                    |decl|::TypeParameterKind::Machine -> true,
+                    |decl|::TypeParameterKind::InferredMachine -> true,
+                    |decl|::TypeParameterKind::Const { type_reference } -> {
+                        let at: u64 = type_reference.arena_index as u64;
+                        let bound: u32 = match at > 0 && at - 1 < resolved.type_syms.length {
+                            true -> resolved.type_syms[at - 1],
+                            false -> SYMBOL_NONE
+                        };
+                        callable(resolved, bound, MAX_WALK_DEPTH)
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine callable(
+        resolved: @ResolvedSyntaxSideTable,
+        symbol: u32,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            symbol == 0 || (symbol as u64) > MAX_SYMBOLS || fuel == 0 -> false,
+            resolved.symbol_kind[(symbol - 1) as u64] == KIND_SIGNATURE_SCOPE -> true,
+            resolved.symbol_kind[(symbol - 1) as u64] != KIND_TYPE_ALIAS -> false,
+            resolved.callable_alias[(symbol - 1) as u64] -> true,
+            _ -> {
+                let target: u32 = resolved.alias_target_name[(symbol - 1) as u64];
+                callable(resolved, lookup_lexical(resolved, symbol, target, NS_TYPE), fuel - 1)
+            }
+        }
+    }
+}
+
 // names/clauses/contracts.rs resolves the call before assigning the
 // written static operands. Leave arity and proof position to typing.
 machine resolve_imported_proof_call(
@@ -2870,7 +2979,7 @@ machine resolve_applied_requirement(
                         !is_ok(resolved) -> {},
                         id == 0 || id > MAX_SYMBOLS || id >(resolved.symbol_count as u64) ->
                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
-                        resolved.symbol_kind[id - 1] != |rside|::KIND_CONFORMANCE && (resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1] || call.machine_arguments.count != 0) ->
+                        resolved.symbol_kind[id - 1] != |rside|::KIND_CONFORMANCE && (resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1]) ->
                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
                         start == 0 || arguments.start.generation != reference.generation || used > tables.type_references.arguments.length || base > used || count > used - base ->
                             record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
@@ -3581,6 +3690,42 @@ machine enqueue_application(
                     }
                 }
             }
+        }
+    }
+}
+
+// A wide literal or call needs only one pending sibling at each depth.
+// Schedule in source order without consuming one stack slot per element.
+machine enqueue_expressions(
+    expressions: @|exprs|::ExpressionTable,
+    generation: u32,
+    first: u32,
+    count: u32,
+    scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let index: u64 = first as u64;
+    let slot: u64 = stack.len;
+    transition {
+        count == 0 || !is_ok(resolved) -> {},
+        index == 0 || index > expressions.expression_handles.length || first > expressions.handle_count || count - 1 > expressions.handle_count - first ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
+        _ -> {
+            let handle: |rel|::PageHandle = expressions.expression_handles[index - 1];
+            match handle.arena_index == 0 || handle.generation != generation {
+                true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
+                false -> {
+                    push_work(stack, WORK_EXPR, handle, scope, resolved);
+                    match count > 1 && slot < WORKLIST_CAP && first < 4294967295 {
+                        true -> {
+                            stack.items[slot].next = first + 1;
+                            stack.items[slot].remaining = count - 1;
+                        },
+                        false -> {}
+                    };
+                }
+            };
         }
     }
 }
@@ -4336,6 +4481,50 @@ machine resolve_statement_call(
     }
 }
 
+// Keep a named integer width tied to its value binder. Only a closed
+// literal selects a concrete carrier. Positivity remains a proof obligation.
+machine resolve_integer_width(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    symbol: u32,
+    arguments: |rel|::PageHandleSpan,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool {
+    let first: u64 = arguments.start.arena_index as u64;
+    transition {
+        symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> false,
+        resolved.symbol_kind[(symbol - 1) as u64] != |rside|::KIND_BUILTIN_TYPE -> false,
+        arguments.count != 1 || first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length || arguments.start.generation != tables.text.sources[0].generation ->
+            false,
+        _ -> {
+            let family: u32 = resolved.symbol_name[(symbol - 1) as u64];
+            let argument: |rel|::PageHandle = tables.type_references.arguments[first - 1];
+            let index: u64 = argument.arena_index as u64;
+            transition {
+                !|rside|::name_equals(@resolved.names, family, "u") && !|rside|::name_equals(@resolved.names, family, "i") -> false,
+                argument.generation != arguments.start.generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > MAX_TYPE_SYMS ->
+                    false,
+                _ ->
+                    match tables.type_references.nodes[index - 1] {
+                        |types|::TypeReferenceNode::Named { name } -> {
+                            let key: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
+                            let binder: u32 = lookup_lexical(resolved, scope, key, NS_VALUE);
+                            transition binder > 0 && (binder as u64) <= MAX_SYMBOLS && resolved.value_parameter[(binder - 1) as u64] {
+                                true -> {
+                                    resolved.type_syms[index - 1] = binder;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
 // Unified flat iterative worklist drainer for types, expressions, and statements.
 machine drain_worklist(
     source: @[u8],
@@ -4365,6 +4554,11 @@ machine drain_worklist(
                 transition top_index < WORKLIST_CAP {
                     true -> {
                         let item: WorkItem = stack.items[top_index];
+                        match item.remaining > 0 {
+                            true ->
+                                enqueue_expressions(@tables.expressions, item.handle.generation, item.next, item.remaining, item.scope_symbol, stack, resolved),
+                            false -> {}
+                        };
                         match {
                             item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG ->
                                 process_type_item(
@@ -4383,11 +4577,22 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            (item.kind == WORK_EXPR || item.kind == WORK_CALLEE) && stack.postcondition_owner != 0 && !scalar_contract_node(source, tables, item.handle, item.scope_symbol, resolved) -> {
-                                stack.deferred_guarantee = true;
+                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_CALLEE -> {
+                                // Scalar lowering eligibility is independent of name resolution.
+                                match stack.postcondition_owner != 0 && !stack.deferred_guarantee && !scalar_contract_node(
+                                        source,
+                                        tables,
+                                        item.handle,
+                                        item.scope_symbol,
+                                        resolved
+                                    ) {
+                                    true -> {
+                                        stack.deferred_guarantee = true;
+                                    },
+                                    false -> {}
+                                };
+                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
                             },
-                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_CALLEE ->
-                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved),
                             item.kind == WORK_STMT || item.kind == WORK_BLOCK_STMT ->
                                 process_stmt_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_BLOCK_STMT, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
@@ -4520,10 +4725,13 @@ machine drain_worklist(
                                         let is_builtin_atomic: bool = symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
                                             && atomic_name != 0 && resolved.symbol_name[(symbol - 1) as u64] == atomic_name && arguments.count == 1
                                             && lifetime_arguments.count == 0;
-                                        match symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
-                                                && !is_builtin_atomic {
-                                            true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, 0, 0, symbol, 0),
-                                            false -> {
+                                        match {
+                                            lifetime_arguments.count == 0 && resolve_integer_width(source, tables, symbol, arguments, scope_symbol, resolved) -> {
+                                                resolved.type_syms[slot] = symbol;
+                                            },
+                                            symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE && !is_builtin_atomic ->
+                                                record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, 0, 0, symbol, 0),
+                                            _ -> {
                                                 resolved.type_syms[slot] = symbol;
                                                 enqueue_application(source, tables, symbol, arguments, scope_symbol, stack, resolved);
                                             }
@@ -4631,8 +4839,7 @@ machine drain_worklist(
         }
     }
 
-    // Complex guarantees (including old values and proof calls) need
-    // contract-specific resolution. Never bind them as ordinary body calls.
+    // Only the supported scalar subset can establish scalar guarantees.
     machine scalar_contract_node(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -4772,10 +4979,11 @@ machine drain_worklist(
                                 match description {
                                     true -> {},
                                     false ->
-                                        enqueue_handle_slice(
-                                            @tables.expressions.expression_handles[..],
-                                            value.arguments,
-                                            WORK_EXPR,
+                                        enqueue_expressions(
+                                            @tables.expressions,
+                                            handle.generation,
+                                            value.arguments.start.arena_index,
+                                            value.arguments.count,
                                             scope_symbol,
                                             stack,
                                             resolved
@@ -4783,6 +4991,7 @@ machine drain_worklist(
                                 };
                                 match {
                                     description -> {},
+                                    stack.in_contract && resolve_callback_relation(source, tables, value, slot, handle.generation, scope_symbol, resolved) -> {},
                                     resolve_imported_proof_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {
                                         let route: |rside|::CallRoute = resolved.call_routes[slot];
@@ -4865,7 +5074,15 @@ machine drain_worklist(
                                 push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
                             },
                             |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
-                                enqueue_handle_slice(@tables.expressions.expression_handles[..], elements, WORK_EXPR, scope_symbol, stack, resolved);
+                                enqueue_expressions(
+                                    @tables.expressions,
+                                    handle.generation,
+                                    elements.start.arena_index,
+                                    elements.count,
+                                    scope_symbol,
+                                    stack,
+                                    resolved
+                                );
                             },
                             |exprs|::ExpressionNode::StructLiteral { value } -> {
                                 enqueue_struct_fields(tables, value.fields, scope_symbol, stack, resolved);
@@ -5310,6 +5527,7 @@ public machine resolve_type_alias_types(
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     definition: |decl|::TypeAliasDefinition,
     alias_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -5322,7 +5540,37 @@ public machine resolve_type_alias_types(
             stack.len = 0;
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, alias_sym, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
-            _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
+            let scope: u32 = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
+            // The callable's parameters were bound by enqueue_signature. Its
+            // predicates must use that same scope, even when the alias is unused.
+            match scope > 0 && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == KIND_SIGNATURE_SCOPE {
+                true -> {
+                    let index: u64 = resolved.symbol_decl_index[(scope - 1) as u64] as u64;
+                    match index < signatures.items.length && index < (signatures.used as u64) {
+                        true -> {
+                            let signature: |machines|::Machine = signatures.items[index];
+                            match signature.clauses.count > 0 {
+                                true ->
+                                    resolve_preconditions(
+                                        source,
+                                        tables,
+                                        signatures,
+                                        parameters,
+                                        clauses,
+                                        signature.clauses,
+                                        scope,
+                                        0,
+                                        @mutable stack,
+                                        resolved
+                                    ),
+                                false -> {}
+                            };
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0)
+                    };
+                },
+                false -> {}
+            };
         }
     }
 }
@@ -5855,8 +6103,7 @@ machine resolve_predicate_facts(
                     match {
                         value.arena_index == 0 || value.generation != facts.start.generation ->
                             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
-                        value.arena_index != previous && (stack.postcondition_owner == 0 || !stack.deferred_guarantee) ->
-                            push_work(stack, WORK_EXPR, value, sym, resolved),
+                        value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
                         _ -> {}
                     };
                     drain_worklist(source, tables, signatures, parameters, stack, resolved);
@@ -5995,6 +6242,7 @@ machine resolve_preconditions(
     transition offset < span.count && is_ok(resolved) {
         false -> {},
         true -> {
+            stack.in_contract = true;
             match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                 |machines|::Precondition::Invalid -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                 |machines|::Precondition::Requires { facts } ->
@@ -6017,6 +6265,7 @@ machine resolve_preconditions(
                 },
                 |machines|::Precondition::Other -> {}
             };
+            stack.in_contract = false;
             resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)
         }
     }

@@ -168,6 +168,127 @@ public machine test_scoped_field_uses_the_imported_record()
     require_ok(!contains (@first.expr_syms[..], child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
 }
 
+public machine test_callback_relation_resolves_borrowed_subject_and_result()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@words[0], result) { 0 }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
+    let binder: u32 = child(@workspace.resolved, owner, "Read", |side|::KIND_GENERIC_PARAM);
+    let words: u32 = child(@workspace.resolved, owner, "words", |side|::KIND_PARAMETER);
+    let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    require_ok(contains (@workspace.resolved.expr_syms[..], words, count));
+    require_ok(contains (@workspace.resolved.result_owner[..], owner, count));
+    require_ok(has_relation(@workspace.resolved, binder, count));
+    require_ok(workspace.resolved.scalar_guarantee_owner[0] == 0);
+    expect_refused(
+        "data Reader = machine(input: @u64) -> u64; machine forward<const Read: Reader>(words: @[u64; 2]) -> u64 ensures Read::ensures(@missing[0], result) { 0 }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+        @mutable workspace
+    );
+    expect_refused(
+        "machine forward<const Read: u64>(word: u64) -> u64 ensures Read::ensures(word, result) { 0 }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+        @mutable workspace
+    );
+
+    machine has_relation(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        binder: u32,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > |side|::MAX_EXPR_SYMS -> false,
+            resolved.call_routes[remaining - 1].kind == |side|::CALL_CALLBACK_RELATION -> resolved.expr_syms[remaining - 1] == binder,
+            _ -> has_relation(resolved, binder, remaining - 1)
+        }
+    }
+}
+
+public machine test_signature_predicate_uses_its_parameter_scope()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "machine premise(input: bool) -> bool { true } data Observe = machine(kept: bool) -> bool requires premise(kept);";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let premise: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "premise", |side|::KIND_MACHINE);
+    let alias: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Observe", |side|::KIND_TYPE_ALIAS);
+    let scope: u32 = |side|::find_child_by_decl_and_kind(@workspace.resolved, alias, 0, |side|::KIND_SIGNATURE_SCOPE);
+    require_ok(scope != 0);
+    let kept: u32 = child(@workspace.resolved, scope, "kept", |side|::KIND_PARAMETER);
+    let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    require_ok(contains (@workspace.resolved.expr_syms[..], premise, count));
+    require_ok(contains (@workspace.resolved.expr_syms[..], kept, count));
+    expect_refused(
+        "machine premise(input: bool) -> bool { true } data Observe = machine(kept: bool) -> bool requires premise(input);",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER,
+        @mutable workspace
+    );
+}
+
+public machine test_applied_requirement_keeps_both_argument_lists()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner>(value) }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "forward", |side|::KIND_MACHINE);
+    let inner: u32 = child(@workspace.resolved, owner, "Inner", |side|::KIND_GENERIC_PARAM);
+    let outer: u32 = child(@workspace.resolved, owner, "Outer", |side|::KIND_GENERIC_PARAM);
+    let identity: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Identity", |side|::KIND_TRAIT);
+    let paired: u32 = child(@workspace.resolved, identity, "paired", |side|::KIND_STATE);
+    require_ok(contains (@workspace.resolved.expr_syms[..], paired, workspace.parsed.roots.tables.expressions.count));
+    require_ok(contains (@workspace.resolved.type_syms[..], outer, workspace.parsed.roots.tables.type_references.count));
+    require_ok(contains (@workspace.resolved.static_syms[..], inner, workspace.parsed.roots.tables.expressions.static_count as u64));
+    expect_refused(
+        "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Missing>(value) }",
+        |side|::REFUSAL_UNDECLARED_TYPE,
+        @mutable workspace
+    );
+    expect_refused(
+        "boundary trait Identity<Value> { machine paired<Element>(value: Element) -> Element reaches none; } machine forward<Outer, Inner>(value: Inner) -> Inner reaches Identity<Outer> { Identity::<Outer>::paired::<Inner, Outer>(value) }",
+        |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+        @mutable workspace
+    );
+}
+
+public machine test_numbered_inline_case_stays_under_its_record()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Kind::Sample { value: 4 } } }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let reading: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Reading", |side|::KIND_DATA);
+    let kind: u32 = child(@workspace.resolved, reading, "Kind", |side|::KIND_DATA);
+    let sample: u32 = child(@workspace.resolved, kind, "Sample", |side|::KIND_VARIANT);
+    require_ok(contains (@workspace.resolved.expr_syms[..], sample, workspace.parsed.roots.tables.expressions.count));
+    expect_refused(
+        "data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64, retired #2); #7 case Empty; }; } machine build_reading() -> Reading { Reading { common: 7, kind: Reading::Other::Sample { value: 4 } } }",
+        |side|::REFUSAL_UNDECLARED_TYPE,
+        @mutable workspace
+    );
+}
+
+public machine test_integer_width_requires_a_value_binder()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "machine keep<const Width: u64>(input: u<Width>) -> u<Width> requires Width > 0 { input }";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let owner: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "keep", |side|::KIND_MACHINE);
+    let width: u32 = child(@workspace.resolved, owner, "Width", |side|::KIND_GENERIC_PARAM);
+    require_ok(contains (@workspace.resolved.type_syms[..], width, workspace.parsed.roots.tables.type_references.count));
+    expect_refused("machine keep<Width>(input: u<Width>) -> u<Width> { input }", |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, @mutable workspace);
+}
+
 public machine test_scoped_fields_stay_with_the_selected_owner()
     satisfies SymbolResolutionTests::run
     crashes? Trap
