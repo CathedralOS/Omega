@@ -760,6 +760,29 @@ public machine encode_component_alias_export(
     }
 }
 
+machine encode_instance_export(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    name_kind: u8,
+    export_name: @[u8],
+    sort: ComponentSort,
+    item_index: u32
+) -> |leb|::EncodeResult {
+    let name_res: |leb|::EncodeResult = encode_extern_name(out_bytes, start_cursor, name_kind, export_name);
+    match name_res.status != |leb|::CODEC_OK {
+        true -> name_res,
+        _ -> {
+            let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, name_res.next_cursor, sort);
+            match sort_res.status != |leb|::CODEC_OK {
+                true -> sort_res,
+                _ -> {
+                    |leb|::encode_u32(out_bytes, sort_res.next_cursor, item_index)
+                }
+            }
+        }
+    }
+}
+
 public machine encode_component_export(
     out_bytes: @mutable [u8],
     start_cursor: u64,
@@ -770,30 +793,15 @@ public machine encode_component_export(
     has_type_ascription: bool,
     type_ascription: ComponentExternDesc
 ) -> |leb|::EncodeResult {
-    let name_res: |leb|::EncodeResult = encode_extern_name(out_bytes, start_cursor, name_kind, export_name);
-    match name_res.status != |leb|::CODEC_OK {
-        true -> name_res,
+    let idx: |leb|::EncodeResult = encode_instance_export(out_bytes, start_cursor, name_kind, export_name, sort, item_index);
+    transition {
+        idx.status != |leb|::CODEC_OK -> idx,
+        !has_type_ascription -> push_byte(out_bytes, idx.next_cursor, 0),
         _ -> {
-            let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, name_res.next_cursor, sort);
-            match sort_res.status != |leb|::CODEC_OK {
-                true -> sort_res,
-                _ -> {
-                    let idx_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, sort_res.next_cursor, item_index);
-                    match idx_res.status != |leb|::CODEC_OK {
-                        true -> idx_res,
-                        _ ->
-                            match has_type_ascription {
-                                false -> push_byte(out_bytes, idx_res.next_cursor, 0x00u8),
-                                _ -> {
-                                    let opt_res: |leb|::EncodeResult = push_byte(out_bytes, idx_res.next_cursor, 0x01u8);
-                                    match opt_res.status != |leb|::CODEC_OK {
-                                        true -> opt_res,
-                                        _ -> encode_extern_desc(out_bytes, opt_res.next_cursor, type_ascription)
-                                    }
-                                }
-                            }
-                    }
-                }
+            let flag: |leb|::EncodeResult = push_byte(out_bytes, idx.next_cursor, 1);
+            transition flag.status == |leb|::CODEC_OK {
+                true -> encode_extern_desc(out_bytes, flag.next_cursor, type_ascription),
+                false -> flag
             }
         }
     }

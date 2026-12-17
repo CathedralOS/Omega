@@ -43,7 +43,7 @@ public data Outcome [copy] {
     case EmissionFailed(stage: u8, code: u32, site: u64);
     case IdentityMismatch;
     case ManifestMismatch;
-    case Ready(length: u64);
+    case Ready(length: u64, wit_length: u64);
     case Portable(length: u64, manifest: [u8; 32]);
 }
 
@@ -318,7 +318,7 @@ public machine native_outcome(
     transition {
         emitted.failed_stage == |canonical_native|::STAGE_EMIT && emitted.status_code == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
             Outcome::ImageBufferTooSmall,
-        !emitted.admitted || emitted.failed_stage != |canonical_native|::STAGE_NONE || emitted.image_byte_length == 0 || emitted.image_byte_length > capacity ->
+        !emitted.admitted || emitted.failed_stage != |canonical_native|::STAGE_NONE || emitted.image_byte_length == 0 || emitted.image_byte_length > capacity || emitted.wit_byte_length >= emitted.image_byte_length || (emitted.wit_byte_length != 0) != (target == |targets|::PROFILE_WASM32_WASI_P2) ->
             Outcome::EmissionFailed {
                 stage: emitted.failed_stage,
                 code: emitted.status_code,
@@ -326,7 +326,10 @@ public machine native_outcome(
             },
         emitted.target_profile != target || emitted.entry_machine_id != entry || !|closed|::digest32_eq(@emitted.program_fingerprint, @fingerprint) ->
             Outcome::IdentityMismatch,
-        _ -> Outcome::Ready { length: emitted.image_byte_length }
+        _ -> Outcome::Ready {
+                length: emitted.image_byte_length,
+                wit_length: emitted.wit_byte_length
+            }
     }
 }
 

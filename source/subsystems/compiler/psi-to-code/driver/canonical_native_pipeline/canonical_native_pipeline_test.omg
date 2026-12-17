@@ -725,7 +725,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_WASI, |target_profile_mod|::FMT_WASM_MODULE);
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM64_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM64_WASI, |target_profile_mod|::FMT_WASM_MODULE);
-    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_WASM32_WASI_P2) == 255);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_WASI_P2, |target_profile_mod|::FMT_WASM_COMPONENT);
 }
 
 machine check_selected_program(
@@ -782,6 +782,17 @@ machine check_selected_program(
     let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
     require_ok(allocation.admitted == (target == |target_profile_mod|::PROFILE_LINUX_X64));
     let native: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(target, |target_profile_mod|::target_linux_x64());
+    require_ok((emitted.wit_byte_length > 0) == (format == |target_profile_mod|::FMT_WASM_COMPONENT));
+    require_ok(emitted.wit_byte_length <= emitted.image_byte_length);
+    match format == |target_profile_mod|::FMT_WASM_COMPONENT {
+        false -> {},
+        true -> {
+            let expected_wit: @[u8] = "package omega:omega-component@0.1.0;\n\nworld omega-component {\n  export wasi:cli/run@0.2.0;\n}\n";
+            let end: u64 = emitted.image_byte_length;
+            require_ok(end <= bufs.image_output.length && emitted.wit_byte_length == expected_wit.length && expected_wit.length <= end);
+            require_ok(|target_profile_mod|::bytes_eq(@bufs.image_output[end - expected_wit.length..end], expected_wit));
+        }
+    };
     require_ok(emitted.target_profile == target && emitted.architecture == native.architecture);
     require_ok(emitted.admitted && emitted.object_format == format && emitted.image_byte_length != 0 && |closed_module|::digest32_eq(
         @expected,
