@@ -592,3 +592,91 @@ public machine select_reaching_writes_slice(
             }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Dense written-roots bitset (`log.rs::index_reaching_writes` #20018)
+// ---------------------------------------------------------------------------
+
+machine clear_written_roots_step(
+    words: @mutable [u64],
+    pos: u64
+)
+    requires pos <= words.length
+    terminates by words.length - pos
+{
+    match pos < words.length {
+        false -> {},
+        true -> {
+            words[pos] = 0u64;
+            clear_written_roots_step(words, pos + 1u64)
+        }
+    }
+}
+
+machine mark_written_roots_step(
+    written_root_ids: @[u64],
+    pos: u64,
+    prev_has: bool,
+    prev_root: u64,
+    words: @mutable [u64]
+) -> u64
+    requires pos <= written_root_ids.length
+    terminates by written_root_ids.length - pos
+{
+    match pos < written_root_ids.length {
+        false -> 0u64,
+        true -> {
+            let root: u64 = written_root_ids[pos];
+            match root == 0u64 {
+                true -> mark_written_roots_step(written_root_ids, pos + 1u64, prev_has, prev_root, words),
+                false ->
+                    match prev_has && prev_root == root {
+                        true -> mark_written_roots_step(written_root_ids, pos + 1u64, true, root, words),
+                        false -> {
+                            let slot: u64 = root - 1u64;
+                            let word_idx: u64 = slot / 64u64;
+                            let bit_idx: u64 = slot % 64u64;
+                            match word_idx < words.length {
+                                true -> {
+                                    words[word_idx] = words[word_idx] | (1u64 << bit_idx);
+                                    mark_written_roots_step(written_root_ids, pos + 1u64, true, root, words)
+                                },
+                                false -> 1u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `log.rs::index_reaching_writes` `plan.written_roots` tracking (#20018).
+// Clears `words` and marks every 1-based root ID in `written_root_ids` into the
+// dense bitset. Returns 0u64 on success or 1u64 if any root exceeds `words` capacity.
+public machine build_written_roots_bitset(
+    written_root_ids: @[u64],
+    words: @mutable [u64]
+) -> u64 {
+    clear_written_roots_step(words, 0u64);
+    mark_written_roots_step(written_root_ids, 0u64, false, 0u64, words)
+}
+
+// O(1) lookup matching `plan.written_roots.contains(index(root.get()))`.
+// Returns false for zero or out-of-range root IDs (unwritten).
+public machine written_roots_contains(
+    words: @[u64],
+    root_id: u64
+) -> bool {
+    match root_id == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = root_id - 1u64;
+            let word_idx: u64 = slot / 64u64;
+            let bit_idx: u64 = slot % 64u64;
+            match word_idx < words.length {
+                false -> false,
+                true -> ((words[word_idx] >> bit_idx) & 1u64) != 0u64
+            }
+        }
+    }
+}

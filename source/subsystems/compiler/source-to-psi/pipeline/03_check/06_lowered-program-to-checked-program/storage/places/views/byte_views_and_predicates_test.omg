@@ -1747,3 +1747,66 @@ public machine test_byte_source_resolution_saved_predicates_and_literal_byte_at(
     mutable big_stack: [u64; 4];
     assert_true(|byte_views_and_predicates|::is_repeated_extent_block(2u64, 3u64, @bad_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable big_stack[..]));
 }
+
+public machine test_establish_element_view_byte_predicate_admission()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    let established_view: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: true,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        forwards_whole_source: false,
+        forward_source_place: 0u64
+    };
+    let unestablished_view: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        forwards_whole_source: false,
+        forward_source_place: 0u64
+    };
+    let places: [|byte_views_and_predicates|::ByteSourcePlaceNode; 2] = [established_view, unestablished_view];
+    let literal_pool: [u8; 1] = [65u8];
+    mutable place_states: [u64; 2];
+    mutable cached_terms: [|byte_views_and_predicates|::BytePredicateTerm; 2];
+    mutable chain_scratch: [u64; 2];
+
+    // Positive (#19969): EstablishElementView that establishes the predicate resolves Boolean(true).
+    let ok_res: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source(
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        0u64,
+        @places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..]
+    );
+    assert_true(ok_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(ok_res.term.term_kind == |byte_views_and_predicates|::TERM_BOOLEAN_CONST && ok_res.term.bool_value);
+
+    // Negative (#19969): EstablishElementView that does NOT establish the predicate is NOT a
+    // conditional-premise op (unlike BoundaryCall / ByteSequenceSubslice), so it rejects UNPROVED.
+    let fail_res: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source(
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        1u64,
+        @places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..]
+    );
+    assert_true(fail_res.status == |byte_views_and_predicates|::VIEW_STATUS_UNPROVED);
+}

@@ -3881,8 +3881,9 @@ machine evaluate_non_forwarding_byte_source(
                                 false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
                                 true -> {
                                     let admitted_op: bool = node.producer_op_kind == BYTE_OP_CALL_STRUCTURAL_PAIR || node.producer_op_kind == BYTE_OP_CALL_MACHINE
-                                        || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE
-                                        || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
+                                        || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW
+                                        || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY
+                                        || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
                                     match admitted_op {
                                         false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
                                         true ->
