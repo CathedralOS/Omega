@@ -1,0 +1,32 @@
+// Unified package entrypoints for Stage 03 entry-planning physical entry and
+// stack-switch planning.
+
+use physical_stack_switch.omg as sw;
+use physical_entry_plan.omg as pe;
+
+public machine physical_entry_is_power_of_two(
+    v: u64
+) -> bool {
+    |sw|::is_power_of_two(v)
+}
+
+public machine physical_entry_plan_stack_switch(
+    arch: u64,
+    entry_control: u64,
+    alignment: u64,
+    shadow_bytes: u64,
+    locs: @[|sw|::ValueLocSpec],
+    out_transfers: @mutable [|sw|::StackTransfer]
+) -> |sw|::StackSwitchResult {
+    |sw|::plan_stack_switch(arch, entry_control, alignment, shadow_bytes, locs, out_transfers)
+}
+
+public machine physical_entry_plan(
+    contract: |pe|::PhysicalEntryContract,
+    incoming: |sw|::PhysicalIncomingStackRequirement,
+    requirements: @[|pe|::StackRequirementRow],
+    privates: @[|pe|::PrivateInterruptEntry],
+    out_scopes: @mutable [|pe|::ScopeKey]
+) -> |pe|::PhysicalEntryPlanResult {
+    |pe|::plan_physical_entry(contract, incoming, requirements, privates, out_scopes)
+}

@@ -2,6 +2,7 @@
 
 use installation_binding.omg as ib;
 use installed_handlers.omg as ih;
+use installation_binding_entrypoints.omg as ep;
 
 public trait Stage03InstallationBindingTests {
     machine run()
@@ -345,4 +346,47 @@ public machine test_fault_exclusion_rejections()
         @mutable sc_b[..]
     );
     assert_true(r_drift.status == |ih|::ERR_MISMATCH);
+}
+
+public machine test_installation_binding_entrypoints_wiring()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::installation_binding_is_power_of_two(16u64));
+    assert_true(!|ep|::installation_binding_is_power_of_two(0u64));
+    let sum_ok: |ib|::CheckedSum = |ep|::installation_binding_checked_add_u64(10u64, 5u64);
+    assert_true(sum_ok.ok && sum_ok.value == 15u64);
+
+    let spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
+        has_fatal_entries: true,
+        has_delivery_assumption: true,
+        has_foreign_calls: false,
+        identities_match: true,
+        ram_valid: true,
+        without_floating_state: true,
+        physical_program_identity: 888u64
+    };
+    let machines: [u64; 1] = [20u64];
+    let drifted: [u64; 1] = [21u64];
+    let no_insts: [|ih|::CorrelatedInstRow; 0] = [];
+    mutable sc_a: [u64; 1] = [0u64];
+    mutable sc_b: [u64; 1] = [0u64];
+    let ok_res: |ih|::FaultExclusionResult = |ep|::installation_binding_plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @machines[..],
+        @no_insts[..],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(ok_res.status == |ih|::HANDLER_OK);
+    let bad_res: |ih|::FaultExclusionResult = |ep|::installation_binding_plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @drifted[..],
+        @no_insts[..],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(bad_res.status == |ih|::ERR_MISMATCH);
 }

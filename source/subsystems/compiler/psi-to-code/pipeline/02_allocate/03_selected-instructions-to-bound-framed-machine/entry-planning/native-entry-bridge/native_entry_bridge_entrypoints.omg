@@ -1,0 +1,32 @@
+// Unified package entrypoints for Stage 03 entry-planning native entry bridge
+// protocol checks and bridge lowering.
+
+use protocol.omg as pr;
+use native_entry_bridge.omg as neb;
+
+public machine native_entry_bridge_is_vector_reg(
+    reg_id: u64
+) -> bool {
+    |pr|::is_vector_reg(reg_id)
+}
+
+public machine native_entry_bridge_is_pow2_u16(
+    value: u16
+) -> bool {
+    |pr|::is_pow2_u16(value)
+}
+
+public machine native_entry_bridge_plan(
+    req: |neb|::NativeEntryBridgeRequestSpec,
+    internal_params: @[|pr|::ValuePlacementSpec],
+    inbound_params: @[|pr|::ValuePlacementSpec],
+    joins: @[|neb|::ParameterJoinSpec],
+    param_count: u64,
+    ops_out: @mutable [|neb|::BridgeOpRow]
+) -> |neb|::BridgePlanResult
+    requires param_count <= internal_params.length
+    requires param_count <= inbound_params.length
+    requires param_count <= joins.length
+{
+    |neb|::plan_native_entry_bridge(req, internal_params, inbound_params, joins, param_count, ops_out)
+}

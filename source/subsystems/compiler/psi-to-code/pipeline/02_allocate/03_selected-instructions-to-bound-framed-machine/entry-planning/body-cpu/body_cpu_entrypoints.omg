@@ -1,0 +1,53 @@
+// Unified package entrypoints for Stage 03 entry-planning body CPU state
+// footprints and callable entry transport planning.
+
+use body_cpu.omg as cpu;
+use callable_entry.omg as entry;
+
+public machine body_cpu_compose_effects(
+    lhs: |cpu|::StateEffectsMask,
+    rhs: |cpu|::StateEffectsMask
+) -> |cpu|::StateEffectsMask {
+    |cpu|::compose_effects(lhs, rhs)
+}
+
+public machine body_cpu_planned_call_effects(
+    arch: u64
+) -> |cpu|::StateEffectsMask {
+    |cpu|::planned_call_effects(arch)
+}
+
+public machine body_cpu_empty_handler_domain(
+) -> |entry|::InstalledHandlerDomain {
+    |entry|::empty_handler_domain()
+}
+
+public machine body_cpu_plan_entry_transport(
+    arch: u64,
+    physical_hash: u64,
+    frame_plan_hash: u64,
+    request: |entry|::EntryTransportRequest,
+    handler: |entry|::InstalledHandlerDomain,
+    callable_roots: @[u64],
+    positions: @[|cpu|::FunctionPosRow],
+    functions: @[|cpu|::FunctionCpuRow],
+    instrs: @[|cpu|::PhysicalInstrRow],
+    callable_targets: @[u64],
+    worklist: @mutable [u64],
+    step_budget: u64
+) -> |entry|::PlannedCallableEntryResult {
+    |entry|::plan_entry_transport(
+        arch,
+        physical_hash,
+        frame_plan_hash,
+        request,
+        handler,
+        callable_roots,
+        positions,
+        functions,
+        instrs,
+        callable_targets,
+        worklist,
+        step_budget
+    )
+}
