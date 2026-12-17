@@ -3,6 +3,7 @@ use default_requirements.omg as dr;
 use default_operations.omg as dop;
 use machine_validation.omg as mv;
 use operation_permissions.omg as op;
+use structural_qualifications_entrypoints.omg as sqe;
 
 public trait PsiSemanticsStructuralQualificationsTests {
     machine run()
@@ -806,4 +807,30 @@ public machine test_borrowed_block_params_precomputation_and_sorted_lookups()
     assert_true(|dr|::find_domain_row_sorted(@sorted_domains[..], 4u64, 9u64) == 4u64);
     let dup_domains: [|dr|::DomainDeclRow; 2] = [sorted_domains[0u64], sorted_domains[0u64]];
     assert_true(|dr|::find_domain_row_sorted(@dup_domains[..], 2u64, 5u64) == 2u64);
+}
+
+public machine test_wired_all_structural_qualifications_entrypoints()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+{
+    // 1. default_operations.omg
+    let src_ids: [u64; 2] = [10u64, 10u64];
+    mutable dst_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|sqe|::sq_append_unique_u64_loop(@src_ids[..], 2u64, 0u64, @mutable dst_ids[..], 0u64) == 1u64);
+
+    // 2. default_requirements.omg
+    let empty_doms: [|dr|::DomainDeclRow; 0] = [];
+    assert_true(|sqe|::sq_find_domain_row(@empty_doms[..], 0u64, 1u64) == 0u64);
+
+    // 3. machine_validation.omg
+    let da: |mv|::DisplayedDomain = |mv|::DisplayedDomain { .. };
+    assert_true(|sqe|::sq_displayed_domain_eq(da, da));
+
+    // 4. operation_permissions.omg
+    let ka: |op|::AnswerKey = |op|::AnswerKey { .. };
+    assert_true(|sqe|::sq_answer_key_cmp(ka, ka) == 1u8);
+
+    // 5. structural_qualifications.omg
+    let ps: |sq|::PathSegment = |sq|::PathSegment { .. };
+    assert_true(|sqe|::sq_path_segment_eq(ps, ps));
 }

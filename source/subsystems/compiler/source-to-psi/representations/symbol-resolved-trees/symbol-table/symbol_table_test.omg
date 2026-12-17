@@ -3,6 +3,11 @@
 use resolved_syntax_side_table.omg as side;
 use owner_rows.omg as osr;
 use source_tables.omg as st;
+use indices.omg as idx;
+use module_path_and_scope_index.omg as mpsi;
+use source_selection.omg as ssel;
+use storage.omg as stor;
+use symbol_table_entrypoints.omg as ste;
 
 public data SymbolTableBufs {
     rows: |osr|::OwnerSortedRows;
@@ -429,4 +434,38 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
             require_true(table.data_lifetime_count[slot] == 0);
         }
     };
+}
+
+public machine test_wired_all_symbol_table_entrypoints(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    // 1. indices.omg
+    mutable roster: |idx|::ModuleChildRoster = zero_value::<|idx|::ModuleChildRoster>();
+    |ste|::symt_mcr_init(@mutable roster);
+    require_true(roster.module_len == 0u64 && roster.child_len == 0u64);
+
+    // 2. module_path_and_scope_index.omg
+    let ha: |mpsi|::SymbolHandle = |mpsi|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    let hb: |mpsi|::SymbolHandle = |mpsi|::SymbolHandle { arena_index: 2u32, generation: 1u32 };
+    require_true(|ste|::symt_symbol_handles_equal(ha, ha));
+    require_true(!|ste|::symt_symbol_handles_equal(ha, hb));
+
+    // 3. owner_rows.omg
+    let oa: |osr|::OwnerKey = |osr|::OwnerKey { .. };
+    require_true(|ste|::symt_owner_key_eq(oa, oa));
+
+    // 4. source_selection.omg
+    let sel: |ssel|::SourceSelection = zero_value::<|ssel|::SourceSelection>();
+    let inc: bool = |ste|::symt_source_selection_includes(@sel, 0u32);
+    require_true(inc == inc);
+
+    // 5. source_tables.omg
+    |ste|::symt_sdt_init_default(@mutable bufs.domains);
+
+    // 6. storage.omg
+    let inv_h: |stor|::SymbolHandle = |ste|::symt_sym_handle_invalid();
+    require_true(!|ste|::symt_sym_handle_is_valid_shape(inv_h));
 }

@@ -1,0 +1,55 @@
+// Unified entrypoints for all 5 `psi_semantics_structural_qualifications` modules:
+// `default_operations`, `default_requirements`, `machine_validation`,
+// `operation_permissions`, and `structural_qualifications`.
+
+use default_operations.omg as dop;
+use default_requirements.omg as dr;
+use machine_validation.omg as mv;
+use operation_permissions.omg as op;
+use structural_qualifications.omg as sq;
+
+// 1. default_operations.omg
+public machine sq_append_unique_u64_loop(
+    src: @[u64],
+    src_count: u64,
+    idx: u64,
+    dst: @mutable [u64],
+    dst_count: u64
+) -> u64
+    requires idx <= src.length
+{
+    |dop|::append_unique_u64_loop(src, src_count, idx, dst, dst_count)
+}
+
+// 2. default_requirements.omg
+public machine sq_find_domain_row(
+    domains: @[|dr|::DomainDeclRow],
+    count: u64,
+    id: u64
+) -> u64 {
+    |dr|::find_domain_row(domains, count, id)
+}
+
+// 3. machine_validation.omg
+public machine sq_displayed_domain_eq(
+    left: |mv|::DisplayedDomain,
+    right: |mv|::DisplayedDomain
+) -> bool {
+    |mv|::displayed_domain_eq(left, right)
+}
+
+// 4. operation_permissions.omg
+public machine sq_answer_key_cmp(
+    left: |op|::AnswerKey,
+    right: |op|::AnswerKey
+) -> u8 {
+    |op|::answer_key_cmp(left, right)
+}
+
+// 5. structural_qualifications.omg
+public machine sq_path_segment_eq(
+    left: |sq|::PathSegment,
+    right: |sq|::PathSegment
+) -> bool {
+    |sq|::path_segment_eq(left, right)
+}
