@@ -1,0 +1,614 @@
+// 1:1 port of literal_fold_rewrites/selected_lowering/literal_fold/compute/constraints.rs
+// and literal_fold_rewrites/literal_folds/{accounting.rs, execution.rs, literal_folds.rs}.
+// Wires `pair_rules_and_catalog.omg`, `pair_predicates.omg`, and `actions_and_rewrite.omg`.
+
+use pair_predicates.omg as pp;
+use pair_rules_and_catalog.omg as prc;
+
+public const LF_OK: u8 = 0u8;
+public const LF_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH: u8 = 2u8;
+public const LF_ERR_WORK_OVERFLOW: u8 = 3u8;
+public const LF_ERR_BUDGET_EXCEEDED: u8 = 4u8;
+public const LF_ERR_ITERATION_BOUND_EXCEEDED: u8 = 5u8;
+public const LF_ERR_REMAINING_TRANSITIONS: u8 = 6u8;
+public const LF_ERR_MEASURE_MISMATCH: u8 = 7u8;
+public const LF_ERR_TERMINAL_ATTEMPT_APPLIED: u8 = 8u8;
+public const LF_ERR_CAPACITY: u8 = 9u8;
+
+public const KEY_NONE: u32 = 4294967295u32;
+
+// Mirrors `TargetRegisterEnvironmentConstraintKeys` subset for literal folds.
+public data ImmediateConstraintKeys [copy] {
+    add_i64_immediate: u32;
+    subtract_i64_immediate: u32;
+    compare_i64_immediate: u32;
+    compare_i64_zero: u32;
+    materialize_i64: u32;
+    load8: u32;
+    address_offset: u32;
+    copy_i64: u32;
+}
+
+public data TargetConstraintRow [copy] {
+    key: u32;
+    ops_start: u32;
+    ops_len: u32;
+    implicit_uses_empty: bool;
+    implicit_defs_empty: bool;
+    clobbers_empty: bool;
+    rewritten_effects_admitted: bool;
+}
+
+public data AdmittedPair [copy] {
+    rule: |prc|::SelectedInstructionPairRule;
+    row_key: u32;
+    row_index: u32;
+}
+
+public data SelectAdmittedPairsResult [copy] {
+    status: u8;
+    failed_optimization_row: u8;
+    count: u64;
+}
+
+public data AdmittedPairLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data WorkUsage [copy] {
+    steps: u64;
+    candidates: u64;
+    commits: u64;
+}
+
+public data WorkBudget [copy] {
+    max_steps: u64;
+    max_candidates: u64;
+    max_commits: u64;
+}
+
+public data WorkUsageAddResult [copy] {
+    ok: bool;
+    usage: WorkUsage;
+}
+
+// One observed iteration attempt fed into `execute_selected_lowering_fixed_point`.
+public data FoldAttemptTrace [copy] {
+    applied_count: u64;
+    usage: WorkUsage;
+    remaining_transitions: u64;
+    post_vreg_count: u64;
+    terminal_plan_unchanged: bool;
+}
+
+public data SelectedLoweringCustodySummary [copy] {
+    status: u8;
+    iteration_bound: u64;
+    iterations_completed: u64;
+    total_action_count: u64;
+    initial_vreg_count: u64;
+    final_vreg_count: u64;
+    total_usage: WorkUsage;
+}
+
+// Mirrors `SelectedInstructionPairRule::immediate_constraint_key`.
+public machine immediate_constraint_key(
+    rewritten_sem: u8,
+    keys: ImmediateConstraintKeys
+) -> u32 {
+    transition rewritten_sem {
+        |prc|::SEM_EXACT_ADD_I64_IMM -> keys.add_i64_immediate,
+        |prc|::SEM_EXACT_SUB_I64_IMM -> keys.subtract_i64_immediate,
+        |prc|::SEM_WRAPPING_SUB_I64_IMM -> keys.subtract_i64_immediate,
+        |prc|::SEM_COMPARE_I64_IMM -> keys.compare_i64_immediate,
+        |prc|::SEM_COMPARE_I64_ZERO -> keys.compare_i64_zero,
+        |prc|::SEM_MATERIALIZE_I64 -> keys.materialize_i64,
+        |prc|::SEM_LOAD8 -> keys.load8,
+        |prc|::SEM_ADDRESS_OFFSET -> keys.address_offset,
+        |prc|::SEM_COPY_I64 -> keys.copy_i64,
+        _ -> KEY_NONE
+    }
+}
+
+machine find_constraint_row_loop(
+    rows: @[TargetConstraintRow],
+    key: u32,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> rows.length,
+        true -> {
+            transition rows[idx].key == key {
+                true -> idx,
+                false -> find_constraint_row_loop(rows, key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine select_admitted_loop(
+    rules: @[|prc|::SelectedInstructionPairRule],
+    rule_count: u64,
+    idx: u64,
+    keys: ImmediateConstraintKeys,
+    rows: @[TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    out_pairs: @mutable [AdmittedPair],
+    out_count: u64
+) -> SelectAdmittedPairsResult
+    requires idx <= rule_count && rule_count <= rules.length && out_count <= out_pairs.length
+    terminates by rule_count - idx
+{
+    transition idx < rule_count {
+        false -> SelectAdmittedPairsResult {
+                status: LF_OK,
+                failed_optimization_row: 0u8,
+                count: out_count
+            },
+        true -> {
+            let rule: |prc|::SelectedInstructionPairRule = rules[idx];
+            let key: u32 = immediate_constraint_key(rule.rewritten, keys);
+            transition key == KEY_NONE {
+                true -> SelectAdmittedPairsResult {
+                        status: LF_ERR_UNSUPPORTED_TARGET,
+                        failed_optimization_row: rule.optimization_row,
+                        count: 0u64
+                    },
+                false -> {
+                    let row_idx: u64 = find_constraint_row_loop(rows, key, 0u64);
+                    transition row_idx >= rows.length {
+                        true -> SelectAdmittedPairsResult {
+                                status: LF_ERR_UNSUPPORTED_TARGET,
+                                failed_optimization_row: rule.optimization_row,
+                                count: 0u64
+                            },
+                        false -> {
+                            let row: TargetConstraintRow = rows[row_idx];
+                            let roles: |prc|::RowRoles = |prc|::pair_rewritten_row_roles(rule);
+                            let os: u64 = row.ops_start as u64;
+                            let ol: u64 = row.ops_len as u64;
+                            transition !roles.valid || os > row_ops.length || ol > row_ops.length - os {
+                                true ->
+                                    SelectAdmittedPairsResult {
+                                        status: LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH,
+                                        failed_optimization_row: rule.optimization_row,
+                                        count: 0u64
+                                    },
+                                false -> {
+                                    let scalar_result: bool = rule.result == |prc|::RESULT_SCALAR_REGISTER;
+                                    let row_units_ok: bool = row.implicit_uses_empty && row.clobbers_empty;
+                                    let row_ok: bool = |pp|::validate_immediate_row(
+                                        @row_ops[os..(os + ol)],
+                                        roles.has_surviving_use,
+                                        roles.has_scalar_def,
+                                        scalar_result,
+                                        row.implicit_defs_empty,
+                                        row_units_ok
+                                    );
+                                    transition !row_ok {
+                                        true ->
+                                            SelectAdmittedPairsResult {
+                                                status: LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH,
+                                                failed_optimization_row: rule.optimization_row,
+                                                count: 0u64
+                                            },
+                                        false -> {
+                                            transition !row.rewritten_effects_admitted {
+                                                true ->
+                                                    SelectAdmittedPairsResult {
+                                                        status: LF_ERR_UNSUPPORTED_TARGET,
+                                                        failed_optimization_row: rule.optimization_row,
+                                                        count: 0u64
+                                                    },
+                                                false -> {
+                                                    transition out_count >= out_pairs.length || row_idx > 4294967295u64 {
+                                                        true ->
+                                                            SelectAdmittedPairsResult {
+                                                                status: LF_ERR_CAPACITY,
+                                                                failed_optimization_row: rule.optimization_row,
+                                                                count: 0u64
+                                                            },
+                                                        false -> {
+                                                            out_pairs[out_count] = AdmittedPair { rule: rule, row_key: key, row_index: row_idx as u32 };
+                                                            select_admitted_loop(
+                                                                rules,
+                                                                rule_count,
+                                                                idx + 1u64,
+                                                                keys,
+                                                                rows,
+                                                                row_ops,
+                                                                out_pairs,
+                                                                out_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compute/constraints.rs::select_admitted_pairs`.
+public machine select_admitted_pairs(
+    policy_bits: u32,
+    keys: ImmediateConstraintKeys,
+    rows: @[TargetConstraintRow],
+    row_ops: @[|pp|::RowOperand],
+    rules_scratch: @mutable [|prc|::SelectedInstructionPairRule],
+    out_pairs: @mutable [AdmittedPair]
+) -> SelectAdmittedPairsResult {
+    let collected: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(policy_bits, rules_scratch);
+    transition !collected.ok || collected.count > rules_scratch.length {
+        true -> SelectAdmittedPairsResult {
+                status: LF_ERR_CAPACITY,
+                failed_optimization_row: 0u8,
+                count: 0u64
+            },
+        false -> select_admitted_loop(@rules_scratch[..], collected.count, 0u64, keys, rows, row_ops, out_pairs, 0u64)
+    }
+}
+
+machine consumer_matches_rule(
+    rule: |prc|::SelectedInstructionPairRule,
+    consumer_sem: u8,
+    consumer_carrier: u8
+) -> bool {
+    rule.consumer == consumer_sem && rule.consumer_carrier == consumer_carrier
+}
+
+machine for_consumer_loop(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    victim_operand: u16,
+    literal: u64,
+    idx: u64,
+    found_any: bool,
+    found_idx: u64
+) -> AdmittedPairLookup
+    requires idx <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - idx
+{
+    transition idx < pair_count {
+        false -> AdmittedPairLookup { found: found_any, index: found_idx },
+        true -> {
+            let r: |prc|::SelectedInstructionPairRule = pairs[idx].rule;
+            let matched: bool = consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand && |prc|::pair_admits_immediate(
+                r,
+                literal
+            );
+            transition matched {
+                false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, idx + 1u64, found_any, found_idx),
+                true -> {
+                    transition found_any {
+                        true -> AdmittedPairLookup { found: false, index: 0u64 },
+                        false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, idx + 1u64, true, idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `AdmittedPairs::for_consumer`: requires an exact unique match (0 or >=2 matches return not-found).
+public machine admitted_pairs_for_consumer(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    victim_operand: u16,
+    literal: u64
+) -> AdmittedPairLookup {
+    transition pair_count > pairs.length {
+        true -> AdmittedPairLookup { found: false, index: 0u64 },
+        false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, 0u64, false, 0u64)
+    }
+}
+
+machine for_position_loop(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    victim_operand: u16,
+    idx: u64
+) -> AdmittedPairLookup
+    requires idx <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - idx
+{
+    transition idx < pair_count {
+        false -> AdmittedPairLookup { found: false, index: 0u64 },
+        true -> {
+            let r: |prc|::SelectedInstructionPairRule = pairs[idx].rule;
+            transition consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand {
+                true -> AdmittedPairLookup { found: true, index: idx },
+                false -> for_position_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `AdmittedPairs::for_position`.
+public machine admitted_pairs_for_position(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    victim_operand: u16
+) -> AdmittedPairLookup {
+    transition pair_count > pairs.length {
+        true -> AdmittedPairLookup { found: false, index: 0u64 },
+        false -> for_position_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, 0u64)
+    }
+}
+
+machine for_consumer_row_loop(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    row_key: u32,
+    idx: u64
+) -> AdmittedPairLookup
+    requires idx <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - idx
+{
+    transition idx < pair_count {
+        false -> AdmittedPairLookup { found: false, index: 0u64 },
+        true -> {
+            let p: AdmittedPair = pairs[idx];
+            transition consumer_matches_rule(p.rule, consumer_sem, consumer_carrier) && p.row_key == row_key {
+                true -> AdmittedPairLookup { found: true, index: idx },
+                false -> for_consumer_row_loop(pairs, pair_count, consumer_sem, consumer_carrier, row_key, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `AdmittedPairs::for_consumer_row`.
+public machine admitted_pairs_for_consumer_row(
+    pairs: @[AdmittedPair],
+    pair_count: u64,
+    consumer_sem: u8,
+    consumer_carrier: u8,
+    row_key: u32
+) -> AdmittedPairLookup {
+    transition pair_count > pairs.length {
+        true -> AdmittedPairLookup { found: false, index: 0u64 },
+        false -> for_consumer_row_loop(pairs, pair_count, consumer_sem, consumer_carrier, row_key, 0u64)
+    }
+}
+
+// Mirrors `literal_folds/accounting.rs::add_usage`.
+public machine work_usage_add(
+    left: WorkUsage,
+    right: WorkUsage
+) -> WorkUsageAddResult {
+    let bad: WorkUsageAddResult = WorkUsageAddResult {
+        ok: false,
+        usage: WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 }
+    };
+    transition left.steps > |prc|::MAX_U64 - right.steps || left.candidates > |prc|::MAX_U64 - right.candidates || left.commits > |prc|::MAX_U64 - right.commits {
+        true -> bad,
+        false ->
+            WorkUsageAddResult {
+                ok: true,
+                usage: WorkUsage {
+                    steps: left.steps + right.steps,
+                    candidates: left.candidates + right.candidates,
+                    commits: left.commits + right.commits
+                }
+            }
+    }
+}
+
+// Mirrors `literal_folds/accounting.rs::ensure_selected_lowering_budget`.
+public machine work_usage_within_budget(
+    usage: WorkUsage,
+    budget: WorkBudget
+) -> bool {
+    usage.steps <= budget.max_steps && usage.candidates <= budget.max_candidates && usage.commits <= budget.max_commits
+}
+
+// Mirrors `literal_folds/execution.rs::charge_step_measure`.
+public machine charge_step_measure(
+    previous_measure: u64,
+    applied_count: u64,
+    current_measure: u64
+) -> bool {
+    applied_count <= previous_measure && previous_measure - applied_count == current_measure
+}
+
+machine fixed_point_loop(
+    attempts: @[FoldAttemptTrace],
+    attempt_count: u64,
+    budget: WorkBudget,
+    iteration_bound: u64,
+    initial_vregs: u64,
+    idx: u64,
+    completed_steps: u64,
+    total_actions: u64,
+    prev_measure: u64,
+    total_usage: WorkUsage
+) -> SelectedLoweringCustodySummary
+    requires idx <= attempt_count && attempt_count <= attempts.length
+    terminates by attempt_count - idx
+{
+    let zero_usage: WorkUsage = WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 };
+    transition idx >= attempt_count {
+        true ->
+            SelectedLoweringCustodySummary {
+                status: LF_ERR_ITERATION_BOUND_EXCEEDED,
+                iteration_bound: iteration_bound,
+                iterations_completed: completed_steps,
+                total_action_count: total_actions,
+                initial_vreg_count: initial_vregs,
+                final_vreg_count: prev_measure,
+                total_usage: total_usage
+            },
+        false -> {
+            let att: FoldAttemptTrace = attempts[idx];
+            let next_u: WorkUsageAddResult = work_usage_add(total_usage, att.usage);
+            transition !next_u.ok {
+                true ->
+                    SelectedLoweringCustodySummary {
+                        status: LF_ERR_WORK_OVERFLOW,
+                        iteration_bound: iteration_bound,
+                        iterations_completed: completed_steps,
+                        total_action_count: total_actions,
+                        initial_vreg_count: initial_vregs,
+                        final_vreg_count: prev_measure,
+                        total_usage: zero_usage
+                    },
+                false -> {
+                    transition !work_usage_within_budget(next_u.usage, budget) {
+                        true ->
+                            SelectedLoweringCustodySummary {
+                                status: LF_ERR_BUDGET_EXCEEDED,
+                                iteration_bound: iteration_bound,
+                                iterations_completed: completed_steps,
+                                total_action_count: total_actions,
+                                initial_vreg_count: initial_vregs,
+                                final_vreg_count: prev_measure,
+                                total_usage: next_u.usage
+                            },
+                        false -> {
+                            transition att.applied_count == 0u64 {
+                                true -> {
+                                    transition !att.terminal_plan_unchanged {
+                                        true ->
+                                            SelectedLoweringCustodySummary {
+                                                status: LF_ERR_TERMINAL_ATTEMPT_APPLIED,
+                                                iteration_bound: iteration_bound,
+                                                iterations_completed: completed_steps,
+                                                total_action_count: total_actions,
+                                                initial_vreg_count: initial_vregs,
+                                                final_vreg_count: prev_measure,
+                                                total_usage: next_u.usage
+                                            },
+                                        false ->
+                                            SelectedLoweringCustodySummary {
+                                                status: LF_OK,
+                                                iteration_bound: iteration_bound,
+                                                iterations_completed: completed_steps,
+                                                total_action_count: total_actions,
+                                                initial_vreg_count: initial_vregs,
+                                                final_vreg_count: prev_measure,
+                                                total_usage: next_u.usage
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    transition completed_steps >= iteration_bound {
+                                        true ->
+                                            SelectedLoweringCustodySummary {
+                                                status: LF_ERR_ITERATION_BOUND_EXCEEDED,
+                                                iteration_bound: iteration_bound,
+                                                iterations_completed: completed_steps,
+                                                total_action_count: total_actions,
+                                                initial_vreg_count: initial_vregs,
+                                                final_vreg_count: prev_measure,
+                                                total_usage: next_u.usage
+                                            },
+                                        false -> {
+                                            transition att.remaining_transitions != 0u64 {
+                                                true ->
+                                                    SelectedLoweringCustodySummary {
+                                                        status: LF_ERR_REMAINING_TRANSITIONS,
+                                                        iteration_bound: iteration_bound,
+                                                        iterations_completed: completed_steps,
+                                                        total_action_count: total_actions,
+                                                        initial_vreg_count: initial_vregs,
+                                                        final_vreg_count: prev_measure,
+                                                        total_usage: next_u.usage
+                                                    },
+                                                false -> {
+                                                    transition !charge_step_measure(prev_measure, att.applied_count, att.post_vreg_count) {
+                                                        true ->
+                                                            SelectedLoweringCustodySummary {
+                                                                status: LF_ERR_MEASURE_MISMATCH,
+                                                                iteration_bound: iteration_bound,
+                                                                iterations_completed: completed_steps,
+                                                                total_action_count: total_actions,
+                                                                initial_vreg_count: initial_vregs,
+                                                                final_vreg_count: prev_measure,
+                                                                total_usage: next_u.usage
+                                                            },
+                                                        false -> {
+                                                            transition total_actions > |prc|::MAX_U64 - att.applied_count || completed_steps == |prc|::MAX_U64 {
+                                                                true ->
+                                                                    SelectedLoweringCustodySummary {
+                                                                        status: LF_ERR_WORK_OVERFLOW,
+                                                                        iteration_bound: iteration_bound,
+                                                                        iterations_completed: completed_steps,
+                                                                        total_action_count: total_actions,
+                                                                        initial_vreg_count: initial_vregs,
+                                                                        final_vreg_count: prev_measure,
+                                                                        total_usage: zero_usage
+                                                                    },
+                                                                false ->
+                                                                    fixed_point_loop(
+                                                                        attempts,
+                                                                        attempt_count,
+                                                                        budget,
+                                                                        iteration_bound,
+                                                                        initial_vregs,
+                                                                        idx + 1u64,
+                                                                        completed_steps + 1u64,
+                                                                        total_actions + att.applied_count,
+                                                                        att.post_vreg_count,
+                                                                        next_u.usage
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `literal_folds/execution.rs::execute_selected_lowering_optimizations`.
+public machine execute_selected_lowering_fixed_point(
+    initial_vreg_count: u64,
+    attempts: @[FoldAttemptTrace],
+    attempt_count: u64,
+    budget: WorkBudget
+) -> SelectedLoweringCustodySummary {
+    let zero_usage: WorkUsage = WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 };
+    transition attempt_count == 0u64 || attempt_count > attempts.length {
+        true ->
+            SelectedLoweringCustodySummary {
+                status: LF_ERR_CAPACITY,
+                iteration_bound: initial_vreg_count,
+                iterations_completed: 0u64,
+                total_action_count: 0u64,
+                initial_vreg_count: initial_vreg_count,
+                final_vreg_count: initial_vreg_count,
+                total_usage: zero_usage
+            },
+        false -> fixed_point_loop(attempts, attempt_count, budget, initial_vreg_count, initial_vreg_count, 0u64, 0u64, 0u64, initial_vreg_count, zero_usage)
+    }
+}
