@@ -21,7 +21,7 @@ machine expect(
     }
 }
 
-machine access_reference_and_scalar_correspondence_test()
+public machine access_reference_and_scalar_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -169,7 +169,7 @@ machine access_reference_and_scalar_correspondence_test()
     expect(missing.status == |arc|::CORR_MISSING_UNIQUE_FIELD);
 }
 
-machine access_ram_region_resident_correspondence_test()
+public machine access_ram_region_resident_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -315,7 +315,7 @@ machine access_ram_region_resident_correspondence_test()
     expect(|arc|::validate_access_ram_plan_correspondence(1u64, 1u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == invalid.status);
 }
 
-machine nested_ram_resident_test()
+public machine nested_ram_resident_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -415,7 +415,7 @@ machine invalid_prefix(
     }
 }
 
-machine access_ram_origins_prefix_and_cycle_test()
+public machine access_ram_origins_prefix_and_cycle_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -494,7 +494,7 @@ machine access_ram_origins_prefix_and_cycle_test()
     expect(|aro|::resolve_origin_chain(@nodes[..], 4, 1, 42).status == |aro|::ORIGIN_CALLBACK_REJECTED);
 }
 
-machine access_ram_origins_preserve_full_identities_and_reject_invalid_nodes()
+public machine access_ram_origins_preserve_full_identities_and_reject_invalid_nodes()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -550,7 +550,7 @@ machine access_ram_origins_preserve_full_identities_and_reject_invalid_nodes()
     expect(|aro|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier).status == |aro|::ORIGIN_EMPTY);
 }
 
-machine access_ram_origins_follow_long_chains_and_detect_back_edges()
+public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -603,7 +603,7 @@ machine access_ram_origins_follow_long_chains_and_detect_back_edges()
     }
 }
 
-machine flat_access_origins_sort_and_validate_carriers()
+public machine flat_access_origins_sort_and_validate_carriers()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -657,7 +657,7 @@ machine flat_access_origins_sort_and_validate_carriers()
     expect(!invalid_result.valid && invalid_result.unique_count == 2u64);
 }
 
-machine callee_caller_ranges_handle_empty_and_singleton_spans()
+public machine callee_caller_ranges_handle_empty_and_singleton_spans()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -709,7 +709,7 @@ machine callee_caller_ranges_handle_empty_and_singleton_spans()
     expect(same_callee.start == 0u64 && same_callee.count == 2u64);
 }
 
-machine flat_origins_keep_full_width_formation_ids()
+public machine flat_origins_keep_full_width_formation_ids()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -796,7 +796,7 @@ machine flat_origins_keep_full_width_formation_ids()
     expect(private_entry.valid && private_entry.needs_plan_correspondence);
 }
 
-machine caller_range_keeps_cleanup_ordinals()
+public machine caller_range_keeps_cleanup_ordinals()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
@@ -824,7 +824,7 @@ machine caller_range_keeps_cleanup_ordinals()
     }
 }
 
-machine caller_ranges_keep_full_width_ids_and_insertion_points()
+public machine caller_ranges_keep_full_width_ids_and_insertion_points()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {

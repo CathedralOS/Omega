@@ -185,7 +185,7 @@ public machine test_polynomial_normal_form_product_merge_and_offset()
     require_true(sq_mod.form.terms[0u64].coeff == 32i64 && sq_mod.form.terms[1u64].coeff == 1i64);
 }
 
-machine exact_polynomial_coefficients()
+public machine exact_polynomial_coefficients()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {

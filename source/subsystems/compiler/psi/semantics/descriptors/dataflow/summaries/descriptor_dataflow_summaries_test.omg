@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_machine_rank_fast_path_and_sparse_lookup()
+public machine test_machine_rank_fast_path_and_sparse_lookup()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {
@@ -36,7 +36,7 @@ machine test_machine_rank_fast_path_and_sparse_lookup()
         && |ms|::lookup_machine_rank(sparse, 100u64) == 2u64 && |ms|::lookup_machine_rank(sparse, 400u64) == 3u64 && |ms|::lookup_machine_rank(sparse, 50u64) == 8u64);
 }
 
-machine test_reusable_summary_transitive_invalidation()
+public machine test_reusable_summary_transitive_invalidation()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {
@@ -85,7 +85,7 @@ machine test_reusable_summary_transitive_invalidation()
         && |ms|::summaries_serves_check(caller_ok));
 }
 
-machine test_input_debts_symbolic_array_and_provider_chain()
+public machine test_input_debts_symbolic_array_and_provider_chain()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {
@@ -121,7 +121,7 @@ machine test_input_debts_symbolic_array_and_provider_chain()
         && extended.len == 3u64 && extended.sites[0u64] == 10u64 && extended.sites[1u64] == 20u64 && extended.sites[2u64] == 30u64 && extended.dep_mask == 5u64);
 }
 
-machine test_written_effect_ordinal_index()
+public machine test_written_effect_ordinal_index()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {
@@ -152,7 +152,7 @@ machine test_written_effect_ordinal_index()
     assert_true(len == 3u64);
 }
 
-machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
+public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {
@@ -168,7 +168,7 @@ machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     assert_true(surviving == 112u64);
 }
 
-machine test_fail_closed_rosters_masks_orders_and_tags()
+public machine test_fail_closed_rosters_masks_orders_and_tags()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap
 {

@@ -72,7 +72,7 @@ machine clean_header(
     }
 }
 
-machine fixed_image_selection_and_custody_test()
+public machine fixed_image_selection_and_custody_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {
@@ -161,7 +161,7 @@ machine fixed_image_selection_and_custody_test()
     assert_true(|fi|::select_sealed_supply(uefi_choice, @wasm_row[..]).status == |fi|::SEL_ERR_WASM_TARGET);
 }
 
-machine fixed_image_obligations_and_operations_test()
+public machine fixed_image_obligations_and_operations_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {
@@ -269,7 +269,7 @@ machine fixed_image_obligations_and_operations_test()
     assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_aliased));
 }
 
-machine wasm_primitive_signatures_test()
+public machine wasm_primitive_signatures_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {

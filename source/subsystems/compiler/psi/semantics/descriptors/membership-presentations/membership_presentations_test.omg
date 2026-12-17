@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine membership_presentation_leaf_and_parent_chain_test()
+public machine membership_presentation_leaf_and_parent_chain_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
 {
@@ -84,7 +84,7 @@ machine membership_presentation_leaf_and_parent_chain_test()
     expect(r_chg.status == |mp|::MP_ERR_CARRIER_CHANGED);
 }
 
-machine membership_presentation_cycle_and_ambiguity_rejection_test()
+public machine membership_presentation_cycle_and_ambiguity_rejection_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
 {
@@ -178,7 +178,7 @@ machine membership_presentation_cycle_and_ambiguity_rejection_test()
     expect(!|mp|::same_presented_theory(@cyc[..], 2u64, @reqs[..], 0u64, 1u64));
 }
 
-machine byte_carriers_layout_width_and_bounds_test()
+public machine byte_carriers_layout_width_and_bounds_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
 {
@@ -204,7 +204,7 @@ machine byte_carriers_layout_width_and_bounds_test()
     expect(|bc|::byte_operation_bounds_hold(|bc|::OP_FIXED_ARRAY, 0u64, 0u64, 0u64, 32u64, 32u64));
 }
 
-machine membership_presentation_sorted_index_lookup_test()
+public machine membership_presentation_sorted_index_lookup_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
 {

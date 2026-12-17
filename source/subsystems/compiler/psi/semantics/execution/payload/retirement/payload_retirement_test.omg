@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine entry_snapshots_walk_test()
+public machine entry_snapshots_walk_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
 {
@@ -186,7 +186,7 @@ machine entry_snapshots_walk_test()
     assert_true(!r_bad_shape.ok);
 }
 
-machine premise_merge_and_intersection_test()
+public machine premise_merge_and_intersection_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
 {
@@ -230,7 +230,7 @@ machine premise_merge_and_intersection_test()
     assert_true(|ret|::retain_captured_premises(@mutable cap_in[..], n_cap, @loc_unsorted[..], 2u64, @com[..], 2u64) == 0u64);
 }
 
-machine retirement_and_scalar_observation_test()
+public machine retirement_and_scalar_observation_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
 {

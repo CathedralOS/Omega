@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine dense_and_sparse_definition_rows_test()
+public machine dense_and_sparse_definition_rows_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
 {
@@ -43,7 +43,7 @@ machine dense_and_sparse_definition_rows_test()
     assert_true(r_none.start == r_none.end);
 }
 
-machine place_needs_and_resolution_test()
+public machine place_needs_and_resolution_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
 {
@@ -155,7 +155,7 @@ machine place_needs_and_resolution_test()
     ).ok);
 }
 
-machine order_discreteness_and_translation_test()
+public machine order_discreteness_and_translation_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
 {

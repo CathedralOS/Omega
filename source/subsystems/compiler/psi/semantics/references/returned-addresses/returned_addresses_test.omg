@@ -29,7 +29,7 @@ machine require_true(
 }
 
 // Mirrors Rust `recursive_return_routes_keep_formals_from_later_iterations`.
-machine test_recursive_permuted_formals()
+public machine test_recursive_permuted_formals()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none
@@ -80,7 +80,7 @@ machine test_recursive_permuted_formals()
     require_true(!actuals.exact && !actuals.expired);
 }
 
-machine test_exact_forward_storage_projection_and_local_expiry()
+public machine test_exact_forward_storage_projection_and_local_expiry()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none
@@ -275,7 +275,7 @@ machine verify_return_summaries_step(
     }
 }
 
-machine test_return_sources_open_table_promotion()
+public machine test_return_sources_open_table_promotion()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none

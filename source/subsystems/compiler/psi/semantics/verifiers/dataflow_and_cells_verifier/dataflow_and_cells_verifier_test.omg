@@ -185,7 +185,7 @@ machine valid_spin_request(
     }
 }
 
-machine test_descriptor_dataflow_positive_and_negative_twins()
+public machine test_descriptor_dataflow_positive_and_negative_twins()
     satisfies DataflowAndCellsVerifierTests::run
     crashes? Trap
 {
@@ -285,7 +285,7 @@ machine test_descriptor_dataflow_positive_and_negative_twins()
     assert_true(!verdict_boundary.admitted && verdict_boundary.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
 }
 
-machine test_private_cells_positive_and_negative_twins()
+public machine test_private_cells_positive_and_negative_twins()
     satisfies DataflowAndCellsVerifierTests::run
     crashes? Trap
 {
@@ -382,7 +382,7 @@ machine test_private_cells_positive_and_negative_twins()
     assert_true(!verdict_home.admitted && verdict_home.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
 }
 
-machine test_spin_conditions_observation_and_orbits_twins()
+public machine test_spin_conditions_observation_and_orbits_twins()
     satisfies DataflowAndCellsVerifierTests::run
     crashes? Trap
 {
@@ -416,7 +416,7 @@ machine test_spin_conditions_observation_and_orbits_twins()
     assert_true(!verdict_orbit.admitted && verdict_orbit.refusal_code == |spin_verifier|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
 }
 
-machine test_spin_predicates_custody_and_cycles_twins()
+public machine test_spin_predicates_custody_and_cycles_twins()
     satisfies DataflowAndCellsVerifierTests::run
     crashes? Trap
 {
@@ -453,7 +453,7 @@ machine test_spin_predicates_custody_and_cycles_twins()
     assert_true(!verdict_trace.admitted && verdict_trace.refusal_code == |spin_verifier|::SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE);
 }
 
-machine test_combined_dataflow_private_cells_and_spin_gate_twins()
+public machine test_combined_dataflow_private_cells_and_spin_gate_twins()
     satisfies DataflowAndCellsVerifierTests::run
     crashes? Trap
 {

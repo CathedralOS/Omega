@@ -18,7 +18,7 @@ machine expect(
     }
 }
 
-machine structural_effect_cohort_and_multiplicity_test()
+public machine structural_effect_cohort_and_multiplicity_test()
     satisfies PsiSemanticsOperationCohortsTests::run
     crashes? Trap
 {
@@ -74,7 +74,7 @@ machine structural_effect_cohort_and_multiplicity_test()
     expect(|se|::validate_structural_effect_semantic_rows(@rows[..], 12u64) == |se|::SE_UNEXPECTED);
 }
 
-machine descriptor_coordinate_equality_test()
+public machine descriptor_coordinate_equality_test()
     satisfies PsiSemanticsOperationCohortsTests::run
     crashes? Trap
 {

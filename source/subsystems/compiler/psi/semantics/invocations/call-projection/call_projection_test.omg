@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine call_projection_translation_test()
+public machine call_projection_translation_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
 {
@@ -164,7 +164,7 @@ machine call_projection_translation_test()
     expect(!|cp|::view_access_compatible(|cp|::ACCESS_NONE, 99u8));
 }
 
-machine boundary_family_path_and_leaf_coverage_test()
+public machine boundary_family_path_and_leaf_coverage_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
 {
@@ -202,7 +202,7 @@ machine boundary_family_path_and_leaf_coverage_test()
     expect(|br|::validate_declared_result_leaves(@segs[..], @declared[..], 2u64, @leaves[..], 2u64) == |br|::LEAF_COV_NON_UNIQUE);
 }
 
-machine boundary_descriptor_access_and_outputs_test()
+public machine boundary_descriptor_access_and_outputs_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
 {
