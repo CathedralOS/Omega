@@ -83,6 +83,7 @@ data ExprWorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     expected_type: u32;
+    expected_domain: u32;
     // Index in the statement, arm or pattern page selected by kind.
     // A constant finish carries the symbol whose type it publishes.
     // A return check carries the base of a direct record cast run.
@@ -640,6 +641,18 @@ machine push_expr_work(
     index: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    push_expected_work(stack, kind, handle, expected_type, 0, index, typed)
+}
+
+machine push_expected_work(
+    stack: @mutable ExprWorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    expected_type: u32,
+    expected_domain: u32,
+    index: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
     transition handle.arena_index == 0u32 || !|tside|::is_ok(typed) {
         true -> {},
         false -> {
@@ -650,6 +663,7 @@ machine push_expr_work(
                         kind: kind,
                         handle: handle,
                         expected_type: expected_type,
+                        expected_domain: expected_domain,
                         index: index,
                         ..
                     };
@@ -730,6 +744,32 @@ machine argument_destination(
                     && at < (typed.pool.args_count as u64) && at < typed.pool.args.length {
                 true -> typed.pool.args[at],
                 false -> 0
+            }
+        }
+    }
+}
+
+// A known formal supplies its declaration, never a flow refinement.
+// An unresolved overload group cannot contribute an argument expectation.
+machine argument_dispatch(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    work: ExprWorkItem,
+    expected: u32
+) -> u32 {
+    let callee: u32 = work.direct_callee;
+    let id: u64 = callee as u64;
+    transition {
+        id == 0 || id > resolved.machine_overloads.length || expected == 0 || |rside|::overloaded(resolved, callee) -> work.expected_domain,
+        _ -> {
+            let row: |rside|::MachineOverload = resolved.machine_overloads[id - 1];
+            transition {
+                row.parameters == 0 || work.position >= row.parameter_count -> 0,
+                _ -> {
+                    let index: u32 = (row.parameters - 1) +| work.position;
+                    let formal: u32 = |rside|::find_child_by_decl_and_kind(resolved, callee, index, |rside|::KIND_PARAMETER);
+                    |type_declarations|::scalar_dispatch(typed, formal, expected)
+                }
             }
         }
     }
@@ -1641,6 +1681,7 @@ machine push_result(
     expressions: @|exprs|::ExpressionTable,
     expression: |rel|::PageHandle,
     expected: u32,
+    machine_symbol: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -1654,7 +1695,8 @@ machine push_result(
         true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected, operand.arena_index, typed),
         false -> {}
     };
-    push_expr_work(stack, WORK_EXPR_EXPAND, operand, expected, 0, typed);
+    let domain: u32 = |type_declarations|::scalar_dispatch(typed, machine_symbol, expected);
+    push_expected_work(stack, WORK_EXPR_EXPAND, operand, expected, domain, 0, typed);
 }
 
 // A terminal call has the same receiving type as a value exit. Queue the
@@ -1664,6 +1706,7 @@ machine push_exit(
     guard: |flow|::TransitionGuardNode,
     target: |rel|::PageHandle,
     expected: u32,
+    machine_symbol: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -1676,7 +1719,7 @@ machine push_exit(
             let exit: |flow|::TransitionTargetNode = tables.statements.targets[index - 1];
             match exit in |flow|::TransitionTargetNode::Terminal {
                 true -> {},
-                false -> push_result(@tables.expressions, |flow|::target_expression(exit), expected, stack, typed)
+                false -> push_result(@tables.expressions, |flow|::target_expression(exit), expected, machine_symbol, stack, typed)
             };
         }
     };
@@ -2225,13 +2268,14 @@ machine indexed_type(
 }
 
 // Rust select_overload receives the complete visible group. These are
-// ordinary, non-generic headers with empty result-domain dispatch. Their
+// ordinary, non-generic headers with a declared dispatch key. Their
 // parameter ranges already address the canonical argument pool.
 machine select_direct_call(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     group: u32,
     call: |exprs|::TableCallExpression,
+    expected_domain: u32,
     slot: u64,
     start: u64,
     end: u64,
@@ -2277,7 +2321,7 @@ machine select_direct_call(
                 @candidates[..members],
                 @formals[..used],
                 @actuals[..count],
-                0,
+                expected_domain,
                 false,
                 0,
                 false
@@ -2295,6 +2339,22 @@ machine select_direct_call(
                     symbol
                 }
             }
+        }
+    }
+
+    machine candidate(
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> |call_select|::OverloadCandidateRow {
+        let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
+        |call_select|::OverloadCandidateRow {
+            kind: |call_select|::CANDIDATE_KIND_ORDINARY_MACHINE,
+            target_symbol: symbol,
+            formal_start: |tside|::type_data_a(@typed.pool, sig),
+            formal_count: |tside|::type_data_b(@typed.pool, sig),
+            result_dispatch_set: |type_declarations|::result_dispatch(typed, symbol),
+            has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
+            ..
         }
     }
 
@@ -2345,15 +2405,7 @@ machine select_direct_call(
                 transition index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) {
                     true -> collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
                     false -> {
-                        let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                        out[n] = |call_select|::OverloadCandidateRow {
-                            kind: |call_select|::CANDIDATE_KIND_ORDINARY_MACHINE,
-                            target_symbol: symbol,
-                            formal_start: |tside|::type_data_a(@typed.pool, sig),
-                            formal_count: |tside|::type_data_b(@typed.pool, sig),
-                            has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
-                            ..
-                        };
+                        out[n] = candidate(typed, symbol);
                         collect_chain(resolved, typed, group, public_only, out, next_sym, n + 1, remaining - 1, limit)
                     }
                 }
@@ -2381,15 +2433,7 @@ machine select_direct_call(
                 collect_scan(resolved, typed, group, public_only, out, index + 1, n, limit),
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
-                let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                out[n] = |call_select|::OverloadCandidateRow {
-                    kind: |call_select|::CANDIDATE_KIND_ORDINARY_MACHINE,
-                    target_symbol: symbol,
-                    formal_start: |tside|::type_data_a(@typed.pool, sig),
-                    formal_count: |tside|::type_data_b(@typed.pool, sig),
-                    has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
-                    ..
-                };
+                out[n] = candidate(typed, symbol);
                 collect_scan(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
             }
         }
@@ -4807,7 +4851,7 @@ machine finish_expression_type(
                                         }
                                     };
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
-                                        true -> select_direct_call(tables, resolved, group, value, slot, span_start, span_end, typed),
+                                        true -> select_direct_call(tables, resolved, group, value, work.expected_domain, slot, span_start, span_end, typed),
                                         false -> group
                                     };
                                     let callee_sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, callee_sym);
@@ -5151,7 +5195,15 @@ machine drain_expr_worklist(
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                         true -> {
                                             let expected: u32 = argument_destination(resolved, typed, work);
-                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, expected, work.index, typed);
+                                            push_expected_work(
+                                                stack,
+                                                WORK_EXPR_FINISH,
+                                                work.handle,
+                                                expected,
+                                                argument_dispatch(resolved, typed, work, expected),
+                                                work.index,
+                                                typed
+                                            );
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
                                                 |exprs|::ExpressionNode::Name { .. } ->
@@ -5319,7 +5371,16 @@ machine drain_expr_worklist(
                                                                     typed
                                                                 ) {
                                                                 true -> {},
-                                                                false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.initial_value, ann_ty, 0u32, typed)
+                                                                false ->
+                                                                    push_expected_work(
+                                                                        stack,
+                                                                        WORK_EXPR_EXPAND,
+                                                                        value.initial_value,
+                                                                        ann_ty,
+                                                                        |type_declarations|::scalar_dispatch(typed, binding, ann_ty),
+                                                                        0,
+                                                                        typed
+                                                                    )
                                                             };
                                                         },
                                                         false -> {
@@ -5357,13 +5418,14 @@ machine drain_expr_worklist(
                                                             true -> work.expected_type,
                                                             false -> |tside|::TYPE_NONE
                                                         },
+                                                        local_ctx.machine_symbol,
                                                         stack,
                                                         typed
                                                     ),
                                                 |flow|::StatementNode::ProofOutputBindingStatement { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.call, 0u32, 0u32, typed),
                                                 |flow|::StatementNode::Transition { value } -> {
-                                                    push_exit(tables, value.guard, value.target, work.expected_type, stack, typed);
+                                                    push_exit(tables, value.guard, value.target, work.expected_type, local_ctx.machine_symbol, stack, typed);
                                                 },
                                                 |flow|::StatementNode::AuthoredAssembly { .. } -> {},
                                                 |flow|::StatementNode::Dispatch { handle } -> {
@@ -5397,7 +5459,7 @@ machine drain_expr_worklist(
                         },
                         work.kind == WORK_CHECK_MATCH_PATTERN || work.kind == WORK_CHECK_DISPATCH_PATTERN ->
                             check_pattern(source, tables, resolved, parameters, work, typed),
-                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, typed),
+                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, local_ctx.machine_symbol, stack, typed),
                         work.kind == WORK_CHECK_ERASED_INPUT -> {
                             let actual: u32 = get_expr_type(typed, work.handle);
                             match actual == 0 || actual != work.expected_type {
@@ -5655,6 +5717,7 @@ machine push_dispatch_children(
 machine expand_dispatch_arm(
     tables: @|trees|::SyntaxTreeTables,
     work: ExprWorkItem,
+    machine_symbol: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -5672,7 +5735,7 @@ machine expand_dispatch_arm(
                         true -> push_expr_work(stack, WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1, typed),
                         false -> {}
                     };
-                    push_exit(tables, arm.guard, arm.target, work.expected_type, stack, typed);
+                    push_exit(tables, arm.guard, arm.target, work.expected_type, machine_symbol, stack, typed);
                     push_patterns(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                 }
             }
