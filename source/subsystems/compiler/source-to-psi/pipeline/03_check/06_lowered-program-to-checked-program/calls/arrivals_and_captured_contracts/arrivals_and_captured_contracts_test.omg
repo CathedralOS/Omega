@@ -1,6 +1,7 @@
 use arrivals.omg as arr;
 use callable_arrivals.omg as carr;
 use captured.omg as cap;
+use arrivals_and_captured_contracts_entrypoints.omg as entry;
 
 public trait Stage06ArrivalsAndCapturedContractsTests {
     machine run()
@@ -341,4 +342,19 @@ public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
     assert_true(|carr|::check_all_witnesses(@w_list[..], 5u64).status == 1u64);
     let r_big: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses(@w_list[..], 2u64);
     assert_true((r_big.status == 0u64) && (r_big.unproved_total == 3000u64));
+}
+
+public machine test_wired_all_arrivals_and_captured_contracts_entrypoints()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+{
+    mutable spec: |arr|::InvariantSpec;
+    assert_true(!|entry|::arrivals_contracts_block_exists(@spec, 0u64));
+
+    let ew: |carr|::ArrivalWitnessSpec = |entry|::arrivals_contracts_empty_witness();
+    assert_true(!ew.input_err && ew.machine_count == 0u64);
+
+    mutable hspec: |cap|::CapturedHeaderSpec;
+    let hres: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header(@hspec);
+    assert_true(hres.status == 0u64);
 }

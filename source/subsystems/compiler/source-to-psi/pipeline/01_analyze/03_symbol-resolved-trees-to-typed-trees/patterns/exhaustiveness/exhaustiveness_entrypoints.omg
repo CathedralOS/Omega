@@ -1,0 +1,34 @@
+// Canonical facade entrypoints for the exhaustiveness package.
+// Wires all 3 sibling modules (arm_dispatch, matrix_search, subjects_and_stability).
+
+use arm_dispatch.omg as ad;
+use matrix_search.omg as ms;
+use subjects_and_stability.omg as ss;
+
+public machine exhaustiveness_check_single_subject_dispatch(
+    arms: @[|ad|::GuardArm],
+    possible_variant_mask: u64,
+    compare_scratch: @mutable [|ad|::CompareRecord]
+) -> |ad|::DispatchVerdict {
+    |ad|::check_single_subject_dispatch(arms, possible_variant_mask, compare_scratch)
+}
+
+public machine exhaustiveness_first_uncovered_assignment(
+    axes: @[|ms|::FiniteAxis],
+    arm_ranges: @[|ms|::ArmRange],
+    constraints: @[|ms|::ArmConstraint],
+    assignment: @mutable [u64],
+    work_budget: u64
+) -> |ms|::MatrixResult {
+    |ms|::first_uncovered_assignment(axes, arm_ranges, constraints, assignment, work_budget)
+}
+
+public machine exhaustiveness_classify_shared_read_type(
+    types: @[|ss|::SubjectTypeNode],
+    start_index: u32,
+    initially_shared: bool
+) -> bool
+    requires types.length <= 1048576u64
+{
+    |ss|::classify_shared_read_type(types, start_index, initially_shared)
+}

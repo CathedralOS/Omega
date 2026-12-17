@@ -3,6 +3,7 @@
 use ceilings.omg as ceil;
 use crashes.omg as crsh;
 use static_reach.omg as sreach;
+use effects_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -354,4 +355,42 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         1u64
     );
     fail_if(oob_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
+}
+
+public machine test_wired_all_stage06_effects_entrypoints()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    let no_svcs: [|ceil|::ServiceDeclRow; 0] = [];
+    fail_if(|entry|::stage06_effects_find_service_decl(@no_svcs[..], 0u64, 1u64) != 0u64);
+
+    let cg: |crsh|::ComposedGoal = |entry|::stage06_effects_compose_crash_goal(|crsh|::GUARD_UNLESS, |crsh|::PROP_TRUTH, 0u64, 0u64, |crsh|::PROP_TRUTH, 0u64);
+    fail_if(cg.kind != |crsh|::PROP_TRUTH);
+
+    let no_m: [|sreach|::MachineMetaRow; 0] = [];
+    let no_u64: [u64; 0] = [];
+    let no_p: [|sreach|::StaticReachParamRow; 0] = [];
+    let no_a: [|sreach|::StaticAppArgRow; 0] = [];
+    let no_c: [|sreach|::StaticConformanceRow; 0] = [];
+    let no_g: [|sreach|::GenericCallableDeclRow; 0] = [];
+    let sr: u64 = |entry|::stage06_effects_validate_static_reach_module(
+        @no_m[..],
+        0u64,
+        @no_u64[..],
+        0u64,
+        @no_u64[..],
+        0u64,
+        false,
+        @no_p[..],
+        0u64,
+        @no_u64[..],
+        0u64,
+        @no_a[..],
+        0u64,
+        @no_c[..],
+        0u64,
+        @no_g[..],
+        0u64
+    );
+    fail_if(sr != |sreach|::STATIC_REACH_OK);
 }

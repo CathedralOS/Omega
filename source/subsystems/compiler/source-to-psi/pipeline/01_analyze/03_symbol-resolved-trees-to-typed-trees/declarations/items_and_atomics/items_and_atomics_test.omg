@@ -1,6 +1,7 @@
 use atomic_calls.omg as ac;
 use items.omg as it;
 use machine_and_data_lowering.omg as mdl;
+use items_and_atomics_entrypoints.omg as entry;
 
 public trait Stage03ItemsAndAtomicsTests {
     machine run()
@@ -549,4 +550,17 @@ public machine test_state_proof_output_execution_and_scalar_selection()
 
     let sel_two: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 2u32, 42u32);
     require_true(sel_two.status == |mdl|::CALL_SEL_COUNT_ERROR);
+}
+
+public machine test_wired_all_items_and_atomics_entrypoints()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    require_true(|entry|::items_and_atomics_ordering_valid_for_load(0u8));
+    require_true(!|entry|::items_and_atomics_ordering_valid_for_load(2u8));
+
+    mutable dom: |it|::DomainHeaderRow;
+    require_true(|entry|::items_and_atomics_validate_progress_profile_domain(dom) == 0u8);
+
+    require_true(|entry|::items_and_atomics_proof_output_call_requires_execution(false, false, false, false, 0u32, 0u32));
 }
