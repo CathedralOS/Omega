@@ -259,6 +259,46 @@ pub struct RootWitnessCallee {
     pub declaration: Option<terminal_psi::CheckedMachineDeclaration>,
 }
 
+/// The installed Build protocol member selected during lowering. Publication
+/// joins this fact to the actual operations of the checked invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildRequestOperation {
+    /// Send the borrowed bytes to the fixed peer supplied by this invocation.
+    SendDatagram,
+    ReceiveDatagram,
+    /// Launch a granted executable by its canonical logical path.
+    LaunchProgram,
+    ArtifactOnly,
+    InheritNetwork,
+    DelegateProgram,
+    RemapDirectory,
+    PathDependency,
+    BundledDependency,
+    GitDependency,
+    InputBinding,
+    AddBinding,
+    ExtendReach,
+    ExtendWorkspace,
+    CopyBytes,
+    PrepareDependency,
+    ValidateDependency,
+    ValidateBinding,
+    LogLine,
+    ConfigureTestFixture,
+    ConfigureTestEngine,
+    ConfigureTestTag,
+    SandboxWrite,
+}
+
+impl BuildRequestOperation {
+    pub fn configures_test_group(self) -> bool {
+        matches!(
+            self,
+            Self::ConfigureTestFixture | Self::ConfigureTestEngine | Self::ConfigureTestTag
+        )
+    }
+}
+
 /// Result of elaborating a compilation's entries, Build selections, subject
 /// declarations, and transitive callees.
 #[derive(Debug, Clone)]
@@ -280,6 +320,12 @@ pub struct Elaboration {
     /// Boundary slot trait or top-level requirement owning each
     /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
+    /// Sparse, in increasing boundary ID order. An ordinary boundary, including
+    /// a user declaration with the same name, contributes no host authority.
+    pub build_request_boundaries: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        BuildRequestOperation,
+    )>,
     /// Diagnostic names for each machine's constructs (empty under `lower_bodies`).
     pub names: crate::CheckingRows<MachineId, MachineNames>,
     /// Authored application lowered by each semantic domain.

@@ -1229,6 +1229,133 @@ mod tests {
         assert!(!refusal.is_empty());
     }
 
+    fn request_stage(installed: bool) -> BuildStageSource {
+        let contract = r#"
+public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; }
+public data DependencyOptions [copy] {}
+public data DependencyRegistration [copy] {}
+public data ChildFilesystem<'view> {}
+"#;
+        let requests = r#"
+public boundary trait BuildRequestOperations {
+    machine register_path_dependency<'plan, 'view>(
+        builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8],
+        max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>
+    ) -> DependencyRegistration reaches none;
+}
+"#;
+        let entry = r#"
+machine build(builder: @mutable BuildPlan) {
+    let filesystem: ChildFilesystem = ChildFilesystem {};
+    _ = BuildRequestOperations::register_path_dependency(builder, false, "", "a", DependencyOptions {}, @filesystem);
+    _ = BuildRequestOperations::register_path_dependency(builder, false, "", "b", DependencyOptions {}, @filesystem);
+}
+"#;
+        let mut sources = SourceMap::default();
+        let build_text = if installed {
+            entry.to_owned()
+        } else {
+            format!("{entry}{requests}")
+        };
+        let prelude = if installed {
+            format!("{contract}{requests}")
+        } else {
+            contract.to_owned()
+        };
+        let build_id = sources
+            .add_checked_instance(
+                "package/build.omg".into(),
+                build_text,
+                "package".into(),
+                PackageKeyIdentity::from_digest([7; 32]),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
+        let prelude_id = sources
+            .add_checked_instance(
+                root.into(),
+                prelude,
+                root.into(),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .source_id;
+        let offset = entry.find("build(").unwrap();
+        let parsed =
+            ParsedStageSources::parse(Arc::new(sources), vec![build_id, prelude_id], Vec::new())
+                .expect("Build request fixture parses");
+        BuildStageSource {
+            parsed,
+            build_sources: vec![build_id],
+            pending_imports: Vec::new(),
+            entry: source_text::SourceSpan::new(build_id, Span::new(offset, offset + 5)),
+        }
+    }
+
+    #[test]
+    fn side_table_build_stage_retains_only_installed_request_sites() {
+        let mut timings = CompileTimings::default();
+        let installed = request_stage(true)
+            .compile_side_table_with_timings(&mut timings)
+            .expect("installed requests compile");
+        let produced = &installed.invocation.produced;
+        let calls = produced
+            .build_requests()
+            .calls_for(produced.view())
+            .unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0].action,
+            production::TerminalBuildRequestOperation::PathDependency
+        );
+        assert_eq!(calls[1].action, calls[0].action);
+        assert_eq!(calls[0].site.machine, calls[1].site.machine);
+        assert_eq!(calls[0].site.boundary, calls[1].site.boundary);
+        assert_ne!(calls[0].site.operation, calls[1].site.operation);
+        let module = produced.view().module();
+        for request in calls.iter() {
+            let machine = module
+                .machine(request.site.machine)
+                .expect("published machine");
+            assert!(machine.boundary_invocations().any(|invocation| {
+                invocation.boundary == request.site.boundary
+                    && invocation.site
+                        == semantic_vocabulary::InvocationSite::Operation(request.site.operation)
+            }));
+        }
+
+        let (other, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "machine build() -> u64 reaches none { 42u64 }\n",
+        );
+        let other = other.compile_side_table_with_timings(&mut timings).unwrap();
+        assert!(
+            produced
+                .build_requests()
+                .calls_for(other.invocation.produced.view())
+                .is_none()
+        );
+
+        let imitation = request_stage(false)
+            .compile_side_table_with_timings(&mut timings)
+            .expect("the same ordinary boundary can compile without Build authority");
+        let user = &imitation.invocation.produced;
+        assert!(
+            user.build_requests()
+                .calls_for(user.view())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn side_table_build_bind_fixture_fails_closed_until_build_bind_lowering_lands() {
         let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();

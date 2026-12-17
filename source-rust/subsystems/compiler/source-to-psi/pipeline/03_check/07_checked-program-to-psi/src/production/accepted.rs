@@ -28,12 +28,87 @@ fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(Stri
 pub struct PreparedTerminalPublication {
     kind: terminal_codec::TerminalPublication,
     module: checked_program::CheckedPublicationModule,
+    build_requests: Vec<crate::TerminalBuildRequestCall>,
     selections: Option<semantic_vocabulary::source_selections::SelectionQuestions>,
     provenance: psi_publication_records::TerminalMachineProvenance,
     calling_locations: Vec<(
         terminal_psi::TerminalIdentityIndex,
         psi_publication_records::CallingRelationshipLocation,
     )>,
+}
+
+/// Join the compiler-issued Build protocol identities to actual checked operations.
+/// An import alone does not establish a call. Keep the module's emission order
+/// so dependency waits are reviewed against the same suspension graph.
+fn checked_build_requests(
+    elaboration: &Elaboration,
+    kind: terminal_codec::TerminalPublication,
+) -> Result<Vec<crate::TerminalBuildRequestCall>, Vec<Diagnostic>> {
+    use semantic_vocabulary::{BoundaryCompletion, BoundaryRequirementKind, InvocationSite};
+    use terminal_psi::{BoundaryDeclarationRole, CheckedBoundaryExecution};
+
+    let boundaries = &elaboration.build_request_boundaries;
+    if kind != terminal_codec::TerminalPublication::Invocation || boundaries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refused = |message: &str| {
+        vec![
+            Diagnostic::error(message.to_owned())
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused),
+        ]
+    };
+    let module = &elaboration.module;
+    if module.identities.invocation_scope().is_none() {
+        return Err(refused(
+            "Build requests require an invocation-scoped module",
+        ));
+    }
+    let mut previous = None;
+    for &(boundary, _) in boundaries {
+        if previous.is_some_and(|prior| prior >= boundary) {
+            return Err(refused(
+                "Build request boundaries must be unique and ordered",
+            ));
+        }
+        previous = Some(boundary);
+        let Some(requirement) = module.boundary_machine(boundary) else {
+            return Err(refused("Build request lost its checked boundary"));
+        };
+        if requirement.role != BoundaryDeclarationRole::Callable
+            || requirement.kind != BoundaryRequirementKind::Trait
+            || requirement.completion != BoundaryCompletion::NormalReturn
+            || requirement
+                .declaration
+                .as_ref()
+                .is_none_or(|callable| callable.execution != CheckedBoundaryExecution::Provider)
+        {
+            return Err(refused(
+                "Build request lost its callable protocol requirement",
+            ));
+        }
+    }
+
+    let mut requests = Vec::with_capacity(boundaries.len());
+    for machine in &module.machines {
+        for invocation in machine.boundary_invocations() {
+            let boundary = invocation.boundary;
+            let Ok(index) = boundaries.binary_search_by_key(&boundary, |row| row.0) else {
+                continue;
+            };
+            let InvocationSite::Operation(operation) = invocation.site else {
+                return Err(refused("Build request requires an ordinary boundary call"));
+            };
+            requests.push(crate::TerminalBuildRequestCall {
+                site: crate::BuildCallSite {
+                    machine: machine.id,
+                    operation,
+                    boundary,
+                },
+                action: boundaries[index].1,
+            });
+        }
+    }
+    Ok(requests)
 }
 
 fn build_machine_provenance(
@@ -81,7 +156,21 @@ impl PreparedTerminalPublication {
         closure: &CheckedProgram,
         kind: terminal_codec::TerminalPublication,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let module = closure.prepare_publication().map_err(|error| {
+        let elaboration = closure.elaboration();
+        let build_requests = checked_build_requests(elaboration, kind)?;
+        let prepared = if build_requests.is_empty() {
+            closure.prepare_publication()
+        } else {
+            let waits: Vec<_> = build_requests
+                .iter()
+                .filter(|call| {
+                    call.action == crate::TerminalBuildRequestOperation::PrepareDependency
+                })
+                .map(|call| call.site)
+                .collect();
+            closure.prepare_build_invocation(&waits)
+        };
+        let module = prepared.map_err(|error| {
             vec![
                 Diagnostic::error(format!(
                     "no product route yet: accepted Terminal publication failed: {error:?}"
@@ -89,7 +178,6 @@ impl PreparedTerminalPublication {
                 .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
             ]
         })?;
-        let elaboration = closure.elaboration();
         let entry = match elaboration.module.entry {
             Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
             _ => None,
@@ -98,6 +186,7 @@ impl PreparedTerminalPublication {
         Ok(Self {
             kind,
             module,
+            build_requests,
             selections: None,
             provenance,
             calling_locations: Vec::new(),
@@ -200,7 +289,7 @@ impl PreparedTerminalPublication {
                 Vec::new(),
                 Vec::new(),
             ),
-            crate::TerminalBuildRequests::new(program.view(), Vec::new()),
+            crate::TerminalBuildRequests::new(program.view(), self.build_requests),
             crate::TerminalBuildFilesystem::new(program.view(), Vec::new()),
         );
         Ok(crate::ProducedTerminalProgram {
