@@ -442,6 +442,17 @@ machine eval_alpha_tape(
                                 }
                             }
                         },
+                    op == |tape|::WRITE ->
+                        match limit >= 2u64 && pc <= limit - 2u64 {
+                            false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                            true -> {
+                                let rs: u64 = buf[pc + 1u64] as u64;
+                                match rs < r.length {
+                                    false -> AlphaRunOutcome { ok: false, value: 0u64 },
+                                    true -> step(buf, limit, r, m, sp, pc + 2u64, out_reg, budget - 1u64)
+                                }
+                            }
+                        },
                     op == |tape|::JMP ->
                         match limit >= 9u64 && pc <= limit - 9u64 {
                             false -> AlphaRunOutcome { ok: false, value: 0u64 },
@@ -2782,5 +2793,219 @@ machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
                 require_true(r.ok && r.value == expected);
             }
         }
+    }
+}
+
+machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code: [u8; 2048];
+
+    // 1. Alpha `WRITE` (0x12) encodes cleanly, executes on `eval_alpha_tape`, and rejects reg >= 32.
+    mutable tw: |tape|::Tape;
+    require_true(|operations|::emit_write_byte(@mutable tw, @mutable code[..], 16u8));
+    |tape|::byte(@mutable tw, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable tw, @mutable code[..], 16u8);
+    let w_len: u64 = tw.length;
+    require_true(w_len == 4u64);
+    tw.length = 0u64;
+    tw.writing = true;
+    require_true(|operations|::emit_write_byte(@mutable tw, @mutable code[..], 16u8));
+    |tape|::byte(@mutable tw, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable tw, @mutable code[..], 16u8);
+    require_true(code[0u64] == |tape|::WRITE && code[1u64] == 16u8);
+    match w_len <= code.length {
+        true -> {
+            let wr: AlphaRunOutcome = eval_alpha_tape(@code[..], w_len, 65u64, 0u64, 16u8);
+            require_true(wr.ok && wr.value == 65u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(!|operations|::emit_write_byte(@mutable tw, @mutable code[..], 32u8));
+
+    // 2. Byte concatenation + equality live on `eval_alpha_tape`:
+    //   "ab" + "cde" == "abcde" -> 1; "ab" + "cde" == "abxde" -> 0; length mismatch -> 0.
+    let s_ab: [u8; 2] = [97u8, 98u8];
+    let s_cde: [u8; 3] = [99u8, 100u8, 101u8];
+    let s_abcde: [u8; 5] = [97u8, 98u8, 99u8, 100u8, 101u8];
+    let s_abxde: [u8; 5] = [97u8, 98u8, 120u8, 100u8, 101u8];
+    check_concat_eq(@mutable code[..], @s_ab[..], @s_cde[..], @s_abcde[..], 1u64);
+    check_concat_eq(@mutable code[..], @s_ab[..], @s_cde[..], @s_abxde[..], 0u64);
+    check_concat_eq(@mutable code[..], @s_ab[..], @s_cde[..], @s_ab[..], 0u64);
+
+    // 3. Byte predicates: NonEmpty, NoNul, AsciiOnly.
+    let s_empty: [u8; 0] = [];
+    let s_hi: [u8; 2] = [72u8, 105u8];
+    let s_nul: [u8; 3] = [65u8, 0u8, 66u8];
+    let s_hi_utf8: [u8; 2] = [194u8, 128u8];
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_NON_EMPTY, @s_empty[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_NON_EMPTY, @s_hi[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_NO_NUL, @s_hi[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_NO_NUL, @s_nul[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_ASCII_ONLY, @s_hi[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_ASCII_ONLY, @s_hi_utf8[..], 0u64);
+
+    // 4. Exact RFC 3629 ValidUtf8 positive and negative boundary cases!
+    // Valid: empty, ASCII, U+0080 (C2 80), U+07FF (DF BF), U+0800 (E0 A0 80),
+    //        U+D7FF (ED 9F BF), U+E000 (EE 80 80), U+10000 (F0 90 80 80), U+10FFFF (F4 8F BF BF).
+    let u_07ff: [u8; 2] = [223u8, 191u8];
+    let u_0800: [u8; 3] = [224u8, 160u8, 128u8];
+    let u_d7ff: [u8; 3] = [237u8, 159u8, 191u8];
+    let u_e000: [u8; 3] = [238u8, 128u8, 128u8];
+    let u_10000: [u8; 4] = [240u8, 144u8, 128u8, 128u8];
+    let u_10ffff: [u8; 4] = [244u8, 143u8, 191u8, 191u8];
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @s_empty[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @s_hi[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @s_hi_utf8[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_07ff[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_0800[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_d7ff[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_e000[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_10000[..], 1u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @u_10ffff[..], 1u64);
+
+    // Invalid: lone continuation (80), overlong 2-byte (C0 80), truncated 2-byte (C2),
+    //          overlong 3-byte (E0 9F 80), UTF-16 surrogate U+D800 (ED A0 80),
+    //          overlong 4-byte (F0 8F BF BF), > U+10FFFF (F4 90 80 80), F5 lead, truncated 4-byte.
+    let bad_cont: [u8; 1] = [128u8];
+    let bad_over2: [u8; 2] = [192u8, 128u8];
+    let bad_trunc2: [u8; 1] = [194u8];
+    let bad_over3: [u8; 3] = [224u8, 159u8, 128u8];
+    let bad_surr: [u8; 3] = [237u8, 160u8, 128u8];
+    let bad_over4: [u8; 4] = [240u8, 143u8, 191u8, 191u8];
+    let bad_hi4: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
+    let bad_f5: [u8; 4] = [245u8, 128u8, 128u8, 128u8];
+    let bad_trunc4: [u8; 3] = [240u8, 144u8, 128u8];
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_cont[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_over2[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_trunc2[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_over3[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_surr[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_over4[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_hi4[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_f5[..], 0u64);
+    check_pred(@mutable code[..], |operations|::ALPHA_BYTE_PRED_VALID_UTF8, @bad_trunc4[..], 0u64);
+
+    // 5. Negative twins: invalid predicate kind and reg >= 32 fail closed.
+    mutable tb: |tape|::Tape;
+    require_true(!|operations|::emit_byte_sequence_predicate(@mutable tb, @mutable code[..], 9u8, 16u8, 17u8, 0u8));
+    require_true(!|operations|::emit_byte_sequence_equal(@mutable tb, @mutable code[..], 32u8, 17u8, 18u8, 19u8, 0u8));
+    require_true(!|operations|::emit_byte_sequence_concat(@mutable tb, @mutable code[..], 32u8, 16u8, 17u8, 18u8, 19u8));
+
+    machine emit_store_bytes(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        base_addr: u64,
+        bytes: @[u8],
+        idx: u64
+    )
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition idx < bytes.length {
+            true -> {
+                |tape|::immediate(t, out, 3u8, base_addr +% idx);
+                |tape|::immediate(t, out, 4u8, bytes[idx] as u64);
+                |tape|::pair(t, out, |tape|::STOREB, 3u8, 4u8);
+                emit_store_bytes(t, out, base_addr, bytes, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_concat_eq(
+        code_buf: @mutable [u8],
+        left: @[u8],
+        right: @[u8],
+        expected: @[u8],
+        want_eq: u64
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_store_bytes(@mutable t, code_buf, 0u64, left, 0u64);
+        emit_store_bytes(@mutable t, code_buf, 32u64, right, 0u64);
+        emit_store_bytes(@mutable t, code_buf, 64u64, expected, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 96u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 18u8, left.length);
+        |tape|::immediate(@mutable t, code_buf, 19u8, 32u64);
+        |tape|::immediate(@mutable t, code_buf, 20u8, right.length);
+        require_true(|operations|::emit_byte_sequence_concat(@mutable t, code_buf, 16u8, 17u8, 18u8, 19u8, 20u8));
+        |tape|::immediate(@mutable t, code_buf, 21u8, left.length +% right.length);
+        |tape|::immediate(@mutable t, code_buf, 22u8, 64u64);
+        |tape|::immediate(@mutable t, code_buf, 23u8, expected.length);
+        require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 16u8, 21u8, 22u8, 23u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        let len: u64 = t.length;
+        require_true(len <= code_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_store_bytes(@mutable t, code_buf, 0u64, left, 0u64);
+        emit_store_bytes(@mutable t, code_buf, 32u64, right, 0u64);
+        emit_store_bytes(@mutable t, code_buf, 64u64, expected, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 96u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 18u8, left.length);
+        |tape|::immediate(@mutable t, code_buf, 19u8, 32u64);
+        |tape|::immediate(@mutable t, code_buf, 20u8, right.length);
+        require_true(|operations|::emit_byte_sequence_concat(@mutable t, code_buf, 16u8, 17u8, 18u8, 19u8, 20u8));
+        |tape|::immediate(@mutable t, code_buf, 21u8, left.length +% right.length);
+        |tape|::immediate(@mutable t, code_buf, 22u8, 64u64);
+        |tape|::immediate(@mutable t, code_buf, 23u8, expected.length);
+        require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 16u8, 21u8, 22u8, 23u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                require_true(r.ok && r.value == want_eq);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine check_pred(
+        code_buf: @mutable [u8],
+        kind: u8,
+        bytes: @[u8],
+        want: u64
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_store_bytes(@mutable t, code_buf, 0u64, bytes, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, bytes.length);
+        require_true(|operations|::emit_byte_sequence_predicate(@mutable t, code_buf, kind, 16u8, 17u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        let len: u64 = t.length;
+        require_true(len <= code_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_store_bytes(@mutable t, code_buf, 0u64, bytes, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 16u8, 0u64);
+        |tape|::immediate(@mutable t, code_buf, 17u8, bytes.length);
+        require_true(|operations|::emit_byte_sequence_predicate(@mutable t, code_buf, kind, 16u8, 17u8, 0u8));
+        |tape|::byte(@mutable t, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, code_buf, 0u8);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                require_true(r.ok && r.value == want);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
     }
 }

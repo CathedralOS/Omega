@@ -19,6 +19,7 @@ public const JZ: u8 = 13;
 public const JNZ: u8 = 14;
 public const JLT: u8 = 15;
 public const JEQ: u8 = 16;
+public const WRITE: u8 = 18;
 public const CALL: u8 = 19;
 public const RET: u8 = 20;
 public const TRAP: u8 = 255;
