@@ -60,9 +60,48 @@ machine definition(
             let previous: u64 = inst.arg_a as u64;
             transition {
                 inst.type_id != carrier -> 0,
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let local: u64 = inst.arg_a as u64;
+                    transition {
+                        local == 0 || local > program.locals.length || local > program.local_count -> 0,
+                        program.locals[local - 1].is_param -> value,
+                        program.locals[local - 1].is_mutable || program.locals[local - 1].type_id != carrier -> 0,
+                        _ -> {
+                            let source: u64 = scalar_initializer(program, start, value - 1, inst.arg_a, carrier);
+                            transition source > start && source < value {
+                                true -> definition(program, start, source, carrier),
+                                false -> 0
+                            }
+                        }
+                    }
+                },
                 inst.op != |ir|::OP_CAST -> value,
                 inst.imm_u64 == 0 && previous < value -> definition(program, start, previous, carrier),
                 _ -> 0
+            }
+        }
+    }
+}
+
+// An immutable scalar binding has one initializer. Stop at the block
+// boundary so a definition on just one incoming edge cannot prove a copy.
+machine scalar_initializer(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    local: u32,
+    carrier: u32
+) -> u64
+    terminates by before
+{
+    transition {
+        before <= start || before > program.insts.length -> 0,
+        _ -> {
+            let store: |ir|::LoweredInst = program.insts[before - 1];
+            transition {
+                store.op != |ir|::OP_STORE_LOCAL || store.arg_a != local -> scalar_initializer(program, start, before - 1, local, carrier),
+                store.type_id != carrier || (store.arg_b as u64) >= before -> 0,
+                _ -> store.arg_b as u64
             }
         }
     }
@@ -112,15 +151,41 @@ machine proves_binary(
                 true -> |types|::TYPE_BOOL,
                 false -> carrier
             };
-            integer(typed, carrier) && result_type == row.return_type && inst.op == goal.op && inst.imm_u64 == goal.suffix && reads_input(
-                program,
-                row,
-                start,
-                at,
-                inst.arg_a,
-                goal.left,
-                carrier
-            ) && reads_input(program, row, start, at, inst.arg_b, goal.right, carrier)
+            transition {
+                !integer(typed, carrier) || result_type != row.return_type -> false,
+                inst.op == |ir|::OP_CALL -> {
+                    let target: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                    transition target > 0 && target <= program.machine_count && target <= program.machines.length {
+                        false -> false,
+                        true -> {
+                            let callee: u64 = target -1;
+                            let equation: |ir|::ResultBinary = program.result_binary[callee];
+                            // The callee must prove this same equation at every normal exit.
+                            // Substitute the ordered argument snapshots, including repeated inputs.
+                            transition program.residual_ensures[callee] || equation.op != goal.op || equation.suffix != goal.suffix {
+                                true -> false,
+                                false -> {
+                                    let selected: |ir|::LoweredMachine = program.machines[callee];
+                                    let first: u32 = parameter_argument(program, selected, inst, at, equation.left);
+                                    let second: u32 = parameter_argument(program, selected, inst, at, equation.right);
+                                    reads_input(program, row, start, at, first, goal.left, carrier) && reads_input(
+                                        program,
+                                        row,
+                                        start,
+                                        at,
+                                        second,
+                                        goal.right,
+                                        carrier
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    inst.op == goal.op && inst.imm_u64 == goal.suffix && reads_input(program, row, start, at, inst.arg_a, goal.left, carrier)
+                        && reads_input(program, row, start, at, inst.arg_b, goal.right, carrier)
+            }
         }
     }
 }
@@ -163,20 +228,26 @@ public machine embedded_argument(
 ) -> u32 {
     transition {
         callee >= program.machines.length || callee >= (program.machine_count as u64) || program.residual_ensures[callee] -> 0,
+        _ -> parameter_argument(program, program.machines[callee], call, before, program.result_embeddings[callee])
+    }
+}
+
+machine parameter_argument(
+    program: @|ir|::LoweredProgram,
+    row: |ir|::LoweredMachine,
+    call: |ir|::LoweredInst,
+    before: u64,
+    formal: u32
+) -> u32 {
+    let parameter: u64 = formal as u64;
+    let first: u64 = row.param_start as u64;
+    transition {
+        call.op != |ir|::OP_CALL || call.arg_a != row.spec_id || call.type_id != row.return_type || call.imm_u64 != (row.param_count as u64) -> 0,
+        parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) -> 0,
+        !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> 0,
         _ -> {
-            let row: |ir|::LoweredMachine = program.machines[callee];
-            let parameter: u64 = program.result_embeddings[callee] as u64;
-            let first: u64 = row.param_start as u64;
-            transition {
-                call.op != |ir|::OP_CALL || call.arg_a != row.spec_id || call.type_id != row.return_type || call.imm_u64 != (row.param_count as u64) -> 0,
-                parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
-                    0,
-                !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> 0,
-                _ -> {
-                    let position: u64 = (call.arg_b as u64) +| ((parameter - 1) - first);
-                    actual_argument(program, position, before, program.locals[parameter - 1].type_id)
-                }
-            }
+            let position: u64 = (call.arg_b as u64) +| ((parameter - 1) - first);
+            actual_argument(program, position, before, program.locals[parameter - 1].type_id)
         }
     }
 }
