@@ -23,6 +23,7 @@ use {syntax_trees_to_symbol_resolved_trees}/implementation_arguments.omg as impl
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as stage03_type;
 use driver/source_batch/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
+use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
@@ -614,8 +615,8 @@ machine callable_alias(
     }
 }
 
-// Stage 05 emits each closed specialization. Only static machine and
-// provider arguments disappear completely from the runtime signature.
+// Every emitted instance must belong to this template and retain the
+// closed arguments that Stage 05 used to specialize its body.
 machine specialized_machine(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
@@ -649,29 +650,8 @@ machine specialized_machine(
                 let spec: u64 = workspace.lowered.machines[index].spec_id as u64;
                 let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
                 transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && specs.template_sym[spec - 1] == symbol && specs.arg_count[spec - 1] == arity
-                        && static_arguments(workspace, specs.arg_start[spec - 1] as u64, arity) {
+                        && |stage05|::closed_instance(@workspace.resolved, @workspace.typed, @workspace.prepared, symbol as u64, spec - 1) {
                     true -> instances(workspace, symbol, arity, index + 1, true),
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine static_arguments(
-        workspace: @Stage06Workspace,
-        index: u64,
-        remaining: u32
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            index >= workspace.prepared.specs.type_args.length || index >= workspace.prepared.specs.type_args_count as u64 -> false,
-            _ -> {
-                let argument: u32 = workspace.prepared.specs.type_args[index];
-                let kinds: @[u8] = @workspace.resolved.symbol_kind[..];
-                transition names_kind(kinds, argument, |rside|::KIND_MACHINE) || names_kind(kinds, argument, |rside|::KIND_CONFORMANCE) {
-                    true -> static_arguments(workspace, index + 1, remaining - 1),
                     false -> false
                 }
             }

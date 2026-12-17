@@ -4538,7 +4538,7 @@ machine lower_single_machine(
                         };
                         match {
                             arity != expected_arity -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-                            arity != 0 && !valid_instance(resolved, typed, prepared, binder_owner, slot) ->
+                            arity != 0 && !closed_instance(resolved, typed, prepared, binder_owner, slot) ->
                                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
                             _ ->
                                 lower_instance(
@@ -4563,26 +4563,29 @@ machine lower_single_machine(
             }
         }
     }
+}
 
-    machine valid_instance(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        owner: u64,
-        slot: u64
-    ) -> bool
-        requires slot < |pside|::MAX_SPECS
-    {
-        let start: u64 = prepared.specs.arg_start[slot] as u64;
-        let count: u64 = prepared.specs.arg_count[slot] as u64;
-        let used: u64 = prepared.specs.type_args_count as u64;
-        transition owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) {
-            false -> false,
-            true -> {
-                let plain_types: bool = resolved.generic_binders[owner - 1].plain_types;
-                resolved.type_parameters[owner - 1].count == prepared.specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used
-                    && count <= used - start && closed_arguments(resolved, typed, prepared, owner, start, count, plain_types)
-            }
+// The owner is the declaration that supplies the binders, which may
+// enclose a nested machine. Publication checks the same operand rows
+// as lowering, including structured types and constant parameters.
+public machine closed_instance(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: u64,
+    slot: u64
+) -> bool
+    requires slot < |pside|::MAX_SPECS
+{
+    let start: u64 = prepared.specs.arg_start[slot] as u64;
+    let count: u64 = prepared.specs.arg_count[slot] as u64;
+    let used: u64 = prepared.specs.type_args_count as u64;
+    transition owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) {
+        false -> false,
+        true -> {
+            let plain_types: bool = resolved.generic_binders[owner - 1].plain_types;
+            resolved.type_parameters[owner - 1].count == prepared.specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
+                && closed_arguments(resolved, typed, prepared, owner, start, count, plain_types)
         }
     }
 
