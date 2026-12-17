@@ -11,6 +11,76 @@ public data Roster [copy] {
     count: u64;
 }
 
+// A field write carries the ordinal in its immediate. Recover the
+// discriminator only from an intact constructor binding in this block.
+// A call, a second write or an incoming edge ends that evidence.
+public machine case_destination(
+    program: @|ir|::LoweredProgram,
+    input: @|codec|::CanonicalPublishInput,
+    owner: u32,
+    write: |ir|::LoweredInst,
+    spec: |codec|::PublishedStructuralTypeSpec,
+    slot: u64
+) -> Roster {
+    let source: u64 = write.arg_a as u64;
+    transition {
+        write.op != |ir|::OP_FIELD_WRITE || source < 3 || source > slot || slot >= program.insts.length || slot >= program.inst_count as u64 -> Roster { .. },
+        _ -> {
+            let load: |ir|::LoweredInst = program.insts[source - 1];
+            let binding: |ir|::LoweredInst = program.insts[source - 2];
+            let constructor: |ir|::LoweredInst = program.insts[source - 3];
+            transition {
+                load.op != |ir|::OP_LOAD_LOCAL || load.arg_a == 0 || load.arg_a != binding.arg_a -> Roster { .. },
+                binding.op != |ir|::OP_STORE_LOCAL || binding.arg_b as u64 != source - 2 || binding.type_id != load.type_id -> Roster { .. },
+                constructor.op != |ir|::OP_CASE_INIT || constructor.type_id != load.type_id -> Roster { .. },
+                !same_block(program, source - 3, slot, program.block_count as u64) || !pure_operands(program, source, slot) -> Roster { .. },
+                _ -> roster(program, input, owner, constructor, spec)
+            }
+        }
+    }
+
+    machine same_block(
+        program: @|ir|::LoweredProgram,
+        start: u64,
+        last: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > program.blocks.length -> false,
+            _ -> {
+                let block: |ir|::LoweredBlock = program.blocks[remaining - 1];
+                let first: u64 = block.inst_start as u64;
+                transition first <= start && last < first + (block.inst_count as u64) {
+                    true -> true,
+                    false -> same_block(program, start, last, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine pure_operands(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        end: u64
+    ) -> bool
+        terminates by end
+    {
+        transition {
+            end <= first -> true,
+            end > program.insts.length -> false,
+            _ -> {
+                let operation: u8 = program.insts[end - 1].op;
+                transition operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_LOAD_LOCAL {
+                    true -> pure_operands(program, first, end - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine roster(
     program: @|ir|::LoweredProgram,
     input: @|codec|::CanonicalPublishInput,

@@ -9,6 +9,15 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 
+public machine exclusive_integer(
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let target: u32 = |types|::type_data_a(@typed.pool, ty);
+    |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
+        && target != |types|::TYPE_BOOL && |storage|::fixed_storage_scalar(target) != |types|::TYPE_NONE
+}
+
 public machine parameter(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -19,15 +28,24 @@ public machine parameter(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |projection|::Place {
     let invalid: |projection|::Place = |projection|::Place { .. };
-    transition |storage|::declare(resolved, typed, program, ty, false, map, input) {
+    let exclusive: bool = exclusive_integer(typed, ty);
+    let storage_type: u32 = match exclusive {
+        true -> |types|::type_data_a(@typed.pool, ty),
+        false -> ty
+    };
+    transition |storage|::declare(resolved, typed, program, storage_type, exclusive, map, input) {
         |storage|::Declaration::Ready { id } -> {
             transition {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
                 input.structural_types[id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
-                _ -> |projection|::Place {
+                _ ->
+                    |projection|::Place {
                         id: |codec|::push_block_place(input, block_id),
                         storage: id,
-                        access: |tags|::ACCESS_OWNED,
+                        access: match exclusive {
+                            true -> |tags|::ACCESS_MUTABLE_BORROW,
+                            false -> |tags|::ACCESS_OWNED
+                        },
                         ..
                     }
             }
@@ -66,6 +84,7 @@ machine arrivals(
 }
 
 public machine argument(
+    typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     row: |ir|::LoweredBlock,
     places: @[|projection|::Place],
@@ -83,14 +102,24 @@ public machine argument(
             let value: |projection|::Place = places[source - 1];
             let dest: |ir|::LoweredBlock = program.blocks[target -1];
             let at: u64 = dest.inst_start as u64;
-            let key: u64 = (program.insts[source - 1].type_id as u64) -| 1;
+            let instruction: |ir|::LoweredInst = program.insts[source - 1];
+            let exclusive: bool = exclusive_integer(typed, instruction.type_id);
+            let key: u64 = (instruction.type_id as u64) -| 1;
             transition {
                 dest.inst_count == 0 || at >= program.insts.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM -> false,
                 program.insts[at].type_id != program.insts[source - 1].type_id -> false,
-                key >= map.ids.length || map.ids[key] != value.storage -> false,
-                |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED || value.storage == 0 -> false,
+                value.id == 0 || value.storage == 0 -> false,
+                exclusive && (instruction.op != |ir|::OP_BORROW || instruction.arg_b != |types|::REF_ACCESS_MUTABLE || value.access != |tags|::ACCESS_MUTABLE_BORROW) ->
+                    false,
+                !exclusive && (key >= map.ids.length || map.ids[key] != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
+                    false,
                 _ -> {
-                    input.struct_args[arg] = |codec|::PublishedStructArg { place_id: value.id, access: value.access, .. };
+                    input.struct_args[arg] = |codec|::PublishedStructArg {
+                        place_id: value.id,
+                        access: value.access,
+                        first_seg: value.first_seg,
+                        seg_count: value.seg_count
+                    };
                     input.struct_arg_count = arg + 1;
                     input.block_exts[ext] = |codec|::PublishedBlockExt {
                         block_slot: input.blocks.count as u32,

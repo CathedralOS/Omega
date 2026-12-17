@@ -12,12 +12,23 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 // Parameter slots are local to the machine's mixed declaration. Each
 // source edge carries the slots already consumed before the next block.
 // Returning from one arm never updates the entry of the other arm.
+// A nonempty span denotes the predecessor operations whose intact
+// locals must remain available until a terminal successor returns.
+public data InheritedLocals [copy] {
+    first: u64;
+    end: u64;
+    count: u64;
+}
+
 public data ParameterFlow {
+    inherited: [InheritedLocals; |scalar|::MAX_BLOCKS];
+    joined: [bool; |scalar|::MAX_BLOCKS];
     seen: [bool; |scalar|::MAX_BLOCKS];
     consumed: [u64; |scalar|::MAX_BLOCKS];
 }
 
 public data BlockRoots [copy] {
+    inherited: InheritedLocals;
     first_param: u64;
     first_arg: u64;
     consumed: u64;
@@ -35,6 +46,7 @@ public machine enter(
     BlockRoots {
         first_param: first_param,
         first_arg: first_arg,
+        inherited: flow.inherited[index],
         consumed: flow.consumed[index]
     }
 }
@@ -76,7 +88,10 @@ public machine carry(
         _ -> {
             let mask: u64 = outgoing(input, roots, end, roots.consumed);
             transition flow.seen[target -1] {
-                true -> flow.consumed[target -1] == mask,
+                true -> {
+                    flow.joined[target -1] = true;
+                    flow.inherited[target -1].count == 0 && flow.consumed[target -1] == mask
+                },
                 false -> {
                     flow.seen[target -1] = true;
                     flow.consumed[target -1] = mask;
@@ -107,9 +122,9 @@ public machine carry(
     }
 }
 
-// Both successors must discharge the same whole roots when the
-// branch goes straight to scalar/unit returns or crashes. Refuse a
-// longer live range until the publisher can prove each later use.
+// Empty exits can settle on the branch. An arm that still uses a
+// resident needs it through the last operation on that arm. Only
+// single-predecessor returns can inherit the entire outstanding set.
 public machine branch_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     program: @|ir|::LoweredProgram,
@@ -120,7 +135,8 @@ public machine branch_discards(
     base: u64,
     yes: u64,
     no: u64,
-    scalar_or_unit: bool
+    scalar_or_unit: bool,
+    flow: @mutable ParameterFlow
 ) -> bool {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
@@ -131,8 +147,31 @@ public machine branch_discards(
             input.cleanup_action_count = start;
             true
         },
-        !scalar_or_unit || !terminal(program, base, yes) || !terminal(program, base, no) -> false,
-        _ -> write_discards(input, block_index, start, false, true)
+        !scalar_or_unit -> false,
+        terminal(program, base, yes) && terminal(program, base, no) -> write_discards(input, block_index, start, false, true),
+        !return_arm(program, base, yes, flow) || !return_arm(program, base, no, flow) -> false,
+        yes == 0 || no == 0 || yes > flow.inherited.length || no > flow.inherited.length -> false,
+        _ -> {
+            let pending: InheritedLocals = InheritedLocals {
+                first: first,
+                end: end,
+                count: input.cleanup_action_count -| start
+            };
+            flow.inherited[yes - 1] = pending;
+            flow.inherited[no - 1] = pending;
+            input.cleanup_action_count = start;
+            true
+        }
+    }
+
+    machine return_arm(
+        program: @|ir|::LoweredProgram,
+        base: u64,
+        target: u64,
+        flow: @ParameterFlow
+    ) -> bool {
+        base < program.blocks.length && target > 0 && target <= program.blocks.length - base && target <= flow.joined.length && !flow.joined[target -1]
+            && program.blocks[base + target -1].terminator_kind == |ir|::TERM_RETURN
     }
 }
 
@@ -264,10 +303,21 @@ public machine return_discards(
     transition {
         first > end || end > input.ops.length -> false,
         !structural_result && !collect(input, first, end) -> false,
+        roots.inherited.count != 0 && (structural_result || !settle_inherited(input, roots.inherited)) -> false,
         !parameters(input, first, end, roots, param_count, !structural_result) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, false)
     }
+}
+
+// A transfer in either arm requires separate ownership evidence.
+// Never let a sibling's transfer silently shorten this cleanup list.
+machine settle_inherited(
+    input: @mutable |codec|::CanonicalPublishInput,
+    inherited: InheritedLocals
+) -> bool {
+    let start: u64 = input.cleanup_action_count;
+    inherited.first < inherited.end && inherited.end <= input.op_count && collect(input, inherited.first, inherited.end) && input.cleanup_action_count -| start == inherited.count
 }
 
 machine write_discards(

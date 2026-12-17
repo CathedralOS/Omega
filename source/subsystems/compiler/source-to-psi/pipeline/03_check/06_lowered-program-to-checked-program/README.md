@@ -36,6 +36,12 @@ The [checked value table](../../../representations/checked-program/checked_progr
 
 For each proved index read, write or window, the [checker](check_lowered.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
+A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](check_lowered.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read. For a window with an explicit end, `window_end` names the endpoint whose bounds the checker verified.
+
+## Payload observations
+
+A dominating case test authorizes a scalar payload copy from the same mutable parameter while its [effect history](proofs/bounds/projection_bounds.omg) remains unchanged. The copy keeps the scalar value. A subsequent call or write invalidates the earlier test for a fresh projection.
+
 ## Fixed array returns
 
 [Return checking (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.

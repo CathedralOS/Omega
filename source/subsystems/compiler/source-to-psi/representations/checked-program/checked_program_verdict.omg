@@ -95,7 +95,7 @@ public data ValueOrder [copy] {
     upper: u32;
 }
 
-// The selected edge proves index < collection.length for these
+// A selected edge or checked arithmetic proves index < collection.length for these
 // operands at this read. A different receiver or index needs its own proof.
 public data GuardedIndex [copy] {
     collection: u32;
@@ -121,6 +121,8 @@ public data CheckedProgramVerdict {
     // Zero records no positive lower bound, including for an empty suffix.
     index_minimum_length: [u64; MAX_CHECKED_VALUES];
     guarded_index: [GuardedIndex; MAX_CHECKED_VALUES];
+    // Explicit exclusive endpoint validated against this window's source.
+    window_end: [u32; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
     operand_order: [ValueOrder; MAX_CHECKED_VALUES];
@@ -187,6 +189,7 @@ public machine init_checked_verdict(
     // Reused storage must lose every prior proof, including the tail
     // beyond the next program. Clear the dense columns in bulk.
     verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
+    verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
     verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
     verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
