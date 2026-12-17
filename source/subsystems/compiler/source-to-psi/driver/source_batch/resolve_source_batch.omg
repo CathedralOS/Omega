@@ -305,7 +305,14 @@ machine index_roots(
                     };
                     |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
                     match deferred {
-                        true -> defer_machine(resolved, machine_sym, declaration),
+                        true -> {
+                            defer_machine(resolved, machine_sym, declaration);
+                            match origin {
+                                PageOrigin::Bundled { file,.. } if file == |core_files|::BF_CORE_NUMERIC_POLICY && declaration.is_public && declaration.spelling.found && declaration.parameters.count == 2 ->
+                                    |stage02_resolve|::index_operator(resolved, declaration.spelling.op, machine_sym),
+                                _ -> {}
+                            };
+                        },
                         false -> {}
                     };
                     machine_sym
@@ -899,6 +906,11 @@ machine page_origin(
             PageOrigin::Bundled {
                 source_id: file.source_id.index,
                 file: |core_files|::BF_CORE_UNSAFE
+            },
+        indexing && |foundation|::is_numeric_policy(bytes, file) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_NUMERIC_POLICY
             },
         indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::Bundled {
                 source_id: file.source_id.index,

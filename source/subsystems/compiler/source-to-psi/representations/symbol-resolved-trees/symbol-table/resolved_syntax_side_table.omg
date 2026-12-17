@@ -336,6 +336,10 @@ public data ResolvedSyntaxSideTable {
     call_demanded: [bool; MAX_SYMBOLS];
     deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
+    // Deferred candidates linked by operator spelling. A non-suffixed
+    // expression consumes the chain once, before type selection.
+    operator_heads: [u32; |semantics|::OP_COUNT];
+    operator_next: [u32; MAX_SYMBOLS];
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Preparation needs only the tag. Premises belong to the checked body.
     checked_termination_kind: [u8; MAX_SYMBOLS];
@@ -1916,6 +1920,7 @@ public machine init_side_table(
     resolved.file_alias_count = 0;
     resolved.deferred_bodies = |sources|::DeferredBodies::None;
     resolved.outstanding_bodies = 0;
+    resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
