@@ -1,9 +1,16 @@
-// Parent facade wiring both Stage 00 `calling_policy_plans` child subpackages
+// Parent facade wiring all Stage 00 `calling_policy_plans` modules
+// (`calling_policies`, `build_time_decoding`, `boundary_signatures`,
+// `policy_signature`, `plan_computation`) and child subpackages
 // (`callback-storage-and-signatures`, `calling-policy-selection`) into
 // `admit_calling_policy_plans`.
 
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cbs;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
+use boundary_signatures.omg as bs;
+use build_time_decoding.omg as btd;
+use calling_policies.omg as cp;
+use plan_computation.omg as pc;
+use policy_signature.omg as ps;
 
 public machine cpp_validate_repeated_field_bounds(
     byte_offset: u64,
@@ -29,4 +36,162 @@ public machine cpp_validate_calling_policy_custody(
     calling_custody_valid: bool
 ) -> u64 {
     |cps|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
+}
+
+public machine cpp_check_binding_entry_control(
+    binding_kind: u8,
+    arch: u8,
+    entry_control: u8,
+    syscall_immediate: u32
+) -> u32 {
+    |cp|::check_binding_entry_control(binding_kind, arch, entry_control, syscall_immediate)
+}
+
+public machine cpp_decode_boundary_plan_header(
+    result_variant: u8,
+    table_args_variant: u8,
+    dispatch_param_id: u64,
+    rejection_utf8_valid: bool
+) -> |btd|::DecodedBoundaryPlanHeader {
+    |btd|::decode_boundary_plan_header(result_variant, table_args_variant, dispatch_param_id, rejection_utf8_valid)
+}
+
+public machine cpp_build_native_call_projection(
+    native_parameters: @[|bs|::NativeParamGeometryRow],
+    semantic_parameter_count: u64,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32
+) -> |bs|::NativeCallProjectionOutcome {
+    |bs|::build_native_call_projection(native_parameters, semantic_parameter_count, has_dispatch_only, dispatch_only_formal)
+}
+
+public machine cpp_validate_opaque_movements(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_parameters: @[|bs|::NativeParamGeometryRow],
+    validated: |bs|::ValidatedCallPlacements,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    opaque_shape_roots: @[u16]
+) -> u32 {
+    |bs|::validate_opaque_movements(
+        shapes,
+        fields,
+        parameters,
+        has_result,
+        result_root,
+        native_parameters,
+        opaque_shape_roots,
+        validated,
+        has_dispatch_only,
+        dispatch_only_formal
+    )
+}
+
+public machine cpp_check_policy_signature_capacities(
+    counts: |ps|::PolicySignatureCounts,
+    demands: @[|ps|::CallbackDemandRow]
+) -> u8 {
+    |ps|::check_policy_signature_capacities(counts, demands)
+}
+
+public machine cpp_validate_calling_policy_result(
+    plan_result_tag: u8,
+    rejection_reason_nonempty: bool,
+    storage_valid: bool,
+    semantic_parameter_count: u64,
+    sig_has_result: bool,
+    sig_result_root: u16,
+    shapes: @[|bs|::BoundaryShapeNode],
+    native_params: @[|ps|::NativeParamSpecRow],
+    has_dispatch_id: bool,
+    dispatch_id: u64,
+    plan_params: @[|ps|::PlanAbiShapeRow],
+    plan_has_result: bool,
+    plan_result_abi: |ps|::PlanAbiShapeRow,
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    plan_callback_mats: @[|ps|::CallbackMatRow]
+) -> |ps|::PolicyValidationOutcome {
+    |ps|::validate_calling_policy_result(
+        plan_result_tag,
+        rejection_reason_nonempty,
+        storage_valid,
+        semantic_parameter_count,
+        sig_has_result,
+        sig_result_root,
+        shapes,
+        native_params,
+        has_dispatch_id,
+        dispatch_id,
+        plan_params,
+        plan_has_result,
+        plan_result_abi,
+        callback_binders,
+        callback_demands,
+        plan_callback_mats
+    )
+}
+
+public machine cpp_evaluate_default_calling_application(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[|pc|::DefaultNativeParamSpec],
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32
+) -> |pc|::DefaultCallingApplicationOutcome {
+    |pc|::evaluate_default_calling_application(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal
+    )
+}
+
+public machine cpp_evaluate_default_calling_application_with_owner(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[|pc|::DefaultNativeParamSpec],
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    has_owner: bool,
+    owner_len: u64
+) -> |pc|::DefaultCallingApplicationOutcome {
+    |pc|::evaluate_default_calling_application_with_owner(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal,
+        has_owner,
+        owner_len
+    )
 }
