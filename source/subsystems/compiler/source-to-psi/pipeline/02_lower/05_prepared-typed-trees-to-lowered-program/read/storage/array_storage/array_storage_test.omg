@@ -1,4 +1,5 @@
 use argument_types.omg as at;
+use array_storage_entrypoints.omg as ep;
 use extents.omg as ex;
 
 public trait Stage05ArrayStorageTests {
@@ -400,4 +401,20 @@ public machine test_resolve_array_extent_cases()
         ref_identity_hash: 999u64
     };
     assert_true(|ex|::resolve_array_extent(miss_in, @open_table[..]).status == |ex|::EXT_FOREIGN);
+}
+
+public machine test_wired_all_array_storage_entrypoints()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+{
+    // argument_types.omg through facade
+    let ext_a: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
+    let ext_b: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
+    let ext_c: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 32u64 };
+    assert_true(|ep|::extent_equal(ext_a, ext_b));
+    assert_true(!|ep|::extent_equal(ext_a, ext_c));
+
+    // extents.omg through facade
+    assert_true(|ep|::extent_carrier_valid(false, true, true, 64u64));
+    assert_true(!|ep|::extent_carrier_valid(true, true, true, 64u64));
 }

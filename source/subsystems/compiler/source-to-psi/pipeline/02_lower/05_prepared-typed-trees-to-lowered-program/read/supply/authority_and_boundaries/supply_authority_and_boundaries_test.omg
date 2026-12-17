@@ -1,4 +1,5 @@
 use authority.omg as auth;
+use authority_and_boundaries_entrypoints.omg as ep;
 use boundaries.omg as bnd;
 
 public trait Stage05SupplyAuthorityAndBoundariesTests {
@@ -322,4 +323,48 @@ public machine test_run_custody_placement_validation()
     byte_run.primitive_kind = |bnd|::prim_byte_run_no_t();
     byte_run.t_is_record = false;
     assert_true(|bnd|::validate_run_custody_placement(@byte_run) == |bnd|::bnd_ok());
+}
+
+public machine test_wired_all_authority_and_boundaries_entrypoints()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+{
+    // authority.omg through facade
+    let domain_table: [|auth|::DomainInfo; 2] = [
+        |auth|::DomainInfo {
+            issuance: |auth|::issuance_unrestricted(),
+            route_allowed: true,
+            has_predicates: false,
+            has_prerequisites: false,
+            byte_pred_holds_empty: true
+        },
+        |auth|::DomainInfo {
+            issuance: |auth|::issuance_planned(),
+            route_allowed: false,
+            has_predicates: false,
+            has_prerequisites: false,
+            byte_pred_holds_empty: true
+        }
+    ];
+    let ok_domains: [u64; 1] = [0u64];
+    let bad_domains: [u64; 1] = [1u64];
+    assert_true(|ep|::authorized_domains(@ok_domains[..], 1u64, |auth|::access_read(), @domain_table[..]) == |auth|::auth_ok());
+    assert_true(|ep|::authorized_domains(@bad_domains[..], 1u64, |auth|::access_read(), @domain_table[..]) == |auth|::err_planned_read());
+
+    // boundaries.omg through facade
+    let empty_app: |bnd|::BoundaryAppInput = |bnd|::BoundaryAppInput {
+        is_boundary_trait: true,
+        is_bodyless_boundary_machine: false,
+        is_boundary_operator: false,
+        target_id: 1u64,
+        owner_id: 1u64,
+        declaration_id: 1u64,
+        application_valid: false,
+        has_machine_specialization: false,
+        has_non_empty_static_fields: false,
+        has_registration_op: false,
+        registration_op_id: 0u64
+    };
+    let res: |bnd|::BoundaryAppResult = |ep|::boundary_application_is_empty(@empty_app);
+    assert_true(res.status == |bnd|::bnd_ok() && res.is_empty);
 }

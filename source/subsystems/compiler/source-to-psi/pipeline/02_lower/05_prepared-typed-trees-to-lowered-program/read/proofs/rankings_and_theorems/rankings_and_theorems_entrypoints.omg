@@ -1,0 +1,146 @@
+// Package facade wiring all sibling Stage 05 `read/proofs/rankings_and_theorems` modules.
+use rankings.omg as rk;
+use theorems.omg as thm;
+
+// rankings.omg
+
+public machine is_supported_rank_integer(
+    width_kind: u64,
+    bits: u64
+) -> bool {
+    |rk|::is_supported_rank_integer(width_kind, bits)
+}
+
+public machine plan_distance_operands(
+    lower_anonymous: bool,
+    upper_anonymous: bool
+) -> |rk|::DistanceOrderPlan {
+    |rk|::plan_distance_operands(lower_anonymous, upper_anonymous)
+}
+
+public machine measure_owner_prefix_matches(
+    measure_segments: @[u64],
+    owner_segments: @[u64]
+) -> bool {
+    |rk|::measure_owner_prefix_matches(measure_segments, owner_segments)
+}
+
+public machine substitute_measure_slot(
+    src: @[|rk|::RankExprNode],
+    root_id: u64,
+    subject_id: u64,
+    out: @mutable [|rk|::RankExprNode],
+    frame_node: @mutable [u64],
+    frame_phase: @mutable [u64],
+    frame_child0: @mutable [u64],
+    val_stack: @mutable [u64]
+) -> |rk|::SubstResult
+    requires src.length > 0u64
+    requires out.length > 0u64
+    requires frame_node.length > 0u64
+    requires frame_node.length == frame_phase.length
+    requires frame_node.length == frame_child0.length
+    requires val_stack.length > 0u64
+{
+    |rk|::substitute_measure_slot(src, root_id, subject_id, out, frame_node, frame_phase, frame_child0, val_stack)
+}
+
+// theorems.omg
+
+public machine classify_theorem_source(
+    machine_id: u64,
+    arg: |thm|::TheoremCitationInput,
+    formals: @[|thm|::FormalParamRow]
+) -> |thm|::TheoremSourceResult {
+    |thm|::classify_theorem_source(machine_id, arg, formals)
+}
+
+public machine validate_theorem_contract_header(
+    hdr: |thm|::ContractHeaderCheck
+) -> u64 {
+    |thm|::validate_theorem_contract_header(hdr)
+}
+
+public machine resolve_stored_theorem(
+    bindings: @[|thm|::StoredBinding],
+    exprs: @[|thm|::StoredExpr],
+    fields: @[|thm|::StoredField],
+    root_symbol: u64,
+    member_atom: u64,
+    visited: @mutable [u64],
+    member_stack: @mutable [u64]
+) -> |thm|::TheoremSourceResult
+    requires visited.length > 0u64
+    requires member_stack.length > 0u64
+{
+    |thm|::resolve_stored_theorem(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack)
+}
+
+public machine validate_sum_shape(
+    records: @[|thm|::FlatRecordDesc],
+    fields: @[|thm|::FlatFieldDesc],
+    rec_idx: u64
+) -> u64 {
+    |thm|::validate_sum_shape(records, fields, rec_idx)
+}
+
+public machine flatten_theorem_inputs(
+    param_shapes: @[u64],
+    param_types: @[u64],
+    out_subjects: @mutable [|thm|::InputSubjectRow]
+) -> |thm|::FlattenInputsResult
+    requires param_shapes.length == param_types.length
+    requires param_shapes.length <= out_subjects.length
+{
+    |thm|::flatten_theorem_inputs(param_shapes, param_types, out_subjects)
+}
+
+public machine flatten_record_subject(
+    records: @[|thm|::FlatRecordDesc],
+    fields: @[|thm|::FlatFieldDesc],
+    invariants: @[u64],
+    root_rec_idx: u64,
+    frame_rec: @mutable [u64],
+    frame_next_field: @mutable [u64],
+    frame_inv_done: @mutable [bool],
+    prefix: @mutable [u64],
+    path_arena: @mutable [u64],
+    out_leaves: @mutable [|thm|::FlattenedLeaf],
+    out_invariants: @mutable [|thm|::FlattenedInvariant]
+) -> |thm|::FlattenRecordResult
+    requires frame_rec.length > 0u64
+    requires frame_rec.length == frame_next_field.length
+    requires frame_rec.length == frame_inv_done.length
+{
+    |thm|::flatten_record_subject(
+        records,
+        fields,
+        invariants,
+        root_rec_idx,
+        frame_rec,
+        frame_next_field,
+        frame_inv_done,
+        prefix,
+        path_arena,
+        out_leaves,
+        out_invariants
+    )
+}
+
+public machine peel_evidence_field_arrows(
+    nodes: @[|thm|::MathTypeNode],
+    root: u64,
+    out_premises: @mutable [u64]
+) -> |thm|::EvidencePeelResult {
+    |thm|::peel_evidence_field_arrows(nodes, root, out_premises)
+}
+
+public machine encode_carrier_key_hex(
+    key: @[u8],
+    out: @mutable [u8],
+    prefix_len: u64
+) -> u64
+    requires prefix_len <= out.length
+{
+    |thm|::encode_carrier_key_hex(key, out, prefix_len)
+}

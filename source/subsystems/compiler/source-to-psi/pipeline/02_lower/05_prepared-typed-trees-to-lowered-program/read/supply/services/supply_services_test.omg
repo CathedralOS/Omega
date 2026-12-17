@@ -3,6 +3,7 @@
 // flat-CSR Tarjan SCC unranked-cycle reachability, and callback downgrades.
 use envelopes.omg as env;
 use policies.omg as pol;
+use services_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -591,4 +592,41 @@ public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
         @mutable in_wl[..],
         @mutable wl[..]
     ) != 0u64);
+}
+
+public machine test_wired_all_services_entrypoints()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // envelopes.omg through facade
+    let is_unranked: [u8; 2] = [1u8, 0u8];
+    let has_self_loop: [u8; 2] = [1u8, 0u8];
+    let offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    let targets: [u64; 0] = [];
+    mutable discovery: [u64; 2] = [0u64, 0u64];
+    mutable lowlink: [u64; 2] = [0u64, 0u64];
+    mutable stack: [u64; 2] = [0u64, 0u64];
+    mutable dfs_node: [u64; 2] = [0u64, 0u64];
+    mutable dfs_edge: [u64; 2] = [0u64, 0u64];
+    mutable out_reaches: [u8; 2] = [0u8, 0u8];
+    |ep|::compute_reaches_unranked_cycle(
+        2u64,
+        @is_unranked[..],
+        @has_self_loop[..],
+        @offsets[..],
+        @targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable out_reaches[..]
+    );
+    expect_true(out_reaches[0u64] == 1u8 && out_reaches[1u64] == 0u8);
+
+    // policies.omg through facade
+    let all_axes: |pol|::KnownAxes = |ep|::axes_all();
+    expect_true(|ep|::axes_is_complete(all_axes));
+    let partial: |pol|::KnownAxes = |ep|::axes_of_policy(|pol|::PolicyAxes { has_reach: true, has_invokes: false, has_suspends: false, has_blocks: false });
+    expect_true(!|ep|::axes_is_complete(partial));
 }

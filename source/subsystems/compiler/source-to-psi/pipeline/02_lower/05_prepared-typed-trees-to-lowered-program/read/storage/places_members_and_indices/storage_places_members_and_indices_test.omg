@@ -1,4 +1,5 @@
 use members.omg as mem;
+use places_members_and_indices_entrypoints.omg as ep;
 use value_indices.omg as vi;
 
 public trait Stage05StoragePlacesMembersAndIndicesTests {
@@ -297,4 +298,38 @@ public machine test_self_containing_record_set_ascending_iteration()
     assert_true(ordered[3u64] == 131u64);
     assert_true(|vi|::value_record_contains(snap, @words[..], 64u64));
     assert_true(!|vi|::value_record_contains(snap, @words[..], 63u64));
+}
+
+public machine test_wired_all_places_members_and_indices_entrypoints()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+{
+    // members.omg through facade
+    let ok_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
+        symbol_valid: true,
+        in_case: false,
+        mathematical_evidence: true,
+        indexed_evidence: true,
+        has_qualification_or_regions: false,
+        has_declaration_identity: true,
+        has_type_identity: true
+    };
+    let bad_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
+        symbol_valid: false,
+        in_case: false,
+        mathematical_evidence: true,
+        indexed_evidence: true,
+        has_qualification_or_regions: false,
+        has_declaration_identity: true,
+        has_type_identity: true
+    };
+    assert_true(|ep|::validate_declared_erased(@ok_erased) == |mem|::mem_ok());
+    assert_true(|ep|::validate_declared_erased(@bad_erased) == |mem|::mem_err_missing_symbol());
+
+    // value_indices.omg through facade
+    mutable set: |vi|::ValueRecordSet = |ep|::new_value_record_set();
+    mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|ep|::mark_value_record_id(@mutable set, @mutable words[..], 12u64));
+    assert_true(|ep|::value_record_contains(set, @words[..], 12u64));
+    assert_true(!|ep|::value_record_contains(set, @words[..], 13u64));
 }

@@ -1,0 +1,122 @@
+// Package facade wiring all sibling Stage 05 `read/storage/places_members_and_indices` modules.
+use members.omg as mem;
+use value_indices.omg as vi;
+
+// members.omg
+
+public machine validate_declared_erased(
+    input: @|mem|::ErasedDeclInput
+) -> u64 {
+    |mem|::validate_declared_erased(input)
+}
+
+public machine lookup_erased_member(
+    source: @|mem|::RecordSourceSpec,
+    symbol_valid: bool,
+    symbol: u64
+) -> u64 {
+    |mem|::lookup_erased_member(source, symbol_valid, symbol)
+}
+
+public machine resolve_member_of(
+    source: @|mem|::RecordSourceSpec,
+    symbol_valid: bool,
+    symbol: u64
+) -> |mem|::MemberLookupResult {
+    |mem|::resolve_member_of(source, symbol_valid, symbol)
+}
+
+public machine check_intrinsic_tag_equality(
+    source: @|mem|::RecordSourceSpec
+) -> u64 {
+    |mem|::check_intrinsic_tag_equality(source)
+}
+
+public machine resolve_case_position(
+    source: @|mem|::RecordSourceSpec,
+    symbol: u64
+) -> u64 {
+    |mem|::resolve_case_position(source, symbol)
+}
+
+public machine resolve_substituted_field_type(
+    field_types: @[u64],
+    field_count: u64,
+    field_idx: u64,
+    substitution_count: u64,
+    region_offset: u64
+) -> |mem|::FieldTypeResult {
+    |mem|::resolve_substituted_field_type(field_types, field_count, field_idx, substitution_count, region_offset)
+}
+
+// value_indices.omg
+
+public machine has_any_value_index(
+    info: @|vi|::RecordShapeInfo
+) -> bool {
+    |vi|::has_any_value_index(info)
+}
+
+public machine collect_record_value_indices(
+    info: @|vi|::RecordShapeInfo
+) -> |vi|::ValueIndexCollectResult {
+    |vi|::collect_record_value_indices(info)
+}
+
+public machine is_nullary_constructor(
+    info: @|vi|::RecordShapeInfo,
+    want_case: bool,
+    case_id: u64
+) -> bool {
+    |vi|::is_nullary_constructor(info, want_case, case_id)
+}
+
+public machine count_nullary_constructors(
+    info: @|vi|::RecordShapeInfo
+) -> u64 {
+    |vi|::count_nullary_constructors(info)
+}
+
+public machine is_erased_field_determined(
+    field: @|vi|::ErasedFieldRow,
+    target_data: @|vi|::RecordShapeInfo
+) -> bool {
+    |vi|::is_erased_field_determined(field, target_data)
+}
+
+public machine plan_field_zero(
+    input: @|vi|::ZeroPlanInput
+) -> |vi|::ZeroPlanResult {
+    |vi|::plan_field_zero(input)
+}
+
+public machine new_value_record_set(
+) -> |vi|::ValueRecordSet {
+    |vi|::new_value_record_set()
+}
+
+public machine mark_value_record_id(
+    set: @mutable |vi|::ValueRecordSet,
+    words: @mutable [u64],
+    record_id: u64
+) -> bool {
+    |vi|::mark_value_record_id(set, words, record_id)
+}
+
+public machine value_record_contains(
+    set: |vi|::ValueRecordSet,
+    words: @[u64],
+    record_id: u64
+) -> bool {
+    |vi|::value_record_contains(set, words, record_id)
+}
+
+public machine collect_record_set_ids_ascending(
+    set: |vi|::ValueRecordSet,
+    words: @[u64],
+    out_ids: @mutable [u64]
+) -> u64
+    ensures result <= out_ids.length
+{
+    |vi|::collect_record_set_ids_ascending(set, words, out_ids)
+}
