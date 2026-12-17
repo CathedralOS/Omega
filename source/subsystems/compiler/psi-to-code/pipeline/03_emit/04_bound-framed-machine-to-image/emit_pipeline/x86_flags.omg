@@ -1,0 +1,125 @@
+// A fused branch reads the last compare. A plain jump preserves flags,
+// so its successor decides whether an earlier instruction can overwrite
+// them. Resolve targets only within this function. Unknown targets and
+// jump cycles without a decision leave the flags live.
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
+
+machine event(
+    row: |bound|::BoundInstructionEntry
+) -> u8 {
+    let op: u8 = row.opcode;
+    match {
+        row.reads_flags || op == |selected|::SEL_OP_MAT_BOOL || op == |selected|::SEL_OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
+        op == |selected|::SEL_OP_CMP_RR || op == |selected|::SEL_OP_CMP_RI || op == |selected|::SEL_OP_CMP_ZERO || op == |selected|::SEL_OP_TEST_RR || op == |selected|::SEL_OP_TEST_RI ->
+            |flags|::FLAG_EVENT_WRITE,
+        _ -> |flags|::FLAG_EVENT_NONE
+    }
+}
+
+public machine events(
+    rows: @[|bound|::BoundInstructionEntry],
+    out: @mutable [u8],
+    index: u64
+)
+    requires rows.length == out.length && index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> {},
+        false -> {
+            out[index] = event(rows[index]);
+            events(rows, out, index + 1)
+        }
+    }
+}
+
+public machine dead_after(
+    program: @|bound|::BoundFramedMachineProgram,
+    first: u64,
+    count: u64,
+    slot: u64
+) -> bool {
+    first <= program.blocks.length && count <= program.blocks.length - first && walk(program, @program.blocks[first..first + count], first, slot, count)
+
+    machine walk(
+        program: @|bound|::BoundFramedMachineProgram,
+        blocks: @[|bound|::BoundBlockEntry],
+        first: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot >= program.terminators.length -> false,
+            _ -> {
+                let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                transition {
+                    term.terminator_kind == |selected|::SEL_TERM_FUSED_CMP_BRANCH -> false,
+                    term.terminator_kind != |selected|::SEL_TERM_JUMP -> true,
+                    _ -> {
+                        let target: u64 = find(blocks, term.taken_target_block, 0);
+                        transition target < blocks.length {
+                            false -> false,
+                            true -> {
+                                let block: |bound|::BoundBlockEntry = blocks[target];
+                                let start: u64 = block.instructions_start;
+                                let len: u64 = block.instructions_len;
+                                transition {
+                                    start > program.instruction_count || len > program.instruction_count - start -> false,
+                                    start > program.instructions.length || len > program.instructions.length - start -> false,
+                                    _ -> {
+                                        let effect: u8 = first_event(@program.instructions[start..start + len], 0);
+                                        transition {
+                                            effect == |flags|::FLAG_EVENT_NONE -> walk(program, blocks, first, first +| target, remaining - 1),
+                                            _ -> effect == |flags|::FLAG_EVENT_WRITE
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find(
+        blocks: @[|bound|::BoundBlockEntry],
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition {
+            id == 0 || index == blocks.length -> blocks.length,
+            id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
+            blocks[index].block_id == id -> index,
+            _ -> find(blocks, id, index + 1)
+        }
+    }
+
+    machine first_event(
+        rows: @[|bound|::BoundInstructionEntry],
+        index: u64
+    ) -> u8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index == rows.length {
+            true -> |flags|::FLAG_EVENT_NONE,
+            false -> {
+                let effect: u8 = event(rows[index]);
+                transition effect == |flags|::FLAG_EVENT_NONE {
+                    true -> first_event(rows, index + 1),
+                    false -> effect
+                }
+            }
+        }
+    }
+}

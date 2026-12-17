@@ -1,3 +1,4 @@
+use {selected_instruction_operations}/instruction_forms.omg as forms;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 
@@ -386,6 +387,15 @@ public machine selected_program_count_opcode(
             false -> accumulated
         }
     }
+}
+
+// LoadPacked and StorePacked use the byte-loop forms. In addition
+// to the address and value they need a register for the current byte.
+public machine packed_memory(
+    opcode: u8,
+    width: u8
+) -> bool {
+    (opcode == SEL_OP_LOAD_MEM || opcode == SEL_OP_STORE_MEM) && |forms|::packed_byte_width_from_size(width) != |forms|::PACKED_WIDTH_INVALID
 }
 
 // Fixed-pair forms write RAX:RDX and stage their right operand first.

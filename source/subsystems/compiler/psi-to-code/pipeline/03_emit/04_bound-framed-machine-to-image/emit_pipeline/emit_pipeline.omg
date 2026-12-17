@@ -5,6 +5,7 @@
 // ELF64 (`{native_image_elf}`), PE64 (`{image_pe}`), or ad-hoc signed Mach-O
 // (`{image_macho}`) executable image with zero heap allocations.
 
+use x86_flags.omg;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {omega}/language/core/cryptography/sha256.omg;
@@ -15,6 +16,8 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
+use {backend_isa_x86_64}/memory/memory_and_byte_loops.omg as x86_memory;
+use {backend_isa_aarch64}/encoding/calls_jumps_and_memory_forms.omg as arm64_memory_forms;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
@@ -2688,6 +2691,62 @@ machine finish_instruction(
     }
 }
 
+// Packed transfers can exceed the single-instruction scratch buffer.
+// Encode into the remaining text and advance only on complete success.
+machine packed_transfer(
+    text: @mutable [u8],
+    arch: u8,
+    inst: |bound_ir|::BoundInstructionEntry,
+    cursor: EncodeCursor,
+    site: u64
+) -> EncodeCursor {
+    let at: u64 = cursor.text_len;
+    let load: bool = inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM;
+    let base: u8 = inst.source_left_preg;
+    let value: u8 = match load {
+        true -> inst.destination_preg,
+        false -> inst.source_right_preg
+    };
+    let registers: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+    let scratch: u8 = registers.right;
+    let width: u8 = inst.memory_width_bytes;
+    let end: u64 = match {
+        at > text.length -> INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 -> {
+            let result: |arm64_offset|::AppendBytesResult = |arm64_memory_forms|::encode_packed_scalar_memory_form(
+                load,
+                width,
+                base,
+                value,
+                scratch,
+                inst.memory_offset,
+                @mutable text[at..]
+            );
+            match result.ok {
+                true -> at +| result.next_len,
+                false -> INVALID_OFFSET
+            }
+        },
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && base < 16 && value < 16 && scratch < 16 -> {
+            let result: |x86_selected|::AppendResult = |x86_memory|::encode_packed_memory(
+                load,
+                width,
+                base,
+                value,
+                scratch,
+                inst.memory_offset,
+                @mutable text[at..]
+            );
+            match result.ok {
+                true -> at +| result.next_len,
+                false -> INVALID_OFFSET
+            }
+        },
+        _ -> INVALID_OFFSET
+    };
+    finish_instruction(end, cursor, site)
+}
+
 machine encode_x86_64_instruction(
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
@@ -2702,6 +2761,12 @@ machine encode_x86_64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
+        |selected_ir|::packed_memory(op, inst.memory_width_bytes) ->
+            match flags_dead {
+                true -> packed_transfer(text_store, |bound_ir|::BOUND_ARCH_X86_64, inst, cursor, site),
+                // Shifts and ORs in the x86 loop overwrite arithmetic flags.
+                false -> finish_instruction(INVALID_OFFSET, cursor, site)
+            },
         op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER || |selected_ir|::word_division(op) ->
             encode_integer_form(text_store, |selected_ir|::SEL_ARCH_X86_64, inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
@@ -4815,6 +4880,7 @@ machine encode_aarch64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
+        |selected_ir|::packed_memory(op, inst.memory_width_bytes) -> packed_transfer(text_store, |bound_ir|::BOUND_ARCH_AARCH64, inst, cursor, site),
         op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER ->
             encode_integer_form(text_store, |selected_ir|::SEL_ARCH_AARCH64, inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
@@ -7297,13 +7363,10 @@ machine emit_hosted_image(
                     false -> {
                         mutable events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
                         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                            true -> x86_flag_events(@prog.instructions[istart..istart + ilen], @mutable events[..ilen], 0),
+                            true -> |x86_flags|::events(@prog.instructions[istart..istart + ilen], @mutable events[..ilen], 0),
                             false -> {}
                         };
-                        // A fused branch consumes the last compare directly.
-                        // A jump has no local proof about its successor.
-                        let term: u8 = prog.terminators[bslot].terminator_kind;
-                        let dead: bool = term != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && term != |selected_ir|::SEL_TERM_JUMP;
+                        let dead: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after(prog, bstart, blen, bslot);
                         let after_insts: EncodeCursor = encode_block_insts(
                             text_store,
                             @events[..ilen],
@@ -7420,30 +7483,6 @@ machine emit_hosted_image(
     // The Rust post-allocation zero idiom requires dead RFLAGS at the
     // following instruction. Record only definite flag kills. A move or
     // an elided operation must never hide a later consumer of the compare.
-    machine x86_flag_events(
-        rows: @[|bound_ir|::BoundInstructionEntry],
-        events: @mutable [u8],
-        index: u64
-    )
-        requires rows.length == events.length && index <= rows.length
-        terminates by rows.length - index
-    {
-        transition index == rows.length {
-            true -> {},
-            false -> {
-                let row: |bound_ir|::BoundInstructionEntry = rows[index];
-                let op: u8 = row.opcode;
-                events[index] = match {
-                    row.reads_flags || op == |selected_ir|::SEL_OP_MAT_BOOL || op == |selected_ir|::SEL_OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
-                    op == |selected_ir|::SEL_OP_CMP_RR || op == |selected_ir|::SEL_OP_CMP_RI || op == |selected_ir|::SEL_OP_CMP_ZERO || op == |selected_ir|::SEL_OP_TEST_RR || op == |selected_ir|::SEL_OP_TEST_RI ->
-                        |flags|::FLAG_EVENT_WRITE,
-                    _ -> |flags|::FLAG_EVENT_NONE
-                };
-                x86_flag_events(rows, events, index + 1)
-            }
-        }
-    }
-
     machine encode_block_insts(
         text_store: @mutable [u8],
         events: @[u8],
@@ -7467,7 +7506,15 @@ machine emit_hosted_image(
                 mutable inst: |bound_ir|::BoundInstructionEntry = prog.instructions[islot];
                 let is_x64: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
                 let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
-                let fixed: bool = inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER
+                // Packed transfers reserve the right reload register for
+                // the byte loop. The value uses the separate result register
+                // on both a spilled load and a spilled store.
+                let packed: bool = |selected_ir|::packed_memory(inst.opcode, inst.memory_width_bytes);
+                let right_reg: u8 = match packed {
+                    true -> scratch.result,
+                    false -> scratch.right
+                };
+                let fixed: bool = packed || inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER
                     || (is_x64 && |selected_ir|::word_division(inst.opcode));
                 let result_reg: u8 = match fixed {
                     true -> scratch.result,
@@ -7489,8 +7536,8 @@ machine emit_hosted_image(
                 };
                 let after_right: u64 = match spill_right {
                     true -> {
-                        inst.source_right_preg = scratch.right;
-                        emit_spill_load(text_store, prog.target_arch, scratch.right, inst.source_right_spill_slot, after_left, ws)
+                        inst.source_right_preg = right_reg;
+                        emit_spill_load(text_store, prog.target_arch, right_reg, inst.source_right_spill_slot, after_left, ws)
                     },
                     false -> after_left
                 };
