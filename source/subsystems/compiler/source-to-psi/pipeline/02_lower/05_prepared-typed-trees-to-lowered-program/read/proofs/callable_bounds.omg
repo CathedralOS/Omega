@@ -141,23 +141,24 @@ public machine bound(
     requires index > 0 && index <= tables.expressions.nodes.length
 {
     let generation: u32 = tables.text.sources[0].generation;
-    transition tables.expressions.nodes[index - 1] {
+    let slot: u64 = index - 1;
+    transition tables.expressions.nodes[slot] {
         |expressions|::ExpressionNode::Binary { expression } -> {
-            let subject: u64 = expression.left.arena_index as u64;
-            let endpoint: u64 = expression.right.arena_index as u64;
+            let subject: u64 = |expressions|::expression_slot(@tables.expressions, expression.left, generation);
+            let endpoint: u64 = |expressions|::expression_slot(@tables.expressions, expression.right, generation);
             let strict: bool = expression.operator in |expressions|::BinaryOperator::Less;
             let start: u64 = formal.source_span.span.start;
             let end: u64 = formal.source_span.span.end;
             transition {
                 width == 0 || width > 64 || expression.negation || (!strict && !(expression.operator in |expressions|::BinaryOperator::LessOrEqual)) ->
                     |ir|::CallableBound::Absent,
-                expression.left.generation != generation || expression.right.generation != generation || subject == 0 || subject >= index || subject > tables.expressions.nodes.length || endpoint == 0 || endpoint >= index || endpoint > tables.expressions.nodes.length ->
+                index > tables.expressions.count || subject >= slot || endpoint >= slot || subject >= tables.expressions.nodes.length || endpoint >= tables.expressions.nodes.length ->
                     |ir|::CallableBound::Absent,
                 formal.source_gen != generation || formal.kind != |names|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length ->
                     |ir|::CallableBound::Absent,
                 _ -> {
-                    let subject_node: |expressions|::ExpressionNode = tables.expressions.nodes[subject - 1];
-                    let endpoint_node: |expressions|::ExpressionNode = tables.expressions.nodes[endpoint - 1];
+                    let subject_node: |expressions|::ExpressionNode = tables.expressions.nodes[subject];
+                    let endpoint_node: |expressions|::ExpressionNode = tables.expressions.nodes[endpoint];
                     match (subject_node, endpoint_node) {
                         (|expressions|::ExpressionNode::Name { name, members, application }, |expressions|::ExpressionNode::Integer { value,.. }) -> {
                             let landing: |literals|::LandedIntegerType = value.landing.landed_type;

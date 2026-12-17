@@ -426,6 +426,20 @@ public data MatchSubjectCapture [copy] {
     subject: |rel|::PageHandle;
 }
 
+// Translate a handle on this syntax page to the zero-based slot shared
+// with expression side tables. The end of the node array is never a slot.
+public machine expression_slot(
+    table: @ExpressionTable,
+    handle: |rel|::PageHandle,
+    generation: u32
+) -> u64 {
+    let id: u64 = handle.arena_index as u64;
+    match generation != 0 && handle.generation == generation && id > 0 && id <= table.count && table.count <= table.nodes.length {
+        true -> id - 1,
+        false -> table.nodes.length
+    }
+}
+
 // Saved uses and pattern bindings name the same capture. Resolve the
 // capture and its original operand in the same expression generation.
 public machine captured_subject(
@@ -438,8 +452,7 @@ public machine captured_subject(
         false -> |rel|::PageHandle { .. },
         true -> {
             let original: |rel|::PageHandle = table.subjects[at - 1].subject;
-            let index: u64 = original.arena_index as u64;
-            match original.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+            match expression_slot(table, original, generation) < table.nodes.length {
                 true -> original,
                 false -> |rel|::PageHandle { .. }
             }

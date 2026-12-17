@@ -121,6 +121,11 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     };
     table.subject_count = 1;
     table.count = 2;
+    require_true(|values|::expression_slot(@table, capture, 7) == 0);
+    require_true(|values|::expression_slot(@table, operand, 7) == 1);
+    require_true(|values|::expression_slot(@table, operand, 8) == table.nodes.length);
+    require_true(|values|::expression_slot(@table, |rel|::PageHandle { generation: 7,.. }, 7) == table.nodes.length);
+    require_true(|values|::expression_slot(@table, |rel|::PageHandle { arena_index: 1,.. }, 0) == table.nodes.length);
     let read: |rel|::PageHandle = |values|::captured_subject(@table, capture, 7);
     require_true(read.arena_index == 2 && read.generation == 7);
     require_true(|values|::captured_subject(@table, capture, 8).arena_index == 0);
@@ -128,6 +133,7 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
     table.subjects[0].subject = operand;
     table.count = 1;
+    require_true(|values|::expression_slot(@table, operand, 7) == table.nodes.length);
     require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
     table.count = 2;
     table.subject_count = 0;

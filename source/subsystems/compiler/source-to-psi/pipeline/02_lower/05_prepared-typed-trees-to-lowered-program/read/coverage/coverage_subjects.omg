@@ -37,20 +37,19 @@ machine same_atom(
     left: |rel|::PageHandle,
     right: |rel|::PageHandle
 ) -> bool {
-    let a: u64 = left.arena_index as u64;
-    let b: u64 = right.arena_index as u64;
+    let a: u64 = |exprs|::expression_slot(table, left, left.generation);
+    let b: u64 = |exprs|::expression_slot(table, right, left.generation);
     transition {
-        left.generation == 0 || left.generation != right.generation || a == 0 || b == 0 || a > table.count || b > table.count -> false,
-        a > table.nodes.length || b > table.nodes.length || a > typed.expr_types.length || b > typed.expr_types.length -> false,
-        typed.expr_types[a - 1] != typed.expr_types[b - 1] -> false,
+        a >= table.nodes.length || b >= table.nodes.length || a >= typed.expr_types.length || b >= typed.expr_types.length -> false,
+        typed.expr_types[a] != typed.expr_types[b] -> false,
         _ -> {
-            let other: |exprs|::ExpressionNode = table.nodes[b - 1];
-            transition table.nodes[a - 1] {
+            let other: |exprs|::ExpressionNode = table.nodes[b];
+            transition table.nodes[a] {
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    transition other in |exprs|::ExpressionNode::Name && a <= resolved.expr_syms.length && b <= resolved.expr_syms.length {
+                    transition other in |exprs|::ExpressionNode::Name && a < resolved.expr_syms.length && b < resolved.expr_syms.length {
                         false -> false,
                         true -> {
-                            same_parameter(resolved, resolved.expr_syms[a - 1], resolved.expr_syms[b - 1])
+                            same_parameter(resolved, resolved.expr_syms[a], resolved.expr_syms[b])
                         }
                     }
                 },
@@ -78,19 +77,19 @@ machine same_path(
 ) -> bool
     terminates by fuel
 {
-    let a: u64 = left.arena_index as u64;
-    let b: u64 = right.arena_index as u64;
+    let a: u64 = |exprs|::expression_slot(table, left, left.generation);
+    let b: u64 = |exprs|::expression_slot(table, right, left.generation);
     transition {
-        fuel == 0 || left.generation == 0 || left.generation != right.generation || a == 0 || b == 0 || a > table.count || b > table.count -> false,
-        a > table.nodes.length || b > table.nodes.length || a > typed.member_fields.length || b > typed.member_fields.length -> false,
+        fuel == 0 -> false,
+        a >= table.nodes.length || b >= table.nodes.length || a >= typed.member_fields.length || b >= typed.member_fields.length -> false,
         _ -> {
-            let other: |exprs|::ExpressionNode = table.nodes[b - 1];
-            transition table.nodes[a - 1] {
+            let other: |exprs|::ExpressionNode = table.nodes[b];
+            transition table.nodes[a] {
                 |exprs|::ExpressionNode::Member { value } -> {
-                    let field: u32 = typed.member_fields[a - 1];
+                    let field: u32 = typed.member_fields[a];
                     transition other {
                         |exprs|::ExpressionNode::Member { value as member } -> {
-                            transition field != 0 && field == typed.member_fields[b - 1] {
+                            transition field != 0 && field == typed.member_fields[b] {
                                 true -> same_path(table, resolved, typed, value.receiver, member.receiver, fuel - 1),
                                 false -> false
                             }
@@ -132,30 +131,28 @@ public machine classify(
     typed: @|types|::TypedSyntaxSideTable,
     condition: |rel|::PageHandle
 ) -> Test {
-    let id: u64 = condition.arena_index as u64;
+    let slot: u64 = |exprs|::expression_slot(table, condition, condition.generation);
     let opaque: Test = Test { .. };
-    transition id > 0 && id <= table.nodes.length {
+    transition slot < table.nodes.length {
         false -> opaque,
         true -> {
-            transition table.nodes[id - 1] {
+            transition table.nodes[slot] {
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let equal: bool = expression.operator in |exprs|::BinaryOperator::Equal;
-                    let a: u64 = expression.left.arena_index as u64;
-                    let b: u64 = expression.right.arena_index as u64;
+                    let a: u64 = |exprs|::expression_slot(table, expression.left, condition.generation);
+                    let b: u64 = |exprs|::expression_slot(table, expression.right, condition.generation);
                     transition {
                         !equal && !(expression.operator in |exprs|::BinaryOperator::NotEqual) -> opaque,
-                        a == 0 || b == 0 || a > table.nodes.length || b > table.nodes.length || a > typed.expr_types.length || b > typed.expr_types.length ->
-                            opaque,
-                        expression.left.generation != condition.generation || expression.right.generation != condition.generation -> opaque,
+                        a >= table.nodes.length || b >= table.nodes.length || a >= typed.expr_types.length || b >= typed.expr_types.length -> opaque,
                         _ -> {
-                            let left: u32 = typed.expr_types[a - 1];
-                            let right: u32 = typed.expr_types[b - 1];
+                            let left: u32 = typed.expr_types[a];
+                            let right: u32 = typed.expr_types[b];
                             let candidate: Test = match {
                                 left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL && equal ->
-                                    match table.nodes[b - 1] {
+                                    match table.nodes[b] {
                                         |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.left, value),
                                         _ ->
-                                            match table.nodes[a - 1] {
+                                            match table.nodes[a] {
                                                 |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.right, value),
                                                 _ -> comparison(expression, equal)
                                             }
