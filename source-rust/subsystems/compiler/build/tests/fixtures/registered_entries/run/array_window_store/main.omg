@@ -1,0 +1,52 @@
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+machine put_bytes(
+    output: @mutable [u8]
+)
+    requires output.length >= 3u64
+{
+    let row: [u8; 2] = [23u8, 42u8];
+    let window: @mutable [u8; 2] = @mutable output[1u64..3u64] as @mutable [u8; 2];
+    $window = row;
+}
+
+machine write_pair(
+    target: @mutable [i16; 2]
+) {
+    $target = [513i16, -27i16];
+}
+
+machine put_samples(
+    samples: @mutable [i16]
+)
+    requires samples.length >= 3u64
+{
+    let tail: @mutable [i16; 2] = @mutable samples[1u64..3u64] as @mutable [i16; 2];
+    write_pair(tail);
+}
+
+public machine check_array_window_store()
+    satisfies Checks::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    put_bytes(@mutable bytes[1u64..4u64]);
+    mutable samples: [i16; 4] = [11i16, 12i16, 13i16, 14i16];
+    put_samples(@mutable samples[..]);
+    match bytes[0] == 1u8 && bytes[1] == 2u8 && bytes[2] == 23u8 && bytes[3] == 42u8 && bytes[4] == 5u8 && samples[0] == 11i16 && samples[1] == 513i16
+            && samples[2] == -27i16 && samples[3] == 14i16 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check_array_window_store();
+}

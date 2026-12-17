@@ -337,7 +337,7 @@ impl ElementView {
         Ok((position, suffix))
     }
 
-    fn whole_structural_backing(
+    pub(crate) fn whole_structural_backing(
         &self,
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     ) -> Result<Option<&TerminalStructuralValue>, TerminalInterpretError> {

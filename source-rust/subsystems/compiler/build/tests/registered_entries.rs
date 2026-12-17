@@ -38,6 +38,29 @@ fn a_stored_mutable_view_requires_matching_access_and_element_type() {
     }
 }
 
+const WINDOW_BUILD: &str =
+    include_str!("fixtures/registered_entries/run/array_window_store/build.omg");
+const WINDOW_PRODUCT: &str =
+    include_str!("fixtures/registered_entries/run/array_window_store/main.omg");
+
+#[test]
+fn replacing_an_array_parameter_writes_only_the_lent_elements() {
+    let rows = interpret(WINDOW_BUILD, WINDOW_PRODUCT).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("check_array_window_store")
+                && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn replacing_an_array_parameter_requires_matching_extent() {
+    let source = WINDOW_PRODUCT.replace("[513i16, -27i16]", "[513i16]");
+    let error = interpret(WINDOW_BUILD, &source).unwrap_err();
+    assert!(error.contains("TypeMismatch"), "{error}");
+}
+
 const FLOAT_BUILD: &str =
     include_str!("fixtures/registered_entries/run/float_conversions/build.omg");
 const FLOAT_PRODUCT: &str =
