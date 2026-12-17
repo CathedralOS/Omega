@@ -1,0 +1,1498 @@
+// 1:1 Omega port of cross-machine tail-chained loop fusion rules from:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/loop_fusion.rs`
+// (lines 2125-3050).
+//
+// Covers:
+// 1. Reachability & conservative address-taken analysis (`collect_reachable_and_address_taken`).
+// 2. No-op unit-returning machine recognition (`is_noop_return_unit_machine`).
+// 3. Single-loop machine recognition with leaf-copy trampoline & 4-block exit chain walk
+//    (`recognize_single_loop_machine`).
+// 4. Cross-machine tail-chain fusion legality, caller zero-start verification, aliasing checks,
+//    cross-loop memory dependence, SSA forwarding, backward dead pure-op elimination, and
+//    fresh value/operation ID allocation (`check_tail_chain_fusion_legality`).
+
+use loop_fusion.omg as lf;
+
+public const TC_EXIT_INVALID: u8 = 0u8;
+public const TC_EXIT_RETURN_UNIT: u8 = 1u8;
+public const TC_EXIT_TAIL_CALL: u8 = 2u8;
+
+public const TC_OK: u8 = 0u8;
+public const TC_ERR_ENTRY_OR_ADDR_TAKEN: u8 = 1u8;
+public const TC_ERR_NOT_TAIL_PAIR: u8 = 2u8;
+public const TC_ERR_L2_EXIT_OR_TYPE: u8 = 3u8;
+public const TC_ERR_CALLER_IV_NOT_ZERO: u8 = 4u8;
+public const TC_ERR_TAIL_ARGS_MISMATCH: u8 = 5u8;
+public const TC_ERR_STRUCT_ALIASING: u8 = 6u8;
+public const TC_ERR_SCALAR_MAP: u8 = 7u8;
+public const TC_ERR_MEMORY_DEPENDENCE: u8 = 8u8;
+
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 25u8;
+
+public data MachineGraphNode [copy] {
+    machine_id: u64;
+    has_select_machine: bool;
+    addr_targets_start: u64;
+    addr_targets_len: u64;
+    callees_start: u64;
+    callees_len: u64;
+}
+
+public data NoopMachineShape [copy] {
+    result_is_unit: bool;
+    scalar_param_count: u64;
+    struct_param_count: u64;
+    block_entry_claim_count: u64;
+    block_count: u64;
+    block0_op_count: u64;
+    block0_op0_is_clean_return_unit: bool;
+}
+
+public data ExitChainBlockRow [copy] {
+    block_id: u64;
+    pred_count: u64;
+    all_non_term_pure: bool;
+    term_is_clean_jump: bool;
+    jump_target: u64;
+    term_is_clean_return_unit: bool;
+    has_valid_single_tail_call: bool;
+    has_disallowed_op: bool;
+    tail_call_index: u64;
+    tail_callee_id: u64;
+}
+
+public data ExitChainOutcome [copy] {
+    kind: u8;
+    exit_block: u64;
+    call_index: u64;
+    callee_id: u64;
+}
+
+public data SingleLoopMachineCandidate [copy] {
+    result_is_unit: bool;
+    block_entry_claim_count: u64;
+    entry_block: u64;
+    entry_ops_all_pure: bool;
+    entry_jumps_cleanly: bool;
+    header_block: u64;
+    header_pred_count: u64;
+    header_pred0: u64;
+    header_pred1: u64;
+    header_ends_conditional: bool;
+    header_cond_val: u64;
+    when_true_retire_only: bool;
+    when_false_retire_only: bool;
+    when_true_target: u64;
+    when_false_target: u64;
+    uses_trampoline: bool;
+    trampoline_pred_is_only_header: bool;
+    trampoline_ops_all_empty_leaf_copy: bool;
+    trampoline_retire_only: bool;
+    trampoline_jump_target: u64;
+    body_ends_jump_to_header: bool;
+    body_retire_only: bool;
+}
+
+public data SingleLoopMachineSummary [copy] {
+    recognized: bool;
+    body_block: u64;
+    iv_param_idx: u64;
+    bound_param_idx: u64;
+    iv_header: u64;
+    iv_body: u64;
+    iv_next: u64;
+    iv_type: u32;
+    bound_header: u64;
+    exit_kind: u8;
+    exit_block: u64;
+    tail_call_index: u64;
+    tail_callee_id: u64;
+}
+
+public data CallSiteArgRow [copy] {
+    callee_id: u64;
+    iv_arg_is_zero_const: bool;
+}
+
+public data TailStructArgRow [copy] {
+    home_id: u64;
+    sub_path_empty: bool;
+}
+
+public data TailChainFusionOutcome [copy] {
+    status: u8;
+    forwarded_read_count: u64;
+    dead_pure_eliminated_count: u64;
+    skipped_b2_count: u64;
+    cloned_b2_count: u64;
+    next_val_id: u64;
+    next_op_id: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Reachability & conservative address-taken analysis (lines 2195-2236)
+// ---------------------------------------------------------------------------
+
+machine find_machine_index(
+    nodes: @[MachineGraphNode],
+    idx: u64,
+    machine_id: u64
+) -> u64
+    requires idx <= nodes.length
+    ensures result == |lf|::NO_VAL_ID || result < nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match nodes[idx].machine_id == machine_id {
+                true -> idx,
+                false -> find_machine_index(nodes, idx + 1u64, machine_id)
+            }
+    }
+}
+
+machine fill_bool_slice(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64,
+    val: bool
+)
+    requires count <= buf.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_bool_slice(buf, idx + 1u64, count, val)
+        }
+    }
+}
+
+machine mark_addr_targets(
+    nodes: @[MachineGraphNode],
+    targets: @[u64],
+    idx: u64,
+    end: u64,
+    addr_taken: @mutable [bool]
+)
+    requires nodes.length <= addr_taken.length
+    requires end <= targets.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> {},
+        true -> {
+            let m_idx: u64 = find_machine_index(nodes, 0u64, targets[idx]);
+            match m_idx != |lf|::NO_VAL_ID {
+                true -> {
+                    addr_taken[m_idx] = true;
+                },
+                false -> {}
+            };
+            mark_addr_targets(nodes, targets, idx + 1u64, end, addr_taken)
+        }
+    }
+}
+
+machine scan_address_taken(
+    nodes: @[MachineGraphNode],
+    addr_targets: @[u64],
+    idx: u64,
+    addr_taken: @mutable [bool]
+)
+    requires nodes.length <= addr_taken.length
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> {},
+        true -> {
+            let n: MachineGraphNode = nodes[idx];
+            match n.has_select_machine {
+                true -> fill_bool_slice(addr_taken, 0u64, nodes.length, true),
+                false -> {
+                    match n.addr_targets_start <= addr_targets.length && n.addr_targets_len <= addr_targets.length - n.addr_targets_start {
+                        true -> mark_addr_targets(nodes, addr_targets, n.addr_targets_start, n.addr_targets_start + n.addr_targets_len, addr_taken),
+                        false -> {}
+                    };
+                    scan_address_taken(nodes, addr_targets, idx + 1u64, addr_taken)
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_callees(
+    nodes: @[MachineGraphNode],
+    callees: @[u64],
+    idx: u64,
+    end: u64,
+    reachable: @mutable [bool],
+    queue: @mutable [u64],
+    q_tail: u64
+) -> u64
+    requires nodes.length <= reachable.length
+    requires end <= callees.length
+    requires idx <= end
+    requires q_tail <= queue.length
+    ensures result <= queue.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> q_tail,
+        true -> {
+            let c_idx: u64 = find_machine_index(nodes, 0u64, callees[idx]);
+            match c_idx != |lf|::NO_VAL_ID && !reachable[c_idx] && q_tail < queue.length {
+                true -> {
+                    reachable[c_idx] = true;
+                    queue[q_tail] = c_idx;
+                    enqueue_callees(nodes, callees, idx + 1u64, end, reachable, queue, q_tail + 1u64)
+                },
+                false -> enqueue_callees(nodes, callees, idx + 1u64, end, reachable, queue, q_tail)
+            }
+        }
+    }
+}
+
+machine bfs_reachable(
+    nodes: @[MachineGraphNode],
+    callees: @[u64],
+    reachable: @mutable [bool],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: u64,
+    fuel: u64
+)
+    requires nodes.length <= reachable.length
+    requires q_tail <= queue.length
+    requires q_head <= q_tail
+    terminates by fuel
+{
+    match q_head < q_tail && fuel > 0u64 {
+        false -> {},
+        true -> {
+            let cur_idx: u64 = queue[q_head];
+            let next_tail: u64 = match cur_idx < nodes.length {
+                false -> q_tail,
+                true -> {
+                    let n: MachineGraphNode = nodes[cur_idx];
+                    match n.callees_start <= callees.length && n.callees_len <= callees.length - n.callees_start {
+                        false -> q_tail,
+                        true -> enqueue_callees(nodes, callees, n.callees_start, n.callees_start + n.callees_len, reachable, queue, q_tail)
+                    }
+                }
+            };
+            match q_head + 1u64 <= next_tail {
+                true -> bfs_reachable(nodes, callees, reachable, queue, q_head + 1u64, next_tail, fuel - 1u64),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine collect_reachable_and_address_taken(
+    nodes: @[MachineGraphNode],
+    addr_targets: @[u64],
+    callees: @[u64],
+    entry_machine_id: u64,
+    reachable_out: @mutable [bool],
+    address_taken_out: @mutable [bool]
+) -> bool {
+    match nodes.length > reachable_out.length || nodes.length > address_taken_out.length || nodes.length > 256u64 {
+        true -> false,
+        false -> {
+            fill_bool_slice(reachable_out, 0u64, nodes.length, false);
+            fill_bool_slice(address_taken_out, 0u64, nodes.length, false);
+            scan_address_taken(nodes, addr_targets, 0u64, address_taken_out);
+            let entry_idx: u64 = find_machine_index(nodes, 0u64, entry_machine_id);
+            match entry_idx != |lf|::NO_VAL_ID {
+                true -> {
+                    mutable queue: [u64; 256];
+                    reachable_out[entry_idx] = true;
+                    queue[0u64] = entry_idx;
+                    bfs_reachable(nodes, callees, reachable_out, @mutable queue[..], 0u64, 1u64, nodes.length);
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. No-op unit-returning machine check (lines 2585-2596)
+// ---------------------------------------------------------------------------
+
+public machine is_noop_return_unit_machine(
+    shape: NoopMachineShape
+) -> bool {
+    shape.result_is_unit && shape.scalar_param_count == 0u64 && shape.struct_param_count == 0u64 && shape.block_entry_claim_count == 0u64 && shape.block_count == 1u64
+        && shape.block0_op_count == 1u64 && shape.block0_op0_is_clean_return_unit
+}
+
+// ---------------------------------------------------------------------------
+// 3. Single-loop machine recognition (lines 2238-2583)
+// ---------------------------------------------------------------------------
+
+machine find_exit_block_row(
+    rows: @[ExitChainBlockRow],
+    idx: u64,
+    block_id: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result == |lf|::NO_VAL_ID || result < rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match rows[idx].block_id == block_id {
+                true -> idx,
+                false -> find_exit_block_row(rows, idx + 1u64, block_id)
+            }
+    }
+}
+
+public machine walk_machine_exit_chain(
+    rows: @[ExitChainBlockRow],
+    cur_block: u64,
+    entry_block: u64,
+    header_block: u64,
+    body_block: u64,
+    steps: u64
+) -> ExitChainOutcome
+    terminates by steps
+{
+    match steps == 0u64 || cur_block == entry_block || cur_block == header_block || cur_block == body_block {
+        true -> ExitChainOutcome {
+                kind: TC_EXIT_INVALID,
+                exit_block: |lf|::NO_BLOCK_ID,
+                call_index: 0u64,
+                callee_id: |lf|::NO_VAL_ID
+            },
+        false -> {
+            let r_idx: u64 = find_exit_block_row(rows, 0u64, cur_block);
+            match r_idx == |lf|::NO_VAL_ID {
+                true -> ExitChainOutcome {
+                        kind: TC_EXIT_INVALID,
+                        exit_block: |lf|::NO_BLOCK_ID,
+                        call_index: 0u64,
+                        callee_id: |lf|::NO_VAL_ID
+                    },
+                false -> {
+                    let blk: ExitChainBlockRow = rows[r_idx];
+                    match blk.pred_count != 1u64 {
+                        true -> ExitChainOutcome {
+                                kind: TC_EXIT_INVALID,
+                                exit_block: |lf|::NO_BLOCK_ID,
+                                call_index: 0u64,
+                                callee_id: |lf|::NO_VAL_ID
+                            },
+                        false ->
+                            match {
+                                blk.term_is_clean_jump && blk.all_non_term_pure ->
+                                    walk_machine_exit_chain(rows, blk.jump_target, entry_block, header_block, body_block, steps - 1u64),
+                                blk.term_is_clean_return_unit && !blk.has_disallowed_op ->
+                                    match blk.has_valid_single_tail_call {
+                                        true ->
+                                            ExitChainOutcome {
+                                                kind: TC_EXIT_TAIL_CALL,
+                                                exit_block: blk.block_id,
+                                                call_index: blk.tail_call_index,
+                                                callee_id: blk.tail_callee_id
+                                            },
+                                        false ->
+                                            ExitChainOutcome {
+                                                kind: TC_EXIT_RETURN_UNIT,
+                                                exit_block: blk.block_id,
+                                                call_index: 0u64,
+                                                callee_id: |lf|::NO_VAL_ID
+                                            }
+                                    },
+                                _ -> ExitChainOutcome {
+                                        kind: TC_EXIT_INVALID,
+                                        exit_block: |lf|::NO_BLOCK_ID,
+                                        call_index: 0u64,
+                                        callee_id: |lf|::NO_VAL_ID
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine tc_lookup_pair(
+    pairs: @[|lf|::BindingPair],
+    idx: u64,
+    key: u64
+) -> u64
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match pairs[idx].param_id == key {
+                true -> pairs[idx].arg_id,
+                false -> tc_lookup_pair(pairs, idx + 1u64, key)
+            }
+    }
+}
+
+machine tc_find_param_by_arg(
+    pairs: @[|lf|::BindingPair],
+    idx: u64,
+    arg: u64
+) -> u64
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match pairs[idx].arg_id == arg {
+                true -> pairs[idx].param_id,
+                false -> tc_find_param_by_arg(pairs, idx + 1u64, arg)
+            }
+    }
+}
+
+machine tc_find_u64_pos(
+    arr: @[u64],
+    idx: u64,
+    val: u64
+) -> u64
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx < arr.length {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match arr[idx] == val {
+                true -> idx,
+                false -> tc_find_u64_pos(arr, idx + 1u64, val)
+            }
+    }
+}
+
+data TcHeaderScan [copy] {
+    all_pure: bool;
+    found_cond: bool;
+    iv_header: u64;
+    bound_header: u64;
+}
+
+machine tc_scan_header(
+    ops: @[|lf|::LoopOpRow],
+    idx: u64,
+    cond_val: u64,
+    found: bool,
+    iv_h: u64,
+    bound_h: u64
+) -> TcHeaderScan
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> TcHeaderScan {
+                all_pure: true,
+                found_cond: found,
+                iv_header: iv_h,
+                bound_header: bound_h
+            },
+        true -> {
+            let op: |lf|::LoopOpRow = ops[idx];
+            match !|lf|::is_pure_header_op_kind(op.kind) {
+                true -> TcHeaderScan {
+                        all_pure: false,
+                        found_cond: false,
+                        iv_header: |lf|::NO_VAL_ID,
+                        bound_header: |lf|::NO_VAL_ID
+                    },
+                false ->
+                    match op.kind == |lf|::OP_INTEGER_LESS_THAN && op.result_val == cond_val {
+                        true -> tc_scan_header(ops, idx + 1u64, cond_val, true, op.left_val, op.right_val),
+                        false -> tc_scan_header(ops, idx + 1u64, cond_val, found, iv_h, bound_h)
+                    }
+            }
+        }
+    }
+}
+
+machine tc_all_body_ops_allowed(
+    body_ops: @[|lf|::LoopOpRow],
+    idx: u64
+) -> bool
+    requires idx <= body_ops.length
+    terminates by body_ops.length - idx
+{
+    match idx < body_ops.length {
+        false -> true,
+        true -> {
+            let op: |lf|::LoopOpRow = body_ops[idx];
+            let ok: bool = (op.kind == OP_STRUCTURAL_LEAF_COPY && op.extra_sub_empty) || |lf|::is_allowed_body_op(op);
+            match ok {
+                false -> false,
+                true -> tc_all_body_ops_allowed(body_ops, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine tc_is_one_const(
+    consts: @[|lf|::IntConstRow],
+    idx: u64,
+    val_id: u64
+) -> bool
+    requires idx <= consts.length
+    terminates by consts.length - idx
+{
+    match idx < consts.length {
+        false -> false,
+        true ->
+            match consts[idx].val_id == val_id {
+                true -> consts[idx].bits == 1u64,
+                false -> tc_is_one_const(consts, idx + 1u64, val_id)
+            }
+    }
+}
+
+machine tc_is_zero_const(
+    consts: @[|lf|::IntConstRow],
+    idx: u64,
+    val_id: u64
+) -> bool
+    requires idx <= consts.length
+    terminates by consts.length - idx
+{
+    match idx < consts.length {
+        false -> false,
+        true ->
+            match consts[idx].val_id == val_id {
+                true -> consts[idx].bits == 0u64,
+                false -> tc_is_zero_const(consts, idx + 1u64, val_id)
+            }
+    }
+}
+
+machine tc_find_iv_inc(
+    body_ops: @[|lf|::LoopOpRow],
+    idx: u64,
+    iv_next: u64,
+    iv_type: u32,
+    iv_header: u64,
+    iv_body: u64,
+    consts: @[|lf|::IntConstRow]
+) -> bool
+    requires idx <= body_ops.length
+    terminates by body_ops.length - idx
+{
+    match idx < body_ops.length {
+        false -> false,
+        true -> {
+            let op: |lf|::LoopOpRow = body_ops[idx];
+            let l_iv: bool = op.left_val == iv_body || op.left_val == iv_header;
+            let r_iv: bool = op.right_val == iv_body || op.right_val == iv_header;
+            let hit: bool = op.kind == |lf|::OP_INTEGER_ARITHMETIC && op.arith_op == |lf|::ARITH_OP_ADD && op.result_val == iv_next && op.result_scalar_type == iv_type
+                && ((l_iv && tc_is_one_const(consts, 0u64, op.right_val)) || (r_iv && tc_is_one_const(consts, 0u64, op.left_val)));
+            match hit {
+                true -> true,
+                false -> tc_find_iv_inc(body_ops, idx + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
+            }
+        }
+    }
+}
+
+machine tc_check_header_scalar_params(
+    header_params: @[|lf|::ScalarParamRow],
+    idx: u64,
+    func_scalar_params: @[u64],
+    iv_header: u64,
+    entry_scalar_b: @[|lf|::BindingPair],
+    h_to_b_scalar_b: @[|lf|::BindingPair],
+    back_scalar_b: @[|lf|::BindingPair]
+) -> bool
+    requires idx <= header_params.length
+    terminates by header_params.length - idx
+{
+    match idx < header_params.length {
+        false -> true,
+        true -> {
+            let pv: u64 = header_params[idx].val_id;
+            let entry_arg: u64 = tc_lookup_pair(entry_scalar_b, 0u64, pv);
+            let f_idx: u64 = match entry_arg != |lf|::NO_VAL_ID {
+                true -> tc_find_u64_pos(func_scalar_params, 0u64, entry_arg),
+                false -> |lf|::NO_VAL_ID
+            };
+            match f_idx == |lf|::NO_VAL_ID {
+                true -> false,
+                false ->
+                    match pv == iv_header {
+                        true ->
+                            tc_check_header_scalar_params(
+                                header_params,
+                                idx + 1u64,
+                                func_scalar_params,
+                                iv_header,
+                                entry_scalar_b,
+                                h_to_b_scalar_b,
+                                back_scalar_b
+                            ),
+                        false -> {
+                            let back_arg: u64 = tc_lookup_pair(back_scalar_b, 0u64, pv);
+                            match back_arg == |lf|::NO_VAL_ID {
+                                true -> false,
+                                false -> {
+                                    let body_arg: u64 = tc_lookup_pair(h_to_b_scalar_b, 0u64, back_arg);
+                                    let resolved: u64 = match body_arg != |lf|::NO_VAL_ID {
+                                        true -> body_arg,
+                                        false -> back_arg
+                                    };
+                                    match resolved == pv {
+                                        false -> false,
+                                        true ->
+                                            tc_check_header_scalar_params(
+                                                header_params,
+                                                idx + 1u64,
+                                                func_scalar_params,
+                                                iv_header,
+                                                entry_scalar_b,
+                                                h_to_b_scalar_b,
+                                                back_scalar_b
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine tc_find_iv_param_info(
+    header_params: @[|lf|::ScalarParamRow],
+    idx: u64,
+    iv_header: u64
+) -> u32
+    requires idx <= header_params.length
+    terminates by header_params.length - idx
+{
+    match idx < header_params.length {
+        false -> |lf|::NO_SCALAR_TYPE,
+        true ->
+            match header_params[idx].val_id == iv_header && header_params[idx].is_integer {
+                true -> header_params[idx].iv_type,
+                false -> tc_find_iv_param_info(header_params, idx + 1u64, iv_header)
+            }
+    }
+}
+
+machine tc_check_header_homes_invariant(
+    header_homes: @[u64],
+    idx: u64,
+    home_to_sidx: @[|lf|::BindingPair],
+    back_home_b: @[|lf|::BindingPair]
+) -> bool
+    requires idx <= header_homes.length
+    terminates by header_homes.length - idx
+{
+    match idx < header_homes.length {
+        false -> true,
+        true -> {
+            let hp: u64 = header_homes[idx];
+            let back_h: u64 = tc_lookup_pair(back_home_b, 0u64, hp);
+            let hp_sidx: u64 = tc_lookup_pair(home_to_sidx, 0u64, hp);
+            let back_sidx: u64 = match back_h != |lf|::NO_VAL_ID {
+                true -> tc_lookup_pair(home_to_sidx, 0u64, back_h),
+                false -> |lf|::NO_VAL_ID
+            };
+            match hp_sidx != |lf|::NO_VAL_ID && hp_sidx == back_sidx {
+                false -> false,
+                true -> tc_check_header_homes_invariant(header_homes, idx + 1u64, home_to_sidx, back_home_b)
+            }
+        }
+    }
+}
+
+machine unrecognized_single_loop(
+) -> SingleLoopMachineSummary {
+    SingleLoopMachineSummary {
+        recognized: false,
+        body_block: |lf|::NO_BLOCK_ID,
+        iv_param_idx: 0u64,
+        bound_param_idx: 0u64,
+        iv_header: |lf|::NO_VAL_ID,
+        iv_body: |lf|::NO_VAL_ID,
+        iv_next: |lf|::NO_VAL_ID,
+        iv_type: 0u32,
+        bound_header: |lf|::NO_VAL_ID,
+        exit_kind: TC_EXIT_INVALID,
+        exit_block: |lf|::NO_BLOCK_ID,
+        tail_call_index: 0u64,
+        tail_callee_id: |lf|::NO_VAL_ID
+    }
+}
+
+public machine recognize_single_loop_machine(
+    cand: SingleLoopMachineCandidate,
+    func_scalar_params: @[u64],
+    header_params: @[|lf|::ScalarParamRow],
+    header_homes: @[u64],
+    header_ops: @[|lf|::LoopOpRow],
+    body_ops: @[|lf|::LoopOpRow],
+    entry_scalar_b: @[|lf|::BindingPair],
+    h_to_b_scalar_b: @[|lf|::BindingPair],
+    back_scalar_b: @[|lf|::BindingPair],
+    home_to_sidx: @[|lf|::BindingPair],
+    back_home_b: @[|lf|::BindingPair],
+    consts: @[|lf|::IntConstRow],
+    exit_blocks: @[ExitChainBlockRow]
+) -> SingleLoopMachineSummary {
+    let body_block: u64 = match cand.uses_trampoline {
+        true -> cand.trampoline_jump_target,
+        false -> cand.when_true_target
+    };
+    let tramp_ok: bool = match cand.uses_trampoline {
+        false -> true,
+        true ->
+            cand.trampoline_pred_is_only_header && cand.trampoline_ops_all_empty_leaf_copy && cand.trampoline_retire_only && cand.trampoline_jump_target != cand.header_block
+    };
+    let body_is_pred: bool = cand.header_pred0 == body_block || cand.header_pred1 == body_block;
+    let cfg_ok: bool = cand.result_is_unit && cand.block_entry_claim_count == 0u64 && cand.entry_ops_all_pure && cand.entry_jumps_cleanly && cand.header_block != cand.entry_block
+        && cand.header_pred_count == 2u64 && cand.header_ends_conditional && cand.when_true_retire_only && cand.when_false_retire_only && tramp_ok
+        && body_is_pred && body_block != cand.entry_block && body_block != cand.header_block && cand.body_ends_jump_to_header && cand.body_retire_only;
+    match !cfg_ok {
+        true -> unrecognized_single_loop(),
+        false -> {
+            let hscan: TcHeaderScan = tc_scan_header(header_ops, 0u64, cand.header_cond_val, false, |lf|::NO_VAL_ID, |lf|::NO_VAL_ID);
+            let iv_type: u32 = match hscan.found_cond {
+                true -> tc_find_iv_param_info(header_params, 0u64, hscan.iv_header),
+                false -> |lf|::NO_SCALAR_TYPE
+            };
+            match !hscan.all_pure || !hscan.found_cond || iv_type == |lf|::NO_SCALAR_TYPE || !tc_all_body_ops_allowed(body_ops, 0u64) {
+                true -> unrecognized_single_loop(),
+                false -> {
+                    let iv_entry_arg: u64 = tc_lookup_pair(entry_scalar_b, 0u64, hscan.iv_header);
+                    let bound_entry_arg: u64 = tc_lookup_pair(entry_scalar_b, 0u64, hscan.bound_header);
+                    let iv_pidx: u64 = match iv_entry_arg != |lf|::NO_VAL_ID {
+                        true -> tc_find_u64_pos(func_scalar_params, 0u64, iv_entry_arg),
+                        false -> |lf|::NO_VAL_ID
+                    };
+                    let bound_pidx: u64 = match bound_entry_arg != |lf|::NO_VAL_ID {
+                        true -> tc_find_u64_pos(func_scalar_params, 0u64, bound_entry_arg),
+                        false -> |lf|::NO_VAL_ID
+                    };
+                    let iv_next: u64 = tc_lookup_pair(back_scalar_b, 0u64, hscan.iv_header);
+                    let body_iv_p: u64 = tc_find_param_by_arg(h_to_b_scalar_b, 0u64, hscan.iv_header);
+                    let iv_body: u64 = match body_iv_p != |lf|::NO_VAL_ID {
+                        true -> body_iv_p,
+                        false -> hscan.iv_header
+                    };
+                    let params_ok: bool = iv_pidx != |lf|::NO_VAL_ID && bound_pidx != |lf|::NO_VAL_ID && iv_next != |lf|::NO_VAL_ID && tc_find_iv_inc(
+                        body_ops,
+                        0u64,
+                        iv_next,
+                        iv_type,
+                        hscan.iv_header,
+                        iv_body,
+                        consts
+                    ) && tc_check_header_scalar_params(header_params, 0u64, func_scalar_params, hscan.iv_header, entry_scalar_b, h_to_b_scalar_b, back_scalar_b)
+                        && tc_check_header_homes_invariant(header_homes, 0u64, home_to_sidx, back_home_b);
+                    match !params_ok {
+                        true -> unrecognized_single_loop(),
+                        false -> {
+                            let exit_res: ExitChainOutcome = walk_machine_exit_chain(
+                                exit_blocks,
+                                cand.when_false_target,
+                                cand.entry_block,
+                                cand.header_block,
+                                body_block,
+                                4u64
+                            );
+                            match exit_res.kind == TC_EXIT_INVALID {
+                                true -> unrecognized_single_loop(),
+                                false ->
+                                    SingleLoopMachineSummary {
+                                        recognized: true,
+                                        body_block: body_block,
+                                        iv_param_idx: iv_pidx,
+                                        bound_param_idx: bound_pidx,
+                                        iv_header: hscan.iv_header,
+                                        iv_body: iv_body,
+                                        iv_next: iv_next,
+                                        iv_type: iv_type,
+                                        bound_header: hscan.bound_header,
+                                        exit_kind: exit_res.kind,
+                                        exit_block: exit_res.exit_block,
+                                        tail_call_index: exit_res.call_index,
+                                        tail_callee_id: exit_res.callee_id
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Tail-chain fusion legality, SSA forwarding & backward DCE (lines 2598-2959)
+// ---------------------------------------------------------------------------
+
+machine all_callers_start_iv_zero(
+    call_sites: @[CallSiteArgRow],
+    idx: u64,
+    m1_id: u64,
+    saw_any: bool
+) -> bool
+    requires idx <= call_sites.length
+    terminates by call_sites.length - idx
+{
+    match idx < call_sites.length {
+        false -> saw_any,
+        true -> {
+            let cs: CallSiteArgRow = call_sites[idx];
+            match cs.callee_id != m1_id {
+                true -> all_callers_start_iv_zero(call_sites, idx + 1u64, m1_id, saw_any),
+                false ->
+                    match cs.iv_arg_is_zero_const {
+                        false -> false,
+                        true -> all_callers_start_iv_zero(call_sites, idx + 1u64, m1_id, true)
+                    }
+            }
+        }
+    }
+}
+
+machine map_f2_struct_args(
+    args: @[TailStructArgRow],
+    idx: u64,
+    l1_home_to_sidx: @[|lf|::BindingPair],
+    f2_sidx_to_f1_sidx: @mutable [u64],
+    used_f1_sidx: @mutable [bool]
+) -> bool
+    requires idx <= args.length
+    requires args.length <= f2_sidx_to_f1_sidx.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> true,
+        true -> {
+            let a: TailStructArgRow = args[idx];
+            match !a.sub_path_empty {
+                true -> false,
+                false -> {
+                    let f1_sidx: u64 = tc_lookup_pair(l1_home_to_sidx, 0u64, a.home_id);
+                    match f1_sidx == |lf|::NO_VAL_ID || f1_sidx >= used_f1_sidx.length {
+                        true -> false,
+                        false ->
+                            match used_f1_sidx[f1_sidx] {
+                                true -> false,
+                                false -> {
+                                    used_f1_sidx[f1_sidx] = true;
+                                    f2_sidx_to_f1_sidx[idx] = f1_sidx;
+                                    map_f2_struct_args(args, idx + 1u64, l1_home_to_sidx, f2_sidx_to_f1_sidx, used_f1_sidx)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_f2_scalar_args_map(
+    call_args: @[u64],
+    idx: u64,
+    l2_iv_pidx: u64,
+    l2_param_idx_to_bval: @[|lf|::BindingPair],
+    l1_header_val_to_pidx: @[|lf|::BindingPair],
+    l1_param_idx_to_bval: @[|lf|::BindingPair]
+) -> bool
+    requires idx <= call_args.length
+    terminates by call_args.length - idx
+{
+    match idx < call_args.length {
+        false -> true,
+        true -> {
+            let f2_bval: u64 = tc_lookup_pair(l2_param_idx_to_bval, 0u64, idx);
+            match f2_bval == |lf|::NO_VAL_ID || idx == l2_iv_pidx {
+                true -> verify_f2_scalar_args_map(call_args, idx + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval),
+                false -> {
+                    let f1_pidx: u64 = tc_lookup_pair(l1_header_val_to_pidx, 0u64, call_args[idx]);
+                    let f1_bval: u64 = match f1_pidx != |lf|::NO_VAL_ID {
+                        true -> tc_lookup_pair(l1_param_idx_to_bval, 0u64, f1_pidx),
+                        false -> |lf|::NO_VAL_ID
+                    };
+                    match f1_bval == |lf|::NO_VAL_ID {
+                        true -> false,
+                        false -> verify_f2_scalar_args_map(call_args, idx + 1u64, l2_iv_pidx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data TcHomeRow [copy] {
+    root_home: u64;
+    flags: u8;
+    has_iv_write: bool;
+    written_val: u64;
+    written_type: u32;
+}
+
+machine tc_find_home_slot(
+    table: @[TcHomeRow],
+    len: u64,
+    idx: u64,
+    root_home: u64
+) -> u64
+    requires len <= table.length
+    requires idx <= len
+    ensures result == |lf|::NO_VAL_ID || result < len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> |lf|::NO_VAL_ID,
+        true ->
+            match table[idx].root_home == root_home {
+                true -> idx,
+                false -> tc_find_home_slot(table, len, idx + 1u64, root_home)
+            }
+    }
+}
+
+machine tc_resolve_f1_home(
+    home_id: u64,
+    l1_home_to_sidx: @[|lf|::BindingPair],
+    f1_struct_params: @[u64]
+) -> u64 {
+    let sidx: u64 = tc_lookup_pair(l1_home_to_sidx, 0u64, home_id);
+    match sidx != |lf|::NO_VAL_ID && sidx < f1_struct_params.length {
+        true -> f1_struct_params[sidx],
+        false -> home_id
+    }
+}
+
+machine tc_resolve_f2_home(
+    home_id: u64,
+    l2_home_to_sidx: @[|lf|::BindingPair],
+    f2_sidx_to_f1_sidx: @[u64],
+    f2_struct_count: u64,
+    f1_struct_params: @[u64]
+) -> u64
+    requires f2_struct_count <= f2_sidx_to_f1_sidx.length
+{
+    let f2_sidx: u64 = tc_lookup_pair(l2_home_to_sidx, 0u64, home_id);
+    match f2_sidx != |lf|::NO_VAL_ID && f2_sidx < f2_struct_count {
+        false -> home_id,
+        true -> {
+            let f1_sidx: u64 = f2_sidx_to_f1_sidx[f2_sidx];
+            match f1_sidx < f1_struct_params.length {
+                true -> f1_struct_params[f1_sidx],
+                false -> home_id
+            }
+        }
+    }
+}
+
+data TcB1Scan [copy] {
+    ok: bool;
+    table_len: u64;
+}
+
+machine tc_scan_f1_body(
+    ops: @[|lf|::LoopOpRow],
+    idx: u64,
+    l1: SingleLoopMachineSummary,
+    l1_home_to_sidx: @[|lf|::BindingPair],
+    f1_struct_params: @[u64],
+    table: @mutable [TcHomeRow],
+    table_len: u64
+) -> TcB1Scan
+    requires idx <= ops.length
+    requires table_len <= table.length
+    ensures result.table_len <= table.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> TcB1Scan { ok: true, table_len: table_len },
+        true -> {
+            let op: |lf|::LoopOpRow = ops[idx];
+            match op.kind == OP_STRUCTURAL_LEAF_COPY {
+                true -> tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
+                false -> {
+                    let root_h: u64 = tc_resolve_f1_home(op.mem_home, l1_home_to_sidx, f1_struct_params);
+                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(op, l1.iv_header, l1.iv_body, root_h);
+                    match {
+                        ma.status == |lf|::MEM_ACCESS_DISALLOWED -> TcB1Scan { ok: false, table_len: table_len },
+                        ma.status == |lf|::MEM_ACCESS_NONE -> tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len),
+                        _ -> {
+                            let bits: u8 = |lf|::loop1_access_flag_bits(ma.index_kind, ma.access_kind);
+                            let slot: u64 = tc_find_home_slot(@table[..], table_len, 0u64, ma.root_home);
+                            let is_iv_wr: bool = ma.access_kind == |lf|::ACCESS_KIND_WRITE && ma.index_kind == |lf|::INDEX_KIND_IV && op.mem_written_val != |lf|::NO_VAL_ID;
+                            let is_other_wr: bool = ma.access_kind == |lf|::ACCESS_KIND_WRITE && !is_iv_wr;
+                            match slot != |lf|::NO_VAL_ID {
+                                true -> {
+                                    let prev: TcHomeRow = table[slot];
+                                    table[slot] = TcHomeRow {
+                                        root_home: prev.root_home,
+                                        flags: prev.flags | bits,
+                                        has_iv_write: match {
+                                            is_iv_wr -> true,
+                                            is_other_wr -> false,
+                                            _ -> prev.has_iv_write
+                                        },
+                                        written_val: match is_iv_wr {
+                                            true -> op.mem_written_val,
+                                            false -> prev.written_val
+                                        },
+                                        written_type: match is_iv_wr {
+                                            true -> op.mem_written_type,
+                                            false -> prev.written_type
+                                        }
+                                    };
+                                    tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len)
+                                },
+                                false ->
+                                    match table_len < table.length {
+                                        false -> TcB1Scan { ok: false, table_len: table_len },
+                                        true -> {
+                                            table[table_len] = TcHomeRow {
+                                                root_home: ma.root_home,
+                                                flags: bits,
+                                                has_iv_write: is_iv_wr,
+                                                written_val: op.mem_written_val,
+                                                written_type: op.mem_written_type
+                                            };
+                                            tc_scan_f1_body(ops, idx + 1u64, l1, l1_home_to_sidx, f1_struct_params, table, table_len + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data TcB2ForwardScan [copy] {
+    ok: bool;
+    forwarded_count: u64;
+    initial_skip_count: u64;
+}
+
+machine tc_scan_f2_body_dep_and_forward(
+    ops: @[|lf|::LoopOpRow],
+    idx: u64,
+    l2: SingleLoopMachineSummary,
+    l2_home_to_sidx: @[|lf|::BindingPair],
+    f2_sidx_to_f1_sidx: @[u64],
+    f2_struct_count: u64,
+    f1_struct_params: @[u64],
+    table: @mutable [TcHomeRow],
+    table_len: u64,
+    skip_flags: @mutable [bool],
+    fwd_count: u64,
+    skip_count: u64
+) -> TcB2ForwardScan
+    requires idx <= ops.length
+    requires ops.length <= skip_flags.length
+    requires f2_struct_count <= f2_sidx_to_f1_sidx.length
+    requires table_len <= table.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> TcB2ForwardScan {
+                ok: true,
+                forwarded_count: fwd_count,
+                initial_skip_count: skip_count
+            },
+        true -> {
+            let op: |lf|::LoopOpRow = ops[idx];
+            match op.kind == OP_STRUCTURAL_LEAF_COPY || op.result_val == l2.iv_next {
+                true -> {
+                    skip_flags[idx] = true;
+                    tc_scan_f2_body_dep_and_forward(
+                        ops,
+                        idx + 1u64,
+                        l2,
+                        l2_home_to_sidx,
+                        f2_sidx_to_f1_sidx,
+                        f2_struct_count,
+                        f1_struct_params,
+                        table,
+                        table_len,
+                        skip_flags,
+                        fwd_count,
+                        skip_count +% 1u64
+                    )
+                },
+                false -> {
+                    let root_h: u64 = tc_resolve_f2_home(op.mem_home, l2_home_to_sidx, f2_sidx_to_f1_sidx, f2_struct_count, f1_struct_params);
+                    let ma: |lf|::MemoryAccessOutcome = |lf|::classify_memory_access_op(op, l2.iv_header, l2.iv_body, root_h);
+                    match ma.status == |lf|::MEM_ACCESS_DISALLOWED {
+                        true -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
+                        false -> {
+                            let slot: u64 = match ma.status == |lf|::MEM_ACCESS_OK {
+                                true -> tc_find_home_slot(@table[..], table_len, 0u64, ma.root_home),
+                                false -> |lf|::NO_VAL_ID
+                            };
+                            let has_e: bool = slot != |lf|::NO_VAL_ID;
+                            let flg: u8 = match slot != |lf|::NO_VAL_ID {
+                                true -> table[slot].flags,
+                                false -> 0u8
+                            };
+                            match ma.status == |lf|::MEM_ACCESS_OK && |lf|::loop2_flags_have_dependence_conflict(flg, has_e, ma.index_kind, ma.access_kind) {
+                                true -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
+                                false -> {
+                                    let can_fwd: bool = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
+                                        && slot != |lf|::NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != |lf|::NO_SCALAR_TYPE
+                                        && op.result_val != |lf|::NO_VAL_ID && table[slot].written_type == op.result_scalar_type;
+                                    match can_fwd {
+                                        true -> {
+                                            skip_flags[idx] = true;
+                                            tc_scan_f2_body_dep_and_forward(
+                                                ops,
+                                                idx + 1u64,
+                                                l2,
+                                                l2_home_to_sidx,
+                                                f2_sidx_to_f1_sidx,
+                                                f2_struct_count,
+                                                f1_struct_params,
+                                                table,
+                                                table_len,
+                                                skip_flags,
+                                                fwd_count +% 1u64,
+                                                skip_count +% 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            match ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_WRITE && slot != |lf|::NO_VAL_ID {
+                                                true -> {
+                                                    let prev: TcHomeRow = table[slot];
+                                                    table[slot] = TcHomeRow {
+                                                        root_home: prev.root_home,
+                                                        flags: prev.flags,
+                                                        has_iv_write: false,
+                                                        written_val: prev.written_val,
+                                                        written_type: prev.written_type
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            tc_scan_f2_body_dep_and_forward(
+                                                ops,
+                                                idx + 1u64,
+                                                l2,
+                                                l2_home_to_sidx,
+                                                f2_sidx_to_f1_sidx,
+                                                f2_struct_count,
+                                                f1_struct_params,
+                                                table,
+                                                table_len,
+                                                skip_flags,
+                                                fwd_count,
+                                                skip_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine tc_live_contains(
+    live: @[u64],
+    len: u64,
+    idx: u64,
+    v: u64
+) -> bool
+    requires len <= live.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match live[idx] == v {
+                true -> true,
+                false -> tc_live_contains(live, len, idx + 1u64, v)
+            }
+    }
+}
+
+machine tc_live_insert(
+    live: @mutable [u64],
+    len: u64,
+    v: u64
+) -> u64
+    requires len <= live.length
+    ensures result <= live.length
+{
+    match v == |lf|::NO_VAL_ID || tc_live_contains(@live[..], len, 0u64, v) || len >= live.length {
+        true -> len,
+        false -> {
+            live[len] = v;
+            len + 1u64
+        }
+    }
+}
+
+machine tc_backward_dce_f2(
+    ops: @[|lf|::LoopOpRow],
+    remaining: u64,
+    skip_flags: @mutable [bool],
+    live: @mutable [u64],
+    live_len: u64,
+    dead_count: u64
+) -> u64
+    requires remaining <= ops.length
+    requires ops.length <= skip_flags.length
+    requires live_len <= live.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> dead_count,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match skip_flags[idx] {
+                true -> tc_backward_dce_f2(ops, idx, skip_flags, live, live_len, dead_count),
+                false -> {
+                    let op: |lf|::LoopOpRow = ops[idx];
+                    match |lf|::is_pure_header_op_kind(op.kind) && op.result_val != |lf|::NO_VAL_ID && !tc_live_contains(
+                            @live[..],
+                            live_len,
+                            0u64,
+                            op.result_val
+                        ) {
+                        true -> {
+                            skip_flags[idx] = true;
+                            tc_backward_dce_f2(ops, idx, skip_flags, live, live_len, dead_count +% 1u64)
+                        },
+                        false -> {
+                            let l1: u64 = tc_live_insert(live, live_len, op.left_val);
+                            let l2: u64 = tc_live_insert(live, l1, op.right_val);
+                            let l3: u64 = tc_live_insert(live, l2, op.mem_index_val);
+                            let l4: u64 = tc_live_insert(live, l3, op.mem_written_val);
+                            tc_backward_dce_f2(ops, idx, skip_flags, live, l4, dead_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CloneCounts [copy] {
+    cloned_ops: u64;
+    fresh_vals: u64;
+}
+
+machine tc_count_cloned_and_fresh_vals(
+    ops: @[|lf|::LoopOpRow],
+    skip_flags: @[bool],
+    idx: u64,
+    cloned: u64,
+    fresh_v: u64
+) -> CloneCounts
+    requires ops.length <= skip_flags.length
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> CloneCounts { cloned_ops: cloned, fresh_vals: fresh_v },
+        true ->
+            match skip_flags[idx] {
+                true -> tc_count_cloned_and_fresh_vals(ops, skip_flags, idx + 1u64, cloned, fresh_v),
+                false -> {
+                    let has_def: u64 = match ops[idx].result_val != |lf|::NO_VAL_ID {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    tc_count_cloned_and_fresh_vals(ops, skip_flags, idx + 1u64, cloned +% 1u64, fresh_v +% has_def)
+                }
+            }
+    }
+}
+
+machine tc_err(
+    code: u8
+) -> TailChainFusionOutcome {
+    TailChainFusionOutcome {
+        status: code,
+        forwarded_read_count: 0u64,
+        dead_pure_eliminated_count: 0u64,
+        skipped_b2_count: 0u64,
+        cloned_b2_count: 0u64,
+        next_val_id: 0u64,
+        next_op_id: 0u64
+    }
+}
+
+public machine check_tail_chain_fusion_legality(
+    entry_machine_id: u64,
+    m1_id: u64,
+    m2_id: u64,
+    m1_reachable: bool,
+    m2_reachable: bool,
+    m1_address_taken: bool,
+    l1: SingleLoopMachineSummary,
+    l2: SingleLoopMachineSummary,
+    l2_tail_arg_count: u64,
+    l2_tail_struct_arg_count: u64,
+    l2_tail_callee_is_noop: bool,
+    call_sites_to_m1: @[CallSiteArgRow],
+    tail_call_scalar_args: @[u64],
+    tail_call_struct_args: @[TailStructArgRow],
+    f2_struct_param_count: u64,
+    f1_struct_params: @[u64],
+    l1_consts: @[|lf|::IntConstRow],
+    l1_header_val_to_pidx: @[|lf|::BindingPair],
+    l1_param_idx_to_bval: @[|lf|::BindingPair],
+    l2_param_idx_to_bval: @[|lf|::BindingPair],
+    l1_home_to_sidx: @[|lf|::BindingPair],
+    l2_home_to_sidx: @[|lf|::BindingPair],
+    f1_body_ops: @[|lf|::LoopOpRow],
+    f2_body_ops: @[|lf|::LoopOpRow],
+    f1_max_val_id: u64,
+    f1_max_op_id: u64
+) -> TailChainFusionOutcome {
+    match m1_id == entry_machine_id || m1_address_taken || !m1_reachable || !m2_reachable {
+        true -> tc_err(TC_ERR_ENTRY_OR_ADDR_TAKEN),
+        false ->
+            match !l1.recognized || !l2.recognized || l1.exit_kind != TC_EXIT_TAIL_CALL || l1.tail_callee_id != m2_id || m2_id == m1_id {
+                true -> tc_err(TC_ERR_NOT_TAIL_PAIR),
+                false -> {
+                    let l2_exits_cleanly: bool = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64
+                        && l2_tail_struct_arg_count == 0u64 && l2_tail_callee_is_noop);
+                    match !l2_exits_cleanly || l1.iv_type != l2.iv_type {
+                        true -> tc_err(TC_ERR_L2_EXIT_OR_TYPE),
+                        false ->
+                            match !all_callers_start_iv_zero(call_sites_to_m1, 0u64, m1_id, false) {
+                                true -> tc_err(TC_ERR_CALLER_IV_NOT_ZERO),
+                                false ->
+                                    match l2.iv_param_idx >= tail_call_scalar_args.length || l2.bound_param_idx >= tail_call_scalar_args.length {
+                                        true -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
+                                        false -> {
+                                            let f2_init: u64 = tail_call_scalar_args[l2.iv_param_idx];
+                                            let f2_bound: u64 = tail_call_scalar_args[l2.bound_param_idx];
+                                            match !tc_is_zero_const(l1_consts, 0u64, f2_init) || f2_bound != l1.bound_header {
+                                                true -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
+                                                false ->
+                                                    match tail_call_struct_args.length != f2_struct_param_count || f2_struct_param_count > 64u64
+                                                            || f2_body_ops.length > 128u64 {
+                                                        true -> tc_err(TC_ERR_STRUCT_ALIASING),
+                                                        false -> {
+                                                            mutable f2_to_f1_sidx: [u64; 64];
+                                                            mutable used_f1: [bool; 64];
+                                                            fill_bool_slice(@mutable used_f1[..], 0u64, 64u64, false);
+                                                            match !map_f2_struct_args(
+                                                                    tail_call_struct_args,
+                                                                    0u64,
+                                                                    l1_home_to_sidx,
+                                                                    @mutable f2_to_f1_sidx[..],
+                                                                    @mutable used_f1[..]
+                                                                ) {
+                                                                true -> tc_err(TC_ERR_STRUCT_ALIASING),
+                                                                false ->
+                                                                    match !verify_f2_scalar_args_map(
+                                                                            tail_call_scalar_args,
+                                                                            0u64,
+                                                                            l2.iv_param_idx,
+                                                                            l2_param_idx_to_bval,
+                                                                            l1_header_val_to_pidx,
+                                                                            l1_param_idx_to_bval
+                                                                        ) {
+                                                                        true -> tc_err(TC_ERR_SCALAR_MAP),
+                                                                        false -> {
+                                                                            mutable home_table: [TcHomeRow; 64];
+                                                                            let b1: TcB1Scan = tc_scan_f1_body(
+                                                                                f1_body_ops,
+                                                                                0u64,
+                                                                                l1,
+                                                                                l1_home_to_sidx,
+                                                                                f1_struct_params,
+                                                                                @mutable home_table[..],
+                                                                                0u64
+                                                                            );
+                                                                            match !b1.ok {
+                                                                                true -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
+                                                                                false -> {
+                                                                                    mutable skip_flags: [bool; 128];
+                                                                                    fill_bool_slice(@mutable skip_flags[..], 0u64, f2_body_ops.length, false);
+                                                                                    let b2: TcB2ForwardScan = tc_scan_f2_body_dep_and_forward(
+                                                                                        f2_body_ops,
+                                                                                        0u64,
+                                                                                        l2,
+                                                                                        l2_home_to_sidx,
+                                                                                        @f2_to_f1_sidx[..],
+                                                                                        f2_struct_param_count,
+                                                                                        f1_struct_params,
+                                                                                        @mutable home_table[..],
+                                                                                        b1.table_len,
+                                                                                        @mutable skip_flags[..],
+                                                                                        0u64,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match !b2.ok {
+                                                                                        true -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
+                                                                                        false -> {
+                                                                                            mutable live_vals: [u64; 128];
+                                                                                            let dead_pure: u64 = tc_backward_dce_f2(
+                                                                                                f2_body_ops,
+                                                                                                f2_body_ops.length,
+                                                                                                @mutable skip_flags[..],
+                                                                                                @mutable live_vals[..],
+                                                                                                0u64,
+                                                                                                0u64
+                                                                                            );
+                                                                                            let cc: CloneCounts = tc_count_cloned_and_fresh_vals(
+                                                                                                f2_body_ops,
+                                                                                                @skip_flags[..],
+                                                                                                0u64,
+                                                                                                0u64,
+                                                                                                0u64
+                                                                                            );
+                                                                                            TailChainFusionOutcome {
+                                                                                                status: TC_OK,
+                                                                                                forwarded_read_count: b2.forwarded_count,
+                                                                                                dead_pure_eliminated_count: dead_pure,
+                                                                                                skipped_b2_count: b2.initial_skip_count +% dead_pure,
+                                                                                                cloned_b2_count: cc.cloned_ops,
+                                                                                                next_val_id: f1_max_val_id +% 1u64 +% cc.fresh_vals,
+                                                                                                next_op_id: f1_max_op_id +% 1u64 +% cc.cloned_ops
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
