@@ -8,6 +8,7 @@ use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/types/types.omg as syntax_types;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -558,20 +559,26 @@ machine direct_application(
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
                 |parser|::Root::Data { item } ->
-                    |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered) || direct_case_storage(
+                    callable_alias(workspace, index as u32, item) || |lower_batch|::direct_storage(
+                        roots,
                         index as u32,
                         item,
                         @workspace.resolved,
+                        @workspace.typed,
                         @workspace.lowered
-                    ),
+                    ) || direct_case_storage(index as u32, item, @workspace.resolved, @workspace.lowered),
                 |parser|::Root::Domain { declaration } -> supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Trait { .. } -> true,
-                |parser|::Root::Conformance { declaration } -> supported_conformance(roots, declaration),
+                |parser|::Root::Conformance { declaration } -> supported_conformance(roots, workspace, index as u32, declaration),
                 |parser|::Root::Machine { declaration } ->
-                    supported_machine(roots, declaration) || (index < entries.length && entries[index].root == index && entries[index].machine_id != 0
-                        && entries[index].requirement != 0 && supported_shape(roots, declaration)),
+                    supported_machine(roots, declaration) || specialized_machine(roots, workspace, index as u32, declaration) || (index < entries.length
+                        && entries[index].root == index && entries[index].machine_id != 0 && entries[index].requirement != 0 && supported_shape(
+                        roots,
+                        declaration,
+                        0
+                    )),
                 _ -> false
             };
             transition supported {
@@ -582,7 +589,93 @@ machine direct_application(
     }
 }
 
-machine has_case_field_bounds(
+// A callable alias supplies a checked contract for a static argument.
+// Other aliases still need their own storage and qualification rules.
+machine callable_alias(
+    workspace: @Stage06Workspace,
+    index: u32,
+    item: |records|::DataItem
+) -> bool {
+    match item {
+        |records|::DataItem::Alias { definition } -> {
+            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_TYPE_ALIAS);
+            let slot: u64 = symbol as u64;
+            definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && slot > 0 && slot <= workspace.typed.callable_contracts.length
+                && workspace.typed.callable_contracts[slot - 1].signature != 0 && |tside|::type_kind(
+                @workspace.typed.pool,
+                |stage03_type|::get_sym_type(@workspace.typed, symbol)
+            ) == |tside|::TY_KIND_MACHINE
+        },
+        _ -> false
+    }
+}
+
+// Stage 05 emits each closed specialization. Only static machine and
+// provider arguments disappear completely from the runtime signature.
+machine specialized_machine(
+    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
+    index: u32,
+    declaration: |machine_decl|::Machine
+) -> bool {
+    let arity: u32 = declaration.generics.type_parameters.count;
+    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity) {
+        false -> false,
+        true -> {
+            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
+            symbol != 0 && instances(workspace, symbol, arity, 0, false)
+        }
+    }
+
+    machine instances(
+        workspace: @Stage06Workspace,
+        symbol: u32,
+        arity: u32,
+        index: u64,
+        found: bool
+    ) -> bool
+        requires index <= workspace.lowered.machines.length
+        terminates by workspace.lowered.machines.length - index
+    {
+        transition {
+            index == workspace.lowered.machine_count as u64 -> found,
+            index >= workspace.lowered.machines.length -> false,
+            workspace.lowered.machines[index].sym_id != symbol -> instances(workspace, symbol, arity, index + 1, found),
+            _ -> {
+                let spec: u64 = workspace.lowered.machines[index].spec_id as u64;
+                let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
+                transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && specs.template_sym[spec - 1] == symbol && specs.arg_count[spec - 1] == arity
+                        && static_arguments(workspace, specs.arg_start[spec - 1] as u64, arity) {
+                    true -> instances(workspace, symbol, arity, index + 1, true),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine static_arguments(
+        workspace: @Stage06Workspace,
+        index: u64,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= workspace.prepared.specs.type_args.length || index >= workspace.prepared.specs.type_args_count as u64 -> false,
+            _ -> {
+                let argument: u32 = workspace.prepared.specs.type_args[index];
+                let kinds: @[u8] = @workspace.resolved.symbol_kind[..];
+                transition names_kind(kinds, argument, |rside|::KIND_MACHINE) || names_kind(kinds, argument, |rside|::KIND_CONFORMANCE) {
+                    true -> static_arguments(workspace, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine has_field_bounds(
     program: @|lpir|::LoweredProgram,
     owner: u32,
     offset: u64,
@@ -599,10 +692,10 @@ machine has_case_field_bounds(
             transition bound.owner == owner {
                 true ->
                     match bound.depth >= 1u64 || bound.sufficient_case != 0u32 {
-                        true -> has_case_field_bounds(program, owner, offset + 1u64, true),
+                        true -> has_field_bounds(program, owner, offset + 1u64, true),
                         false -> false
                     },
-                false -> has_case_field_bounds(program, owner, offset + 1u64, found)
+                false -> has_field_bounds(program, owner, offset + 1u64, found)
             }
         }
     }
@@ -621,7 +714,7 @@ machine direct_case_storage(
             match |lpir|::record_for(program, owner) {
                 |lpir|::SourceRecord::Cases { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length
-                        && definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length && has_case_field_bounds(
+                        && definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length && has_field_bounds(
                         program,
                         owner,
                         0u64,
@@ -630,7 +723,7 @@ machine direct_case_storage(
                 |lpir|::SourceRecord::Fields { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length
                         && ((count == 0u32 && definition.requires_facts.count == 0u32) || (definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length
-                        && has_case_field_bounds(program, owner, 0u64, false))),
+                        && has_field_bounds(program, owner, 0u64, false))),
                 _ -> false
             }
         },
@@ -679,27 +772,69 @@ machine supported_helpers(
     }
 }
 
-// Keep abort-crashing conformance methods refused until conformance crash
-// ceiling refinement is verified against the declaring boundary trait.
+// A method cannot acquire Abort permission from an unrelated requirement.
+// Only a matching, unconditional ceiling on an ordinary trait grants it.
+machine permits_abort(
+    workspace: @Stage06Workspace,
+    owner: u32,
+    reference: |rel|::PageHandle,
+    member: u32
+) -> bool {
+    let resolved: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
+    let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
+    let id: u64 = reference.arena_index as u64;
+    let method: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, member, |rside|::KIND_MACHINE);
+    transition {
+        owner == 0 || method == 0 || method as u64 > resolved.symbol_name.length -> false,
+        reference.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.type_references.count || id > resolved.type_syms.length ->
+            false,
+        _ -> {
+            let provider: u32 = resolved.type_syms[id - 1];
+            let name: u32 = resolved.symbol_name[(method - 1) as u64];
+            let requirement: u32 = |rside|::find_child_by_name_and_kind(resolved, provider, name, |rside|::KIND_STATE);
+            let signature: u32 = |stage03_type|::get_sym_type(@workspace.typed, method);
+            transition {
+                !names_kind(@resolved.symbol_kind[..], provider, |rside|::KIND_TRAIT) || provider == 0 || provider as u64 > resolved.symbol_is_boundary_trait.length ->
+                    false,
+                resolved.symbol_is_boundary_trait[(provider - 1) as u64] || requirement == 0 || requirement as u64 > resolved.symbol_decl_index.length -> false,
+                signature == |tside|::TYPE_NONE || signature != |stage03_type|::get_sym_type(@workspace.typed, requirement) -> false,
+                _ -> {
+                    let slot: u64 = resolved.symbol_decl_index[(requirement - 1) as u64] as u64;
+                    transition slot < (roots.signatures.used as u64) && slot < roots.signatures.items.length {
+                        false -> false,
+                        true -> {
+                            let contract: |machine_decl|::Machine = roots.signatures.items[slot];
+                            contract.bodyless && contract.generics.type_parameters.count == 0 && contract.generics.lifetime_parameters.count == 0
+                                && has_abort_crash_clause(@roots.clauses, contract.clauses.start.arena_index as u64, contract.clauses.count as u64, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine has_abort_crash_clause(
     page: @|machine_decl|::ClausePage,
     first: u64,
-    count: u64
+    count: u64,
+    ceiling: bool
 ) -> bool
     terminates by count
 {
     transition {
         count == 0 -> false,
-        first == 0 || first > page.used as u64 || first > page.items.length -> true,
+        first == 0 || first > page.used as u64 || first > page.items.length -> !ceiling,
         _ -> {
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
             let is_abort: bool = match clause.kind {
-                |machine_decl|::ClauseKind::Crashes { cause,.. } -> cause == |lpir|::CRASH_ABORT,
+                |machine_decl|::ClauseKind::Crashes { cause, modality } ->
+                    cause == |lpir|::CRASH_ABORT && (!ceiling || (modality == |semantics|::MODALITY_MAY && clause.facts.count == 0)),
                 _ -> false
             };
             transition is_abort {
                 true -> true,
-                false -> has_abort_crash_clause(page, first + 1, count - 1)
+                false -> has_abort_crash_clause(page, first + 1, count - 1, ceiling)
             }
         }
     }
@@ -707,6 +842,8 @@ machine has_abort_crash_clause(
 
 machine supported_conformance(
     roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
+    index: u32,
     declaration: |machine_decl|::ConformanceItem
 ) -> bool {
     let first: u64 = declaration.members.start.arena_index as u64;
@@ -715,11 +852,23 @@ machine supported_conformance(
         count == 0 -> true,
         first == 0 || first > roots.conformances.used as u64 || first > roots.conformances.items.length || count > roots.conformances.items.length - (first - 1) ->
             false,
-        _ -> walk(roots, first - 1, 0, count)
+        _ ->
+            walk(
+                roots,
+                workspace,
+                |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_CONFORMANCE),
+                declaration.trait_reference,
+                first - 1,
+                0,
+                count
+            )
     }
 
     machine walk(
         roots: @|parser|::ParsedRootItems,
+        workspace: @Stage06Workspace,
+        owner: u32,
+        reference: |rel|::PageHandle,
         base: u64,
         offset: u64,
         count: u64
@@ -734,14 +883,15 @@ machine supported_conformance(
                 let ok: bool = match member {
                     |machine_decl|::ConformanceMember::Selection { .. } -> true,
                     |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
-                        supported_machine(roots, method) && !has_abort_crash_clause(
+                        supported_machine(roots, method) && (!has_abort_crash_clause(
                             @roots.clauses,
                             method.clauses.start.arena_index as u64,
-                            method.clauses.count as u64
-                        )
+                            method.clauses.count as u64,
+                            false
+                        ) || permits_abort(workspace, owner, reference, (base + offset) as u32))
                 };
                 transition ok {
-                    true -> walk(roots, base, offset + 1, count),
+                    true -> walk(roots, workspace, owner, reference, base, offset + 1, count),
                     false -> false
                 }
             }
@@ -753,12 +903,13 @@ machine supported_machine(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine
 ) -> bool {
-    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration)
+    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0)
 }
 
 machine supported_shape(
     roots: @|parser|::ParsedRootItems,
-    declaration: |machine_decl|::Machine
+    declaration: |machine_decl|::Machine,
+    static_arity: u32
 ) -> bool {
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
@@ -766,7 +917,7 @@ machine supported_shape(
     let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
         && supported_clauses(@roots.clauses, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
-        && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
+        && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == 0
 }
 
 // Unguarded crash clauses (both `crashes?` and `crashes`), operational
@@ -1175,6 +1326,18 @@ machine supported_domain(
         !direct || declaration.generics.lifetime_parameters.count != 0 -> false,
         !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 ->
             false,
+        // Record predicates are retained as field paths owned by the domain.
+        // Require complete lowering, including every conjunct, before admission.
+        |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_DATA -> {
+            let id: u64 = symbol as u64;
+            declaration.generics.type_parameters.count == 0 && declaration.requires_facts.count > 0 && id > 0 && id <= workspace.lowered.domain_bounds.length
+                && workspace.lowered.domain_bounds[id - 1].complete && workspace.lowered.domain_bounds[id - 1].carrier == carrier && has_field_bounds(
+                @workspace.lowered,
+                symbol,
+                0,
+                false
+            )
+        },
         carrier != |tside|::TYPE_BOOL && !unsigned_scalar(carrier) -> false,
         !scalar_index_parameters(workspace, declaration.generics.type_parameters.start.arena_index, declaration.generics.type_parameters.count) -> false,
         declaration.requires_facts.count == 0 -> true,
@@ -1218,6 +1381,128 @@ machine supported_membership(
                     let carrier: u32 = typed.sym_types[(selected - 1) as u64];
                     let operand: u32 = typed.expr_types[subject - 1];
                     (carrier == |tside|::TYPE_BOOL && operand == carrier) || (unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
+                }
+            }
+        }
+    }
+}
+
+// Callable type aliases carry contract clauses on their signature, which
+// Stage 03 checks at each specialization rather than typing on the alias root.
+// Admit an untyped comparison/logical binary node only when it is directly a
+// fact expression on a callable alias signature clause.
+machine callable_alias_clause_fact(
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    expression: |values|::TableBinaryExpression
+) -> bool
+    requires index < roots.tables.expressions.nodes.length
+{
+    let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
+    let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+        || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
+    transition (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT {
+        true -> false,
+        false -> scan_roots(roots, index + 1, 0)
+    }
+
+    machine scan_roots(
+        roots: @|parser|::ParsedRootItems,
+        target: u64,
+        root_index: u64
+    ) -> bool
+        requires root_index <= roots.count
+        terminates by roots.count - root_index
+    {
+        transition {
+            root_index == roots.count || root_index >= roots.items.length -> false,
+            _ -> {
+                transition alias_has_fact(roots, roots.items[root_index], target) {
+                    true -> true,
+                    false -> scan_roots(roots, target, root_index + 1)
+                }
+            }
+        }
+    }
+
+    machine alias_has_fact(
+        roots: @|parser|::ParsedRootItems,
+        root: |parser|::Root,
+        target: u64
+    ) -> bool {
+        match root {
+            |parser|::Root::Data { item } ->
+                match item {
+                    |records|::DataItem::Alias { definition } -> {
+                        let ref_id: u64 = definition.expansion.arena_index as u64;
+                        transition ref_id > 0 && ref_id <= roots.tables.type_references.count && ref_id <= roots.tables.type_references.nodes.length {
+                            false -> false,
+                            true -> {
+                                let ref_slot: u64 = ref_id - 1;
+                                let node: |syntax_types|::TypeReferenceNode = roots.tables.type_references.nodes[ref_slot];
+                                match node {
+                                    |syntax_types|::TypeReferenceNode::Callable { signature } -> {
+                                        let sig_id: u64 = signature.arena_index as u64;
+                                        transition sig_id > 0 && sig_id <= (roots.signatures.used as u64) && sig_id <= roots.signatures.items.length {
+                                            false -> false,
+                                            true -> {
+                                                let sig_slot: u64 = sig_id - 1;
+                                                let decl: |machine_decl|::Machine = roots.signatures.items[sig_slot];
+                                                scan_clauses(@roots.clauses, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target)
+                                            }
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                },
+            _ -> false
+        }
+    }
+
+    machine scan_clauses(
+        clauses: @|machine_decl|::ClausePage,
+        first: u64,
+        count: u64,
+        target: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 || first == 0 || first > clauses.used as u64 || first > clauses.items.length -> false,
+            _ -> {
+                let clause: |machine_decl|::OperationalClause = clauses.items[first - 1];
+                transition scan_facts(clauses, clause.facts.start.arena_index as u64, clause.facts.count as u64, target) {
+                    true -> true,
+                    false -> scan_clauses(clauses, first + 1, count - 1, target)
+                }
+            }
+        }
+    }
+
+    machine scan_facts(
+        clauses: @|machine_decl|::ClausePage,
+        first: u64,
+        count: u64,
+        target: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 || first == 0 || first > clauses.fact_count as u64 || first > clauses.facts.length -> false,
+            _ -> {
+                let fact: |machine_decl|::ProofFact = clauses.facts[first - 1];
+                let matched: bool = match fact {
+                    |machine_decl|::ProofFact::Expression { value } -> value.arena_index as u64 == target,
+                    _ -> false
+                };
+                transition matched {
+                    true -> true,
+                    false -> scan_facts(clauses, first + 1, count - 1, target)
                 }
             }
         }
@@ -1449,7 +1734,8 @@ machine supported_expressions(
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(resolved, typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
-                        || supported_integer_operation(typed, typed.expr_types[index], expression)),
+                        || supported_integer_operation(typed, typed.expr_types[index], expression) || (typed.expr_types[index] == |tside|::TYPE_NONE
+                        && callable_alias_clause_fact(roots, index, expression))),
                 // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
                     index < typed.expr_types.length && integer_scalar(typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
