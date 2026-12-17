@@ -6,6 +6,7 @@ use decision.omg as dec;
 use compare.omg as cmp;
 use paths.omg as pth;
 use document.omg as doc;
+use document_render.omg as dr;
 use decision_entrypoints.omg as de;
 
 public data ReviewDecisionTestBufs {
@@ -538,4 +539,759 @@ public machine test_wired_review_decision_subpackages(
     // 2. policy-report-summary
     require_true(|de|::dec_classify_native_execution(true, true) == 3u8);
     require_true(|de|::dec_classify_native_execution(false, false) == 0u8);
+}
+
+machine test_bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    transition left.length == right.length {
+        true -> step(left, right, 0u64),
+        false -> false
+    }
+
+    machine step(
+        a: @[u8],
+        b: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires a.length == b.length && byte_index <= a.length
+        reaches none
+        terminates by a.length - byte_index
+    {
+        transition byte_index < a.length {
+            true -> {
+                transition a[byte_index] == b[byte_index] {
+                    true -> step(a, b, byte_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine copy_pool_text(
+    pool: @mutable [u8],
+    offset: u64,
+    src: @[u8]
+) -> |dr|::TextSpan
+    requires offset <= pool.length && src.length <= pool.length - offset
+    ensures result.offset == offset && result.length == src.length
+    reaches none
+{
+    step(pool, offset, src, 0u64);
+    |dr|::TextSpan { offset: offset, length: src.length }
+
+    machine step(
+        dst: @mutable [u8],
+        base: u64,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires base <= dst.length && bytes.length <= dst.length - base && byte_index <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            true -> {
+                dst[base + byte_index] = bytes[byte_index];
+                step(dst, base, bytes, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine replace_pending_in_doc(
+    src: @[u8],
+    dst: @mutable [u8],
+    src_pos: u64,
+    dst_pos: u64,
+    occurrence_index: u64,
+    first_choice: @[u8],
+    second_choice: @[u8],
+    third_choice: @[u8]
+) -> u64
+    requires src_pos <= src.length && dst_pos <= dst.length
+    ensures result <= dst.length
+    reaches none
+    terminates by src.length - src_pos
+{
+    transition src_pos < src.length {
+        false -> dst_pos,
+        true -> {
+            let is_pending: bool = src.length - src_pos >= 9u64 && test_bytes_eq(@src[src_pos..src_pos + 9u64], " pending\n");
+            transition is_pending {
+                true -> {
+                    match occurrence_index {
+                        0u64 -> {
+                            transition first_choice.length <= dst.length - dst_pos {
+                                true -> {
+                                    _ = copy_pool_text(dst, dst_pos, first_choice);
+                                    replace_pending_in_doc(
+                                        src,
+                                        dst,
+                                        src_pos + 9u64,
+                                        dst_pos + first_choice.length,
+                                        1u64,
+                                        first_choice,
+                                        second_choice,
+                                        third_choice
+                                    )
+                                },
+                                false -> dst_pos
+                            }
+                        },
+                        1u64 -> {
+                            transition second_choice.length <= dst.length - dst_pos {
+                                true -> {
+                                    _ = copy_pool_text(dst, dst_pos, second_choice);
+                                    replace_pending_in_doc(
+                                        src,
+                                        dst,
+                                        src_pos + 9u64,
+                                        dst_pos + second_choice.length,
+                                        2u64,
+                                        first_choice,
+                                        second_choice,
+                                        third_choice
+                                    )
+                                },
+                                false -> dst_pos
+                            }
+                        },
+                        _ -> {
+                            transition third_choice.length <= dst.length - dst_pos {
+                                true -> {
+                                    _ = copy_pool_text(dst, dst_pos, third_choice);
+                                    replace_pending_in_doc(
+                                        src,
+                                        dst,
+                                        src_pos + 9u64,
+                                        dst_pos + third_choice.length,
+                                        3u64,
+                                        first_choice,
+                                        second_choice,
+                                        third_choice
+                                    )
+                                },
+                                false -> dst_pos
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition dst_pos < dst.length {
+                        true -> {
+                            dst[dst_pos] = src[src_pos];
+                            replace_pending_in_doc(src, dst, src_pos + 1u64, dst_pos + 1u64, occurrence_index, first_choice, second_choice, third_choice)
+                        },
+                        false -> dst_pos
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_render_build_lineage_and_build_request(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 1u64;
+    mutable pool: [u8; 512];
+    mutable out_buf: [u8; 2048];
+    let sp_user: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "git");
+    let sp_host: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, "example.com");
+    let sp_repo: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 48u64, "team/kernel.git");
+    let sp_owner: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 80u64, "CathedralOS");
+    let sp_name: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 112u64, "Omega");
+    let sp_dir: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 128u64, "packages/core");
+    let sp_call: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 160u64, "build'main");
+    let sp_prog: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 192u64, "/tools/gen");
+    let sp_read: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 224u64, "/src");
+    let sp_write: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 240u64, "/out");
+    let sp_req_out: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 256u64, "generated.omg");
+    let sp_prof: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 288u64, "linux_x86_64");
+    let sp_peer: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 320u64, "203.0.113.10:9000");
+
+    // 1. Git lineage in Positional vs Labelled mode (matches rendering.rs test).
+    let git_lin: |dr|::ReviewLineage = |dr|::ReviewLineage {
+        kind: |dr|::LINEAGE_GIT,
+        git_transport: |dr|::GIT_TRANSPORT_SSH_URL,
+        has_git_user: true,
+        git_user: sp_user,
+        primary: sp_host,
+        secondary: sp_repo,
+        has_git_port: true,
+        git_port: 2222u16,
+        library_digest: make_digest(0u8)
+    };
+    let pos_res: |dr|::RenderDocumentResult = |de|::dec_render_build_lineage(@pool[..], git_lin, |dr|::GIT_FIELDS_POSITIONAL, 2048u64, @mutable out_buf[..]);
+    require_true(pos_res.status == |doc|::DOC_OK && pos_res.written_bytes <= 2048u64);
+    match pos_res.written_bytes <= 2048u64 {
+        true -> require_true(test_bytes_eq(@out_buf[0u64..pos_res.written_bytes], "git ssh Some(\"git\") \"example.com\" Some(2222) \"team/kernel.git\"\n")),
+        false -> require_true(false)
+    };
+
+    let lab_res: |dr|::RenderDocumentResult = |de|::dec_render_build_lineage(@pool[..], git_lin, |dr|::GIT_FIELDS_LABELLED, 2048u64, @mutable out_buf[..]);
+    require_true(lab_res.status == |doc|::DOC_OK && lab_res.written_bytes <= 2048u64);
+    match lab_res.written_bytes <= 2048u64 {
+        true ->
+            require_true(test_bytes_eq(
+                @out_buf[0u64..lab_res.written_bytes],
+                "git ssh user Some(\"git\") host \"example.com\" port Some(2222) path \"team/kernel.git\"\n"
+            )),
+        false -> require_true(false)
+    };
+
+    // Negative: tight byte limit refuses with DOC_ERR_BYTE_LIMIT.
+    let small_res: |dr|::RenderDocumentResult = |de|::dec_render_build_lineage(@pool[..], git_lin, |dr|::GIT_FIELDS_POSITIONAL, 8u64, @mutable out_buf[..]);
+    require_true(small_res.status == |doc|::DOC_ERR_BYTE_LIMIT);
+
+    // GitHub & Bundled lineages.
+    let gh_lin: |dr|::ReviewLineage = |dr|::ReviewLineage {
+        kind: |dr|::LINEAGE_GITHUB,
+        git_transport: 0u8,
+        has_git_user: false,
+        git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        primary: sp_owner,
+        secondary: sp_name,
+        has_git_port: false,
+        git_port: 0u16,
+        library_digest: make_digest(0u8)
+    };
+    let gh_res: |dr|::RenderDocumentResult = |de|::dec_render_build_lineage(@pool[..], gh_lin, |dr|::GIT_FIELDS_POSITIONAL, 2048u64, @mutable out_buf[..]);
+    require_true(gh_res.status == |doc|::DOC_OK && gh_res.written_bytes <= 2048u64);
+    match gh_res.written_bytes <= 2048u64 {
+        true -> require_true(test_bytes_eq(@out_buf[0u64..gh_res.written_bytes], "github \"CathedralOS\" \"Omega\"\n")),
+        false -> require_true(false)
+    };
+
+    let bun_lin: |dr|::ReviewLineage = |dr|::ReviewLineage {
+        kind: |dr|::LINEAGE_BUNDLED,
+        git_transport: 0u8,
+        has_git_user: false,
+        git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        primary: sp_dir,
+        secondary: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        has_git_port: false,
+        git_port: 0u16,
+        library_digest: make_digest(0xabu8)
+    };
+    let bun_res: |dr|::RenderDocumentResult = |de|::dec_render_build_lineage(@pool[..], bun_lin, |dr|::GIT_FIELDS_POSITIONAL, 2048u64, @mutable out_buf[..]);
+    require_true(bun_res.status == |doc|::DOC_OK && bun_res.written_bytes <= 2048u64);
+    match bun_res.written_bytes <= 2048u64 {
+        true ->
+            require_true(test_bytes_eq(
+                @out_buf[0u64..bun_res.written_bytes],
+                "bundled \"packages/core\" library ab000000000000000000000000000000000000000000000000000000000000ab\n"
+            )),
+        false -> require_true(false)
+    };
+
+    // 2. render_build_request: ProgramLaunch with grants, sponsor bounds, and required output.
+    mutable req_paths: [|dr|::TextSpan; 3];
+    req_paths[0u64] = sp_read;
+    req_paths[1u64] = sp_write;
+    req_paths[2u64] = sp_req_out;
+    mutable grants: [|dr|::ReviewBuildGrant; 2];
+    grants[0u64] = |dr|::ReviewBuildGrant {
+        root_kind: |dr|::GRANT_ROOT_SOURCE_INVENTORY,
+        other_identity: 0u64,
+        narrowed: true,
+        has_captured: true,
+        captured_entries: 4u64,
+        captured_file_bytes: 128u64
+    };
+    grants[1u64] = |dr|::ReviewBuildGrant {
+        root_kind: |dr|::GRANT_ROOT_OTHER,
+        other_identity: 7u64,
+        narrowed: false,
+        has_captured: false,
+        captured_entries: 0u64,
+        captured_file_bytes: 0u64
+    };
+    let prog_req: |dr|::ReviewBuildRequest = |dr|::ReviewBuildRequest {
+        operation_kind: |dr|::BUILD_OP_PROGRAM_LAUNCH,
+        has_call_path: true,
+        call_path: sp_call,
+        has_datagram_peer: false,
+        peer_address: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        peer_max_datagram_bytes: 0u16,
+        peer_is_loopback: true,
+        program_logical_path: sp_prog,
+        program_image_sha256: make_digest(0x11u8),
+        program_timeout_ms: 5000u64,
+        program_read_offset: 0u64,
+        program_read_count: 1u64,
+        program_write_offset: 1u64,
+        program_write_count: 1u64,
+        read_grant_offset: 0u64,
+        read_grant_count: 1u64,
+        write_grant_offset: 1u64,
+        write_grant_count: 1u64,
+        has_fs_sponsor: true,
+        fs_maximum_entries: 64u64,
+        fs_maximum_total_logical_bytes: 8192u64,
+        fs_maximum_object_extent: 4096u64,
+        has_eval_sponsor: true,
+        eval_work_budget: 10000u64,
+        eval_maximum_build_log_bytes: 2048u64,
+        eval_maximum_fs_attempts: 32u64,
+        eval_maximum_live_fs_handles: 8u64,
+        eval_maximum_live_cells: 16u64,
+        eval_maximum_live_text_bytes: 512u64,
+        eval_maximum_result_cells: 4u64,
+        eval_maximum_result_text_bytes: 256u64,
+        required_output_offset: 2u64,
+        required_output_count: 1u64,
+        artifact_only: true,
+        has_build_profile: true,
+        build_profile: sp_prof,
+        has_target_profile: false,
+        target_profile: |dr|::TextSpan { offset: 0u64, length: 0u64 }
+    };
+    let req_res: |dr|::RenderDocumentResult = |de|::dec_render_build_request(@pool[..], @req_paths[..], @grants[..], prog_req, 2048u64, @mutable out_buf[..]);
+    require_true(req_res.status == |doc|::DOC_OK && req_res.written_bytes <= 2048u64);
+    match req_res.written_bytes <= 2048u64 {
+        true ->
+            require_true(test_bytes_eq(
+                @out_buf[0u64..req_res.written_bytes],
+                "build-request program-launch\ncall-path build\\'main\nprogram \"/tools/gen\" sha256 1100000000000000000000000000000000000000000000000000000000000011 timeout-ms 5000\nprogram-read \"/src\"\nprogram-write \"/out\"\nread source-inventory narrowed captured entries=4 bytes=128\nwrite grant-root-7\nbounds filesystem-sponsor entries=64 logical-bytes=8192 extent=4096\nbounds evaluation-sponsor work=10000 log-bytes=2048 filesystem-attempts=32 filesystem-handles=8 live-cells=16 live-text-bytes=512 result-cells=4 result-text-bytes=256\nrequired-output generated.omg\nartifact-only true\nbuild-profile linux_x86_64\ntarget none\nend-build-request\n"
+            )),
+        false -> require_true(false)
+    };
+
+    // 3. render_build_request: SendDatagram (non-loopback) emits both physical-authority classes.
+    let net_req: |dr|::ReviewBuildRequest = |dr|::ReviewBuildRequest {
+        operation_kind: |dr|::BUILD_OP_SEND_DATAGRAM,
+        has_call_path: false,
+        call_path: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        has_datagram_peer: true,
+        peer_address: sp_peer,
+        peer_max_datagram_bytes: 1200u16,
+        peer_is_loopback: false,
+        program_logical_path: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        program_image_sha256: make_digest(0u8),
+        program_timeout_ms: 0u64,
+        program_read_offset: 0u64,
+        program_read_count: 0u64,
+        program_write_offset: 0u64,
+        program_write_count: 0u64,
+        read_grant_offset: 0u64,
+        read_grant_count: 0u64,
+        write_grant_offset: 0u64,
+        write_grant_count: 0u64,
+        has_fs_sponsor: false,
+        fs_maximum_entries: 0u64,
+        fs_maximum_total_logical_bytes: 0u64,
+        fs_maximum_object_extent: 0u64,
+        has_eval_sponsor: false,
+        eval_work_budget: 0u64,
+        eval_maximum_build_log_bytes: 0u64,
+        eval_maximum_fs_attempts: 0u64,
+        eval_maximum_live_fs_handles: 0u64,
+        eval_maximum_live_cells: 0u64,
+        eval_maximum_live_text_bytes: 0u64,
+        eval_maximum_result_cells: 0u64,
+        eval_maximum_result_text_bytes: 0u64,
+        required_output_offset: 0u64,
+        required_output_count: 0u64,
+        artifact_only: false,
+        has_build_profile: false,
+        build_profile: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        has_target_profile: true,
+        target_profile: sp_prof
+    };
+    let net_res: |dr|::RenderDocumentResult = |de|::dec_render_build_request(@pool[..], @req_paths[..], @grants[..], net_req, 2048u64, @mutable out_buf[..]);
+    require_true(net_res.status == |doc|::DOC_OK && net_res.written_bytes <= 2048u64);
+    match net_res.written_bytes <= 2048u64 {
+        true ->
+            require_true(test_bytes_eq(
+                @out_buf[0u64..net_res.written_bytes],
+                "build-request send-datagram\nnetwork-peer 203.0.113.10:9000 max-datagram-bytes 1200\nphysical-authority HostNetworkStack\nphysical-authority OffMachineNetworkTransmit\nbounds filesystem-sponsor none\nbounds evaluation-sponsor none\nartifact-only false\nbuild-profile none\ntarget linux_x86_64\nend-build-request\n"
+            )),
+        false -> require_true(false)
+    };
+}
+
+public machine test_render_and_stream_recover_omega_package_review_v1(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 2u64;
+    mutable pool: [u8; 512];
+    let sp_root: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
+    let sp_ws_root: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, ".");
+    let sp_dep: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 32u64, "dep");
+    let sp_dep_dir: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 48u64, "dep");
+    let sp_alias: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 64u64, "dep_alias");
+    let sp_target: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 96u64, "linux_x86_64");
+    let sp_row_old: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 128u64, "line1\nline2\n");
+    let sp_row_new: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 160u64, "line1\nline3\n");
+
+    let comp_digest: [u8; 32] = make_digest(0x10u8);
+    let base_subj: [u8; 32] = make_digest(0x20u8);
+    let cand_subj: [u8; 32] = make_digest(0x30u8);
+    let root_id: [u8; 32] = make_digest(0x40u8);
+    let dep_old_id: [u8; 32] = make_digest(0x50u8);
+    let dep_new_id: [u8; 32] = make_digest(0x51u8);
+    let rep_fp: [u8; 32] = make_digest(0x60u8);
+    let row_fp: [u8; 32] = make_digest(0x70u8);
+    let row_nonblock_fp: [u8; 32] = make_digest(0x71u8);
+
+    let root_key: |dr|::ReviewPackageKey = |dr|::ReviewPackageKey {
+        name: sp_root,
+        identity: root_id,
+        lineage: |dr|::ReviewLineage {
+            kind: |dr|::LINEAGE_WORKSPACE,
+            git_transport: 0u8,
+            has_git_user: false,
+            git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            primary: sp_ws_root,
+            secondary: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            has_git_port: false,
+            git_port: 0u16,
+            library_digest: make_digest(0u8)
+        }
+    };
+    let dep_old_key: |dr|::ReviewPackageKey = |dr|::ReviewPackageKey {
+        name: sp_dep,
+        identity: dep_old_id,
+        lineage: |dr|::ReviewLineage {
+            kind: |dr|::LINEAGE_WORKSPACE,
+            git_transport: 0u8,
+            has_git_user: false,
+            git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            primary: sp_dep_dir,
+            secondary: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            has_git_port: false,
+            git_port: 0u16,
+            library_digest: make_digest(0u8)
+        }
+    };
+    let dep_new_key: |dr|::ReviewPackageKey = |dr|::ReviewPackageKey {
+        name: sp_dep,
+        identity: dep_new_id,
+        lineage: |dr|::ReviewLineage {
+            kind: |dr|::LINEAGE_EXTERNAL_LOCAL,
+            git_transport: 0u8,
+            has_git_user: false,
+            git_user: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            primary: sp_dep_dir,
+            secondary: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+            has_git_port: false,
+            git_port: 0u16,
+            library_digest: make_digest(0u8)
+        }
+    };
+
+    let header: |dr|::ReviewChangeSetHeader = |dr|::ReviewChangeSetHeader {
+        comparison: comp_digest,
+        has_baseline_source_subject: true,
+        baseline_source_subject: base_subj,
+        candidate_source_subject: cand_subj,
+        audit_recommended: true,
+        root_role_change: |dr|::ReviewRootRoleChange {
+            present: true,
+            broken_contract: |dr|::ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY,
+            root: root_key,
+            baseline_role: |dr|::ROLE_PACKAGE,
+            candidate_role: |dr|::ROLE_APPLICATION
+        }
+    };
+
+    mutable replacements: [|dr|::ReviewSourceReplacement; 1];
+    replacements[0u64] = |dr|::ReviewSourceReplacement {
+        site_kind: |dr|::REPLACEMENT_SITE_DEPENDENCY,
+        requester: root_key,
+        purpose: |dr|::PURPOSE_PRODUCT,
+        binding_alias: sp_alias,
+        baseline: dep_old_key,
+        candidate: dep_new_key,
+        fingerprint: rep_fp
+    };
+
+    mutable steps: [|dr|::ReviewPathStep; 1];
+    steps[0u64] = |dr|::ReviewPathStep { alias: sp_alias, target_identity: dep_new_id };
+
+    let prod_ctx: |dr|::ReviewCheckedContext = |dr|::ReviewCheckedContext {
+        purpose: |dr|::PURPOSE_PRODUCT,
+        target_profile: sp_target,
+        has_execution_profile: false,
+        execution_profile: |dr|::TextSpan { offset: 0u64, length: 0u64 }
+    };
+    mutable contexts: [|dr|::ReviewCheckedContext; 1];
+    contexts[0u64] = prod_ctx;
+
+    mutable empty_spans: [|dr|::TextSpan; 1];
+    mutable empty_grants: [|dr|::ReviewBuildGrant; 1];
+    mutable empty_reqs: [|dr|::ReviewBuildRequest; 1];
+
+    mutable rows: [|dr|::ReviewPolicyRowChange; 2];
+    rows[0u64] = |dr|::ReviewPolicyRowChange {
+        row_kind: 18u8, // dangerous_capability
+        change_kind: |dr|::CHANGE_KIND_CHANGED,
+        has_baseline_context: true,
+        baseline_context: prod_ctx,
+        has_candidate_context: true,
+        candidate_context: prod_ctx,
+        audit_recommended: true,
+        has_baseline_text: true,
+        baseline_text: sp_row_old,
+        has_candidate_text: true,
+        candidate_text: sp_row_new,
+        requires_decision: true,
+        fingerprint: row_fp
+    };
+    rows[1u64] = |dr|::ReviewPolicyRowChange {
+        row_kind: 0u8, // header (non-blocking)
+        change_kind: |dr|::CHANGE_KIND_ADDED,
+        has_baseline_context: false,
+        baseline_context: prod_ctx,
+        has_candidate_context: true,
+        candidate_context: prod_ctx,
+        audit_recommended: false,
+        has_baseline_text: false,
+        baseline_text: |dr|::TextSpan { offset: 0u64, length: 0u64 },
+        has_candidate_text: true,
+        candidate_text: sp_row_new,
+        requires_decision: false,
+        fingerprint: row_nonblock_fp
+    };
+
+    mutable zero_sha1: [u8; 20];
+    mutable packages: [|dr|::ReviewPackageChange; 1];
+    packages[0u64] = |dr|::ReviewPackageChange {
+        key: dep_new_key,
+        baseline_resolution: |dr|::ReviewResolution {
+            kind: |dr|::RESOLUTION_NONE,
+            git_commit: zero_sha1,
+            git_tree: zero_sha1,
+            content: make_digest(0u8)
+        },
+        candidate_resolution: |dr|::ReviewResolution {
+            kind: |dr|::RESOLUTION_EXTERNAL_LOCAL,
+            git_commit: zero_sha1,
+            git_tree: zero_sha1,
+            content: make_digest(0x88u8)
+        },
+        baseline_path: |dr|::ReviewDependencyPath {
+            present: false,
+            root_identity: make_digest(0u8),
+            step_offset: 0u64,
+            step_count: 0u64
+        },
+        candidate_path: |dr|::ReviewDependencyPath {
+            present: true,
+            root_identity: root_id,
+            step_offset: 0u64,
+            step_count: 1u64
+        },
+        baseline_context_offset: 0u64,
+        baseline_context_count: 0u64,
+        candidate_context_offset: 0u64,
+        candidate_context_count: 1u64,
+        occurrence_contexts_changed: true,
+        source_changed: true,
+        source_association_changed: true,
+        audit_recommended: true,
+        build_request_offset: 0u64,
+        build_request_count: 0u64,
+        row_offset: 0u64,
+        row_count: 2u64
+    };
+
+    mutable subjects: [|dec|::PackagePolicyChangeSubjectSpec; 4];
+    subjects[0u64] = |dec|::PackagePolicyChangeSubjectSpec { subject: |dec|::zero_subject(), requires_decision: true };
+    subjects[1u64] = |dec|::PackagePolicyChangeSubjectSpec {
+        subject: |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_SOURCE_REPLACEMENT, digest: rep_fp },
+        requires_decision: true
+    };
+    subjects[2u64] = |dec|::PackagePolicyChangeSubjectSpec {
+        subject: |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: row_fp },
+        requires_decision: true
+    };
+    subjects[3u64] = |dec|::PackagePolicyChangeSubjectSpec {
+        subject: |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: row_nonblock_fp },
+        requires_decision: false
+    };
+
+    mutable template_buf: [u8; 4096];
+    let rendered: |dr|::RenderDocumentResult = |de|::dec_render_package_policy_review(
+        header,
+        @pool[..],
+        @replacements[..],
+        @steps[..],
+        @contexts[..],
+        @empty_spans[0u64..0u64],
+        @empty_grants[0u64..0u64],
+        @empty_reqs[0u64..0u64],
+        @rows[..],
+        @packages[..],
+        4096u64,
+        @mutable template_buf[..]
+    );
+    require_true(rendered.status == |doc|::DOC_OK && rendered.written_bytes > 0u64 && rendered.written_bytes <= 4096u64);
+
+    // Negative 1: tight byte limit on render refuses with DOC_ERR_BYTE_LIMIT.
+    let render_over: |dr|::RenderDocumentResult = |de|::dec_render_package_policy_review(
+        header,
+        @pool[..],
+        @replacements[..],
+        @steps[..],
+        @contexts[..],
+        @empty_spans[0u64..0u64],
+        @empty_grants[0u64..0u64],
+        @empty_reqs[0u64..0u64],
+        @rows[..],
+        @packages[..],
+        64u64,
+        @mutable template_buf[..]
+    );
+    require_true(render_over.status == |doc|::DOC_ERR_BYTE_LIMIT);
+
+    // Re-render into template_buf so we can test all streaming recovery cases cleanly.
+    let rendered2: |dr|::RenderDocumentResult = |de|::dec_render_package_policy_review(
+        header,
+        @pool[..],
+        @replacements[..],
+        @steps[..],
+        @contexts[..],
+        @empty_spans[0u64..0u64],
+        @empty_grants[0u64..0u64],
+        @empty_reqs[0u64..0u64],
+        @rows[..],
+        @packages[..],
+        4096u64,
+        @mutable template_buf[..]
+    );
+    require_true(rendered2.status == |doc|::DOC_OK && rendered2.written_bytes <= 4096u64);
+    match rendered2.written_bytes <= 4096u64 {
+        false -> require_true(false),
+        true -> {
+            let tpl: @[u8] = @template_buf[0u64..rendered2.written_bytes];
+            // Check canonical header prefix and trailing end-review\n.
+            require_true(rendered2.written_bytes >= 34u64 && test_bytes_eq(@tpl[0u64..23u64], "omega-package-review 1\n"));
+
+            // Negative 2: unmodified template fails with DOC_ERR_UNRESOLVED_DECISION on RootRole.
+            let pending_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                header,
+                @pool[..],
+                @replacements[..],
+                @steps[..],
+                @contexts[..],
+                @empty_spans[0u64..0u64],
+                @empty_grants[0u64..0u64],
+                @empty_reqs[0u64..0u64],
+                @rows[..],
+                @packages[..],
+                @subjects[..],
+                tpl,
+                4096u64
+            );
+            require_true(pending_rec.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
+            require_true(pending_rec.unresolved_subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+
+            // Positive: edit all 3 decisions to accept / reject / accept and stream-recover directly!
+            mutable edited_buf: [u8; 4096];
+            let edited_len: u64 = replace_pending_in_doc(tpl, @mutable edited_buf[..], 0u64, 0u64, 0u64, " accept\n", " reject\n", " accept\n");
+            require_true(edited_len > 0u64 && edited_len <= 4096u64);
+            let ok_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                header,
+                @pool[..],
+                @replacements[..],
+                @steps[..],
+                @contexts[..],
+                @empty_spans[0u64..0u64],
+                @empty_grants[0u64..0u64],
+                @empty_reqs[0u64..0u64],
+                @rows[..],
+                @packages[..],
+                @subjects[..],
+                @edited_buf[0u64..edited_len],
+                4096u64
+            );
+            require_true(ok_rec.status == |doc|::DOC_OK);
+            require_true(ok_rec.resolution.decisions_len == 3u64);
+            require_true(ok_rec.resolution.decisions[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+            require_true(ok_rec.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+            require_true(ok_rec.resolution.decisions[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
+            require_true(ok_rec.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
+            require_true(ok_rec.resolution.decisions[2u64].subject.kind == |dec|::SUBJECT_ROW);
+            require_true(ok_rec.resolution.decisions[2u64].disposition == |dec|::DISPOSITION_ACCEPT);
+
+            // Negative 3: invalid decision token -> DOC_ERR_INVALID_DECISION.
+            mutable bad_tok_buf: [u8; 4096];
+            let bad_tok_len: u64 = replace_pending_in_doc(tpl, @mutable bad_tok_buf[..], 0u64, 0u64, 0u64, " maybe\n", " accept\n", " accept\n");
+            let bad_tok_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                header,
+                @pool[..],
+                @replacements[..],
+                @steps[..],
+                @contexts[..],
+                @empty_spans[0u64..0u64],
+                @empty_grants[0u64..0u64],
+                @empty_reqs[0u64..0u64],
+                @rows[..],
+                @packages[..],
+                @subjects[..],
+                @bad_tok_buf[0u64..bad_tok_len],
+                4096u64
+            );
+            require_true(bad_tok_rec.status == |doc|::DOC_ERR_INVALID_DECISION);
+
+            // Negative 4: tampered comparison digest -> DOC_ERR_DECISION_FAILED + DECISION_ERR_WRONG_COMPARISON.
+            match edited_len > 36u64 {
+                true -> {
+                    edited_buf[35u64] = 102u8; // 'f' in comparison line
+                    let wrong_cmp: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                        header,
+                        @pool[..],
+                        @replacements[..],
+                        @steps[..],
+                        @contexts[..],
+                        @empty_spans[0u64..0u64],
+                        @empty_grants[0u64..0u64],
+                        @empty_reqs[0u64..0u64],
+                        @rows[..],
+                        @packages[..],
+                        @subjects[..],
+                        @edited_buf[0u64..edited_len],
+                        4096u64
+                    );
+                    require_true(wrong_cmp.status == |doc|::DOC_ERR_DECISION_FAILED);
+                    require_true(wrong_cmp.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
+
+                    // Negative 5: tampered header line -> DOC_ERR_CHANGED_FINDINGS.
+                    edited_buf[0u64] = 88u8;
+                    let tampered: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                        header,
+                        @pool[..],
+                        @replacements[..],
+                        @steps[..],
+                        @contexts[..],
+                        @empty_spans[0u64..0u64],
+                        @empty_grants[0u64..0u64],
+                        @empty_reqs[0u64..0u64],
+                        @rows[..],
+                        @packages[..],
+                        @subjects[..],
+                        @edited_buf[0u64..edited_len],
+                        4096u64
+                    );
+                    require_true(tampered.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
+                },
+                false -> require_true(false)
+            };
+        }
+    };
 }
