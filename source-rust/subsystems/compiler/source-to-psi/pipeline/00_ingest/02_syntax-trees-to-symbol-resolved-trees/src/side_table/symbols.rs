@@ -815,10 +815,12 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::Data
                     if record
                         .parent
-                        .is_some_and(|scope| self.layout_modules.contains(&scope))
-                        && name == "Accessor" =>
+                        .is_some_and(|scope| self.layout_modules.contains(&scope)) =>
                 {
-                    Intrinsic::Accessor
+                    let Some(kind) = Intrinsic::layout_data(name) else {
+                        continue;
+                    };
+                    kind
                 }
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
                     "Type" => Intrinsic::TypeWitness,

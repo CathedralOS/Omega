@@ -506,8 +506,23 @@ pub enum IntrinsicDeclaration {
     FieldInfo,
     CaseInfo,
     AtomicFence,
+    AtomicOutcome(language_core::atomic::AtomicCompareExchangeOutcomeIdentity),
     CountedQuantity,
     IntervalSet,
+}
+
+impl IntrinsicDeclaration {
+    /// Called only for declarations in the selected core layout module.
+    pub fn layout_data(name: &str) -> Option<Self> {
+        use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
+        match name {
+            "Accessor" => Some(Self::Accessor),
+            _ => Outcome::ALL
+                .into_iter()
+                .find(|kind| kind.name() == name)
+                .map(Self::AtomicOutcome),
+        }
+    }
 }
 
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].

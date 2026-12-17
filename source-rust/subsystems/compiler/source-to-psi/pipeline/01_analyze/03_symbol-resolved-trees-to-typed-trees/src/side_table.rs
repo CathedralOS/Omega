@@ -1541,6 +1541,33 @@ impl<'input> SideTableTyper<'input> {
         selected
     }
 
+    /// Build and Product captures can each supply an authenticated copy of
+    /// layout.omg. Select in the caller's dependency scope even if no type
+    /// annotation keeps an explicit import live.
+    fn installed_data(
+        &self,
+        kind: IntrinsicDeclaration,
+        caller: Option<SourceId>,
+    ) -> Option<SymbolId> {
+        let build = caller.map(|source| self.resolved.build_sources.contains(&source));
+        let mut matching = self
+            .resolved
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, found)| {
+                (found == kind
+                    && build.is_none_or(|scope| {
+                        self.data_sources.iter().any(|&(id, source)| {
+                            id == symbol.raw()
+                                && self.resolved.build_sources.contains(&source) == scope
+                        })
+                    }))
+                .then_some(symbol)
+            });
+        let symbol = matching.next()?;
+        matching.next().is_none().then_some(symbol)
+    }
+
     fn atomic_element_type(&self, carrier: TypeId) -> Option<TypeId> {
         let row = self.typed.type_pool.row(carrier)?;
         if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
@@ -1787,15 +1814,8 @@ impl<'input> SideTableTyper<'input> {
         };
         let method = facet.method(method_name)?;
         let installed = |expected| {
-            let mut matches = self
-                .resolved
-                .intrinsics
-                .iter()
-                .filter_map(|&(symbol, intrinsic)| {
-                    (intrinsic == BuildFacet(expected)).then_some(symbol.raw())
-                });
-            let symbol = matches.next()?;
-            matches.next().is_none().then_some(symbol)
+            self.installed_data(BuildFacet(expected), None)
+                .map(SymbolId::raw)
         };
         let result = match method {
             Method::Group => {
@@ -8167,51 +8187,29 @@ impl<'input> SideTableTyper<'input> {
                         _ => {}
                     }
                 }
+                use language_core::atomic::AtomicCompareExchangeOutcomeIdentity as Outcome;
+                let outcome = match method_name {
+                    "compare_exchange_weak" => Some(Outcome::AtomicCompareExchangeOutcome),
+                    name => Outcome::from_member(name),
+                };
+                if let Some(outcome) = outcome {
+                    let Some(symbol) = self.installed_data(
+                        IntrinsicDeclaration::AtomicOutcome(outcome),
+                        Some(span.source_id),
+                    ) else {
+                        self.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
+                        return None;
+                    };
+                    return Some(
+                        self.typed
+                            .type_pool
+                            .intern_generic_instance(symbol.raw(), &[element_ty.raw()]),
+                    );
+                }
                 return match method_name {
                     "store" => Some(TypeId::UNIT),
                     "load" | "swap" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or"
                     | "fetch_xor" | "fetch_min" | "fetch_max" => Some(element_ty),
-                    "compare_exchange" | "compare_exchange_weak" => {
-                        let outcome = self
-                            .lookup_data_symbol_by_name("AtomicCompareExchangeOutcome")
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
-                    "compare_exchange_once" => {
-                        let outcome = self
-                            .lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
-                    "try_exchange" | "try_exchange_once" => {
-                        let outcome_name = if method_name == "try_exchange_once" {
-                            "AtomicTryExchangeOnceOutcome"
-                        } else {
-                            "AtomicTryExchangeOutcome"
-                        };
-                        let outcome = self
-                            .lookup_data_symbol_by_name(outcome_name)
-                            .or_else(|| {
-                                self.lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
-                            })
-                            .map(|sym| {
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(sym, &[element_ty.raw()])
-                            })
-                            .unwrap_or(TypeId::BOOL);
-                        Some(outcome)
-                    }
                     _ => {
                         self.record_refusal(
                             TypeRefusalKind::NotCallable,
