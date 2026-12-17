@@ -220,6 +220,18 @@ machine test_folded_constant_closure_validation_and_plan_inputs(
         machine_id: 20u64,
         decl_id: 30u64
     };
+    // The candidate breaks ties on target, requirement and plan.
+    bufs.cands[1] = bufs.cands[0];
+    bufs.cands[1].decl_id = 31;
+    bufs.deps[1] = bufs.deps[0];
+    bufs.deps[1].decl_id = 31;
+    require_true(|fc|::validate_folded_constant_closure(true, 1, @bufs.deps[..], 2, @bufs.req_non_empty[..], @bufs.cands[..], 2) == |fc|::FC_OK);
+    bufs.deps[1] = bufs.deps[0];
+    require_true(|fc|::validate_folded_constant_closure(true, 1, @bufs.deps[..], 2, @bufs.req_non_empty[..], @bufs.cands[..], 2) == |fc|::FC_ERR_ORDER_OR_DUP);
+    bufs.deps[0].decl_id = 31;
+    require_true(|fc|::validate_folded_constant_closure(true, 1, @bufs.deps[..], 2, @bufs.req_non_empty[..], @bufs.cands[..], 2) == |fc|::FC_ERR_ORDER_OR_DUP);
+    bufs.deps[0].decl_id = 30;
+    bufs.cands[1] = |fc|::ProviderCandidate { .. };
     bufs.deps[1u64] = |fc|::FoldedDep {
         target_id: 1u64,
         requirement_id: 2u64,

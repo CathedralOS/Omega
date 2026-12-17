@@ -158,6 +158,14 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
                 spec.root == SOURCE_TO_PSI_ROOT
                     && matches!(stage_index_of(dependency, spec), Some(0 | 1))
             }
+            // Stage 00 binds checked provider rows to the logical bodies
+            // captured for the entry. Match its Rust target-provider-admission
+            // dependency without exposing selection to downstream stages.
+            (Some("pipeline"), Some("verification")) => {
+                spec.root == PSI_TO_NATIVE_ROOT
+                    && stage_index_of(file, spec) == Some(0)
+                    && provider == "verification/target-providers"
+            }
             (Some("verification"), Some("verification")) => spec.root == PSI_TO_NATIVE_ROOT,
             (Some("pipeline"), Some("pipeline")) => stage_index_of(file, spec)
                 .is_some_and(|owner| stage_index_of(dependency, spec) == Some(owner)),
@@ -1282,6 +1290,25 @@ mod tests {
             }),
             "expected representation -> driver rejection: {errs:?}"
         );
+    }
+
+    #[test]
+    fn only_native_admission_can_consume_checked_provider_rows_in_the_pipeline() {
+        let providers = format!("{PSI_TO_NATIVE_ROOT}/verification/target-providers");
+        let admission = format!("{PSI_TO_NATIVE_ROOT}/verification/provider-admission");
+        for (index, stage) in super::super::linear_pipeline::NATIVE_STAGES
+            .iter()
+            .enumerate()
+        {
+            let (phase, name) = stage_parts(stage);
+            let file = format!("{PSI_TO_NATIVE_ROOT}/pipeline/{phase}/{name}/worker.omg");
+            assert_eq!(local_dependency(&file, &providers), index == 0);
+            assert!(!local_dependency(&file, &admission));
+        }
+        assert!(!local_dependency(
+            &format!("{PSI_TO_NATIVE_ROOT}/representations/example.omg"),
+            &providers
+        ));
     }
 
     #[test]

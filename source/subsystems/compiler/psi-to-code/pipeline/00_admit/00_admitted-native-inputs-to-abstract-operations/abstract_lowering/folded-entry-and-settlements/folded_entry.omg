@@ -1,0 +1,478 @@
+// Bind the captured logical entry to the checked target plans.
+use {backend_target_providers}/composition.omg as fc;
+use {backend_target_providers}/synchronous_invocations.omg as si;
+use {backend_target_providers}/selections.omg as sel;
+use {omega}/language/core/math/nat.omg;
+
+public const FOLD_OK: u64 = 0u64;
+public const FOLD_ERR_NOT_UNBOUND_PORTABLE: u64 = 1u64;
+public const FOLD_ERR_INVALID_CLOSURE: u64 = 2u64;
+public const FOLD_ERR_EVIDENCE_MISMATCH: u64 = 3u64;
+public const FOLD_ERR_EVIDENCE_WRONG_MODULE: u64 = 4u64;
+public const FOLD_ERR_NO_EXECUTABLE_ENTRY: u64 = 5u64;
+public const FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH: u64 = 6u64;
+public const FOLD_ERR_LOGICAL_BODIES_MISMATCH: u64 = 7u64;
+public const FOLD_ERR_MISSING_PLAN_TARGET: u64 = 8u64;
+public const FOLD_ERR_WRONG_PLAN_TARGET: u64 = 9u64;
+
+public const FOLD_ERR_OUTPUT_CAPACITY: u64 = 10;
+
+public data FoldedCloseInput [copy] {
+    already_has_folded_target: bool;
+    has_optimizations: bool;
+    folded_closure_valid: bool;
+    has_publication_metadata: bool;
+    has_accepted_evidence: bool;
+    accepted_matches_published: bool;
+    evidence_module_matches: bool;
+}
+
+public data BodyBindingPair [copy] {
+    boundary_id: u64;
+    machine_id: u64;
+}
+
+public machine empty_body_binding(
+) -> BodyBindingPair {
+    BodyBindingPair { boundary_id: 0u64, machine_id: 0u64 }
+}
+
+public machine body_binding_eq(
+    left: BodyBindingPair,
+    right: BodyBindingPair
+) -> bool {
+    left.boundary_id == right.boundary_id && left.machine_id == right.machine_id
+}
+
+public machine body_binding_lt(
+    left: BodyBindingPair,
+    right: BodyBindingPair
+) -> bool {
+    match left.boundary_id != right.boundary_id {
+        true -> left.boundary_id < right.boundary_id,
+        false -> left.machine_id < right.machine_id
+    }
+}
+
+// 1:1 with `FoldedTargetProgram::close` custody checks.
+public machine validate_folded_target_close(
+    input: FoldedCloseInput
+) -> u64 {
+    match input.already_has_folded_target || input.has_optimizations {
+        true -> FOLD_ERR_NOT_UNBOUND_PORTABLE,
+        false ->
+            match !input.folded_closure_valid {
+                true -> FOLD_ERR_INVALID_CLOSURE,
+                false ->
+                    match input.has_publication_metadata && input.has_accepted_evidence && !input.accepted_matches_published {
+                        true -> FOLD_ERR_EVIDENCE_MISMATCH,
+                        false ->
+                            match input.has_accepted_evidence && !input.evidence_module_matches {
+                                true -> FOLD_ERR_EVIDENCE_WRONG_MODULE,
+                                false -> FOLD_OK
+                            }
+                    }
+            }
+    }
+}
+
+// Canonical insertion is shared by entry binding and checked adapter selection.
+public machine insert_body(
+    out: @mutable [BodyBindingPair],
+    count: u64,
+    item: BodyBindingPair
+) -> u64
+    requires count < 18446744073709551615u64
+    ensures result <= count + 1
+{
+    transition count <= out.length {
+        false -> count + 1,
+        true -> {
+            let pos: u64 = find_insert_pos(out, count, item, 0);
+            transition {
+                pos < count && body_binding_eq(out[pos], item) -> count,
+                count >= out.length -> count + 1,
+                _ -> {
+                    shift_right(out, pos, count);
+                    out[pos] = item;
+                    count + 1
+                }
+            }
+        }
+    }
+
+    machine find_insert_pos(
+        out: @[BodyBindingPair],
+        len: u64,
+        item: BodyBindingPair,
+        idx: u64
+    ) -> u64
+        requires len <= out.length && idx <= len
+        ensures result <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> len,
+            true ->
+                match body_binding_lt(out[idx], item) {
+                    true -> find_insert_pos(out, len, item, idx + 1u64),
+                    false -> idx
+                }
+        }
+    }
+
+    machine shift_right(
+        out: @mutable [BodyBindingPair],
+        pos: u64,
+        cursor: u64
+    )
+        requires pos <= cursor && cursor < out.length
+        terminates by cursor - pos
+    {
+        transition cursor > pos {
+            false -> {},
+            true -> {
+                out[cursor] = out[cursor - 1u64];
+                shift_right(out, pos, cursor - 1u64)
+            }
+        }
+    }
+}
+
+public machine body_bindings_equal(
+    left: @[BodyBindingPair],
+    left_len: u64,
+    right: @[BodyBindingPair],
+    right_len: u64
+) -> bool
+    requires left_len <= left.length && right_len <= right.length
+{
+    match left_len != right_len {
+        true -> false,
+        false -> cmp_loop(left, right, left_len, 0u64)
+    }
+
+    machine cmp_loop(
+        left: @[BodyBindingPair],
+        right: @[BodyBindingPair],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= left.length && len <= right.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match body_binding_eq(left[idx], right[idx]) {
+                    false -> false,
+                    true -> cmp_loop(left, right, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+public data MachineBodySummary [copy] {
+    machine_identifier: u64;
+    block_count: u64;
+}
+
+public data FoldedEntryCaptureSummary [copy] {
+    status_code: u64;
+    executable_root_count: u64;
+}
+
+machine count_executable_machines(
+    machines: @[MachineBodySummary],
+    machine_index: u64,
+    executable_count: u64
+) -> u64
+    requires machine_index <= machines.length
+    requires executable_count <= machine_index
+    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending
+{
+    transition machine_index >= machines.length {
+        true -> {
+            executable_count
+        },
+        false -> {
+            transition machines[machine_index].block_count > 0u64 {
+                true -> {
+                    count_executable_machines(machines, machine_index + 1u64, executable_count + 1u64)
+                },
+                false -> {
+                    count_executable_machines(machines, machine_index + 1u64, executable_count)
+                }
+            }
+        }
+    }
+}
+
+public machine capture_folded_entry_roots(
+    has_program_entry_contract: bool,
+    program_entry_contract_count: u64,
+    machines: @[MachineBodySummary]
+) -> FoldedEntryCaptureSummary {
+    let count: u64 = match {
+        has_program_entry_contract && program_entry_contract_count == 1 -> 1,
+        !has_program_entry_contract && program_entry_contract_count == 0 -> count_executable_machines(machines, 0, 0),
+        _ -> 0
+    };
+    FoldedEntryCaptureSummary {
+        status_code: match count == 0 {
+            true -> FOLD_ERR_NO_EXECUTABLE_ENTRY,
+            false -> FOLD_OK
+        },
+        executable_root_count: count
+    }
+}
+
+public machine contains_identifier(
+    identifiers: @[u64],
+    needle: u64,
+    identifier_index: u64
+) -> bool
+    requires identifier_index <= identifiers.length
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
+{
+    transition identifier_index >= identifiers.length {
+        true -> {
+            false
+        },
+        false -> {
+            transition identifiers[identifier_index] == needle {
+                true -> {
+                    true
+                },
+                false -> {
+                    contains_identifier(identifiers, needle, identifier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// FoldedEntryReach::bind. The selected bodies and reached boundary IDs
+// are those captured before target planning. A plan can reorder them,
+// but it cannot substitute another implementation at the same boundary.
+public data FoldedEntryReach [copy] {
+    program: u64;
+    target: u64;
+    has_applications: bool;
+    has_scalar_applications: bool;
+    only_layout_observations: bool;
+}
+
+public data FoldedClosure [copy] {
+    status: u64;
+    target: u64;
+    body_count: u64;
+    dependency_count: u64;
+    local_candidate_count: u64;
+    independent_candidate_count: u64;
+}
+
+// Consume the invocation spans already resolved by provider selection.
+// Return lengths delimit the sorted bodies and the exact dependencies
+// accepted by matching_folded_constant_dependencies. Both are empty on refusal.
+public machine bind_folded_entry_closure(
+    reach: FoldedEntryReach,
+    program: u64,
+    target: u64,
+    selected: @[BodyBindingPair],
+    reached: @[u64],
+    plans: @[|si|::ProviderPlanSpec],
+    independent: @[bool],
+    rows: @[|sel|::SelectedCheckedInvocationRow],
+    choices: @[|sel|::SelectedCheckedInvocationCandidate],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    bodies: @mutable [BodyBindingPair],
+    output: @mutable [|fc|::FoldedConstantDependencySpec]
+) -> FoldedClosure {
+    transition {
+        program == 0 || program != reach.program || target == 0 || target != reach.target -> FoldedClosure { status: FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH, .. },
+        !reach.has_scalar_applications -> FoldedClosure { .. },
+        plans.length != independent.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+        _ -> {
+            let layout: bool = reach.only_layout_observations && reached.length == 0;
+            let result: FoldedClosure = collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, 0, FoldedClosure { .. });
+            transition {
+                result.status != FOLD_OK -> result,
+                result.body_count > bodies.length || !body_bindings_equal(bodies, result.body_count, selected, selected.length) ->
+                    FoldedClosure { status: FOLD_ERR_LOGICAL_BODIES_MISMATCH, .. },
+                reach.has_applications && result.dependency_count != 0 -> FoldedClosure { status: FOLD_ERR_NOT_UNBOUND_PORTABLE, .. },
+                _ -> result
+            }
+        }
+    }
+}
+
+machine collect(
+    target: u64,
+    layout: bool,
+    reached: @[u64],
+    plans: @[|si|::ProviderPlanSpec],
+    independent: @[bool],
+    rows: @[|sel|::SelectedCheckedInvocationRow],
+    choices: @[|sel|::SelectedCheckedInvocationCandidate],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    bodies: @mutable [BodyBindingPair],
+    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    i: u64,
+    current: FoldedClosure
+) -> FoldedClosure
+    requires i <= rows.length && plans.length == independent.length
+    terminates by rows.length - i
+{
+    transition {
+        i == rows.length || current.status != FOLD_OK -> current,
+        _ -> {
+            let row: |sel|::SelectedCheckedInvocationRow = rows[i];
+            let p: u64 = row.plan_index;
+            let first: u64 = row.candidates_start;
+            let count: u64 = row.candidates_len;
+            transition {
+                p >= plans.length || first > choices.length || count > choices.length - first -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+                plans[p].target_id == 0 -> FoldedClosure { status: FOLD_ERR_MISSING_PLAN_TARGET, .. },
+                plans[p].target_id != target -> FoldedClosure { status: FOLD_ERR_WRONG_PLAN_TARGET, .. },
+                _ -> {
+                    let next: FoldedClosure = bind_row(
+                        plans[p],
+                        independent[p],
+                        layout,
+                        reached,
+                        @choices[first..first + count],
+                        candidates,
+                        bodies,
+                        output,
+                        0,
+                        current
+                    );
+                    collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, i + 1, next)
+                }
+            }
+        }
+    }
+}
+
+machine bind_row(
+    plan: |si|::ProviderPlanSpec,
+    independent: bool,
+    layout: bool,
+    reached: @[u64],
+    choices: @[|sel|::SelectedCheckedInvocationCandidate],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    bodies: @mutable [BodyBindingPair],
+    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    i: u64,
+    current: FoldedClosure
+) -> FoldedClosure
+    requires i <= choices.length
+    terminates by choices.length - i
+{
+    transition {
+        i == choices.length -> current,
+        current.body_count == 18446744073709551615u64 -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
+        choices[i].candidate_index >= candidates.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+        _ -> {
+            let c: |sel|::ProviderCandidateConformance = candidates[choices[i].candidate_index];
+            let body: BodyBindingPair = BodyBindingPair {
+                boundary_id: c.boundary_id,
+                machine_id: c.candidate_machine_id
+            };
+            mutable next: FoldedClosure = current;
+            match independent {
+                true -> {
+                    next.independent_candidate_count = next.independent_candidate_count +| 1;
+                },
+                false -> {
+                    next.local_candidate_count = next.local_candidate_count +| 1;
+                }
+            };
+            // Only a layout-only observation with no evaluated boundary
+            // can omit the separately verified supplier from the body set.
+            match layout && independent {
+                true -> {},
+                false -> {
+                    next.body_count = insert_body(bodies, current.body_count, body);
+                }
+            };
+            match contains_identifier(reached, body.boundary_id, 0) {
+                false -> {},
+                true -> {
+                    let dep: |fc|::FoldedConstantDependencySpec = |fc|::FoldedConstantDependencySpec {
+                        target_id: plan.target_id,
+                        requirement_id: c.source_requirement_identity,
+                        plan_digest: plan.plan_digest,
+                        has_candidate: true,
+                        boundary_id: body.boundary_id,
+                        machine_id: body.machine_id,
+                        provider_declaration_id: c.provider_declaration_id
+                    };
+                    next.target = plan.target_id;
+                    next.dependency_count = insert_dependency(output, current.dependency_count, dep, 0);
+                }
+            };
+            transition {
+                body.boundary_id == 0 || body.machine_id == 0 -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
+                next.dependency_count > output.length || next.body_count > bodies.length -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
+                _ -> bind_row(plan, independent, layout, reached, choices, candidates, bodies, output, i + 1, next)
+            }
+        }
+    }
+}
+
+// Rust orders dependencies by deployment, requirement, plan and optional
+// candidate. The deployment is common and every checked row has a candidate.
+machine precedes(
+    a: |fc|::FoldedConstantDependencySpec,
+    b: |fc|::FoldedConstantDependencySpec
+) -> bool {
+    match {
+        a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
+        !|si|::digest_eq(a.plan_digest, b.plan_digest) -> |si|::digest_lt(a.plan_digest, b.plan_digest),
+        a.boundary_id != b.boundary_id -> a.boundary_id < b.boundary_id,
+        a.machine_id != b.machine_id -> a.machine_id < b.machine_id,
+        _ -> a.provider_declaration_id < b.provider_declaration_id
+    }
+}
+
+// A repeated identical dependency consumes no extra output slot.
+machine insert_dependency(
+    output: @mutable [|fc|::FoldedConstantDependencySpec],
+    count: u64,
+    dep: |fc|::FoldedConstantDependencySpec,
+    i: u64
+) -> u64
+    requires i <= count
+    terminates by count - i
+{
+    transition {
+        count > output.length -> count,
+        i < count && precedes(output[i], dep) -> insert_dependency(output, count, dep, i + 1),
+        i < count && !precedes(dep, output[i]) -> count,
+        count >= output.length -> 18446744073709551615u64,
+        _ -> {
+            shift(output, i, count);
+            output[i] = dep;
+            count + 1
+        }
+    }
+
+    machine shift(
+        output: @mutable [|fc|::FoldedConstantDependencySpec],
+        start: u64,
+        i: u64
+    )
+        requires start <= i && i < output.length
+        terminates by i - start
+    {
+        transition i > start {
+            false -> {},
+            true -> {
+                output[i] = output[i - 1];
+                shift(output, start, i - 1)
+            }
+        }
+    }
+}

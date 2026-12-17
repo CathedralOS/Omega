@@ -1,3 +1,8 @@
+use folded_entry.omg as fe;
+use execution_planning.omg as ep;
+use {backend_target_providers}/composition.omg as fc;
+use {backend_target_providers}/synchronous_invocations.omg as si;
+use {backend_target_providers}/selections.omg as sel;
 use folded_entry_and_settlements.omg;
 
 public trait AdmitFoldedEntryAndSettlementsTests {
@@ -22,24 +27,17 @@ machine test_folded_entry_capture_and_closure()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap
 {
-    let shared_library_machines: [|folded_entry_and_settlements|::MachineBodySummary; 2] = [
-        |folded_entry_and_settlements|::MachineBodySummary { machine_identifier: 1u64, block_count: 0u64 },
-        |folded_entry_and_settlements|::MachineBodySummary { machine_identifier: 2u64, block_count: 3u64 }
+    let shared_library_machines: [|fe|::MachineBodySummary; 2] = [
+        |fe|::MachineBodySummary { machine_identifier: 1u64, block_count: 0u64 },
+        |fe|::MachineBodySummary { machine_identifier: 2u64, block_count: 3u64 }
     ];
-    let library_capture: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
-        false,
-        0u64,
-        @shared_library_machines[..]
-    );
-    assert_true(library_capture.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_ACCEPTED);
+    let library_capture: |fe|::FoldedEntryCaptureSummary = |fe|::capture_folded_entry_roots(false, 0u64, @shared_library_machines[..]);
+    assert_true(library_capture.status_code == |fe|::FOLD_OK);
     assert_true(library_capture.executable_root_count == 1u64);
 
     // Slices with > 8 machines work without fixed-capacity truncation.
-    let exec_m: |folded_entry_and_settlements|::MachineBodySummary = |folded_entry_and_settlements|::MachineBodySummary {
-        machine_identifier: 2u64,
-        block_count: 1u64
-    };
-    let nine_machines: [|folded_entry_and_settlements|::MachineBodySummary; 9] = [
+    let exec_m: |fe|::MachineBodySummary = |fe|::MachineBodySummary { machine_identifier: 2u64, block_count: 1u64 };
+    let nine_machines: [|fe|::MachineBodySummary; 9] = [
         exec_m,
         exec_m,
         exec_m,
@@ -50,155 +48,288 @@ machine test_folded_entry_capture_and_closure()
         exec_m,
         exec_m
     ];
-    let nine_capture: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
-        false,
-        0u64,
-        @nine_machines[..]
-    );
-    assert_true(nine_capture.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_ACCEPTED);
+    let nine_capture: |fe|::FoldedEntryCaptureSummary = |fe|::capture_folded_entry_roots(false, 0u64, @nine_machines[..]);
+    assert_true(nine_capture.status_code == |fe|::FOLD_OK);
     assert_true(nine_capture.executable_root_count == 9u64);
 
     // Negative twin: declaration-only module without executable bodies is refused.
-    let bodyless_capture: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
-        false,
-        0u64,
-        @shared_library_machines[0u64..1u64]
-    );
-    assert_true(bodyless_capture.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_NO_EXECUTABLE_BODY);
+    let bodyless_capture: |fe|::FoldedEntryCaptureSummary = |fe|::capture_folded_entry_roots(false, 0u64, @shared_library_machines[0u64..1u64]);
+    assert_true(bodyless_capture.status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
 
     // Negative twin: has_program_entry_contract=true requires program_entry_contract_count == 1.
-    let bad_contract_zero: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
-        true,
-        0u64,
-        @shared_library_machines[..]
-    );
-    assert_true(bad_contract_zero.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_NO_EXECUTABLE_BODY);
+    let bad_contract_zero: |fe|::FoldedEntryCaptureSummary = |fe|::capture_folded_entry_roots(true, 0u64, @shared_library_machines[..]);
+    assert_true(bad_contract_zero.status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
     assert_true(bad_contract_zero.executable_root_count == 0u64);
-    let bad_contract_two: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
-        true,
-        2u64,
-        @shared_library_machines[..]
-    );
-    assert_true(bad_contract_two.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_NO_EXECUTABLE_BODY);
+    let bad_contract_two: |fe|::FoldedEntryCaptureSummary = |fe|::capture_folded_entry_roots(true, 2u64, @shared_library_machines[..]);
+    assert_true(bad_contract_two.status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
     assert_true(bad_contract_two.executable_root_count == 0u64);
 
-    let candidates: [|folded_entry_and_settlements|::FoldedPlanCandidateRecord; 2] = [
-        |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
-            plan_target_identifier: 1u64,
-            boundary_identifier: 10u64,
-            machine_identifier: 100u64,
-            is_independent_composition: false
+    mutable candidates: [|sel|::ProviderCandidateConformance; 3];
+    candidates[0] = |sel|::ProviderCandidateConformance {
+        source_requirement_identity: 1,
+        boundary_id: 10,
+        candidate_machine_id: 100,
+        provider_declaration_id: 1,
+        provider_identity: 41,
+        source_candidate_identity: 51,
+        ..
+    };
+    candidates[1] = |sel|::ProviderCandidateConformance {
+        source_requirement_identity: 1,
+        boundary_id: 20,
+        candidate_machine_id: 200,
+        provider_declaration_id: 2,
+        provider_identity: 42,
+        source_candidate_identity: 52,
+        ..
+    };
+    candidates[2] = candidates[0];
+    candidates[2].candidate_machine_id = 101;
+    let digest: |si|::Digest32 = |si|::Digest32 { w0: 7, w3: 99, .. };
+    mutable plans: [|si|::ProviderPlanSpec; 2];
+    plans[0] = |si|::ProviderPlanSpec {
+        target_id: 1,
+        plan_digest: digest,
+        provider_type_id: 42,
+        rows_len: 1,
+        ..
+    };
+    plans[1] = |si|::ProviderPlanSpec {
+        target_id: 1,
+        plan_digest: digest,
+        provider_type_id: 41,
+        rows_start: 1,
+        rows_len: 1,
+        ..
+    };
+    plans[0].plan_digest.w3 = 100;
+    plans[0].plan_identity_preimage = |si|::digest_from_u64(30);
+    plans[1].plan_identity_preimage = |si|::digest_from_u64(40);
+    let independent: [bool; 2] = [true, false];
+    mutable rows: [|sel|::SelectedCheckedInvocationRow; 3];
+    rows[0] = |sel|::SelectedCheckedInvocationRow {
+        plan_index: 0,
+        row_index: 0,
+        candidates_start: 0,
+        candidates_len: 1
+    };
+    rows[1] = |sel|::SelectedCheckedInvocationRow {
+        plan_index: 1,
+        row_index: 1,
+        candidates_start: 1,
+        candidates_len: 1
+    };
+    rows[2] = rows[0];
+    mutable choices: [|sel|::SelectedCheckedInvocationCandidate; 3];
+    choices[0].candidate_index = 1;
+    choices[1].candidate_index = 0;
+    choices[2].candidate_index = 2;
+    let selected: [|fe|::BodyBindingPair; 2] = [
+        |fe|::BodyBindingPair { boundary_id: 10, machine_id: 100 },
+        |fe|::BodyBindingPair { boundary_id: 20, machine_id: 200 }
+    ];
+    let reached: [u64; 2] = [10, 20];
+    mutable bodies: [|fe|::BodyBindingPair; 2];
+    mutable deps: [|fc|::FoldedConstantDependencySpec; 2];
+    mutable reach: |fe|::FoldedEntryReach = |fe|::FoldedEntryReach { program: 500, target: 1, has_scalar_applications: true, .. };
+    let closed: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..],
+        @reached[..1],
+        @plans[..],
+        @independent[..],
+        @rows[..2],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
+    );
+    assert_true(closed.status == |fe|::FOLD_OK && closed.target == 1 && closed.dependency_count == 1);
+    assert_true(closed.local_candidate_count == 1 && closed.independent_candidate_count == 1);
+    assert_true(deps[0].boundary_id == 10 && deps[0].machine_id == 100 && deps[0].provider_declaration_id == 1 && deps[0].requirement_id == 1
+        && |si|::digest_eq(deps[0].plan_digest, digest));
+    // A repeated selected plan fits even when the canonical output is full.
+    let all: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..],
+        @reached[..],
+        @plans[..],
+        @independent[..],
+        @rows[..],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
+    );
+    assert_true(all.status == |fe|::FOLD_OK && all.body_count == 2 && all.dependency_count == 2);
+    assert_true(deps[0].boundary_id == 10 && deps[1].boundary_id == 20);
+    let verification_rows: [|si|::PlanRowSpec; 2] = [
+        |si|::PlanRowSpec {
+            requirement_identity: 1,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: 52,
+            ..
         },
-        |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
-            plan_target_identifier: 1u64,
-            boundary_identifier: 20u64,
-            machine_identifier: 200u64,
-            is_independent_composition: true
+        |si|::PlanRowSpec {
+            requirement_identity: 1,
+            binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+            machine_identity: 51,
+            ..
         }
     ];
-    let reached: [u64; 1] = [10u64];
-    let closed: |folded_entry_and_settlements|::FoldedClosureSummary = |folded_entry_and_settlements|::bind_folded_entry_closure(
-        500u64,
-        500u64,
-        1u64,
-        1u64,
-        false,
+    mutable preimages: [|si|::Digest32; 2];
+    mutable written: u64 = 0;
+    assert_true(|fc|::matching_folded_constant_dependencies(
+        1,
         true,
-        false,
+        all.target,
+        @deps[..],
+        @plans[..],
+        @verification_rows[..],
+        @candidates[..],
+        @mutable preimages[..],
+        @mutable written
+    ) == |fc|::COMP_OK);
+    assert_true(written == 2 && preimages[0].w0 == 30 && preimages[1].w0 == 40);
+    let short: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..],
         @reached[..],
-        @candidates[..]
+        @plans[..],
+        @independent[..],
+        @rows[..],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..1]
     );
-    assert_true(closed.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_ACCEPTED);
-    assert_true(closed.dependency_count == 1u64);
-    assert_true(closed.local_candidate_count == 1u64);
-    assert_true(closed.independent_candidate_count == 1u64);
-
-    // Negative twin: bound application with folded dependencies is refused with zeroed counts.
-    let bound_refused: |folded_entry_and_settlements|::FoldedClosureSummary = |folded_entry_and_settlements|::bind_folded_entry_closure(
-        500u64,
-        500u64,
-        1u64,
-        1u64,
-        false,
-        false,
-        true,
-        @reached[..],
-        @candidates[..]
+    assert_true(short.status == |fe|::FOLD_ERR_OUTPUT_CAPACITY && short.dependency_count == 0);
+    reach.has_applications = true;
+    let bound: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..],
+        @reached[..1],
+        @plans[..],
+        @independent[..],
+        @rows[..2],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
     );
-    assert_true(bound_refused.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_BOUND_APPLICATION_HAS_DEPENDENCIES);
-    assert_true(bound_refused.dependency_count == 0u64 && bound_refused.local_candidate_count == 0u64 && bound_refused.independent_candidate_count == 0u64);
-
-    // Negative twin: duplicate candidate boundary fails closed with zeroed counts.
-    let dup_candidates: [|folded_entry_and_settlements|::FoldedPlanCandidateRecord; 2] = [
-        candidates[0],
-        |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
-            plan_target_identifier: 1u64,
-            boundary_identifier: 10u64,
-            machine_identifier: 101u64,
-            is_independent_composition: false
-        }
-    ];
-    let dup_refused: |folded_entry_and_settlements|::FoldedClosureSummary = |folded_entry_and_settlements|::bind_folded_entry_closure(
-        500u64,
-        500u64,
-        1u64,
-        1u64,
-        false,
-        false,
-        false,
-        @reached[..],
-        @dup_candidates[..]
+    assert_true(bound.status == |fe|::FOLD_ERR_NOT_UNBOUND_PORTABLE);
+    assert_true(bound.dependency_count == 0 && bound.local_candidate_count == 0 && bound.independent_candidate_count == 0);
+    reach.has_applications = false;
+    rows[2] = rows[1];
+    rows[2].candidates_start = 2;
+    let competing: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..],
+        @reached[..1],
+        @plans[..],
+        @independent[..],
+        @rows[1..],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
     );
-    assert_true(dup_refused.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_PLAN_TARGET_MISMATCH);
-    assert_true(dup_refused.dependency_count == 0u64 && dup_refused.local_candidate_count == 0u64 && dup_refused.independent_candidate_count == 0u64);
+    assert_true(competing.status == |fe|::FOLD_ERR_LOGICAL_BODIES_MISMATCH);
+    assert_true(competing.dependency_count == 0 && competing.local_candidate_count == 0 && competing.independent_candidate_count == 0);
+    // Layout observations can omit independent suppliers only if no
+    // boundary was reached. Plans still need the right deployment.
+    reach.only_layout_observations = true;
+    let layout: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..1],
+        @reached[..0],
+        @plans[..],
+        @independent[..],
+        @rows[..2],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
+    );
+    assert_true(layout.status == |fe|::FOLD_OK && layout.target == 0 && layout.dependency_count == 0 && layout.body_count == 1);
+    let mismatch: |fe|::FoldedClosure = |fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..1],
+        @reached[..1],
+        @plans[..],
+        @independent[..],
+        @rows[..2],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
+    );
+    assert_true(mismatch.status == |fe|::FOLD_ERR_LOGICAL_BODIES_MISMATCH);
+    plans[0].target_id = 2;
+    assert_true(|fe|::bind_folded_entry_closure(
+        reach,
+        500,
+        1,
+        @selected[..1],
+        @reached[..0],
+        @plans[..],
+        @independent[..],
+        @rows[..2],
+        @choices[..],
+        @candidates[..],
+        @mutable bodies[..],
+        @mutable deps[..]
+    ).status == |fe|::FOLD_ERR_WRONG_PLAN_TARGET);
 }
 
 machine test_selected_logical_body_agreement()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap
 {
-    let logical: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 2] = [
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 11u64 },
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 2u64, machine_identifier: 22u64 }
+    let logical: [|fe|::BodyBindingPair; 2] = [
+        |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 11u64 },
+        |fe|::BodyBindingPair { boundary_id: 2u64, machine_id: 22u64 }
     ];
-    let agreed: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
-        @logical[..],
-        @logical[..]
-    );
-    assert_true(agreed.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_ACCEPTED);
+    let agreed: |ep|::BodyAgreementSummary = |ep|::verify_selected_logical_body_agreement(@logical[..], @logical[..]);
+    assert_true(agreed.status_code == |ep|::EXEC_OK);
 
     // Negative twin: competing exact bodies for the same boundary are refused.
-    let competing: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 2] = [
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 11u64 },
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 12u64 }
+    let competing: [|fe|::BodyBindingPair; 2] = [
+        |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 11u64 },
+        |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 12u64 }
     ];
-    let competing_result: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
-        @competing[..],
-        @logical[..]
-    );
-    assert_true(competing_result.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_COMPETING_BODIES);
+    let competing_result: |ep|::BodyAgreementSummary = |ep|::verify_selected_logical_body_agreement(@competing[..], @logical[..]);
+    assert_true(competing_result.status_code == |ep|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
     assert_true(competing_result.detail_boundary_identifier == 1u64);
 
     // Negative twin: non-adjacent competing boundary [1, 2, 1] is refused even when logical matches verbatim.
-    let non_adjacent_competing: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 3] = [
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 11u64 },
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 2u64, machine_identifier: 22u64 },
-        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 12u64 }
+    let non_adjacent_competing: [|fe|::BodyBindingPair; 3] = [
+        |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 11u64 },
+        |fe|::BodyBindingPair { boundary_id: 2u64, machine_id: 22u64 },
+        |fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 12u64 }
     ];
-    let non_adjacent_result: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
-        @non_adjacent_competing[..],
-        @non_adjacent_competing[..]
-    );
-    assert_true(non_adjacent_result.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_COMPETING_BODIES);
+    let non_adjacent_result: |ep|::BodyAgreementSummary = |ep|::verify_selected_logical_body_agreement(@non_adjacent_competing[..], @non_adjacent_competing[..]);
+    assert_true(non_adjacent_result.status_code == |ep|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
     assert_true(non_adjacent_result.detail_boundary_identifier == 1u64);
 
     // Negative twin: zero boundary/machine identifier is refused.
-    let zero_id_body: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 1] = [|folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 0u64, machine_identifier: 11u64 }];
-    let zero_id_result: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
-        @zero_id_body[..],
-        @zero_id_body[..]
-    );
-    assert_true(zero_id_result.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_LOGICAL_DIVERGENCE);
+    let zero_id_body: [|fe|::BodyBindingPair; 1] = [|fe|::BodyBindingPair { boundary_id: 0u64, machine_id: 11u64 }];
+    let zero_id_result: |ep|::BodyAgreementSummary = |ep|::verify_selected_logical_body_agreement(@zero_id_body[..], @zero_id_body[..]);
+    assert_true(zero_id_result.status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
 }
 
 machine test_prepared_provider_settlement_and_callback_scoping()
