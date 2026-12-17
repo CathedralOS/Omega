@@ -218,3 +218,197 @@ public machine validate_staged_write_candidate(
             }
     }
 }
+
+// =========================================================================
+// call_result_origins.rs — inline-view execution-owner check & projection
+// =========================================================================
+
+public const INLINE_VIEWS_UNRESOLVED: u8 = 0u8;
+public const INLINE_VIEWS_ABSENT: u8 = 1u8;
+public const INLINE_VIEWS_PRESENT: u8 = 2u8;
+
+public const CALL_ORIGIN_EMPTY: u8 = 0u8;
+public const CALL_ORIGIN_LITERAL: u8 = 1u8;
+public const CALL_ORIGIN_ARGUMENT: u8 = 2u8;
+public const CALL_ORIGIN_NATIVE_ADDRESS: u8 = 3u8;
+public const CALL_ORIGIN_INVOCATION: u8 = 4u8;
+public const CALL_ORIGIN_ACCESS_FORMATION: u8 = 5u8;
+
+public const TARGET_ORIGIN_UNSUPPORTED: u8 = 0u8;
+public const TARGET_ORIGIN_EMPTY: u8 = 1u8;
+public const TARGET_ORIGIN_LITERAL: u8 = 2u8;
+public const TARGET_ORIGIN_ARGUMENT: u8 = 3u8;
+
+public const MULTIPLICITY_COPY: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const RETAIN_ORIGIN_SKIP_LINEAR: u8 = 0u8;
+public const RETAIN_ORIGIN_SKIP_NO_VIEWS: u8 = 1u8;
+public const RETAIN_ORIGIN_PROJECT_ORIGINS: u8 = 2u8;
+public const RETAIN_ORIGIN_ERR_UNRESOLVED: u8 = 3u8;
+
+public data UnknownContentsRow [copy] {
+    ends_with_unknown_contents_segment: bool;
+    resolved_location_type_ok: bool;
+    location_type_id: u64;
+    is_unknown_value_kind: bool;
+}
+
+public data DescriptorCallOriginInput [copy] {
+    kind: u8;
+    machine_or_source_id: u64;
+    place_id: u64;
+    projection_exact: bool;
+    projection_indirect: bool;
+}
+
+public data ProjectedDescriptorOrigin [copy] {
+    kind: u8;
+    machine_or_source_id: u64;
+    place_id: u64;
+    access: u8;
+    exact: bool;
+    indirect: bool;
+}
+
+machine contains_u64_id(
+    ids: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx < ids.length {
+        false -> false,
+        true ->
+            match ids[idx] == needle {
+                true -> true,
+                false -> contains_u64_id(ids, needle, idx + 1u64)
+            }
+    }
+}
+
+machine unknown_contents_admitted_by_owners(
+    unknown_contents: @[UnknownContentsRow],
+    execution_owner_type_ids: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= unknown_contents.length
+    terminates by unknown_contents.length - idx
+{
+    transition idx < unknown_contents.length {
+        false -> true,
+        true -> {
+            let row: UnknownContentsRow = unknown_contents[idx];
+            let admitted: bool = row.ends_with_unknown_contents_segment && row.resolved_location_type_ok && row.is_unknown_value_kind && contains_u64_id(
+                execution_owner_type_ids,
+                row.location_type_id,
+                0u64
+            );
+            match admitted {
+                false -> false,
+                true -> unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 with `has_inline_views` in `call_result_origins.rs`:
+// unknown contents in a call result can only be hidden outside the result when
+// they have `UnknownContentsKind::Value` and belong to a checked execution owner.
+public machine classify_inline_views(
+    inventory_resolved: bool,
+    slot_count: u64,
+    unknown_contents: @[UnknownContentsRow],
+    execution_owner_type_ids: @[u64]
+) -> u8 {
+    match inventory_resolved {
+        false -> INLINE_VIEWS_UNRESOLVED,
+        true ->
+            match unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, 0u64) {
+                false -> INLINE_VIEWS_UNRESOLVED,
+                true ->
+                    match slot_count > 0u64 {
+                        true -> INLINE_VIEWS_PRESENT,
+                        false -> INLINE_VIEWS_ABSENT
+                    }
+            }
+    }
+}
+
+// 1:1 with `project` in `call_result_origins.rs`:
+// admits Empty, Literal, and Argument (with SharedBorrow and stripped runtime
+// coordinates), and fails closed on NativeAddress, Invocation, AccessFormation,
+// or any unknown origin tag.
+public machine project_descriptor_call_origin(
+    origin: DescriptorCallOriginInput
+) -> ProjectedDescriptorOrigin {
+    let unsupported: ProjectedDescriptorOrigin = ProjectedDescriptorOrigin {
+        kind: TARGET_ORIGIN_UNSUPPORTED,
+        machine_or_source_id: 0u64,
+        place_id: 0u64,
+        access: 0u8,
+        exact: false,
+        indirect: false
+    };
+    match origin.kind == CALL_ORIGIN_EMPTY {
+        true -> ProjectedDescriptorOrigin {
+                kind: TARGET_ORIGIN_EMPTY,
+                machine_or_source_id: 0u64,
+                place_id: 0u64,
+                access: 0u8,
+                exact: false,
+                indirect: false
+            },
+        false ->
+            match origin.kind == CALL_ORIGIN_LITERAL {
+                true ->
+                    ProjectedDescriptorOrigin {
+                        kind: TARGET_ORIGIN_LITERAL,
+                        machine_or_source_id: origin.machine_or_source_id,
+                        place_id: origin.place_id,
+                        access: 0u8,
+                        exact: false,
+                        indirect: false
+                    },
+                false ->
+                    match origin.kind == CALL_ORIGIN_ARGUMENT {
+                        true ->
+                            ProjectedDescriptorOrigin {
+                                kind: TARGET_ORIGIN_ARGUMENT,
+                                machine_or_source_id: origin.machine_or_source_id,
+                                place_id: 0u64,
+                                access: |oar|::ACCESS_SHARED_BORROW,
+                                exact: origin.projection_exact,
+                                indirect: origin.projection_indirect
+                            },
+                        false -> unsupported
+                    }
+            }
+    }
+}
+
+// 1:1 with multiplicity & inline-view gating in `call_result_origins::retain`.
+public machine classify_call_result_origin_retention(
+    multiplicity: u8,
+    inline_views_state: u8
+) -> u8 {
+    match multiplicity == MULTIPLICITY_LINEAR {
+        true -> RETAIN_ORIGIN_SKIP_LINEAR,
+        false ->
+            match multiplicity == MULTIPLICITY_COPY || multiplicity == MULTIPLICITY_AFFINE {
+                false -> RETAIN_ORIGIN_ERR_UNRESOLVED,
+                true ->
+                    match inline_views_state == INLINE_VIEWS_PRESENT {
+                        true -> RETAIN_ORIGIN_PROJECT_ORIGINS,
+                        false ->
+                            match inline_views_state == INLINE_VIEWS_ABSENT {
+                                true -> RETAIN_ORIGIN_SKIP_NO_VIEWS,
+                                false -> RETAIN_ORIGIN_ERR_UNRESOLVED
+                            }
+                    }
+            }
+    }
+}
