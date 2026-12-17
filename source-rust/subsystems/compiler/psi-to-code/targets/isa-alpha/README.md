@@ -92,7 +92,10 @@ output via Alpha `WRITE` (`0x12`), control flow, direct calls, first-class
 machine callables (`SelectMachine`, `MachineAddress`, `Callable` scalar values
 in locals/fields/arrays/parameters, and indirect calls via closed-world
 binary-search dispatch), storage location queries (`ObserveStorageLocation`
-`Address` and `Alignment`), single-threaded atomic cells (`AtomicAccess`
+`Address` and `Alignment`), byte runs (`InitializeByteRun`, `SplitRun`,
+`MergeRun`, `EstablishRunSlice`), native raw borrows (`BorrowAt` and
+`UpgradeMutability` over scalar references, structural references, element
+views, and byte views), single-threaded atomic cells (`AtomicAccess`
 `Load`/`Store`/`Swap`/`ReadModifyWrite`/`CompareExchange`/`CompareExchangeOnce`
 over 1/2/4/8-byte integers and Booleans, plus `AtomicFence`), edge and return
 cleanup calls, no-normal calls, empty-type elimination, returns and traps.

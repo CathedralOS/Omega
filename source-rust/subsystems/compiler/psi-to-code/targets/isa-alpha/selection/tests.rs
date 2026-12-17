@@ -2653,7 +2653,9 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
         .unwrap();
     // EstablishReference p(4) -> &p(3), deref p(4) + 24 (element 1, field f(11) @ offset 8).
-    sel_arr.establish_reference(p(4), p(3), &[], &[]).unwrap();
+    sel_arr
+        .establish_reference(p(4), p(3), &[], &[], false)
+        .unwrap();
     sel_arr.local_address(p(4)).unwrap();
     sel_arr.code.extend([
         Instruction::Load(SCRATCH, SCRATCH),
@@ -3018,7 +3020,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     sel_proj
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
         .unwrap();
-    sel_proj.establish_reference(p(4), p(3), &[], &[]).unwrap();
+    sel_proj
+        .establish_reference(p(4), p(3), &[], &[], false)
+        .unwrap();
     sel_proj
         .read_local_projected_scalar(
             p(4),
@@ -4235,5 +4239,403 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     assert_eq!(
         eval_selected_with_locals(&sel.code, &inputs, v(17), 2).unwrap() as i64,
         -15
+    );
+}
+
+#[test]
+fn byte_runs_and_raw_borrows_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralTypeId};
+    use terminal_psi::{
+        StructuralAccess, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u32_closed = ClosedScalarType::try_from(u32_scalar).unwrap();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+
+    let u32_ty = StructuralTypeId::new(1).unwrap();
+    let u64_ty = StructuralTypeId::new(2).unwrap();
+    let shared_u32_ref = StructuralTypeId::new(3).unwrap();
+    let mut_u32_ref = StructuralTypeId::new(4).unwrap();
+    let shared_u32_slice = StructuralTypeId::new(5).unwrap();
+    let mut_u32_slice = StructuralTypeId::new(6).unwrap();
+
+    let decl =
+        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(raw),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(raw),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: vec![],
+        };
+    let rows = vec![
+        decl(u32_ty, 1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+        decl(u64_ty, 2, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
+        decl(
+            shared_u32_ref,
+            3,
+            StructuralTypeShape::Reference {
+                referent: u32_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            mut_u32_ref,
+            4,
+            StructuralTypeShape::Reference {
+                referent: u32_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        decl(
+            shared_u32_slice,
+            5,
+            StructuralTypeShape::ElementView {
+                element: u32_ty,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        decl(
+            mut_u32_slice,
+            6,
+            StructuralTypeShape::ElementView {
+                element: u32_ty,
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+        ),
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let shared_view = resolve_local_element_view(&resolver, shared_u32_slice).unwrap();
+    let mut_view = resolve_local_element_view(&resolver, mut_u32_slice).unwrap();
+
+    // 1a. InitializeByteRun (raw bytes), SplitRun, MergeRun (normal + empty left), EstablishRunSlice.
+    let mut sel = selector();
+    sel.locals = vec![
+        (p(1), 0),
+        (p(2), 4),
+        (p(3), 6),
+        (p(4), 9),
+        (p(5), 15),
+        (p(6), 18),
+        (p(7), 20),
+        (p(8), 23),
+    ];
+    sel.element_views = vec![(p(6), mut_view)];
+    sel.value_types = vec![(v(1), u64_closed), (v(2), u64_closed), (v(3), u32_closed)];
+
+    sel.local_address(p(1)).unwrap();
+    sel.code.push(Instruction::Mov(Value(v(5)), SCRATCH)); // v(5) = &p(1)
+    sel.store_place_u64(p(2), 0, Value(v(5))).unwrap();
+    sel.store_place_u64(p(2), 8, Value(v(1))).unwrap();
+    sel.initialize_byte_run(p(3), p(2), 0, 8, 0, 8, 16, None)
+        .unwrap();
+    sel.split_run(p(4), p(3), v(2), (0, 8, 16), (0, 8, 16), (24, 32, 40))
+        .unwrap();
+    sel.load_place_u64(p(4), 32, Value(v(6))).unwrap(); // right.length == 12
+    sel.load_place_u64(p(4), 40, Value(v(7))).unwrap(); // right.count == 12
+    sel.load_place_u64(p(4), 24, Value(v(8))).unwrap(); // right.base == base + 4
+    sel.merge_run(p(5), p(4), p(4), (0, 8, 16), (24, 32, 40), (0, 8, 16))
+        .unwrap();
+    sel.load_place_u64(p(5), 8, Value(v(9))).unwrap(); // merged.length == 16
+    sel.load_place_u64(p(5), 16, Value(v(10))).unwrap(); // merged.count == 16
+    sel.code.push(Instruction::Imm(TEMP1, 999));
+    sel.store_place_u64(p(7), 0, TEMP1).unwrap();
+    sel.code.push(Instruction::Imm(TEMP1, 0));
+    sel.store_place_u64(p(7), 8, TEMP1).unwrap();
+    sel.store_place_u64(p(7), 16, TEMP1).unwrap();
+    sel.merge_run(p(8), p(7), p(4), (0, 8, 16), (24, 32, 40), (0, 8, 16))
+        .unwrap();
+    sel.load_place_u64(p(8), 0, Value(v(11))).unwrap(); // merged base == right.base == base + 4
+    sel.establish_run_slice(p(6), p(3), 0, 16).unwrap();
+    sel.element_view_write(p(6), v(4), v(3)).unwrap();
+    sel.element_view_read(p(6), v(4), u32_closed, ValueId::new(12).unwrap())
+        .unwrap();
+
+    let run_inputs = [
+        (v(1), 16u64),
+        (v(2), 4u64),
+        (v(3), 0x1234_5678u64),
+        (v(4), 1u64),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 0),
+        (v(8), 0),
+        (v(9), 0),
+        (v(10), 0),
+        (v(11), 0),
+        (v(12), 0),
+    ];
+    let base_addr = eval_selected_with_locals(&sel.code, &run_inputs, v(5), 28).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(6), 28).unwrap(),
+        12
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(7), 28).unwrap(),
+        12
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(8), 28).unwrap(),
+        base_addr + 4
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(9), 28).unwrap(),
+        16
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(10), 28).unwrap(),
+        16
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(11), 28).unwrap(),
+        base_addr + 4
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &run_inputs, v(12), 28).unwrap(),
+        0x1234_5678
+    );
+
+    // 1b. InitializeByteRun with element_layout = Some((8, 8)): aligned zeroing + unaligned/undersized rejection.
+    let mut zsel = selector();
+    zsel.locals = vec![
+        (p(1), 0),  // backing 2 words
+        (p(2), 2),  // Extent aligned (16B)
+        (p(3), 4),  // Run<u64> accepted
+        (p(4), 7),  // Extent unaligned (+1)
+        (p(5), 9),  // Run<u64> rejected unaligned
+        (p(6), 12), // Extent undersized (4B)
+        (p(7), 14), // Run<u64> rejected undersized
+    ];
+    zsel.local_address(p(1)).unwrap();
+    zsel.code.extend([
+        Instruction::Mov(Value(v(3)), SCRATCH),
+        Instruction::Imm(TEMP1, 0xDEAD_BEEFu64),
+        Instruction::Store(SCRATCH, TEMP1),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP1, 77),
+        Instruction::Store(SCRATCH, TEMP1),
+    ]);
+    zsel.store_place_u64(p(2), 0, Value(v(3))).unwrap();
+    zsel.store_place_u64(p(2), 8, Value(v(1))).unwrap();
+    zsel.initialize_byte_run(p(3), p(2), 0, 8, 0, 8, 16, Some((8, 8)))
+        .unwrap();
+    zsel.load_place_u64(p(3), 16, Value(v(4))).unwrap(); // count == 1
+    zsel.load_place_u64(p(1), 0, Value(v(5))).unwrap(); // word 0 zeroed == 0
+    zsel.load_place_u64(p(1), 8, Value(v(6))).unwrap(); // word 1 untouched == 77
+
+    zsel.code.extend([
+        Instruction::Mov(TEMP1, Value(v(3))),
+        Instruction::Imm(TEMP2, 1),
+        Instruction::Add(TEMP1, TEMP2),
+    ]);
+    zsel.store_place_u64(p(4), 0, TEMP1).unwrap();
+    zsel.store_place_u64(p(4), 8, Value(v(1))).unwrap();
+    zsel.initialize_byte_run(p(5), p(4), 0, 8, 0, 8, 16, Some((8, 8)))
+        .unwrap();
+    zsel.load_place_u64(p(5), 16, Value(v(7))).unwrap(); // count == 0
+
+    zsel.store_place_u64(p(6), 0, Value(v(3))).unwrap();
+    zsel.store_place_u64(p(6), 8, Value(v(2))).unwrap();
+    zsel.initialize_byte_run(p(7), p(6), 0, 8, 0, 8, 16, Some((8, 8)))
+        .unwrap();
+    zsel.load_place_u64(p(7), 16, Value(v(8))).unwrap(); // count == 0
+
+    let z_inputs = [
+        (v(1), 16u64),
+        (v(2), 4u64),
+        (v(3), 0),
+        (v(4), 0),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 0),
+        (v(8), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&zsel.code, &z_inputs, v(4), 20).unwrap(),
+        1
+    );
+    assert_eq!(
+        eval_selected_with_locals(&zsel.code, &z_inputs, v(5), 20).unwrap(),
+        0
+    );
+    assert_eq!(
+        eval_selected_with_locals(&zsel.code, &z_inputs, v(6), 20).unwrap(),
+        77
+    );
+    assert_eq!(
+        eval_selected_with_locals(&zsel.code, &z_inputs, v(7), 20).unwrap(),
+        0
+    );
+    assert_eq!(
+        eval_selected_with_locals(&zsel.code, &z_inputs, v(8), 20).unwrap(),
+        0
+    );
+
+    // 2. BorrowAt (scalar @u32 + slice @[u32]) and UpgradeMutability (scalar @u32 -> @mutable u32, slice @[u32] -> @mutable [u32]).
+    let mut bsel = selector();
+    bsel.resolver = Some(resolver);
+    bsel.locals = vec![
+        (p(1), 0), // backing 2x u32 (1 word)
+        (p(2), 1), // shared @u32 (2 words: {addr, codec})
+        (p(3), 3), // upgraded @mutable u32 (2 words)
+        (p(4), 5), // shared @[u32] (2 words: {base, len})
+        (p(5), 7), // upgraded @mutable [u32] (2 words)
+    ];
+    bsel.place_types = vec![
+        (p(1), u64_ty),
+        (p(2), shared_u32_ref),
+        (p(3), mut_u32_ref),
+        (p(4), shared_u32_slice),
+        (p(5), mut_u32_slice),
+    ];
+    bsel.scalar_ref_descriptors = vec![p(2), p(3)];
+    bsel.readonly_param_places = vec![p(2)];
+    bsel.element_views = vec![(p(4), shared_view), (p(5), mut_view)];
+    bsel.value_types = vec![(v(2), u32_closed), (v(4), u32_closed)];
+
+    // Obtain address of p(1) into v(1).
+    bsel.local_address(p(1)).unwrap();
+    bsel.code.push(Instruction::Mov(Value(v(1)), SCRATCH));
+    // BorrowAt shared @u32 at &p(1), upgrade to @mutable u32, write 999, read back via shared ref!
+    bsel.borrow_at(p(2), v(1), None).unwrap();
+    // Negative check: plain establish_reference from readonly shared borrow must still fail closed!
+    assert!(
+        bsel.establish_reference(p(3), p(2), &[], &[], false)
+            .is_err()
+    );
+    bsel.upgrade_mutability(p(3), p(2), &[], &[]).unwrap();
+    bsel.local_address(p(3)).unwrap();
+    bsel.emit_store_encoded_scalar(Value(v(2)));
+    bsel.local_address(p(2)).unwrap();
+    bsel.emit_load_encoded_scalar(v(10));
+
+    // BorrowAt shared @[u32] (len = 2 = v(3)) at &p(1), upgrade to @mutable [u32], write idx 1 = 555, read both!
+    bsel.borrow_at(p(4), v(1), Some(v(3))).unwrap();
+    bsel.upgrade_mutability(p(5), p(4), &[], &[]).unwrap();
+    bsel.element_view_write(p(5), v(5), v(4)).unwrap();
+    bsel.element_view_read(p(4), v(5), u32_closed, v(11))
+        .unwrap();
+
+    let borrow_inputs = [
+        (v(1), 0),
+        (v(2), 999u64),
+        (v(3), 2u64),
+        (v(4), 555u64),
+        (v(5), 1u64),
+        (v(10), 0),
+        (v(11), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&bsel.code, &borrow_inputs, v(10), 10).unwrap(),
+        999
+    );
+    assert_eq!(
+        eval_selected_with_locals(&bsel.code, &borrow_inputs, v(11), 10).unwrap(),
+        555
+    );
+
+    // 3. Structural record BorrowAt (@Record) + UpgradeMutability (@Record -> @mutable Record)
+    // verifies that upgrading a local structural Reference copies its stored referent pointer.
+    let rec_ty = StructuralTypeId::new(7).unwrap();
+    let shared_rec_ref = StructuralTypeId::new(8).unwrap();
+    let mut_rec_ref = StructuralTypeId::new(9).unwrap();
+    let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+    let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+    let mut rec_rows = rows;
+    rec_rows.extend([
+        decl(
+            rec_ty,
+            7,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(70),
+                        inline_carrier: None,
+                        id: f1,
+                        identity: TerminalIdentityIndex(70),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u32_scalar),
+                        storage: None,
+                    },
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(71),
+                        inline_carrier: None,
+                        id: f2,
+                        identity: TerminalIdentityIndex(71),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u32_scalar),
+                        storage: None,
+                    },
+                ],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+        ),
+        decl(
+            shared_rec_ref,
+            8,
+            StructuralTypeShape::Reference {
+                referent: rec_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            mut_rec_ref,
+            9,
+            StructuralTypeShape::Reference {
+                referent: rec_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+    ]);
+    let rec_resolver = StructuralLayoutResolver::new(&rec_rows).unwrap();
+    let mut rsel = selector();
+    rsel.resolver = Some(rec_resolver);
+    rsel.locals = vec![
+        (p(1), 0), // backing record (8 bytes = 1 word)
+        (p(2), 1), // shared @Record (1 word pointer)
+        (p(3), 2), // upgraded @mutable Record (1 word pointer)
+    ];
+    rsel.place_types = vec![(p(1), rec_ty), (p(2), shared_rec_ref), (p(3), mut_rec_ref)];
+    rsel.readonly_param_places = vec![p(2)];
+    rsel.value_types = vec![(v(2), u32_closed), (v(3), u32_closed)];
+    rsel.local_address(p(1)).unwrap();
+    rsel.code.push(Instruction::Mov(Value(v(1)), SCRATCH));
+    rsel.borrow_at(p(2), v(1), None).unwrap();
+    // Plain establish_reference from readonly shared structural ref must fail closed.
+    assert!(
+        rsel.establish_reference(p(3), p(2), &[], &[], false)
+            .is_err()
+    );
+    rsel.upgrade_mutability(p(3), p(2), &[], &[]).unwrap();
+    // Write field f2 through upgraded @mutable Record via Referent path, then read through shared @Record!
+    let f2_path = [
+        terminal_psi::StructuralPathSegment::Referent,
+        terminal_psi::StructuralPathSegment::Field(TerminalIdentityIndex(71)),
+    ];
+    rsel.store_local_projected_scalar(p(3), &f2_path, &[], v(2), 0, 4)
+        .unwrap();
+    rsel.read_local_projected_scalar(p(2), &f2_path, &[], u32_scalar, v(3))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(
+            &rsel.code,
+            &[(v(1), 0), (v(2), 0xCAFE_1234), (v(3), 0)],
+            v(3),
+            4
+        )
+        .unwrap(),
+        0xCAFE_1234
     );
 }
