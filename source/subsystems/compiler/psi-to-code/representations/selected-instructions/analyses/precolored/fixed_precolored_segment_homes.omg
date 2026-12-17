@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/` 1:1.
 
 use fixed_precolored_split_requirements.omg as fpsr;
+use {precolored_segment_placement}/segment_placement.omg as sp;
 
 public const HOME_OK: u8 = 0u8;
 public const HOME_ERR_PRESSURE: u8 = 1u8;
@@ -894,4 +895,18 @@ public machine build_affinity_adjacency_csr(
             }
         }
     }
+}
+
+public machine segment_placement_domains_conflict(
+    domain_conflict_masks: @[u64],
+    left: u32,
+    right: u32
+) -> bool {
+    |sp|::domains_conflict(domain_conflict_masks, left, right)
+}
+
+public machine segment_placement_lowest_view(
+    bits: u64
+) -> u16 {
+    |sp|::lowest_view(bits)
 }

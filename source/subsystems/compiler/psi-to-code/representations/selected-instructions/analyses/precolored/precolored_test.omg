@@ -597,3 +597,27 @@ public machine test_flat_csr_affinity_adjacency(
     );
     require_true(!csr_self.ok);
 }
+
+public machine test_wired_segment_placement_and_split_requirements(
+    bufs: @mutable PrecoloredTestBufs
+)
+    satisfies PrecoloredTests::run
+    crashes? Trap
+{
+    bufs.view_masks[0u64] = 2u64;
+    bufs.view_masks[1u64] = 1u64;
+    // Positive + negative twin for wired `precolored_segment_placement`.
+    require_true(|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 1u32));
+    require_true(!|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 0u32, 0u32));
+    require_true(!|fpsh|::segment_placement_domains_conflict(@bufs.view_masks[0..2], 9u32, 0u32));
+    require_true(|fpsh|::segment_placement_lowest_view(12u64) == 2u16);
+    require_true(|fpsh|::segment_placement_lowest_view(0u64) == 64u16);
+
+    // Positive + negative twin for wired `precolored_split_requirements`.
+    let mask: u64 = |fpsr|::precolored_split_view_bit(2u16);
+    require_true(mask == 4u64);
+    require_true(|fpsr|::precolored_split_view_bit(64u16) == 0u64);
+    require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 1u64) == 0u8);
+    // Missing fragment count fails closed.
+    require_true(|fpsr|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, mask, 0u64) != 0u8);
+}
