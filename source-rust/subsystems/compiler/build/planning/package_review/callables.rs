@@ -76,7 +76,8 @@ impl Inventory<'_> {
             count: machine.lifetime_parameters.len(),
             public_owner: machine.is_public.then_some(identity.path.as_str()),
         };
-        let contracts = super::contracts::clauses(self.declarations, machine, state, header)?;
+        let contracts =
+            super::contracts::clauses(self.declarations, self.files, machine, state, header)?;
         let parameters = source_parameters
             .iter()
             .map(|&handle| {
@@ -651,6 +652,80 @@ impl Inventory<'_> {
                 TypeForm::Slice,
                 [self.signature_type(*element_type, regions, result, depth + 1)?],
             )),
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                use syntax_trees::item::{Item, TypeParameterKind};
+                let symbol = syntax
+                    .resolved
+                    .type_symbol(&syntax.dense_index, reference)
+                    .ok_or_else(|| unavailable("a resolved signature constructor"))?;
+                let mut owners = syntax
+                    .ast
+                    .root_item_handles()
+                    .iter()
+                    .copied()
+                    .filter(|&handle| {
+                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+                    });
+                let (Some(handle), None) = (owners.next(), owners.next()) else {
+                    return Err(unavailable("one signature constructor"));
+                };
+                if let Item::Data(data) = syntax.ast.root_item(handle)
+                    && data.generic_instance.is_none()
+                    && syntax
+                        .ast
+                        .items
+                        .type_parameters(data.type_parameters)
+                        .iter()
+                        .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                {
+                    let arguments = syntax
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments);
+                    if data.lifetime_parameters.len() != lifetime_arguments.len()
+                        || syntax.ast.items.type_parameters(data.type_parameters).len()
+                            != arguments.len()
+                    {
+                        return Err(unavailable("the signature constructor arguments"));
+                    }
+                    let nominal = signature_nominal(
+                        self.declarations,
+                        self.files,
+                        &data.name,
+                        data.is_public,
+                        regions.public_owner,
+                    )?;
+                    let mut parts = vec![atom(
+                        application_identity::type_identity::vocabulary::Label::Name,
+                        &nominal,
+                    )];
+                    for name in lifetime_arguments {
+                        let ordinal = regions
+                            .names
+                            .iter()
+                            .position(|declared| {
+                                declared.as_str(&syntax.ast) == name.as_str(&syntax.ast)
+                            })
+                            .ok_or_else(|| unavailable("a declared parameter lifetime"))?;
+                        parts.push(schema_region(ordinal));
+                    }
+                    for &argument in arguments {
+                        parts.push(self.signature_type(argument, regions, result, depth + 1)?);
+                    }
+                    Ok(compound(TypeForm::Generic, parts))
+                } else {
+                    declared_type(
+                        self.declarations,
+                        self.files,
+                        reference,
+                        regions.public_owner,
+                    )
+                }
+            }
             _ => declared_type(
                 self.declarations,
                 self.files,
@@ -670,8 +745,8 @@ pub(super) fn declared_type(
     public_owner: Option<&str>,
 ) -> Result<String, Vec<Diagnostic>> {
     use application_identity::type_identity::{
-        encoding::{atom, byte_atom, compound},
-        vocabulary::{Label, NameForm, OwnerForm, TypeForm},
+        encoding::{atom, compound},
+        vocabulary::{Label, TypeForm},
     };
     use syntax_trees::item::Item;
     let syntax = &declarations.syntax;
@@ -715,39 +790,57 @@ pub(super) fn declared_type(
                 }
                 _ => return Err(unavailable("the applied signature type")),
             };
-            let file = files
-                .file_at(name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(|| unavailable("the selected type source"))?;
-            let local = name.as_str(&syntax.ast);
-            if let Some(owner) = public_owner
-                && !public
-                && !file.origin.is_toolchain()
-            {
-                return Err(unavailable(format!(
-                    "private declaration `{local}` in the public type of `{owner}`"
-                )));
-            }
-            let owner = if let Some(package) = file.package_identity {
-                byte_atom(OwnerForm::Package, &package.digest())
-            } else if file.origin.is_toolchain() {
-                let digest = files
-                    .toolchain_source_identity_digest(file.source_id)
-                    .map_err(unavailable)?;
-                byte_atom(OwnerForm::ToolchainSource, &digest)
-            } else {
-                return Err(unavailable("the signature's nominal owner"));
-            };
-            let path = match file.origin {
-                source_admission::SourceOrigin::Toolchain
-                | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
-                _ => format!("{}::{local}", file.logical_filename().map_err(unavailable)?),
-            };
-            let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+            let nominal = signature_nominal(declarations, files, name, public, public_owner)?;
             return Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]));
         }
     }
     declarations
         .signature_type(files, reference)
         .map_err(unavailable)
+}
+
+fn signature_nominal(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    name: &syntax_trees::identifier::Identifier,
+    public: bool,
+    public_owner: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    let syntax = &declarations.syntax;
+    let file = files
+        .file_at(name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("the selected type source"))?;
+    let local = name.as_str(&syntax.ast);
+    if let Some(owner) = public_owner
+        && !public
+        && !file.origin.is_toolchain()
+    {
+        return Err(unavailable(format!(
+            "private declaration `{local}` in the public type of `{owner}`"
+        )));
+    }
+    let owner = if let Some(package) = file.package_identity {
+        byte_atom(OwnerForm::Package, &package.digest())
+    } else if file.origin.is_toolchain() {
+        let digest = files
+            .toolchain_source_identity_digest(file.source_id)
+            .map_err(unavailable)?;
+        byte_atom(OwnerForm::ToolchainSource, &digest)
+    } else {
+        return Err(unavailable("the signature's nominal owner"));
+    };
+    let path = match file.origin {
+        source_admission::SourceOrigin::Toolchain
+        | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
+        _ => format!("{}::{local}", file.logical_filename().map_err(unavailable)?),
+    };
+    Ok(compound(
+        NameForm::Nominal,
+        [owner, atom(Label::Path, &path)],
+    ))
 }

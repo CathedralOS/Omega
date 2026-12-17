@@ -107,6 +107,37 @@ impl Encoder<'_> {
                         let Item::Domain(domain) = self.declaration(symbol)? else {
                             return Err("member constraint does not select a domain".into());
                         };
+                        // The bundled policy domains infer their single type argument
+                        // from the constrained integer. Retain that carrier below.
+                        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+                        if self.qualification == Qualification::PackageQualified
+                            && matches!(
+                                program.resolved.intrinsic(symbol.raw()),
+                                Some(
+                                    IntrinsicDeclaration::Wrapping
+                                        | IntrinsicDeclaration::Trapping
+                                        | IntrinsicDeclaration::Saturating
+                                )
+                            )
+                        {
+                            if !constraint.arguments.is_empty()
+                                || !domain.index_arguments.is_empty()
+                                || domain.alias.is_some()
+                                || !matches!(program.ast.items.type_parameters(domain.type_parameters),
+                                    [parameter] if matches!(parameter.kind, TypeParameterKind::Type))
+                                || !program.typed.type_pool.is_integer(carrier)
+                                || program.type_reference_type(*base_type) != Some(carrier)
+                            {
+                                return Err(
+                                    "member arithmetic policy lost its integer subject".into()
+                                );
+                            }
+                            domains.push(compound(
+                                ConstraintForm::ArithmeticDomain,
+                                [atom(Label::Name, domain.name.as_str(&program.ast))],
+                            ));
+                            continue;
+                        }
                         if !constraint.arguments.is_empty()
                             || !domain.type_parameters.is_empty()
                             || !domain.index_arguments.is_empty()
@@ -123,7 +154,7 @@ impl Encoder<'_> {
                         if target != carrier && self.layout_subject(carrier)? != target {
                             return Err("member domain requires its exact declared carrier".into());
                         }
-                        domains.push(self.domain_name(domain)?);
+                        domains.push(declared_domain(&self.domain_name(domain)?));
                     }
                     base = *base_type;
                 }
@@ -132,8 +163,7 @@ impl Encoder<'_> {
                 let carrier = self.reference(base, depth + 1)?;
                 Ok(compound(
                     TypeForm::Constrained,
-                    std::iter::once(carrier)
-                        .chain(domains.into_iter().map(|name| declared_domain(&name))),
+                    std::iter::once(carrier).chain(domains),
                 ))
             }
             TypeReferenceNode::Unit
