@@ -4,6 +4,7 @@ use physical_facts.omg as pf;
 use physical_stack_demand.omg as psd;
 use allocate_registers.omg as ar;
 use allocate_bound_frame.omg as abf;
+use stage03_allocate_entrypoints.omg as s03e;
 use {backend_target}/target_profile.omg as tp;
 use {bound_framed_machine}/entries.omg as bfm_ent;
 use {bound_framed_machine}/bound_framed_machine.omg as bfm;
@@ -1800,4 +1801,47 @@ public machine test_wired_stage03_call_plans_facade()
     require_ok(fl_ok.error == |s3_cp_pl|::PL_OK && fl_ok.byte_offset == 16u32);
     let fl_bad: |s3_cp_pl|::FrameLocationResult = |ar|::stage03_call_validate_primitive_local_frame_location(@frame_homes[..], 64u64, 16u64, 3u64, 5u64, 8u8);
     require_ok(fl_bad.error == |s3_cp_pl|::PL_ERR_RED_ZONE_NONZERO);
+}
+
+public machine test_wired_all_stage03_allocate_entrypoints()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // 1. allocate_bound_frame.omg (positive x86_64 SystemV vs fail-closed mismatched arch/abi)
+    let ok_contract: |abf|::TargetContractOutcome = |s03e|::s03_canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_SYSV_AMD64);
+    let bad_contract: |abf|::TargetContractOutcome = |s03e|::s03_canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_AAPCS64);
+    require_ok(ok_contract.valid);
+    require_ok(!bad_contract.valid);
+
+    // 2. allocate_registers.omg (positive admitted ABI vs fail-closed unknown ABI)
+    require_ok(|s03e|::s03_frame_protocol_admitted(|s3_fp|::ABI_SYSV_AMD64));
+    require_ok(!|s03e|::s03_frame_protocol_admitted(255u8));
+
+    // 3. instruction_roster.omg (empty roster builds cleanly)
+    mutable rows: [|ir|::RosterRow; 1];
+    let meta: |ir|::RosterMeta = |s03e|::s03_build_instruction_roster(@mutable rows[..], 0u64);
+    require_ok(meta.len == 0u64);
+
+    // 4. invariants.omg (disjoint slots pass, overlapping slots fail closed)
+    let ok_slots: [|inv|::FrameSlotInterval; 2] = [
+        |inv|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 8u64 },
+        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
+    ];
+    let bad_slots: [|inv|::FrameSlotInterval; 2] = [
+        |inv|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 12u64 },
+        |inv|::FrameSlotInterval { slot_id: 1u64, offset: 8u64, size: 8u64 }
+    ];
+    mutable sort_buf: [|inv|::FrameSlotInterval; 2];
+    require_ok(|s03e|::s03_verify_frame_layout_disjointness(16u64, @ok_slots[..], @mutable sort_buf[..]).error == |inv|::INV_OK);
+    require_ok(|s03e|::s03_verify_frame_layout_disjointness(16u64, @bad_slots[..], @mutable sort_buf[..]).error != |inv|::INV_OK);
+
+    // 5. physical_facts.omg (positive u32 literal vs fail-closed high-bit literal)
+    require_ok(|s03e|::s03_is_zero_extended_u32_literal(false, 42u64));
+    require_ok(!|s03e|::s03_is_zero_extended_u32_literal(false, 4294967296u64));
+
+    // 6. physical_stack_demand.omg (x86_64=8B vs aarch64=0B linkage + arch validation)
+    require_ok(|s03e|::s03_architecture_linkage_bytes(true) == 8u32);
+    require_ok(|s03e|::s03_architecture_linkage_bytes(false) == 0u32);
+    require_ok(|s03e|::s03_is_valid_architecture(|psd|::ARCH_X86_64));
+    require_ok(!|s03e|::s03_is_valid_architecture(255u8));
 }

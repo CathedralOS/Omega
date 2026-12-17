@@ -1,0 +1,46 @@
+// Unified entrypoints for all 3 `dense_id_tables` modules:
+// `dense_id_map`, `dense_id_set`, and `sorted_composite_map`.
+
+use dense_id_map.omg as map_table;
+use dense_id_set.omg as set_table;
+use sorted_composite_map.omg as composite_table;
+
+// 1. dense_id_map.omg
+public machine dit_map_empty(
+) -> |map_table|::DenseIdMapHeader {
+    |map_table|::dense_id_map_empty()
+}
+
+public machine dit_map_header_valid(
+    header: |map_table|::DenseIdMapHeader,
+    backing_capacity: u64
+) -> bool {
+    |map_table|::dense_id_map_header_valid(header, backing_capacity)
+}
+
+// 2. dense_id_set.omg
+public machine dit_set_empty(
+) -> |set_table|::DenseIdSetHeader {
+    |set_table|::dense_id_set_empty()
+}
+
+public machine dit_set_contains(
+    header: |set_table|::DenseIdSetHeader,
+    words: @[u64],
+    identity: u64
+) -> bool {
+    |set_table|::dense_id_set_contains(header, words, identity)
+}
+
+// 3. sorted_composite_map.omg
+public machine dit_composite_key_equal(
+    left_key: |composite_table|::CompositeKey,
+    right_key: |composite_table|::CompositeKey
+) -> bool {
+    |composite_table|::composite_key_equal(left_key, right_key)
+}
+
+public machine dit_sorted_composite_map_empty(
+) -> |composite_table|::SortedCompositeMapHeader {
+    |composite_table|::sorted_composite_map_empty()
+}
