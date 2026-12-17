@@ -342,11 +342,10 @@ impl SourceHost<'_, '_> {
             {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
                 if let Some(key) = self.settled[settled_source_index].bundled_store_key
-                    && let Some(frame) = self.active_bundled_children.last_mut()
+                    && self.active_bundled_children.has_active_frame()
                 {
                     let settled = &self.settled[settled_source_index];
-                    merge_bundled_children_into_frame(
-                        frame,
+                    self.active_bundled_children.merge_into_top_frame(
                         &settled.transitive_bundled_children,
                         super::bundled_store::StoredBundledChild {
                             package_name: settled.declaration.package_name().to_owned(),
@@ -396,7 +395,7 @@ impl SourceHost<'_, '_> {
             );
             return Ok(index);
         }
-        self.active_bundled_children.push(Vec::new());
+        self.active_bundled_children.push_frame();
         let live_result = (|| -> Result<_, PackageCommandError> {
             let executed = self.member_or_execute(child, purpose, backing, alias)?;
             let child = executed.receiving;
@@ -416,7 +415,7 @@ impl SourceHost<'_, '_> {
                 source_requests,
             ))
         })();
-        let transitive_children = self.active_bundled_children.pop().unwrap_or_default();
+        let transitive_children = self.active_bundled_children.pop_frame();
         let (child, declared, graph, mut settled, required_programs, source_requests) =
             live_result?;
         self.session
@@ -494,15 +493,14 @@ impl SourceHost<'_, '_> {
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }
-                if let Some(frame) = self.active_bundled_children.last_mut() {
+                if self.active_bundled_children.has_active_frame() {
                     let child_name = match child.root_request() {
                         crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {
                             name.as_str().to_owned()
                         }
                         _ => declared.package_name().to_owned(),
                     };
-                    merge_bundled_children_into_frame(
-                        frame,
+                    self.active_bundled_children.merge_into_top_frame(
                         &transitive_children,
                         super::bundled_store::StoredBundledChild {
                             package_name: child_name,
@@ -1416,83 +1414,6 @@ fn validate_unique_supplied_aliases<T>(
     Ok(())
 }
 
-#[inline]
-fn digest_bucket_seed(digest: &[u8; 32]) -> usize {
-    let mut low_bytes = [0u8; 8];
-    low_bytes.copy_from_slice(&digest[..8]);
-    u64::from_ne_bytes(low_bytes) as usize
-}
-
-fn merge_bundled_children_into_frame(
-    frame: &mut Vec<super::bundled_store::StoredBundledChild>,
-    transitive_children: &[super::bundled_store::StoredBundledChild],
-    self_child: super::bundled_store::StoredBundledChild,
-) {
-    let total_entries = frame.len() + transitive_children.len() + 1;
-    if total_entries > 9 {
-        let bucket_count = (total_entries * 2).next_power_of_two().max(16);
-        let mask = bucket_count - 1;
-        let mut buckets = vec![usize::MAX; bucket_count];
-        for existing_index in 0..frame.len() {
-            let key = &frame[existing_index].store_key;
-            let mut slot = digest_bucket_seed(key) & mask;
-            loop {
-                let occupied = buckets[slot];
-                if occupied == usize::MAX {
-                    buckets[slot] = existing_index;
-                    break;
-                }
-                if frame[occupied].store_key == *key {
-                    break;
-                }
-                slot = (slot + 1) & mask;
-            }
-        }
-        for child in transitive_children {
-            let mut slot = digest_bucket_seed(&child.store_key) & mask;
-            loop {
-                let occupied = buckets[slot];
-                if occupied == usize::MAX {
-                    buckets[slot] = frame.len();
-                    frame.push(child.clone());
-                    break;
-                }
-                if frame[occupied].store_key == child.store_key {
-                    break;
-                }
-                slot = (slot + 1) & mask;
-            }
-        }
-        let mut slot = digest_bucket_seed(&self_child.store_key) & mask;
-        loop {
-            let occupied = buckets[slot];
-            if occupied == usize::MAX {
-                frame.push(self_child);
-                break;
-            }
-            if frame[occupied].store_key == self_child.store_key {
-                break;
-            }
-            slot = (slot + 1) & mask;
-        }
-    } else {
-        for child in transitive_children {
-            if !frame
-                .iter()
-                .any(|existing| existing.store_key == child.store_key)
-            {
-                frame.push(child.clone());
-            }
-        }
-        if !frame
-            .iter()
-            .any(|existing| existing.store_key == self_child.store_key)
-        {
-            frame.push(self_child);
-        }
-    }
-}
-
 fn first_stored_handoff_slot(
     child: &SettledSource,
     purpose: DependencyPurpose,
@@ -1536,8 +1457,8 @@ fn stored_handoff<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_bundled_children_into_frame, validate_unique_supplied_aliases};
-    use crate::project::bundled_store::StoredBundledChild;
+    use super::validate_unique_supplied_aliases;
+    use crate::project::bundled_store::{BundledChildStack, StoredBundledChild};
     use package_compilation::build_declarations::DependencyPurpose;
 
     fn stored_child(tag: u8) -> StoredBundledChild {
@@ -1580,13 +1501,17 @@ mod tests {
 
     #[test]
     fn merge_bundled_children_preserves_order_and_deduplicates_across_large_frame() {
-        let mut frame = vec![
-            stored_child(9),
-            stored_child(3),
-            stored_child(7),
-            stored_child(1),
+        let mut stack = BundledChildStack::default();
+        stack.push_frame();
+        stack.merge_into_top_frame(
+            &[
+                stored_child(9),
+                stored_child(3),
+                stored_child(7),
+                stored_child(1),
+            ],
             stored_child(5),
-        ];
+        );
         let transitive = vec![
             stored_child(7),
             stored_child(2),
@@ -1595,12 +1520,10 @@ mod tests {
             stored_child(2),
             stored_child(4),
         ];
-        merge_bundled_children_into_frame(&mut frame, &transitive, stored_child(6));
+        stack.merge_into_top_frame(&transitive, stored_child(6));
+        stack.merge_into_top_frame(&[stored_child(4)], stored_child(3));
+        let frame = stack.pop_frame();
         let tags: Vec<u8> = frame.iter().map(|child| child.store_key[0]).collect();
         assert_eq!(tags, vec![9, 3, 7, 1, 5, 2, 8, 4, 6]);
-
-        merge_bundled_children_into_frame(&mut frame, &[stored_child(4)], stored_child(3));
-        let tags_after_dup: Vec<u8> = frame.iter().map(|child| child.store_key[0]).collect();
-        assert_eq!(tags_after_dup, vec![9, 3, 7, 1, 5, 2, 8, 4, 6]);
     }
 }
