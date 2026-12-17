@@ -11,6 +11,8 @@ use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
+use encoding_and_layout_entrypoints.omg as el_ep;
+use {wire}/codec_bytes.omg as cb;
 use {body_encoding}/body_encoding.omg as body_enc;
 use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
 use {encoding_and_layout_code_and_entry_layout}/code_and_entry_layout.omg as code_entry;
@@ -3491,4 +3493,37 @@ public machine test_barrier_rsp_and_aarch64_extended_sp_escape_detection()
     require_true(!|sr|::aarch64_row_has_extended_sp_escape(@multi_safe[..]));
     let malformed: [u8; 3] = [0x09u8, 0x04u8, 0x80u8];
     require_true(|sr|::aarch64_row_has_extended_sp_escape(@malformed[..]));
+}
+
+public machine test_wired_all_encoding_and_layout_entrypoints()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let empty_ins: [|bp|::InsertionPoint; 0] = [];
+    let sh: |cb|::OptU64 = |el_ep|::el_shift_offset_by_insertions(16u64, @empty_ins[..], 0u64);
+    require_true(sh.some && sh.value == 16u64);
+    let empty_tb: [|jt|::ThreadBlock; 0] = [];
+    mutable empty_bi: [|jt|::BlockIndexEntry; 0] = [];
+    require_true(|el_ep|::el_build_block_index_table(@empty_tb[..], 0u64, @mutable empty_bi[..]));
+    require_true(|el_ep|::el_is_valid_fallthrough(|tp|::ARCH_X86_64, 12u64, 16u64));
+    require_true(!|el_ep|::el_is_valid_fallthrough(|tp|::ARCH_AARCH64, 12u64, 16u64));
+    let delta: |br|::DeltaResult = |el_ep|::el_x86_checked_delta(40u64, 32u64);
+    require_true(delta.ok && delta.value == 8i64);
+    let bcr: |pce|::BridgeCallRelocation = |el_ep|::el_bridge_call_relocation_from_field(0u8, 12u64);
+    require_true(bcr.offset == 12u64);
+    let empty_ob: [|oo|::OrderBlock; 0] = [];
+    mutable empty_ord: [u64; 0] = [];
+    require_true(!|el_ep|::el_derive_block_order(@empty_ob[..], 0u64, 0u64, true, @mutable empty_ord[..]));
+    require_true(|el_ep|::el_text_section_alignment(|tp|::ARCH_AARCH64) == 4u64);
+    require_true(|el_ep|::el_text_section_alignment(|tp|::ARCH_X86_64) > 0u64);
+    let loc1: |ldp|::A64MemLoc = |ldp|::A64MemLoc { known: true, base: 31u8, offset: 0i64, size: 8u8 };
+    let loc2: |ldp|::A64MemLoc = |ldp|::A64MemLoc { known: true, base: 31u8, offset: 16i64, size: 8u8 };
+    require_true(|el_ep|::el_aarch64_may_alias_loc(loc1, loc1));
+    require_true(!|el_ep|::el_aarch64_may_alias_loc(loc1, loc2));
+    require_true(|el_ep|::el_gpr_bit_u16(0u8) == 1u16);
+    require_true(|el_ep|::el_gpr_or_sp_mask(0u8) == 1u64);
+    require_true(|el_ep|::el_aarch64_word_escapes_sp_extended(0x8b29_63e8u32));
+    require_true(!|el_ep|::el_aarch64_word_escapes_sp_extended(0xd280_0409u32));
+    let sealed_bad: |resolve_views|::SealedRouteResult = |el_ep|::el_admit_sealed_bound_form(999u64, false);
+    require_true(!sealed_bad.accepted);
 }
