@@ -58,6 +58,7 @@ impl StatementTable {
         *self.block_statements.get_mut(slot) = statement;
     }
 
+    #[inline]
     pub fn block_statements(&self, span: HandleSpan<StatementHandle>) -> &[StatementHandle] {
         self.block_statements.span_or_empty(span)
     }
@@ -252,10 +253,12 @@ impl StatementTable {
         *self.statements.get_mut(handle) = statement;
     }
 
+    #[inline]
     pub fn statement(&self, handle: StatementHandle) -> &StatementNode {
         self.statements.get(handle)
     }
 
+    #[inline]
     pub fn expression_handles(&self, span: HandleSpan<ExpressionHandle>) -> &[ExpressionHandle] {
         self.expression_handles.span_or_empty(span)
     }

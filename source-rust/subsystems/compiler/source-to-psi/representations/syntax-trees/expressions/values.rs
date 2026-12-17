@@ -317,6 +317,7 @@ impl ExpressionTable {
         handle
     }
 
+    #[inline]
     pub fn source_span(&self, handle: ExpressionHandle) -> SourceSpan {
         *self.source_spans.get(source_span_handle(handle))
     }
@@ -434,6 +435,7 @@ impl ExpressionTable {
         call
     }
 
+    #[inline]
     pub fn expression(&self, handle: ExpressionHandle) -> &ExpressionNode {
         self.expressions.get(handle)
     }
@@ -457,6 +459,7 @@ impl ExpressionTable {
         })
     }
 
+    #[inline]
     pub fn expression_handles(&self, span: HandleSpan<ExpressionHandle>) -> &[ExpressionHandle] {
         self.expression_handles.span_or_empty(span)
     }
@@ -550,6 +553,7 @@ fn rewrite_slot<T: Clone + Default>(
     rewritten.handle_at(offset)
 }
 
+#[inline]
 fn source_span_handle(handle: ExpressionHandle) -> Handle<SourceSpan> {
     Handle::from_parts(handle.arena_index(), handle.generation())
 }

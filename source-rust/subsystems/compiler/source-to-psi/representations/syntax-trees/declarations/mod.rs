@@ -355,6 +355,7 @@ impl ItemTable {
         import.qualifiers = qualifiers;
     }
 
+    #[inline]
     pub fn identifier_path_members(&self, span: HandleSpan<Identifier>) -> &[Identifier] {
         self.declaration_storage
             .identifier_path_members
