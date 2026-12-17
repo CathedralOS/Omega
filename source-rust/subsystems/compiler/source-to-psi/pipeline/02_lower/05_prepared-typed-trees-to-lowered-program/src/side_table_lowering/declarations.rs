@@ -415,12 +415,7 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    // Pass 3d: Register compiler-intrinsic expression-position `Build::*` operations
-    // (`Build::service::<Service>(builder) -> BoundaryServiceReference`) whenever the
-    // toolchain Build prelude (`BuildRequestOperations`) is present in the admitted AST.
-    register_intrinsic_build_boundaries(context, bootstrap_machine, &root_items);
-
-    // Pass 3e: Specialize generic `boundary trait` methods (`Mark::record::<T>`,
+    // Pass 3d: Specialize generic `boundary trait` methods (`Mark::record::<T>`,
     // `CText::length::<4>`, inferred `CText::length(@value.bytes)`) at concrete call sites.
     register_specialized_generic_boundary_methods(context, bootstrap_machine, &root_items);
 
@@ -3089,116 +3084,6 @@ fn machine_has_uninstantiated_generic_param(
     false
 }
 
-fn register_intrinsic_build_boundaries(
-    context: &mut SideTableContext<'_>,
-    bootstrap_machine: MachineId,
-    root_items: &[ItemHandle],
-) {
-    let mut builder_param_ref = None;
-    let mut service_result_ref = None;
-    for &item_handle in root_items {
-        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        if !trait_def.is_boundary
-            || trait_def.name.as_str(context.syntax) != "BuildRequestOperations"
-        {
-            continue;
-        }
-        let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
-            .syntax
-            .items
-            .state_signatures(trait_def.machines)
-            .to_vec();
-        for sig_handle in sig_handles {
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            let method_name = state_sig.name.as_str(context.syntax);
-            let params = context.syntax.items.state_parameters(state_sig.parameters);
-            if builder_param_ref.is_none()
-                && matches!(
-                    method_name,
-                    "extend_reach" | "add_binding" | "input_binding"
-                )
-                && let Some(&first_param) = params.first()
-            {
-                let param = context.syntax.items.state_parameter(first_param);
-                builder_param_ref = Some(param.type_reference);
-            }
-            if service_result_ref.is_none()
-                && method_name == "extend_reach"
-                && let Some(&service_param) = params.get(2)
-            {
-                let param = context.syntax.items.state_parameter(service_param);
-                service_result_ref = Some(param.type_reference);
-            }
-        }
-        break;
-    }
-
-    let (Some(builder_ref), Some(service_ref)) = (builder_param_ref, service_result_ref) else {
-        return;
-    };
-    let Some(builder_raw_ty) = context.type_reference_type(builder_ref) else {
-        return;
-    };
-    let Ok(Some(builder_val_ty)) =
-        context.lower_type_for_reference(bootstrap_machine, builder_ref, builder_raw_ty, &[])
-    else {
-        return;
-    };
-    let Some(service_raw_ty) = context.type_reference_type(service_ref) else {
-        return;
-    };
-    let Ok(Some(service_val_ty)) =
-        context.lower_type_for_reference(bootstrap_machine, service_ref, service_raw_ty, &[])
-    else {
-        return;
-    };
-
-    let builder_home = match builder_val_ty {
-        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
-        _ => None,
-    };
-    let service_signature = Signature {
-        operational: OperationalCeilings {
-            suspension: Some(false),
-            blocking: Some(false),
-            must_suspend: false,
-            must_block: false,
-            must_crash: false,
-        },
-        parameters: vec![builder_val_ty],
-        erased: Vec::new(),
-        borrowed: vec![Borrowed {
-            position: 0,
-            proof_fields: Vec::new(),
-            access: language_core::ReferenceAccess::Shared,
-            referent: BorrowedReferent::Value,
-            regions: Regions::NONE,
-            home: builder_home,
-        }],
-        result: Some(service_val_ty),
-        membership_requires: Vec::new(),
-        membership_ensures: Vec::new(),
-        termination_premises: Vec::new(),
-        content_ensures: Vec::new(),
-        requires: Vec::new(),
-        ensures: Vec::new(),
-        crashes: CrashCeiling::DeclaredNone,
-        reaches: Ceiling::Authored(Vec::new()),
-        invokes: Ceiling::Authored(Vec::new()),
-        termination: Termination::Promised,
-        ranking: None,
-    };
-    let boundary_id =
-        context.register_boundary(0, None, "Build::service".to_owned(), service_signature);
-    if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
-        boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
-            premises: Vec::new(),
-        };
-    }
-}
-
 fn register_boundary_trait_method(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
@@ -4436,14 +4321,10 @@ mod decl_tests {
     }
 
     #[test]
-    fn collect_machine_refs_prefers_stage03_overload_call_target_and_build_service_stays_scoped() {
+    fn collect_machine_refs_prefers_stage03_overload_call_target() {
         use syntax_trees::expression::{ExpressionNode, TableCallExpression};
-        use syntax_trees::item::{StateSignature, TraitDefinition};
-        use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
 
-        // 1. Positive + negative twin for `collect_machine_refs_in_expr`:
-        //    Stage 03's disambiguated `call_target_for_expression` must override
-        //    Stage 02's undisambiguated overload symbol.
+        // The typed call target takes precedence over the resolved overload group.
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let call_expr =
             syntax
@@ -4482,7 +4363,7 @@ mod decl_tests {
             stage03_three_arg.raw(),
         );
         let prepared = PreparedSideTable::new();
-        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
 
         let mut syms = Vec::new();
         let mut names = Vec::new();
@@ -4495,14 +4376,14 @@ mod decl_tests {
         syms.clear();
         collect_machine_refs_in_expr(&context, plain_expr, &mut syms, &mut names, &mut qualified);
         assert_eq!(syms, vec![stage02_two_arg.raw()]);
+    }
 
-        // Negative twin: without `BuildRequestOperations` in the AST, `Build::service` is NOT registered.
-        let bootstrap = MachineId::new(1).expect("bootstrap");
-        register_intrinsic_build_boundaries(&mut context, bootstrap, &syntax.roots.items);
-        assert!(context.boundary_for_name("Build::service").is_none());
+    #[test]
+    fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
+        use syntax_trees::item::{StateSignature, TraitDefinition};
 
-        // 2. Positive: with `boundary trait BuildRequestOperations { machine extend_reach(...) }`,
-        //    `Build::service` is registered as a shared-borrow boundary returning `BoundaryServiceReference`.
+        // Build::service lowers through prepare and describe_service. Importing
+        // the request protocol must not invent a third callable.
         let mut build_syntax = SyntaxTrees::new(SourceId(1));
         let plan_item = build_syntax.push_root_item(Item::Data(DataDefinition {
             name: Identifier::generated("BuildPlan"),
@@ -4647,12 +4528,13 @@ mod decl_tests {
         );
         let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], true)
             .expect("build prelude declarations must lower cleanly");
-        let service = build_ctx
-            .boundary_for_name("Build::service")
-            .expect("Build::service must be registered when BuildRequestOperations is present");
+        assert!(build_ctx.boundary_for_name("Build::service").is_none());
+        let request = build_ctx
+            .boundary_for_name("BuildRequestOperations::extend_reach")
+            .expect("the declared requirement remains available");
         assert!(
             build_ctx
-                .boundary_for_application(service.get() as u32)
+                .boundary_for_application(request.get() as u32)
                 .is_none(),
             "a coincidentally equal application identifier cannot select a host boundary"
         );
