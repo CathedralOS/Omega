@@ -541,3 +541,157 @@ public machine validate_static_interrupt_admission(
         }
     }
 }
+
+// =========================================================================
+// Static interrupt mechanism lookup, builtin synchronization admission,
+// and qualified-result provenance policy (`admit_providers.rs`, #18730)
+// =========================================================================
+
+public const ENGINE_NATIVE: u8 = 0u8;
+public const ENGINE_PSI: u8 = 1u8;
+
+public const STATIC_INTERRUPT_OP_INSTALL: u8 = 0u8;
+public const STATIC_INTERRUPT_OP_CONTEXT: u8 = 1u8;
+public const STATIC_INTERRUPT_OP_ARRIVAL_FRAME: u8 = 2u8;
+public const STATIC_INTERRUPT_OP_MAX: u8 = 2u8;
+
+public const BUILTIN_FIXED_ACTIVATION: u8 = 0u8;
+public const BUILTIN_STATIC_INTERRUPT: u8 = 1u8;
+public const BUILTIN_WASM_ATOMIC_WAIT32: u8 = 2u8;
+public const BUILTIN_WASM_ATOMIC_WAIT64: u8 = 3u8;
+public const BUILTIN_WASM_ATOMIC_NOTIFY: u8 = 4u8;
+public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 5u8;
+public const BUILTIN_RUN_PARTITION: u8 = 6u8;
+public const BUILTIN_RUN_SLICE: u8 = 7u8;
+public const BUILTIN_BYTE_RUN: u8 = 8u8;
+public const BUILTIN_ZEROED_RUN: u8 = 9u8;
+public const BUILTIN_ACCESS_LIFECYCLE: u8 = 10u8;
+public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 11u8;
+public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u8 = 12u8;
+public const BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 13u8;
+public const BUILTIN_PROGRAM_STORAGE_ENTRY: u8 = 14u8;
+public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
+public const BUILTIN_WASM_MEMORY_GROW: u8 = 16u8;
+public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
+
+public const REALIZATION_OPAQUE_FOREIGN: u8 = 0u8;
+public const REALIZATION_CHECKED_COMPONENT: u8 = 1u8;
+public const REALIZATION_STATIC_INTERRUPT_BUILTIN: u8 = 2u8;
+public const REALIZATION_OTHER_BUILTIN: u8 = 3u8;
+
+public data AdmittedInterruptMechanismRow [copy] {
+    boundary_id: u32;
+    operation: u8;
+}
+
+public data BuiltinSyncAdmissionRequest [copy] {
+    engine: u8;
+    builtin_kind: u8;
+    settlement_boundary_id: u32;
+    builtin_boundary_id: u32;
+    declared_has_operation: bool;
+    declared_operation: u8;
+    builtin_operation: u8;
+    caller_owned_transfers: bool;
+    wait_is_immediate: bool;
+}
+
+// Mirrors `admit_providers.rs::admitted_interrupt`: binary search over sorted
+// boundary rows issued by `static_interrupts::settle`.
+public machine is_admitted_interrupt_mechanism(
+    mechanisms: @[AdmittedInterruptMechanismRow],
+    boundary_id: u32,
+    operation: u8
+) -> bool
+    reaches none
+{
+    match boundary_id == 0u32 || operation > STATIC_INTERRUPT_OP_MAX {
+        true -> false,
+        false -> search_mechanism(mechanisms, boundary_id, operation)
+    }
+
+    machine search_mechanism(
+        rows: @[AdmittedInterruptMechanismRow],
+        target_boundary: u32,
+        target_operation: u8
+    ) -> bool
+        terminates by rows.length
+    {
+        transition rows.length > 0u64 {
+            false -> false,
+            true -> {
+                let mid: u64 = rows.length / 2u64;
+                let row: AdmittedInterruptMechanismRow = rows[mid];
+                match row.boundary_id == target_boundary {
+                    true -> row.operation == target_operation,
+                    false ->
+                        match row.boundary_id < target_boundary {
+                            true -> search_mechanism(@rows[mid + 1u64..rows.length], target_boundary, target_operation),
+                            false -> search_mechanism(@rows[0u64..mid], target_boundary, target_operation)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `admit_providers.rs::serial_builtin`: every implicit wait, worker, or
+// static interrupt builtin must pass explicit synchronization review. Unknown
+// builtin tags fail closed.
+public machine is_serial_compiler_builtin(
+    builtin_kind: u8
+) -> bool
+    reaches none
+{
+    builtin_kind >= BUILTIN_EMPTY_RUN_RELEASE && builtin_kind <= BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
+}
+
+// Mirrors `admit_providers.rs` synchronization admission check for compiler
+// builtins (lines 366-409).
+public machine admit_compiler_builtin_synchronization(
+    request: BuiltinSyncAdmissionRequest,
+    interrupt_mechanisms: @[AdmittedInterruptMechanismRow]
+) -> bool
+    reaches none
+{
+    match is_serial_compiler_builtin(request.builtin_kind) {
+        true -> true,
+        false ->
+            match request.builtin_kind == BUILTIN_STATIC_INTERRUPT {
+                true ->
+                    request.engine == ENGINE_NATIVE && request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation
+                        && request.declared_operation == request.builtin_operation && is_admitted_interrupt_mechanism(
+                        interrupt_mechanisms,
+                        request.builtin_boundary_id,
+                        request.builtin_operation
+                    ),
+                false ->
+                    match request.builtin_kind == BUILTIN_FIXED_ACTIVATION {
+                        true ->
+                            request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation && request.declared_operation == request.builtin_operation
+                                && request.caller_owned_transfers,
+                        false ->
+                            match request.builtin_kind == BUILTIN_WASM_ATOMIC_NOTIFY {
+                                true -> true,
+                                false ->
+                                    match request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT32 || request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT64 {
+                                        true -> request.wait_is_immediate,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `admit_providers.rs::settlement_allows_qualified_result`: only
+// checked components and `StaticInterruptOperation::Context` (which re-borrows
+// the caller's already-qualified context) may return qualified values.
+public machine settlement_allows_qualified_result(
+    realization_kind: u8,
+    interrupt_operation: u8
+) -> bool
+    reaches none
+{
+    realization_kind == REALIZATION_CHECKED_COMPONENT || (realization_kind == REALIZATION_STATIC_INTERRUPT_BUILTIN && interrupt_operation == STATIC_INTERRUPT_OP_CONTEXT)
+}
