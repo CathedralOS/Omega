@@ -637,8 +637,7 @@ machine append_units_copy(
                 out_units[base + element_index] = source[element_index];
                 copy_loop(out_units, base, source, element_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -947,57 +946,48 @@ public machine append_system_call_constraints(
                                     true -> {
                                         transition needed_ops <= out_operands.length - op_start {
                                             true -> {
-                                                transition argument_count <= out_operands.length - op_start {
+                                                let result_slot: u64 = add_within_limit(op_start, argument_count, out_operands.length);
+                                                let next_op_count: u64 = add_within_limit(op_start, needed_ops, out_operands.length);
+                                                let written_args: bool = write_arg_operands(
+                                                    out_operands,
+                                                    op_start,
+                                                    model_views,
+                                                    arg_view_indices,
+                                                    argument_count,
+                                                    0u64
+                                                );
+                                                transition written_args && result_slot < out_operands.length && next_op_count <= out_operands.length {
                                                     true -> {
-                                                        let result_slot: u64 = add_within_limit(op_start, argument_count, out_operands.length);
-                                                        let next_op_count: u64 = add_within_limit(op_start, needed_ops, out_operands.length);
-                                                        let written_args: bool = write_arg_operands(
+                                                        out_operands[result_slot] = operand_fixed(argument_count as u16, |cc|::OP_ACCESS_DEF, result_view);
+                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                            id: 0u16,
+                                                            key: keys[position],
+                                                            operands: |rv|::SliceRange { start: op_start, end: next_op_count },
+                                                            implicit_uses: ip_range,
+                                                            implicit_defs: ip_range,
+                                                            clobbers: clobbers_without_result_range
+                                                        };
+                                                        emit_syscall_rows(
+                                                            out_rows,
                                                             out_operands,
-                                                            op_start,
+                                                            out_units_len,
+                                                            DerivedRowsCursor {
+                                                                status: DERIVED_OK,
+                                                                row_count: cur.row_count + 1u64,
+                                                                operand_count: next_op_count,
+                                                                unit_count: cur.unit_count
+                                                            },
                                                             model_views,
                                                             arg_view_indices,
-                                                            argument_count,
-                                                            0u64
-                                                        );
-                                                        transition written_args && result_slot < out_operands.length && next_op_count <= out_operands.length {
-                                                            true -> {
-                                                                out_operands[result_slot] = operand_fixed(
-                                                                    argument_count as u16,
-                                                                    |cc|::OP_ACCESS_DEF,
-                                                                    result_view
-                                                                );
-                                                                out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
-                                                                    id: 0u16,
-                                                                    key: keys[position],
-                                                                    operands: |rv|::SliceRange { start: op_start, end: next_op_count },
-                                                                    implicit_uses: ip_range,
-                                                                    implicit_defs: ip_range,
-                                                                    clobbers: clobbers_without_result_range
-                                                                };
-                                                                emit_syscall_rows(
-                                                                    out_rows,
-                                                                    out_operands,
-                                                                    out_units_len,
-                                                                    DerivedRowsCursor {
-                                                                        status: DERIVED_OK,
-                                                                        row_count: cur.row_count + 1u64,
-                                                                        operand_count: next_op_count,
-                                                                        unit_count: cur.unit_count
-                                                                    },
-                                                                    model_views,
-                                                                    arg_view_indices,
-                                                                    result_view,
-                                                                    ip_range,
-                                                                    clobbers_all_range,
-                                                                    clobbers_without_result_range,
-                                                                    keys,
-                                                                    position + 1u64
-                                                                )
-                                                            },
-                                                            _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
-                                                        }
+                                                            result_view,
+                                                            ip_range,
+                                                            clobbers_all_range,
+                                                            clobbers_without_result_range,
+                                                            keys,
+                                                            position + 1u64
+                                                        )
                                                     },
-                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                                                 }
                                             },
                                             _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
@@ -1229,8 +1219,7 @@ public machine append_float_scalar_call_constraints(
                 out_operands[dest_start + operand_index] = out_operands[src_start + operand_index];
                 copy_operands_in_pool(out_operands, src_start, src_len, dest_start, operand_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

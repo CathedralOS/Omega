@@ -481,8 +481,7 @@ machine finalize_record_frame(
             transition final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
                 true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
                 _ -> {
-                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length
-                            && frame.fields_len <= scratch.length - frame.scratch_base {
+                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && frame.fields_len <= scratch.length - frame.scratch_base {
                         true -> {
                             let is_hfa: bool = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
                                 && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
@@ -936,27 +935,27 @@ machine match_worklist(
         work: @mutable [MatchPair],
         sp: u64
     ) -> u64
-        requires ef <= 256u64 && rem <= 256u64 - ef && pf <= actual_fields.length && rem <= actual_fields.length - pf
-            && work.length < 18446744073709551615u64 && rem <= work.length && sp <= work.length - rem
+        requires ef <= 256u64
+            && rem <= 256u64 - ef
+            && pf <= actual_fields.length
+            && rem <= actual_fields.length - pf
+            && work.length < 18446744073709551615u64
+            && rem <= work.length
+            && sp <= work.length - rem
         terminates by rem
     {
         transition rem > 0u64 {
             true -> {
                 let field_offset: u64 = rem - 1u64;
-                transition field_offset < 256u64 - ef && field_offset < actual_fields.length - pf && sp < work.length {
+                let p_pos: u64 = pf + field_offset;
+                transition p_pos < actual_fields.length {
                     true -> {
-                        let p_pos: u64 = pf + field_offset;
-                        transition p_pos < actual_fields.length {
+                        let efld: BoundaryValueField = expected_state.fields[ef + field_offset];
+                        let pfld: BoundaryValueField = actual_fields[p_pos];
+                        transition efld.byte_offset == pfld.byte_offset {
                             true -> {
-                                let efld: BoundaryValueField = expected_state.fields[ef + field_offset];
-                                let pfld: BoundaryValueField = actual_fields[p_pos];
-                                transition efld.byte_offset == pfld.byte_offset {
-                                    true -> {
-                                        work[sp] = MatchPair { expected_root: efld.shape, actual_root: pfld.shape };
-                                        push_record_pairs_rev(expected_state, actual_fields, ef, pf, field_offset, work, sp + 1u64)
-                                    },
-                                    _ -> work.length + 1u64
-                                }
+                                work[sp] = MatchPair { expected_root: efld.shape, actual_root: pfld.shape };
+                                push_record_pairs_rev(expected_state, actual_fields, ef, pf, field_offset, work, sp + 1u64)
                             },
                             _ -> work.length + 1u64
                         }

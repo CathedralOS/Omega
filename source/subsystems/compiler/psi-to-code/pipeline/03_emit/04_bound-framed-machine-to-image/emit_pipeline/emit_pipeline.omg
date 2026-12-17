@@ -2632,10 +2632,7 @@ machine encode_integer_form(
                         true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, ready, text_store),
                         false -> INVALID_OFFSET
                     };
-                    transition result_reg < 16 && dst < 16 {
-                        true -> finish(append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site),
-                        false -> bad_form
-                    }
+                    finish(append_x86_copy_i64(text_store, dst, result_reg, encoded, workspace), cursor, site)
                 },
                 _ -> bad_form
             }
