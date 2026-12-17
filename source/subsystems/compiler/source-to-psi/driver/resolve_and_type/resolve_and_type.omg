@@ -56,6 +56,19 @@ public data PendingMachineRow [copy] {
     source_id: u64;
 }
 
+public data SourcePreparationState [copy] {
+    catalogue_identity: u64;
+    admitted_source_count: u64;
+    shared_parsed_table_identity: u64;
+    shared_frontend_pool_identity: u64;
+    catalogue_locked: bool;
+}
+
+public data ForkCatalogueOutcome [copy] {
+    ok: bool;
+    forked: SourcePreparationState;
+}
+
 public machine eager_body_scope(
     purpose_kind: u64
 ) -> u64
@@ -449,4 +462,53 @@ public machine expand_file_cohesive_batch(
             }
         }
     }
+}
+
+// Mirrors `SourcePreparation::fork_catalogue` (`resolve_and_type.rs:1768-1774`, #19965):
+// forks the admitted source coordinate prefix into a distinct sibling catalogue
+// while preserving both the shared parsed-unit table and retained frontend pool.
+public machine fork_source_preparation_catalogue(
+    parent: SourcePreparationState,
+    next_catalogue_identity: u64
+) -> ForkCatalogueOutcome
+    reaches none
+{
+    match parent.catalogue_locked || next_catalogue_identity == 0u64 || next_catalogue_identity == parent.catalogue_identity {
+        true ->
+            ForkCatalogueOutcome {
+                ok: false,
+                forked: SourcePreparationState {
+                    catalogue_identity: 0u64,
+                    admitted_source_count: 0u64,
+                    shared_parsed_table_identity: 0u64,
+                    shared_frontend_pool_identity: 0u64,
+                    catalogue_locked: true
+                }
+            },
+        false ->
+            ForkCatalogueOutcome {
+                ok: true,
+                forked: SourcePreparationState {
+                    catalogue_identity: next_catalogue_identity,
+                    admitted_source_count: parent.admitted_source_count,
+                    shared_parsed_table_identity: parent.shared_parsed_table_identity,
+                    shared_frontend_pool_identity: parent.shared_frontend_pool_identity,
+                    catalogue_locked: false
+                }
+            }
+    }
+}
+
+// Mirrors `ResolveAndTypeRequest::prechecked_selected_declaration_key`
+// (`resolve_and_type.rs:223-240`, #19457) eligibility gating.
+public machine can_compute_selected_declaration_key(
+    has_toolchain_sources: bool,
+    has_selection_digest: bool,
+    has_toolchain_identity: bool,
+    has_encoded_demand: bool,
+    has_encoded_selected_sources: bool
+) -> bool
+    reaches none
+{
+    has_toolchain_sources && has_selection_digest && has_toolchain_identity && has_encoded_demand && has_encoded_selected_sources
 }
