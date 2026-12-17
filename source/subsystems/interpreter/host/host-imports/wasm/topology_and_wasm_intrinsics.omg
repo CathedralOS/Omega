@@ -402,3 +402,590 @@ public machine compute_windows_logical_processor_info_capacity(
         false -> buffer_layout_bytes
     }
 }
+
+// ---------------------------------------------------------------------------
+// Complete `host_imports/topology.rs` admission, sysctl, and storage rules
+// ---------------------------------------------------------------------------
+
+public const TOPO_TARGET_OTHER: u8 = 0u8;
+public const TOPO_TARGET_LINUX_X64: u8 = 1u8;
+public const TOPO_TARGET_LINUX_ARM64: u8 = 2u8;
+public const TOPO_TARGET_MACOS_ARM64: u8 = 3u8;
+public const TOPO_TARGET_MACOS_X64: u8 = 4u8;
+public const TOPO_TARGET_WINDOWS_X64: u8 = 5u8;
+public const TOPO_TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const TOPO_LOCATOR_NONE: u8 = 0u8;
+public const TOPO_LOCATOR_MACHO_DYLIB: u8 = 1u8;
+public const TOPO_LOCATOR_ELF_VERSIONED: u8 = 2u8;
+public const TOPO_LOCATOR_PE_BY_NAME: u8 = 3u8;
+
+public const TOPO_OP_NONE: u8 = 0u8;
+public const TOPO_OP_DARWIN_SYSCTL_BY_NAME: u8 = 1u8;
+public const TOPO_OP_DARWIN_SYSCONF: u8 = 2u8;
+public const TOPO_OP_DARWIN_SET_QOS_CLASS_SELF: u8 = 3u8;
+public const TOPO_OP_LINUX_SYSCONF: u8 = 4u8;
+public const TOPO_OP_LINUX_TOPOLOGY_OPEN: u8 = 5u8;
+public const TOPO_OP_LINUX_TOPOLOGY_READ: u8 = 6u8;
+public const TOPO_OP_LINUX_TOPOLOGY_CLOSE: u8 = 7u8;
+public const TOPO_OP_WINDOWS_GET_SYSTEM_INFO: u8 = 8u8;
+public const TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO: u8 = 9u8;
+
+public const TOPO_SCALAR_OTHER: u8 = 0u8;
+public const TOPO_SCALAR_I32: u8 = 1u8;
+public const TOPO_SCALAR_U32: u8 = 2u8;
+public const TOPO_SCALAR_I64: u8 = 3u8;
+public const TOPO_SCALAR_U64: u8 = 4u8;
+
+public const TOPO_RESULT_UNIT: u8 = 0u8;
+public const TOPO_RESULT_I32: u8 = 1u8;
+public const TOPO_RESULT_I64: u8 = 2u8;
+public const TOPO_RESULT_OTHER: u8 = 3u8;
+
+public const TOPO_PARAM_SCALAR: u8 = 0u8;
+public const TOPO_PARAM_STRUCTURAL: u8 = 1u8;
+
+public const TOPO_ACCESS_OWNED: u8 = 0u8;
+public const TOPO_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const TOPO_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const TOPO_ADMIT_NOT_APPLICABLE: u8 = 0u8;
+public const TOPO_ADMIT_OK: u8 = 1u8;
+public const TOPO_ADMIT_ERR_CONTRACT: u8 = 2u8;
+
+public data TopologyAdmitInput [copy] {
+    target_profile: u8;
+    locator_kind: u8;
+    result_kind: u8;
+    has_primary_layout: bool;
+    primary_layout_bytes: u64;
+    exact_foreign_call_valid: bool;
+}
+
+public data TopologyAdmitResult [copy] {
+    status: u8;
+    operation: u8;
+    needs_storage_arg0: bool;
+}
+
+public data SysctlQueryResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine contains_substring_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64,
+    limit: u64
+) -> bool
+    requires limit <= haystack.length
+    requires start <= limit
+    terminates by limit - start
+{
+    transition (start >= limit) {
+        true -> false,
+        false -> {
+            transition (bytes_match_at_loop(haystack, start, needle, 0u64)) {
+                true -> true,
+                false -> contains_substring_loop(haystack, needle, start + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine identity_contains_substring(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    transition (needle.length == 0u64) {
+        true -> true,
+        false -> {
+            transition (needle.length > haystack.length) {
+                true -> false,
+                false -> {
+                    let max_start: u64 = haystack.length - needle.length;
+                    let limit: u64 = max_start + 1u64;
+                    contains_substring_loop(haystack, needle, 0u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TopologyOperation::from_binding`.
+public machine select_topology_operation(
+    target_profile: u8,
+    locator_kind: u8,
+    library_or_object: @[u8],
+    symbol_or_export: @[u8],
+    elf_version: @[u8],
+    decl_identity: @[u8]
+) -> u8 {
+    let is_macos: bool = target_profile == TOPO_TARGET_MACOS_ARM64 || target_profile == TOPO_TARGET_MACOS_X64;
+    transition (is_macos) {
+        true ->
+            match locator_kind == TOPO_LOCATOR_MACHO_DYLIB && bytes_eq(library_or_object, "/usr/lib/libSystem.B.dylib") {
+                false -> TOPO_OP_NONE,
+                true ->
+                    match bytes_eq(symbol_or_export, "_sysctlbyname") {
+                        true -> TOPO_OP_DARWIN_SYSCTL_BY_NAME,
+                        false ->
+                            match bytes_eq(symbol_or_export, "_sysconf") {
+                                true -> TOPO_OP_DARWIN_SYSCONF,
+                                false ->
+                                    match bytes_eq(symbol_or_export, "_pthread_set_qos_class_self_np") {
+                                        true -> TOPO_OP_DARWIN_SET_QOS_CLASS_SELF,
+                                        false -> TOPO_OP_NONE
+                                    }
+                            }
+                    }
+            },
+        false -> {
+            let is_linux: bool = target_profile == TOPO_TARGET_LINUX_X64 || target_profile == TOPO_TARGET_LINUX_ARM64;
+            transition (is_linux) {
+                true -> {
+                    transition (locator_kind != TOPO_LOCATOR_ELF_VERSIONED || !bytes_eq(library_or_object, "libc.so.6")) {
+                        true -> TOPO_OP_NONE,
+                        false -> {
+                            let base_ver_ok: bool = match target_profile == TOPO_TARGET_LINUX_X64 {
+                                true -> bytes_eq(elf_version, "GLIBC_2.2.5"),
+                                false -> bytes_eq(elf_version, "GLIBC_2.17")
+                            };
+                            let open2_ver_ok: bool = match target_profile == TOPO_TARGET_LINUX_X64 {
+                                true -> bytes_eq(elf_version, "GLIBC_2.7"),
+                                false -> bytes_eq(elf_version, "GLIBC_2.17")
+                            };
+                            transition (bytes_eq(symbol_or_export, "sysconf") && base_ver_ok) {
+                                true -> TOPO_OP_LINUX_SYSCONF,
+                                false -> {
+                                    transition (!identity_contains_substring(decl_identity, "LinuxCpuTopologyIo::")) {
+                                        true -> TOPO_OP_NONE,
+                                        false ->
+                                            match bytes_eq(symbol_or_export, "__open_2") && open2_ver_ok {
+                                                true -> TOPO_OP_LINUX_TOPOLOGY_OPEN,
+                                                false ->
+                                                    match bytes_eq(symbol_or_export, "read") && base_ver_ok {
+                                                        true -> TOPO_OP_LINUX_TOPOLOGY_READ,
+                                                        false ->
+                                                            match bytes_eq(symbol_or_export, "close") && base_ver_ok {
+                                                                true -> TOPO_OP_LINUX_TOPOLOGY_CLOSE,
+                                                                false -> TOPO_OP_NONE
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let is_windows: bool = target_profile == TOPO_TARGET_WINDOWS_X64 || target_profile == TOPO_TARGET_WINDOWS_ARM64;
+                    match is_windows && locator_kind == TOPO_LOCATOR_PE_BY_NAME && bytes_eq(library_or_object, "kernel32.dll") {
+                        false -> TOPO_OP_NONE,
+                        true ->
+                            match bytes_eq(symbol_or_export, "GetSystemInfo") {
+                                true -> TOPO_OP_WINDOWS_GET_SYSTEM_INFO,
+                                false ->
+                                    match bytes_eq(symbol_or_export, "GetLogicalProcessorInformation") {
+                                        true -> TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO,
+                                        false -> TOPO_OP_NONE
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SystemTopologyImport::storage_requirements`.
+public machine topology_storage_needs_arg0(
+    operation: u8
+) -> bool {
+    operation == TOPO_OP_DARWIN_SYSCTL_BY_NAME || operation == TOPO_OP_LINUX_TOPOLOGY_OPEN || operation == TOPO_OP_LINUX_TOPOLOGY_READ || operation == TOPO_OP_WINDOWS_GET_SYSTEM_INFO
+        || operation == TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO
+}
+
+// Mirrors `SystemTopologyImport::admit`.
+public machine admit_topology_import(
+    input: TopologyAdmitInput,
+    library_or_object: @[u8],
+    symbol_or_export: @[u8],
+    elf_version: @[u8],
+    decl_identity: @[u8],
+    scalar_params: @[u8],
+    structural_accesses: @[u8],
+    param_order: @[u8]
+) -> TopologyAdmitResult {
+    let op: u8 = select_topology_operation(input.target_profile, input.locator_kind, library_or_object, symbol_or_export, elf_version, decl_identity);
+    transition (op == TOPO_OP_NONE) {
+        true -> TopologyAdmitResult {
+                status: TOPO_ADMIT_NOT_APPLICABLE,
+                operation: TOPO_OP_NONE,
+                needs_storage_arg0: false
+            },
+        false -> {
+            let contract_ok: bool = match op == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
+                true ->
+                    input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && scalar_params[1u64] == TOPO_SCALAR_U64
+                        && structural_accesses.length == 3u64 && structural_accesses[0u64] == TOPO_ACCESS_SHARED_BORROW && structural_accesses[1u64] == TOPO_ACCESS_MUTABLE_BORROW
+                        && structural_accesses[2u64] == TOPO_ACCESS_MUTABLE_BORROW && param_order.length == 5u64 && param_order[0u64] == TOPO_PARAM_STRUCTURAL
+                        && param_order[1u64] == TOPO_PARAM_STRUCTURAL && param_order[2u64] == TOPO_PARAM_STRUCTURAL && param_order[3u64] == TOPO_PARAM_SCALAR
+                        && param_order[4u64] == TOPO_PARAM_SCALAR && input.has_primary_layout && input.primary_layout_bytes >= 1u64,
+                false ->
+                    match op == TOPO_OP_DARWIN_SYSCONF || op == TOPO_OP_LINUX_SYSCONF {
+                        true ->
+                            input.result_kind == TOPO_RESULT_I64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32 && structural_accesses.length == 0u64
+                                && param_order.length == 1u64 && param_order[0u64] == TOPO_PARAM_SCALAR,
+                        false ->
+                            match op == TOPO_OP_LINUX_TOPOLOGY_OPEN {
+                                true ->
+                                    input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32
+                                        && structural_accesses.length == 1u64 && structural_accesses[0u64] == TOPO_ACCESS_SHARED_BORROW && param_order.length == 2u64
+                                        && param_order[0u64] == TOPO_PARAM_STRUCTURAL && param_order[1u64] == TOPO_PARAM_SCALAR && input.has_primary_layout
+                                        && input.primary_layout_bytes == LINUX_TOPOLOGY_PATH_BYTES,
+                                false ->
+                                    match op == TOPO_OP_LINUX_TOPOLOGY_READ {
+                                        true ->
+                                            input.result_kind == TOPO_RESULT_I64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_I32
+                                                && scalar_params[1u64] == TOPO_SCALAR_U64 && structural_accesses.length == 1u64 && structural_accesses[0u64] == TOPO_ACCESS_MUTABLE_BORROW
+                                                && param_order.length == 3u64 && param_order[0u64] == TOPO_PARAM_SCALAR && param_order[1u64] == TOPO_PARAM_STRUCTURAL
+                                                && param_order[2u64] == TOPO_PARAM_SCALAR && input.has_primary_layout && input.primary_layout_bytes == LINUX_TOPOLOGY_READ_BYTES,
+                                        false ->
+                                            match op == TOPO_OP_LINUX_TOPOLOGY_CLOSE {
+                                                true ->
+                                                    input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32
+                                                        && structural_accesses.length == 0u64 && param_order.length == 1u64 && param_order[0u64] == TOPO_PARAM_SCALAR,
+                                                false ->
+                                                    match op == TOPO_OP_DARWIN_SET_QOS_CLASS_SELF {
+                                                        true ->
+                                                            input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32
+                                                                && scalar_params[1u64] == TOPO_SCALAR_I32 && structural_accesses.length == 0u64
+                                                                && param_order.length == 2u64 && param_order[0u64] == TOPO_PARAM_SCALAR && param_order[1u64] == TOPO_PARAM_SCALAR,
+                                                        false ->
+                                                            match op == TOPO_OP_WINDOWS_GET_SYSTEM_INFO {
+                                                                true ->
+                                                                    input.result_kind == TOPO_RESULT_UNIT && scalar_params.length == 0u64 && structural_accesses.length == 1u64
+                                                                        && structural_accesses[0u64] == TOPO_ACCESS_MUTABLE_BORROW && param_order.length == 1u64
+                                                                        && param_order[0u64] == TOPO_PARAM_STRUCTURAL && input.has_primary_layout
+                                                                        && input.primary_layout_bytes >= 48u64,
+                                                                false ->
+                                                                    // `TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO`
+                                                                    input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 0u64 && structural_accesses.length == 2u64
+                                                                        && structural_accesses[0u64] == TOPO_ACCESS_MUTABLE_BORROW && structural_accesses[1u64] == TOPO_ACCESS_MUTABLE_BORROW
+                                                                        && param_order.length == 2u64 && param_order[0u64] == TOPO_PARAM_STRUCTURAL
+                                                                        && param_order[1u64] == TOPO_PARAM_STRUCTURAL && input.has_primary_layout
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            transition (contract_ok && input.exact_foreign_call_valid) {
+                true -> TopologyAdmitResult {
+                        status: TOPO_ADMIT_OK,
+                        operation: op,
+                        needs_storage_arg0: topology_storage_needs_arg0(op)
+                    },
+                false -> TopologyAdmitResult {
+                        status: TOPO_ADMIT_ERR_CONTRACT,
+                        operation: op,
+                        needs_storage_arg0: false
+                    }
+            }
+        }
+    }
+}
+
+machine cstr_nul_loop(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition (idx >= bytes.length) {
+        true -> bytes.length,
+        false ->
+            match bytes[idx] == 0u8 {
+                true -> idx,
+                false -> cstr_nul_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+public machine extract_c_string_prefix_len(
+    bytes: @[u8]
+) -> u64 {
+    cstr_nul_loop(bytes, 0u64)
+}
+
+// Mirrors `query_darwin_sysctl_u64` portable fallback keys.
+public machine query_darwin_sysctl_fallback(
+    key: @[u8],
+    host_cpus: u64
+) -> SysctlQueryResult {
+    let eff_cpus: u64 = match host_cpus == 0u64 {
+        true -> 1u64,
+        false -> host_cpus
+    };
+    transition (bytes_eq(key, "hw.physicalcpu") || bytes_eq(key, "hw.logicalcpu") || bytes_eq(key, "hw.perflevel0.physicalcpu")) {
+        true -> SysctlQueryResult { found: true, value: eff_cpus },
+        false ->
+            match bytes_eq(key, "hw.perflevel1.physicalcpu") {
+                true -> SysctlQueryResult { found: true, value: 0u64 },
+                false ->
+                    match bytes_eq(key, "hw.cachelinesize") {
+                        true -> SysctlQueryResult { found: true, value: 64u64 },
+                        false ->
+                            match bytes_eq(key, "hw.l1dcachesize") {
+                                true -> SysctlQueryResult { found: true, value: 32768u64 },
+                                false ->
+                                    match bytes_eq(key, "hw.l2cachesize") {
+                                        true -> SysctlQueryResult { found: true, value: 524288u64 },
+                                        false -> SysctlQueryResult { found: false, value: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine topo_write_le_u64_loop(
+    value: u64,
+    out: @mutable [u8],
+    offset: u64,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition (remaining == 0u64 || offset >= out.length) {
+        true -> {},
+        false -> {
+            out[offset] = (value % 256u64) as u8;
+            topo_write_le_u64_loop(value / 256u64, out, offset + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine topo_read_le_u64_loop(
+    bytes: @[u8],
+    end_pos: u64,
+    remaining: u64,
+    acc: u64
+) -> u64
+    terminates by remaining
+{
+    transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || acc > 72057594037927935u64) {
+        true -> acc,
+        false -> {
+            let prev: u64 = end_pos - 1u64;
+            let b: u64 = bytes[prev] as u64;
+            topo_read_le_u64_loop(bytes, prev, remaining - 1u64, acc * 256u64 + b)
+        }
+    }
+}
+
+// Mirrors `DarwinSysctlByName` output capacity check and LE staging of `oldp` & `oldlenp`.
+public machine encode_darwin_sysctl_u64_output(
+    value: u64,
+    oldp: @mutable [u8],
+    oldlenp: @mutable [u8]
+) -> i32 {
+    transition (oldp.length < 8u64 || oldlenp.length < 8u64) {
+        true -> -1i32,
+        false -> {
+            let cap: u64 = topo_read_le_u64_loop(@oldlenp[..], 8u64, 8u64, 0u64);
+            transition (cap < 8u64) {
+                true -> -1i32,
+                false -> {
+                    topo_write_le_u64_loop(value, oldp, 0u64, 8u64);
+                    topo_write_le_u64_loop(8u64, oldlenp, 0u64, 8u64);
+                    0i32
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Complete `host_imports/wasm/intrinsics.rs` 1:1 port
+// ---------------------------------------------------------------------------
+
+public const WASM_INTRINSIC_NONE: u8 = 0u8;
+public const WASM_INTRINSIC_MEMORY_GROW: u8 = 1u8;
+public const WASM_INTRINSIC_WAIT32: u8 = 2u8;
+public const WASM_INTRINSIC_WAIT64: u8 = 3u8;
+public const WASM_INTRINSIC_ATOMIC_WAIT64: u8 = 4u8;
+public const WASM_INTRINSIC_NOTIFY: u8 = 5u8;
+public const WASM_INTRINSIC_ATOMIC_NOTIFY: u8 = 6u8;
+
+public const WASM_BUF_KIND_SCALAR: u8 = 0u8;
+public const WASM_BUF_KIND_STRUCTURAL: u8 = 1u8;
+public const WASM_BUF_KIND_BYTE_VIEW: u8 = 2u8;
+
+public const WASM_INTRINSIC_EXEC_OK: u8 = 0u8;
+public const WASM_INTRINSIC_ERR_BYTE_BUFFERS: u8 = 1u8;
+public const WASM_INTRINSIC_ERR_GROW_UNEXPECTED_STORAGE: u8 = 2u8;
+public const WASM_INTRINSIC_ERR_WORD_STORAGE_COUNT: u8 = 3u8;
+public const WASM_INTRINSIC_ERR_WORD_BYTE_VIEW: u8 = 4u8;
+public const WASM_INTRINSIC_ERR_WORD_CELL_SHAPE: u8 = 5u8;
+public const WASM_INTRINSIC_ERR_WORD_NOT_INT: u8 = 6u8;
+
+public data WasmIntrinsicAdmitResult [copy] {
+    ok: bool;
+    kind: u8;
+    is_32bit: bool;
+    needs_storage_arg0: bool;
+}
+
+// Mirrors `WasmIntrinsicImport::admit`.
+public machine admit_wasm_intrinsic(
+    identity: @[u8],
+    is_32bit: bool,
+    structural_param_count: u64,
+    scalar_params: @[u8],
+    result_kind: u8
+) -> WasmIntrinsicAdmitResult {
+    let is_grow: bool = identity_contains_substring(identity, "grow_pages") || (structural_param_count == 0u64 && scalar_params.length == 1u64
+        && scalar_params[0u64] == TOPO_SCALAR_U64 && result_kind == TOPO_RESULT_I64);
+    transition (is_grow) {
+        true -> WasmIntrinsicAdmitResult {
+                ok: true,
+                kind: WASM_INTRINSIC_MEMORY_GROW,
+                is_32bit: is_32bit,
+                needs_storage_arg0: false
+            },
+        false -> {
+            let is_wait32: bool = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32 && scalar_params[1u64] == TOPO_SCALAR_I64
+                && result_kind == TOPO_RESULT_I32;
+            transition (is_wait32) {
+                true -> WasmIntrinsicAdmitResult {
+                        ok: true,
+                        kind: WASM_INTRINSIC_WAIT32,
+                        is_32bit: is_32bit,
+                        needs_storage_arg0: true
+                    },
+                false -> {
+                    let is_wait64: bool = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64
+                        && scalar_params[1u64] == TOPO_SCALAR_I64 && result_kind == TOPO_RESULT_I32;
+                    transition (is_wait64) {
+                        true -> {
+                            let kind: u8 = match identity_contains_substring(identity, "atomic_wait64") {
+                                true -> WASM_INTRINSIC_ATOMIC_WAIT64,
+                                false -> WASM_INTRINSIC_WAIT64
+                            };
+                            WasmIntrinsicAdmitResult {
+                                ok: true,
+                                kind: kind,
+                                is_32bit: is_32bit,
+                                needs_storage_arg0: true
+                            }
+                        },
+                        false -> {
+                            let is_notify: bool = structural_param_count == 1u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U32
+                                && result_kind == TOPO_RESULT_I32;
+                            transition (is_notify) {
+                                true -> {
+                                    let kind: u8 = match identity_contains_substring(identity, "atomic_notify") {
+                                        true -> WASM_INTRINSIC_ATOMIC_NOTIFY,
+                                        false -> WASM_INTRINSIC_NOTIFY
+                                    };
+                                    WasmIntrinsicAdmitResult {
+                                        ok: true,
+                                        kind: kind,
+                                        is_32bit: is_32bit,
+                                        needs_storage_arg0: true
+                                    }
+                                },
+                                false -> WasmIntrinsicAdmitResult {
+                                        ok: false,
+                                        kind: WASM_INTRINSIC_NONE,
+                                        is_32bit: false,
+                                        needs_storage_arg0: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `WasmIntrinsicImport::completes_locally`.
+public machine wasm_intrinsic_completes_locally(
+    kind: u8,
+    has_root: bool,
+    wait32_is_immediate: bool,
+    wait64_is_immediate: bool
+) -> bool {
+    transition (kind == WASM_INTRINSIC_MEMORY_GROW || kind == WASM_INTRINSIC_NOTIFY || kind == WASM_INTRINSIC_ATOMIC_NOTIFY) {
+        true -> true,
+        false ->
+            match kind == WASM_INTRINSIC_WAIT32 {
+                true -> has_root && wait32_is_immediate,
+                false ->
+                    match kind == WASM_INTRINSIC_WAIT64 || kind == WASM_INTRINSIC_ATOMIC_WAIT64 {
+                        true -> has_root && wait64_is_immediate,
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors `WasmIntrinsicImport::serves_contained_execution`.
+public machine wasm_intrinsic_serves_contained_execution(
+    alloc_charged: bool,
+    has_clock: bool,
+    clock_serves_contained: bool
+) -> bool {
+    alloc_charged && (!has_clock || clock_serves_contained)
+}
+
+// Mirrors `WasmIntrinsicImport::handle_effect_with_buffers` + `read_storage_word`.
+public machine validate_wasm_intrinsic_effect_buffers(
+    kind: u8,
+    byte_buffer_count: u64,
+    storage_buffer_count: u64,
+    storage_buf_kind: u8,
+    structural_cell_count: u64,
+    cell_is_scalar: bool,
+    scalar_is_int: bool
+) -> u8 {
+    transition (byte_buffer_count != 0u64) {
+        true -> WASM_INTRINSIC_ERR_BYTE_BUFFERS,
+        false -> {
+            transition (kind == WASM_INTRINSIC_MEMORY_GROW) {
+                true ->
+                    match storage_buffer_count == 0u64 {
+                        true -> WASM_INTRINSIC_EXEC_OK,
+                        false -> WASM_INTRINSIC_ERR_GROW_UNEXPECTED_STORAGE
+                    },
+                false -> {
+                    transition (storage_buffer_count != 1u64) {
+                        true -> WASM_INTRINSIC_ERR_WORD_STORAGE_COUNT,
+                        false -> {
+                            transition (storage_buf_kind == WASM_BUF_KIND_BYTE_VIEW) {
+                                true -> WASM_INTRINSIC_ERR_WORD_BYTE_VIEW,
+                                false -> {
+                                    transition (storage_buf_kind == WASM_BUF_KIND_STRUCTURAL && (structural_cell_count != 1u64 || !cell_is_scalar)) {
+                                        true -> WASM_INTRINSIC_ERR_WORD_CELL_SHAPE,
+                                        false ->
+                                            match scalar_is_int {
+                                                true -> WASM_INTRINSIC_EXEC_OK,
+                                                false -> WASM_INTRINSIC_ERR_WORD_NOT_INT
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

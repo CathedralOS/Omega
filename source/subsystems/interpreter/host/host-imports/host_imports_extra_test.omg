@@ -1761,3 +1761,209 @@ public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
     require_true(|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, -22i64));
     require_true(!|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, 3000000000i64));
 }
+
+public machine test_topology_admission_and_sysctl_codecs()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Operation selection across Darwin Mach-O, Linux ELF versioned (x64 & arm64), and Windows PE.
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_MACOS_ARM64,
+        |topo|::TOPO_LOCATOR_MACHO_DYLIB,
+        "/usr/lib/libSystem.B.dylib",
+        "_sysctlbyname",
+        "",
+        ""
+    ) == |topo|::TOPO_OP_DARWIN_SYSCTL_BY_NAME);
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_MACOS_X64,
+        |topo|::TOPO_LOCATOR_MACHO_DYLIB,
+        "/usr/lib/libSystem.B.dylib",
+        "_pthread_set_qos_class_self_np",
+        "",
+        ""
+    ) == |topo|::TOPO_OP_DARWIN_SET_QOS_CLASS_SELF);
+    require_true(|topo|::select_topology_operation(|topo|::TOPO_TARGET_LINUX_X64, |topo|::TOPO_LOCATOR_ELF_VERSIONED, "libc.so.6", "sysconf", "GLIBC_2.2.5", "") == |topo|::TOPO_OP_LINUX_SYSCONF);
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_LINUX_ARM64,
+        |topo|::TOPO_LOCATOR_ELF_VERSIONED,
+        "libc.so.6",
+        "__open_2",
+        "GLIBC_2.17",
+        "std::LinuxCpuTopologyIo::open_topology"
+    ) == |topo|::TOPO_OP_LINUX_TOPOLOGY_OPEN);
+    // Without LinuxCpuTopologyIo:: trait identity, __open_2 / read / close are NOT selected.
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_LINUX_X64,
+        |topo|::TOPO_LOCATOR_ELF_VERSIONED,
+        "libc.so.6",
+        "__open_2",
+        "GLIBC_2.7",
+        "std::OtherIo::open"
+    ) == |topo|::TOPO_OP_NONE);
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_LINUX_X64,
+        |topo|::TOPO_LOCATOR_ELF_VERSIONED,
+        "libc.so.6",
+        "__open_2",
+        "GLIBC_2.7",
+        "std::LinuxCpuTopologyIo::open_topology"
+    ) == |topo|::TOPO_OP_LINUX_TOPOLOGY_OPEN);
+    require_true(|topo|::select_topology_operation(
+        |topo|::TOPO_TARGET_WINDOWS_X64,
+        |topo|::TOPO_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "GetLogicalProcessorInformation",
+        "",
+        ""
+    ) == |topo|::TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO);
+
+    // 2. Full admission checks (DarwinSysctlByName & LinuxTopologyOpen exact 80-byte layout).
+    let sysctl_scalars: [u8; 2] = [|topo|::TOPO_SCALAR_U64, |topo|::TOPO_SCALAR_U64];
+    let sysctl_accesses: [u8; 3] = [
+        |topo|::TOPO_ACCESS_SHARED_BORROW,
+        |topo|::TOPO_ACCESS_MUTABLE_BORROW,
+        |topo|::TOPO_ACCESS_MUTABLE_BORROW
+    ];
+    let sysctl_order: [u8; 5] = [
+        |topo|::TOPO_PARAM_STRUCTURAL,
+        |topo|::TOPO_PARAM_STRUCTURAL,
+        |topo|::TOPO_PARAM_STRUCTURAL,
+        |topo|::TOPO_PARAM_SCALAR,
+        |topo|::TOPO_PARAM_SCALAR
+    ];
+    let sysctl_in: |topo|::TopologyAdmitInput = |topo|::TopologyAdmitInput {
+        target_profile: |topo|::TOPO_TARGET_MACOS_ARM64,
+        locator_kind: |topo|::TOPO_LOCATOR_MACHO_DYLIB,
+        result_kind: |topo|::TOPO_RESULT_I32,
+        has_primary_layout: true,
+        primary_layout_bytes: 32u64,
+        exact_foreign_call_valid: true
+    };
+    let sysctl_res: |topo|::TopologyAdmitResult = |topo|::admit_topology_import(
+        sysctl_in,
+        "/usr/lib/libSystem.B.dylib",
+        "_sysctlbyname",
+        "",
+        "",
+        @sysctl_scalars[..],
+        @sysctl_accesses[..],
+        @sysctl_order[..]
+    );
+    require_true(sysctl_res.status == |topo|::TOPO_ADMIT_OK && sysctl_res.operation == |topo|::TOPO_OP_DARWIN_SYSCTL_BY_NAME && sysctl_res.needs_storage_arg0);
+
+    let open_scalars: [u8; 1] = [|topo|::TOPO_SCALAR_I32];
+    let open_accesses: [u8; 1] = [|topo|::TOPO_ACCESS_SHARED_BORROW];
+    let open_order: [u8; 2] = [|topo|::TOPO_PARAM_STRUCTURAL, |topo|::TOPO_PARAM_SCALAR];
+    let open_bad_sz: |topo|::TopologyAdmitInput = |topo|::TopologyAdmitInput {
+        target_profile: |topo|::TOPO_TARGET_LINUX_X64,
+        locator_kind: |topo|::TOPO_LOCATOR_ELF_VERSIONED,
+        result_kind: |topo|::TOPO_RESULT_I32,
+        has_primary_layout: true,
+        primary_layout_bytes: 64u64,
+        exact_foreign_call_valid: true
+    };
+    require_true(|topo|::admit_topology_import(
+        open_bad_sz,
+        "libc.so.6",
+        "__open_2",
+        "GLIBC_2.7",
+        "LinuxCpuTopologyIo::open",
+        @open_scalars[..],
+        @open_accesses[..],
+        @open_order[..]
+    ).status == |topo|::TOPO_ADMIT_ERR_CONTRACT);
+
+    // 3. Darwin sysctl fallback keys, C-string NUL length, and LE output encoding.
+    let key_bytes: [u8; 5] = [97u8, 98u8, 0u8, 99u8, 100u8];
+    require_true(|topo|::extract_c_string_prefix_len(@key_bytes[..]) == 2u64);
+    let q_l2: |topo|::SysctlQueryResult = |topo|::query_darwin_sysctl_fallback("hw.l2cachesize", 8u64);
+    require_true(q_l2.found && q_l2.value == 524288u64);
+    let q_p0: |topo|::SysctlQueryResult = |topo|::query_darwin_sysctl_fallback("hw.perflevel0.physicalcpu", 10u64);
+    require_true(q_p0.found && q_p0.value == 10u64);
+    require_true(!|topo|::query_darwin_sysctl_fallback("kern.unknown", 8u64).found);
+
+    mutable oldp: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable oldlenp_small: [u8; 8] = [4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|topo|::encode_darwin_sysctl_u64_output(64u64, @mutable oldp[..], @mutable oldlenp_small[..]) == -1i32);
+    mutable oldlenp_ok: [u8; 8] = [16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|topo|::encode_darwin_sysctl_u64_output(64u64, @mutable oldp[..], @mutable oldlenp_ok[..]) == 0i32);
+    require_true(oldp[0u64] == 64u8 && oldlenp_ok[0u64] == 8u8);
+}
+
+public machine test_wasm_intrinsic_admission_containment_and_buffers()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    let grow_scalars: [u8; 1] = [|topo|::TOPO_SCALAR_U64];
+    let grow_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmMemory::grow_pages",
+        true,
+        0u64,
+        @grow_scalars[..],
+        |topo|::TOPO_RESULT_I64
+    );
+    require_true(grow_res.ok && grow_res.kind == |topo|::WASM_INTRINSIC_MEMORY_GROW && grow_res.is_32bit && !grow_res.needs_storage_arg0);
+    require_true(|topo|::wasm_intrinsic_completes_locally(grow_res.kind, false, false, false));
+
+    let wait32_scalars: [u8; 2] = [|topo|::TOPO_SCALAR_U32, |topo|::TOPO_SCALAR_I64];
+    let w32_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmThreads::wait32",
+        true,
+        1u64,
+        @wait32_scalars[..],
+        |topo|::TOPO_RESULT_I32
+    );
+    require_true(w32_res.ok && w32_res.kind == |topo|::WASM_INTRINSIC_WAIT32 && w32_res.needs_storage_arg0);
+    require_true(!|topo|::wasm_intrinsic_completes_locally(w32_res.kind, true, false, true));
+    require_true(|topo|::wasm_intrinsic_completes_locally(w32_res.kind, true, true, false));
+
+    let wait64_scalars: [u8; 2] = [|topo|::TOPO_SCALAR_U64, |topo|::TOPO_SCALAR_I64];
+    let aw64_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmThreads::atomic_wait64",
+        false,
+        1u64,
+        @wait64_scalars[..],
+        |topo|::TOPO_RESULT_I32
+    );
+    require_true(aw64_res.ok && aw64_res.kind == |topo|::WASM_INTRINSIC_ATOMIC_WAIT64);
+
+    let notify_scalars: [u8; 1] = [|topo|::TOPO_SCALAR_U32];
+    let an_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
+        "WasmThreads::atomic_notify",
+        true,
+        1u64,
+        @notify_scalars[..],
+        |topo|::TOPO_RESULT_I32
+    );
+    require_true(an_res.ok && an_res.kind == |topo|::WASM_INTRINSIC_ATOMIC_NOTIFY && |topo|::wasm_intrinsic_completes_locally(an_res.kind, false, false, false));
+
+    // Containment: alloc must be charged AND clock (if present) must serve contained execution.
+    require_true(|topo|::wasm_intrinsic_serves_contained_execution(true, false, false));
+    require_true(|topo|::wasm_intrinsic_serves_contained_execution(true, true, true));
+    require_true(!|topo|::wasm_intrinsic_serves_contained_execution(true, true, false));
+    require_true(!|topo|::wasm_intrinsic_serves_contained_execution(false, false, false));
+
+    // Buffer & word validation.
+    require_true(|topo|::validate_wasm_intrinsic_effect_buffers(
+        |topo|::WASM_INTRINSIC_MEMORY_GROW,
+        1u64,
+        0u64,
+        |topo|::WASM_BUF_KIND_SCALAR,
+        0u64,
+        false,
+        false
+    ) == |topo|::WASM_INTRINSIC_ERR_BYTE_BUFFERS);
+    require_true(|topo|::validate_wasm_intrinsic_effect_buffers(
+        |topo|::WASM_INTRINSIC_MEMORY_GROW,
+        0u64,
+        1u64,
+        |topo|::WASM_BUF_KIND_SCALAR,
+        0u64,
+        false,
+        false
+    ) == |topo|::WASM_INTRINSIC_ERR_GROW_UNEXPECTED_STORAGE);
+    require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_BYTE_VIEW, 1u64, true, true) == |topo|::WASM_INTRINSIC_ERR_WORD_BYTE_VIEW);
+    require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_STRUCTURAL, 2u64, true, true) == |topo|::WASM_INTRINSIC_ERR_WORD_CELL_SHAPE);
+    require_true(|topo|::validate_wasm_intrinsic_effect_buffers(|topo|::WASM_INTRINSIC_WAIT32, 0u64, 1u64, |topo|::WASM_BUF_KIND_SCALAR, 1u64, true, true) == |topo|::WASM_INTRINSIC_EXEC_OK);
+}
