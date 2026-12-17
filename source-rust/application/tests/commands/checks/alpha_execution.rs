@@ -127,6 +127,11 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
             OWNED_PARAMS_AND_RESULTS,
             false,
         ),
+        (
+            "alpha-borrowed-scalar-refs",
+            BORROWED_SCALAR_REFERENCES,
+            false,
+        ),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -756,5 +761,118 @@ machine main() crashes? Trap {
     expect(tail.length == 2 && tail[0] == 30u16 && tail[1] == 40u16);
     let prefix: @[u8] = head_bytes("abcdef", 3);
     expect(prefix.length == 3 && prefix[0] == 97u8 && prefix[2] == 99u8);
+}
+"#;
+
+const BORROWED_SCALAR_REFERENCES: &str = r#"
+data Counters {
+    big: u64;
+    mid: u32;
+    small: i16;
+    tiny: i8;
+    flag: bool;
+}
+
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine read_u32(v: @u32) -> u32 {
+    $v
+}
+
+machine add_u32(v: @mutable u32, delta: u32) {
+    $v = $v +% delta;
+}
+
+machine add_u32_twice(v: @mutable u32, delta: u32) {
+    add_u32(v, delta);
+    add_u32(v, delta);
+}
+
+machine flip_bool(b: @mutable bool) {
+    $b = !$b;
+}
+
+machine bump_i8(v: @mutable i8, delta: i8) {
+    $v = $v +% delta;
+}
+
+machine bump_i16(v: @mutable i16, delta: i16) {
+    $v = $v +% delta;
+}
+
+machine pick_u32_ref<'a>(first: bool, a: @'a u32, b: @'a u32) -> @'a u32 {
+    match first {
+        true -> a,
+        false -> b
+    }
+}
+
+machine pick_mut_u32_and_bump(first: bool, a: @mutable u32, b: @mutable u32, delta: u32) {
+    let target: @mutable u32 = match first {
+        true -> a,
+        false -> b
+    };
+    add_u32(target, delta);
+}
+
+machine main() crashes? Trap {
+    // Borrowed scalar locals across signed/unsigned/bool widths (including negative i8/i16 sign-extension).
+    mutable x: u32 = 10u32;
+    expect(read_u32(@x) == 10u32);
+    add_u32(@mutable x, 7u32);
+    expect(x == 17u32);
+    add_u32_twice(@mutable x, 5u32);
+    expect(x == 27u32);
+
+    mutable s8: i8 = 120i8;
+    bump_i8(@mutable s8, -125i8);
+    expect(s8 == -5i8);
+    bump_i8(@mutable s8, -10i8);
+    expect(s8 == -15i8);
+
+    mutable s16: i16 = 300i16;
+    bump_i16(@mutable s16, -500i16);
+    expect(s16 == -200i16);
+
+    mutable flag: bool = false;
+    flip_bool(@mutable flag);
+    expect(flag);
+    flip_bool(@mutable flag);
+    expect(!flag);
+
+    // Borrowed scalar references to packed record fields.
+    mutable c: Counters = Counters {
+        big: 1000u64,
+        mid: 40u32,
+        small: -12i16,
+        tiny: -3i8,
+        flag: true
+    };
+    add_u32(@mutable c.mid, 2u32);
+    bump_i16(@mutable c.small, -8i16);
+    bump_i8(@mutable c.tiny, -4i8);
+    flip_bool(@mutable c.flag);
+    expect(c.big == 1000u64 && c.mid == 42u32 && c.small == -20i16 && c.tiny == -7i8 && !c.flag);
+
+    // Borrowed scalar references to fixed-array elements (static and runtime indices).
+    mutable arr: [u32; 3] = [100u32, 200u32, 300u32];
+    let idx: u64 = 1;
+    add_u32(@mutable arr[idx], 55u32);
+    expect(arr[0] == 100u32 && arr[1] == 255u32 && arr[2] == 300u32);
+
+    // Conditional borrowed scalar joins and returned @'a u32 references.
+    let chosen: @u32 = pick_u32_ref(false, @x, @c.mid);
+    expect($chosen == 42u32);
+    let chosen2: @u32 = pick_u32_ref(true, @x, @c.mid);
+    expect($chosen2 == 27u32);
+    pick_mut_u32_and_bump(false, @mutable x, @mutable c.mid, 100u32);
+    expect(x == 27u32 && c.mid == 142u32);
+    pick_mut_u32_and_bump(true, @mutable x, @mutable c.mid, 3u32);
+    expect(x == 30u32 && c.mid == 142u32);
 }
 "#;

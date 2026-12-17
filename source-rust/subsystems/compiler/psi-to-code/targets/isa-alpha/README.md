@@ -64,11 +64,14 @@ structural element views (`ElementViewFixedArray`, `EstablishElementView`,
 reads/stores, field reads/stores, leaf copies, structural stores, and call
 arguments), borrowed structural function parameters (`@T`, `@mutable T`, `@[T]`,
 `@mutable [T]`, `@[u8]`, `@mutable [u8]`, including fixed-array view descriptor
-staging and caller-frame preservation), owned structural function parameters
-(zero-sized, direct up to 8 bytes, and indirect caller-copy above 8 bytes) and
-structural function results (zero-sized, direct in `R0` up to 8 bytes, and
-indirect `R0` sret above 8 bytes, including records, sums, references, and
-borrowed view descriptors), owned and borrowed structural block
+staging and caller-frame preservation),
+borrowed scalar references (`@T` and `@mutable T` over primitive locals, record
+fields, and array elements, including runtime `ScalarStorageCodec` reads/writes,
+conditional joins, and returned scalar references), owned structural function
+parameters (zero-sized, direct up to 8 bytes, and indirect caller-copy above 8
+bytes) and structural function results (zero-sized, direct in `R0` up to 8
+bytes, and indirect `R0` sret above 8 bytes, including records, sums,
+references, and borrowed view descriptors), owned and borrowed structural block
 parameters and edge/case `structural_bindings` (with cycle-safe parallel
 staging), local and borrowed records (establish, read, and store across
 packed/authored 1/2/4/8-byte scalar fields and nested structural fields), local
@@ -83,8 +86,8 @@ views), bounded owned byte buffers, and byte subslices (`length`, `read`,
 `NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates), built-in hosted byte
 output via Alpha `WRITE` (`0x12`), control flow, direct calls, edge and return
 cleanup calls, no-normal calls, empty-type elimination, returns and traps.
-Borrowed scalar references, foreign or indirect calls, and runtime services
-remain unsupported. A full compiler build requires more than this subset.
+Foreign or indirect calls and runtime services remain unsupported. A full
+compiler build requires more than this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and
