@@ -852,4 +852,72 @@ public machine test_wired_joins_scope_entrypoints()
     // Same formal root stays VIEW_ROOT_FORMAL (1); differing formals drop to VIEW_ROOT_NONE (2).
     assert_eq_u8(|entrypoints|::joins_merge_formal_view_roots_kind(4u64, 4u64), 1u8);
     assert_eq_u8(|entrypoints|::joins_merge_formal_view_roots_kind(4u64, 5u64), 2u8);
+
+    // Direct modules `arrivals`, `graph`, `rankings` via facade.
+    let no_vals: [u64; 0] = [];
+    let no_origins: [|a|::ValueOriginRow; 0] = [];
+    let no_arrivals: [|a|::ArrivalRow; 0] = [];
+    let no_obls: [|a|::ObligationRow; 0] = [];
+    mutable scratch_e: [u64; 1];
+    assert_eq_u8(
+        |entrypoints|::cf_admit_block_invariant(
+            0u64,
+            0u64,
+            2u64,
+            @no_vals[..],
+            0u64,
+            @no_origins[..],
+            @no_vals[..],
+            0u64,
+            @no_arrivals[..],
+            0u64,
+            @no_obls[..],
+            @no_vals[..],
+            @mutable scratch_e[..]
+        ),
+        |a|::ARRIVAL_ERR_BAD_HEADER
+    );
+
+    let edges_ok: [|g|::EdgeRow; 1] = [|g|::EdgeRow { source_block: 1u64, target_block: 2u64 }];
+    let edges_bad: [|g|::EdgeRow; 1] = [|g|::EdgeRow { source_block: 1u64, target_block: 5u64 }];
+    mutable succ_off: [u64; 3];
+    mutable succ_tgt: [u64; 1];
+    mutable pred_off: [u64; 3];
+    mutable pred_src: [u64; 1];
+    mutable inc_e: [u64; 1];
+    mutable sc: [u64; 2];
+    mutable pc: [u64; 2];
+    assert_eq_u8(
+        |entrypoints|::cf_build_csr_topology(
+            2u64,
+            1u64,
+            @edges_ok[..],
+            @mutable succ_off[..],
+            @mutable succ_tgt[..],
+            @mutable pred_off[..],
+            @mutable pred_src[..],
+            @mutable inc_e[..],
+            @mutable sc[..],
+            @mutable pc[..]
+        ),
+        |g|::TOPO_OK
+    );
+    assert_eq_u8(
+        |entrypoints|::cf_build_csr_topology(
+            2u64,
+            1u64,
+            @edges_bad[..],
+            @mutable succ_off[..],
+            @mutable succ_tgt[..],
+            @mutable pred_off[..],
+            @mutable pred_src[..],
+            @mutable inc_e[..],
+            @mutable sc[..],
+            @mutable pc[..]
+        ),
+        |g|::TOPO_ERR_BLOCK_OUT_OF_RANGE
+    );
+
+    let no_callees: [|r|::CalleeContractSummary; 0] = [];
+    assert_eq_u8(|entrypoints|::cf_admit_pure_callee(1u64, 1u64, @no_callees[..], 0u64), |r|::CALLEE_ERR_SELF);
 }

@@ -198,4 +198,13 @@ public machine test_wired_verdict_checks_entrypoint()
     let unsupported_reason: u8 = |entrypoints|::verdict_checks_reference_end_reason(0u8);
     let foreign_reason: u8 = |entrypoints|::verdict_checks_reference_end_reason(9u8);
     expect_true(unsupported_reason != foreign_reason);
+
+    // Direct module `verdict_planning` via facade.
+    expect_true(|entrypoints|::verdict_planning_reference_end_reason(|vp|::REF_END_CYCLIC_ANCESTRY) == |vp|::REASON_UNSUPPORTED);
+    expect_true(|entrypoints|::verdict_planning_reference_end_reason(99u8) == |vp|::REASON_FOREIGN_IDENTITY);
+    let counts: [u64; 2] = [2u64, 600u64];
+    mutable small_tasks: [|vp|::WitnessTask; 2];
+    mutable large_tasks: [|vp|::WitnessTask; 2];
+    let sched: |vp|::ScheduleCounts = |entrypoints|::verdict_schedule_witness_buckets(@counts[..], @mutable small_tasks[..], @mutable large_tasks[..]);
+    expect_true(sched.small_count == 1u64 && sched.large_count == 1u64);
 }

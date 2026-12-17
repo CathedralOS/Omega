@@ -1119,4 +1119,19 @@ public machine test_wired_stage06_storage_subpackages()
     // 11. views (`stage06_storage_views`)
     assert_true(|se|::views_structural_access_covers(2u64, 1u64));
     assert_true(!|se|::views_structural_access_covers(1u64, 2u64));
+
+    // 12. direct modules `lineage`, `leaves`, `projected_callables`
+    let fseg: |lin|::Segment = |se|::places_seg_field(19u64);
+    assert_true(fseg.a == 19u64);
+    let no_decls: [|lf|::TypeDecl; 0] = [];
+    let no_fields: [|lf|::FieldDecl; 0] = [];
+    let no_cases: [|lf|::CaseDecl; 0] = [];
+    mutable memo_buf: [u8; 1];
+    let inl_res: |lf|::InlineCheckResult = |se|::places_inline_array_element(@no_decls[..], @no_fields[..], @no_cases[..], 99u64, @mutable memo_buf[..]);
+    assert_true(!inl_res.is_inline);
+    let dst_o: [u32; 2] = [1u32, 5u32];
+    let src_o: [u32; 2] = [3u32, 5u32];
+    mutable out_o: [u32; 4];
+    let mg: |pc|::SortedOriginMergeResult = |se|::places_merge_sorted_origin_sets(2u64, @dst_o[..], 2u64, @src_o[..], @mutable out_o[..]);
+    assert_true(mg.changed && mg.merged_count == 3u64 && out_o[0u64] == 1u32 && out_o[1u64] == 3u32 && out_o[2u64] == 5u32);
 }

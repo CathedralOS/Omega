@@ -223,4 +223,10 @@ public machine test_wired_verdict_publication_entrypoints()
     assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 7u64) == 1u8);
     assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 8u64) == 2u8);
     assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, false, 7u64) == 2u8);
+
+    // Direct module `publication` via facade.
+    assert_true(|entrypoints|::pub_goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == 36u64);
+    assert_true(|entrypoints|::pub_goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == 0u64);
+    assert_true(|entrypoints|::pub_optimization_recheck_becomes_defect(true, false, 99u8));
+    assert_true(!|entrypoints|::pub_optimization_recheck_becomes_defect(false, false, 99u8));
 }

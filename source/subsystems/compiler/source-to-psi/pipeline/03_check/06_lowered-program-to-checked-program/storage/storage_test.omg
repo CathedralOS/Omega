@@ -883,4 +883,34 @@ public machine test_wired_storage_places_entrypoints()
     fail_if(|entrypoints|::places_views_access_covers(1u64, 2u64));
     fail_if(!|entrypoints|::places_structure_has_declaration(1u64, 1u64));
     fail_if(|entrypoints|::places_structure_has_declaration(1u64, 2u64));
+
+    // Direct modules `generic_storage`, `loan_tables`, `owned_cleanup` via facade.
+    let no_types: [|gsto|::StructuralTypeMeta; 0] = [];
+    let no_sources: [|gsto|::GenericStorageSource; 0] = [];
+    let no_binders: [u64; 0] = [];
+    mutable sc_decl: [u64; 1];
+    fail_if(|entrypoints|::storage_validate_generic_storage(@no_types[..], 0u64, @no_sources[..], 0u64, @no_binders[..], 0u64, @mutable sc_decl[..]) != |gsto|::GENERIC_STORAGE_OK);
+
+    let no_keys: [|lt|::ActionCohortKey; 0] = [];
+    let offs_empty: [u64; 1] = [0u64];
+    let rng: |lt|::SliceRange = |entrypoints|::storage_lookup_action_cohort_range(@no_keys[..], @offs_empty[..], 0u64, 1u64, 0u32);
+    fail_if(rng.start != rng.end);
+
+    let no_acts: [|own|::CleanupActionRow; 0] = [];
+    let no_ct: [|own|::CleanupTypeTarget; 0] = [];
+    let no_cm: [|own|::CleanupMachineMeta; 0] = [];
+    let no_es: [|own|::ExistingCleanupSite; 0] = [];
+    mutable out_cleanups: [|own|::MaterializedCleanupRow; 1];
+    let mat: |own|::MaterializeCleanupsOut = |entrypoints|::storage_materialize_owned_cleanups(
+        @no_acts[..],
+        0u64,
+        @no_ct[..],
+        0u64,
+        @no_cm[..],
+        0u64,
+        @no_es[..],
+        0u64,
+        @mutable out_cleanups[..]
+    );
+    fail_if(mat.status != |own|::CLEANUP_OK || mat.materialized_count != 0u64);
 }
