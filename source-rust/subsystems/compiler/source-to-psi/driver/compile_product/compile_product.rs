@@ -821,7 +821,7 @@ fn compile_product(
             extent_providers.push(binding);
         }
     }
-    let prepared_side_table =
+    let mut prepared_side_table =
         typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
             &typed.ast,
             &typed.dense_index,
@@ -832,19 +832,14 @@ fn compile_product(
                 explicit_provider_bindings: &extent_providers,
             },
         );
+    // Pure initializer calls are deferred by scalar folding. Execute them as
+    // checked Psi before product reachability can treat them as runtime calls.
+    crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
+        &typed,
+        &mut prepared_side_table,
+        &request.compile_time_requests,
+    )?;
     stats.record_prepared_side_table(&prepared_side_table);
-    if !prepared_side_table.is_ok() {
-        return Err(prepared_side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-            })
-            .collect());
-    }
 
     if let Some(usage) = declaration_usage {
         usage.observe_side_tables(

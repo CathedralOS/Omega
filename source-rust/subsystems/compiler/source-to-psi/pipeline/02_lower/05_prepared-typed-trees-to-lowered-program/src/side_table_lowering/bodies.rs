@@ -7992,6 +7992,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             });
         }
+        if let Some(rest) = encoded.strip_prefix("word:") {
+            let word = rest.parse::<i64>().ok()?;
+            let integer = expected_ty.scalar()?.as_integer()?;
+            let value = match integer.sign() {
+                IntegerSign::Signed => i128::from(word),
+                IntegerSign::Unsigned => i128::from(word.cast_unsigned()),
+            };
+            return Self::lower_prepared_integer(value, integer.sign(), Some(expected_ty), source);
+        }
         if let Some(rest) = encoded.strip_prefix("i:") {
             let signed_val = rest.parse::<i128>().ok()?;
             let int_val = match expected_ty.scalar().and_then(|s| s.as_integer()) {

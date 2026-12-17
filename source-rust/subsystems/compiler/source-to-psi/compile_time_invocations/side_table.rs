@@ -213,7 +213,10 @@ fn encode_build_time_value(value: &BuildTimeValue) -> String {
     match value {
         BuildTimeValue::Unit => "unit".to_owned(),
         BuildTimeValue::Bool(flag) => format!("b:{flag}"),
-        BuildTimeValue::Int(signed_value) => format!("i:{signed_value}"),
+        // Build transports both signed and unsigned integers in one i64.
+        // Preserve that distinction from an arithmetic constant until the
+        // aggregate field's checked type selects the interpretation.
+        BuildTimeValue::Int(word) => format!("word:{word}"),
         BuildTimeValue::Text(bytes) => match core::str::from_utf8(bytes) {
             Ok(text) => format!("string:{text}"),
             Err(_) => {

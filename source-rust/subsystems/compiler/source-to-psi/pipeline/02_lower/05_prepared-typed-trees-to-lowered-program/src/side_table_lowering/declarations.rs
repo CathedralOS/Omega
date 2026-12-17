@@ -837,6 +837,36 @@ pub(crate) fn lower_declarations_and_signatures(
             machine,
         });
     }
+    // Primary-file helpers stay checked even when folding has erased their
+    // only call. Preserve the exact descriptor selected at that call so the
+    // retained indirect operation has a local, checked callable catalog.
+    if seed_primary_file {
+        for &(callee, position, callback) in &context.prepared.initializer_callbacks {
+            let Some(crate::body::ValueType::Scalar(
+                semantic_vocabulary::ScalarType::Callable(contract),
+                _,
+            )) = context
+                .machine_for_spec(callee)
+                .and_then(|machine| signatures.get(machine))
+                .and_then(|signature| signature.parameters.get(position))
+            else {
+                continue;
+            };
+            if let Some(target) = context.machine_for_spec(callback)
+                && let Some(declaration) = context.prepared.specialization(callback)
+                && let Some(source) =
+                    context.machine_source_for_symbol(declaration.declaration_symbol_id)
+                && let Some(machine) = context.machine_decl(source)
+            {
+                context.intern_machine_descriptor(
+                    target,
+                    *contract,
+                    machine.name.as_str(context.syntax).to_owned(),
+                    None,
+                );
+            }
+        }
+    }
     Ok(signatures)
 }
 
@@ -2277,6 +2307,23 @@ fn collect_reachable_machine_sources(
             worklist.push(src);
         }
     };
+
+    // A primary helper retained for checking may have received an imported
+    // callback only through a now-folded initializer.
+    if seed_primary_file {
+        let selected_source = |spec| {
+            let declaration = context.prepared.specialization(spec)?;
+            context.machine_source_for_symbol(declaration.declaration_symbol_id)
+        };
+        for &(callee, _, callback) in &context.prepared.initializer_callbacks {
+            if let Some(helper) = selected_source(callee)
+                && reachable.contains(&helper)
+                && let Some(target) = selected_source(callback)
+            {
+                enqueue(target, &mut reachable, &mut worklist);
+            }
+        }
+    }
 
     // A closed generic call names its specialization even when there are no
     // default providers. Follow that edge instead of guessing a callee by name.

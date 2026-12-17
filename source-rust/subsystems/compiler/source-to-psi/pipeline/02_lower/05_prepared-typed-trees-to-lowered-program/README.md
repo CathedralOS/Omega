@@ -10,6 +10,13 @@ Each call in the initializer uses its own Stage 04 specialization. The walk
 retains the callees of those applications, including ones inside aggregates,
 independently of the machine reading the constant.
 
+Settled initializers contribute values without adding runtime calls.
+Primary-file helpers still undergo checking. When a retained helper takes a
+callback, its descriptor uses the original selected target and formal contract.
+For an evaluated aggregate, interpret each Build integer carrier using the
+field's checked signedness and validate its range. A set high bit in a
+`u64` field remains part of that value.
+
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.
 
 This stage accepts the `PreparedTypedTrees` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:

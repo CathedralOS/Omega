@@ -5,6 +5,73 @@ use super::{
 use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue};
 
 #[test]
+fn product_lookups_publish_the_table_without_its_initializer() {
+    let compile = |source: &str| {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let root = files
+            .add_checked_instance(
+                "generated_lookup/main.omg".into(),
+                source,
+                "generated_lookup".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = crate::ParsedStageSources::parse(files.into(), vec![root], Vec::new())
+            .expect("parse a table lookup");
+        let stage = crate::StageSource {
+            parsed: Box::new(parsed),
+            product: super::standalone_product_inputs(),
+        };
+        crate::compile_product::compile_product_via_side_tables_with_entry(
+            &stage,
+            None,
+            Some("main"),
+            None,
+            &mut crate::CompileTimings::default(),
+        )
+        .map(|product| product.psi)
+    };
+    let source =
+        include_str!("../../../tests/fixtures/constant_initializers/run/generated_lookup/main.omg");
+    let generated = compile(source).expect("settle the initializer");
+    let literal = compile(&source.replace(
+        "build_table(7u64)",
+        "[0xffffffffffffffffu64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0x8000000000000000u64]",
+    ))
+    .expect("publish a literal table");
+    // Primary-file helpers remain checked even if the constant was their
+    // only caller. Compare executable calls instead of counting declarations.
+    let runtime_calls = |artifact: &crate::PublishedPsi| {
+        artifact
+            .semantic_module()
+            .machines
+            .iter()
+            .map(|machine| machine.module_invocations().count())
+            .sum::<usize>()
+    };
+    assert_eq!(runtime_calls(&generated), runtime_calls(&literal));
+    for artifact in [generated, literal] {
+        assert_eq!(
+            execute_sealed_psi_artifact(&artifact),
+            SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+                TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+            ))
+        );
+    }
+    let errors = compile(&source.replace("build_table(7u64)", "build_table(8u64)"))
+        .expect_err("retain the initializer's precondition");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("TABLE") && error.message.contains("requires")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn imported_constant_initializers_keep_their_distinct_applications() {
     let root = repo_root();
     let inputs =

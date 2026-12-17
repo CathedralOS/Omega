@@ -628,6 +628,9 @@ pub struct PreparedSideTable {
     /// expression target, while reachability needs all targets of the constant.
     initializer_calls: Vec<(u32, SpecId)>,
     initializer_callees: Vec<(u32, SpecId)>,
+    /// (called specialization, formal position, callback specialization).
+    /// The formal contract remains necessary when a product retains that body.
+    pub initializer_callbacks: Vec<(SpecId, usize, SpecId)>,
     /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
     pub provider_bindings: Vec<ProviderBindingEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
@@ -652,6 +655,7 @@ impl PartialEq for PreparedSideTable {
             && self.closed_calls == other.closed_calls
             && self.initializer_calls == other.initializer_calls
             && self.initializer_callees == other.initializer_callees
+            && self.initializer_callbacks == other.initializer_callbacks
             && self.provider_bindings == other.provider_bindings
             && self.prepare_refusals == other.prepare_refusals
             && self.metrics == other.metrics
@@ -1240,11 +1244,25 @@ impl PreparedSideTable {
         self.initializer_callees.push((owner, target));
     }
 
+    /// A callback passed by value is reachable without a call at its own slot.
+    pub fn record_initializer_callback(
+        &mut self,
+        owner: u32,
+        callee: SpecId,
+        formal: usize,
+        target: SpecId,
+    ) {
+        self.initializer_callees.push((owner, target));
+        self.initializer_callbacks.push((callee, formal, target));
+    }
+
     pub fn finish_initializer_calls(&mut self) {
         self.initializer_calls
             .sort_unstable_by_key(|&(slot, _)| slot);
         self.initializer_callees.sort_unstable();
         self.initializer_callees.dedup();
+        self.initializer_callbacks.sort_unstable();
+        self.initializer_callbacks.dedup();
     }
 
     pub fn initializer_callees(&self, owner: u32) -> impl Iterator<Item = SpecId> + '_ {
