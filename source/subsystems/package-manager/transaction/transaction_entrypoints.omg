@@ -82,3 +82,21 @@ public machine tx_encode_proposal(
         output
     )
 }
+
+public machine tx_render_restricted_build_review(
+    rows: @[|tx_grants|::ReviewRequestText],
+    description_pool: @[u8],
+    accepted_keys: @[[u8; 32]],
+    output: @mutable [u8]
+) -> |tx_grants|::RenderReviewOutcome {
+    |tx_grants|::render_review_document(rows, description_pool, accepted_keys, output)
+}
+
+public machine tx_recover_restricted_build_decisions(
+    rows: @[|tx_grants|::ReviewRequestText],
+    description_pool: @[u8],
+    edited: @[u8],
+    accepted_out: @mutable [[u8; 32]]
+) -> |tx_grants|::RecoverDecisionsOutcome {
+    |tx_grants|::recover_review_decisions(rows, description_pool, edited, accepted_out)
+}

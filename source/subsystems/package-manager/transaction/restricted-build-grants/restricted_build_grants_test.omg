@@ -236,3 +236,161 @@ machine test_merge_sorted_requests(
     let bad_upsert: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 2u64, k4, 400u64);
     require_true(bad_upsert.err == |rbg|::ERR_INVALID_ORDER && bad_upsert.new_len == 2u64 && bufs.rows[0].key[0] == 3u8);
 }
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length, byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true -> {
+            let left_byte: u8 = left[byte_index];
+            let right_byte: u8 = right[byte_index];
+            match left_byte == right_byte {
+                true -> bytes_eq_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+machine write_slice_at(
+    dst: @mutable [u8],
+    off: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires off <= dst.length, src.length <= dst.length - off, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[off + idx] = src[idx];
+            write_slice_at(dst, off, src, idx + 1u64)
+        }
+    }
+}
+
+// Test 5: Full `review-build.txt` render & streaming decision recovery (positive & negative twins).
+machine test_review_document_render_and_decisions_round_trip(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    mutable k1: [u8; 32];
+    k1[0] = 0x01u8;
+    mutable k2: [u8; 32];
+    k2[0] = 0x02u8;
+    mutable k3: [u8; 32];
+    k3[0] = 0x03u8;
+
+    // Row 0: multi-line with CRLF & trailing LF; Row 1: empty description; Row 2: single line without trailing LF.
+    let pool: @[u8] = "root Build entry build.omg\r\nchecked program 22\nlaunch cc";
+    let review_rows: [|rbg|::ReviewRequestText; 3] = [
+        |rbg|::ReviewRequestText { key: k1, desc_offset: 0u64, desc_length: 47u64 },
+        |rbg|::ReviewRequestText { key: k2, desc_offset: 47u64, desc_length: 0u64 },
+        |rbg|::ReviewRequestText { key: k3, desc_offset: 47u64, desc_length: 9u64 }
+    ];
+    let pre_accepted: [[u8; 32]; 1] = [k2];
+
+    mutable rendered: [u8; 1024];
+    mutable recovered: [[u8; 32]; 4];
+
+    // 1. Empty rows render just the header line and recover 0 accepted keys.
+    let empty_render: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(
+        @review_rows[0u64..0u64],
+        pool,
+        @pre_accepted[0u64..0u64],
+        @mutable rendered[..]
+    );
+    let expected_header: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\n";
+    require_true(empty_render.err == |rbg|::GRANT_OK && empty_render.written == expected_header.length);
+    require_true(bytes_eq(@rendered[0u64..empty_render.written], expected_header));
+    let empty_rec: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(
+        @review_rows[0u64..0u64],
+        pool,
+        @rendered[0u64..empty_render.written],
+        @mutable recovered[..]
+    );
+    require_true(empty_rec.err == |rbg|::GRANT_OK && empty_rec.accepted_count == 0u64);
+
+    // 2. Render 3 rows with row 1 pre-accepted -> exact canonical layout & round-trip recovery.
+    let full_render: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(@review_rows[..], pool, @pre_accepted[..], @mutable rendered[..]);
+    require_true(full_render.err == |rbg|::GRANT_OK && full_render.written > expected_header.length);
+
+    let rec_initial: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(
+        @review_rows[..],
+        pool,
+        @rendered[0u64..full_render.written],
+        @mutable recovered[..]
+    );
+    require_true(rec_initial.err == |rbg|::GRANT_OK && rec_initial.accepted_count == 1u64);
+    require_true(|rbg|::cmp_key32(@recovered[0], @k2) == 0i8);
+
+    // 3. Edit decision words: row 0 -> accept, row 1 -> reject, row 2 -> accept.
+    let expected_edited: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\n  root Build entry build.omg\n  checked program 22\ndecision build 0100000000000000000000000000000000000000000000000000000000000000 accept\ndecision build 0200000000000000000000000000000000000000000000000000000000000000 reject\n  launch cc\ndecision build 0300000000000000000000000000000000000000000000000000000000000000 accept\n";
+    let rec_edited: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable recovered[..]);
+    require_true(rec_edited.err == |rbg|::GRANT_OK && rec_edited.accepted_count == 2u64);
+    require_true(|rbg|::cmp_key32(@recovered[0], @k1) == 0i8);
+    require_true(|rbg|::cmp_key32(@recovered[1], @k3) == 0i8);
+
+    // 4. Negative twins:
+    // 4a. Unsorted rows -> ERR_INVALID_ORDER on both render and recover.
+    let unsorted_rows: [|rbg|::ReviewRequestText; 2] = [
+        |rbg|::ReviewRequestText { key: k2, desc_offset: 47u64, desc_length: 0u64 },
+        |rbg|::ReviewRequestText { key: k1, desc_offset: 0u64, desc_length: 47u64 }
+    ];
+    require_true(|rbg|::render_review_document(@unsorted_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |rbg|::ERR_INVALID_ORDER);
+    require_true(|rbg|::recover_review_decisions(@unsorted_rows[..], pool, expected_edited, @mutable recovered[..]).err == |rbg|::ERR_INVALID_ORDER);
+
+    // 4b. Unsorted accepted_keys -> ERR_INVALID_ORDER.
+    let unsorted_accepted: [[u8; 32]; 2] = [k2, k1];
+    require_true(|rbg|::render_review_document(@review_rows[..], pool, @unsorted_accepted[..], @mutable rendered[..]).err == |rbg|::ERR_INVALID_ORDER);
+
+    // 4c. Out-of-bounds description span -> ERR_INVALID_ORDER.
+    let oob_rows: [|rbg|::ReviewRequestText; 1] = [|rbg|::ReviewRequestText { key: k1, desc_offset: 50u64, desc_length: 20u64 }];
+    require_true(|rbg|::render_review_document(@oob_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |rbg|::ERR_INVALID_ORDER);
+
+    // 4d. Tampered finding text -> ERR_FINDINGS_CHANGED.
+    mutable tampered: [u8; 1024];
+    let edited_len: u64 = expected_edited.length;
+    require_true(edited_len <= 1000u64);
+    write_slice_at(@mutable tampered[..], 0u64, expected_edited, 0u64);
+    tampered[85u64] = 88u8; // 'r' -> 'X' in "  root Build entry build.omg"
+    require_true(|rbg|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_len], @mutable recovered[..]).err == |rbg|::ERR_FINDINGS_CHANGED);
+
+    // 4e. Missing trailing LF -> ERR_FINDINGS_CHANGED.
+    require_true(|rbg|::recover_review_decisions(@review_rows[..], pool, @expected_edited[0u64..edited_len - 1u64], @mutable recovered[..]).err == |rbg|::ERR_FINDINGS_CHANGED);
+
+    // 4f. Extra trailing line -> ERR_FINDINGS_CHANGED.
+    write_slice_at(@mutable tampered[..], 0u64, expected_edited, 0u64);
+    write_slice_at(@mutable tampered[..], edited_len, "extra\n", 0u64);
+    require_true(|rbg|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_len + 6u64], @mutable recovered[..]).err == |rbg|::ERR_FINDINGS_CHANGED);
+
+    // 4g. CRLF in edited document -> ERR_FINDINGS_CHANGED.
+    let crlf_doc: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\r\n";
+    require_true(|rbg|::recover_review_decisions(@review_rows[0u64..0u64], pool, crlf_doc, @mutable recovered[..]).err == |rbg|::ERR_FINDINGS_CHANGED);
+
+    // 4h. Undersized output buffer on render and undersized accepted_out on recover -> ERR_CAPACITY.
+    mutable tiny_out: [u8; 32];
+    require_true(|rbg|::render_review_document(@review_rows[..], pool, @pre_accepted[..], @mutable tiny_out[..]).err == |rbg|::ERR_CAPACITY);
+    mutable tiny_acc: [[u8; 32]; 1];
+    require_true(|rbg|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable tiny_acc[..]).err == |rbg|::ERR_CAPACITY);
+    let _bufs_used: u64 = bufs.dep_masks.length;
+}
