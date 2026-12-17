@@ -4,6 +4,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use identities.omg as id;
 use service_surface.omg as ss;
 use commitment.omg as cmt;
+use service_surface_entrypoints.omg as sse;
 
 public data ServiceSurfaceTestBufs {
     table: |id|::ProviderIdentityTable;
@@ -320,4 +321,18 @@ public machine test_validate_receiver_applications(
         @non_adjacent_dup_apps[..],
         @id_pool[..]
     ) == |ss|::RECEIVER_ERR_DUPLICATE_APPLICATION);
+}
+
+public machine test_wired_service_surface_entrypoints(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+{
+    let inv: |id|::ProviderIdentityId = |sse|::ss_provider_id_invalid();
+    require_true(!|sse|::ss_provider_id_is_valid(inv));
+    let pool: [u8; 6] = [97u8, 98u8, 99u8, 97u8, 98u8, 100u8];
+    require_true(|sse|::ss_cmp_bytes(@pool[..], 0u64, 3u64, 0u64, 3u64) == 0i8);
+    require_true(|sse|::ss_cmp_bytes(@pool[..], 0u64, 3u64, 3u64, 3u64) < 0i8);
+    |sse|::ss_service_schema_v9_init(@mutable bufs.dde);
 }

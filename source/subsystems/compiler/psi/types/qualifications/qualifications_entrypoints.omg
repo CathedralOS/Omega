@@ -1,0 +1,35 @@
+// Unified entrypoints for all 3 `psi_types_qualifications` modules:
+// `qualifications`, `requirements`, and `scalar`.
+
+use qualifications.omg as q;
+use requirements.omg as req;
+use scalar.omg as sc;
+
+// 1. qualifications.omg
+public machine tq_route_identity(
+    r: |q|::StructuralEstablishmentRoute
+) -> u32 {
+    |q|::route_identity(r)
+}
+
+// 2. requirements.omg
+public machine tq_required_is_strictly_ascending(
+    items: @[u64],
+    start: u64,
+    len: u64
+) -> bool {
+    |req|::required_is_strictly_ascending(items, start, len)
+}
+
+// 3. scalar.omg
+public machine tq_float_is_nan(
+    v: |sc|::IeeeFloatVal
+) -> bool {
+    |sc|::float_is_nan(v)
+}
+
+public machine tq_float_range_ordered(
+    r: |sc|::ScalarFloatRange
+) -> bool {
+    |sc|::float_range_ordered(r)
+}

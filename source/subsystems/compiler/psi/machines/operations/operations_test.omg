@@ -3,6 +3,7 @@
 use operands.omg;
 use operation_result.omg;
 use instructions.omg;
+use operations_entrypoints.omg as moe;
 
 public data TestBufs {
     machines: [|instructions|::MachineProcessSummary; 8];
@@ -262,4 +263,16 @@ public machine test_zero_exit_status_includes_truncated_values_and_sealed_provid
     buffers.machines[0u64].direct_callees[0u64] = 2u32;
     buffers.machines[0u64].direct_callees_len = 1u64;
     require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+}
+
+public machine test_wired_operations_entrypoints(
+    buffers: @mutable TestBufs
+)
+    satisfies MachineOperationsTests::run
+    crashes? Trap
+{
+    require_true(|moe|::mo_store_disposition_required_access(0u8) <= 3u8);
+    let res_z: |operation_result|::StructuralOperationResult = zero_value::<|operation_result|::StructuralOperationResult>();
+    require_true(|moe|::mo_structural_result_is_unrestricted_plain(res_z) || !|moe|::mo_structural_result_is_affine_plain(res_z));
+    require_true(!|moe|::mo_psi_can_end_the_process(@buffers.machines[..], 0u64));
 }

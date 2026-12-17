@@ -1,0 +1,35 @@
+// Unified entrypoints for all 3 `psi_semantics_byte_operations` modules:
+// `byte_carriers`, `fixed_arrays`, and `operation_bounds`.
+
+use byte_carriers.omg as bc;
+use fixed_arrays.omg as fa;
+use operation_bounds.omg as ob;
+
+// 1. byte_carriers.omg
+public machine bo_layout_fits_at(
+    size: u64,
+    offset: u64,
+    byte_extent: u64
+) -> bool {
+    |bc|::layout_fits_at(size, offset, byte_extent)
+}
+
+// 2. fixed_arrays.omg
+public machine bo_enclosing_suffix_is_pure_fields(
+    steps: @[|fa|::EnclosingFieldStep],
+    start: u64
+) -> bool {
+    |fa|::enclosing_suffix_is_pure_fields(steps, start)
+}
+
+// 3. operation_bounds.omg
+public machine bo_byte_sequence_access_width(
+    op_kind: u8,
+    result_has_qualifications: bool,
+    is_integer: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u16
+) -> u64 {
+    |ob|::byte_sequence_access_width(op_kind, result_has_qualifications, is_integer, is_unsigned, is_address, bits)
+}

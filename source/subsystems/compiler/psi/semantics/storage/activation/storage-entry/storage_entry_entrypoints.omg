@@ -1,0 +1,39 @@
+// Unified entrypoints for all 3 `psi_semantics_storage_entry` modules:
+// `calling_storage`, `program_storage_entry`, and `run_custody`.
+
+use calling_storage.omg as cs;
+use program_storage_entry.omg as pse;
+use run_custody.omg as rc;
+
+// 1. calling_storage.omg
+public machine se_callback_storage_has_slots(
+    types: @[|cs|::CallingTypeRow],
+    types_len: u64,
+    fields: @[|cs|::CallingFieldRow],
+    root_type_id: u32
+) -> u8
+    requires types_len <= types.length
+{
+    |cs|::callback_storage_has_slots(types, types_len, fields, root_type_id)
+}
+
+// 2. program_storage_entry.omg
+public machine se_extent_fields_valid(
+    carrier: |pse|::ExtentCarrierRow,
+    base_name_id: u32,
+    length_name_id: u32
+) -> bool {
+    |pse|::extent_fields_valid(carrier, base_name_id, length_name_id)
+}
+
+// 3. run_custody.omg
+public machine se_validate_zero_initializable_type(
+    types: @[|rc|::ZeroInitTypeRow],
+    types_len: u64,
+    fields: @[|rc|::ZeroInitFieldRow],
+    root_type_id: u32
+) -> u8
+    requires types_len <= types.length
+{
+    |rc|::validate_zero_initializable_type(types, types_len, fields, root_type_id)
+}

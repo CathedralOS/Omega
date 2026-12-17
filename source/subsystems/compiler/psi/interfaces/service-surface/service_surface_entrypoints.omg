@@ -1,0 +1,40 @@
+// Unified entrypoints for all 3 `psi_service_surface` modules:
+// `identities`, `service_surface`, and `commitment`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use identities.omg as id;
+use service_surface.omg as ss;
+use commitment.omg as cmt;
+
+// 1. identities.omg
+public machine ss_provider_id_invalid(
+) -> |id|::ProviderIdentityId {
+    |id|::provider_id_invalid()
+}
+
+public machine ss_provider_id_is_valid(
+    pid: |id|::ProviderIdentityId
+) -> bool {
+    |id|::provider_id_is_valid(pid)
+}
+
+// 2. service_surface.omg
+public machine ss_cmp_bytes(
+    pool: @[u8],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> i8
+    requires left_start <= pool.length && left_len <= pool.length - left_start
+    requires right_start <= pool.length && right_len <= pool.length - right_start
+{
+    |ss|::cmp_bytes(pool, left_start, left_len, right_start, right_len)
+}
+
+// 3. commitment.omg
+public machine ss_service_schema_v9_init(
+    encoder: @mutable |dde|::DomainDigestEncoder
+) {
+    |cmt|::service_schema_v9_init(encoder);
+}

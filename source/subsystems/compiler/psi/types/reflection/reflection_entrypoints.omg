@@ -1,0 +1,31 @@
+// Unified entrypoints for all 3 `psi_schema_reflection` modules:
+// `nodes`, `revision`, and `runtime_image`.
+
+use nodes.omg as n;
+use revision.omg as rev;
+use runtime_image.omg as img;
+
+// 1. nodes.omg
+public machine sr_text_none(
+) -> |n|::TextSpan {
+    |n|::text_none()
+}
+
+public machine sr_range_empty(
+) -> |n|::RangeSpan {
+    |n|::range_empty()
+}
+
+// 2. revision.omg
+public machine sr_schema_graph_revision(
+    g: @|n|::SchemaGraph
+) -> u64 {
+    |rev|::schema_graph_revision(g)
+}
+
+// 3. runtime_image.omg
+public machine sr_schema_validate_image(
+    bytes: @[u8]
+) -> |img|::ImageHeaderInfo {
+    |img|::schema_validate_image(bytes)
+}

@@ -4,6 +4,7 @@ use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predic
 use byte_carriers.omg as bc;
 use fixed_arrays.omg as fa;
 use operation_bounds.omg as ob;
+use byte_operations_entrypoints.omg as boe;
 
 public trait PsiSemanticsByteOperationsTests {
     machine run()
@@ -210,4 +211,15 @@ public machine fixed_array_enclosing_field_prefix_consequences_test()
     assert_true(|fa|::fixed_array_consequences_at(2u64, @expected[..], @pool[..], @bounds[..], 0u8, @mutable scratch[..]) == (non_empty | ascii));
     // Negative twin: sibling [10, 99] only has index 1 bounded, missing index 0 -> only non_empty.
     assert_true(|fa|::fixed_array_consequences_at(2u64, @sibling[..], @pool[..], @bounds[..], 0u8, @mutable scratch[..]) == non_empty);
+}
+
+public machine test_wired_byte_operations_entrypoints()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+{
+    assert_true(|boe|::bo_layout_fits_at(4u64, 4u64, 8u64));
+    assert_true(!|boe|::bo_layout_fits_at(4u64, 6u64, 8u64));
+    let empty_steps: [|fa|::EnclosingFieldStep; 0] = [];
+    assert_true(|boe|::bo_enclosing_suffix_is_pure_fields(@empty_steps[..], 0u64));
+    assert_true(|boe|::bo_byte_sequence_access_width(255u8, false, false, false, false, 0u16) == 0u64);
 }

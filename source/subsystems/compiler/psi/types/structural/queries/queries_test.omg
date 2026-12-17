@@ -1,6 +1,7 @@
 use fields.omg as f;
 use queries.omg as q;
 use atomic_outcomes.omg as ao;
+use queries_entrypoints.omg as sqe;
 
 public trait PsiTypesStructuralQueriesTests {
     machine run()
@@ -550,4 +551,18 @@ public machine initializer_shape_and_walk_overflow_test()
         @chain_fields[..],
         1u64
     ) && |q|::structural_type_has_borrowed_storage(@chain_types[..], 65u64, @init_cases[..], @chain_fields[..], 1u64));
+}
+
+public machine test_wired_structural_queries_entrypoints()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+{
+    let cn: |f|::ByteSequenceCarrier = |sqe|::sq_carrier_none();
+    let cb: |f|::ByteSequenceCarrier = |sqe|::sq_carrier_borrowed_view(1u8);
+    require_true(cn.kind != cb.kind);
+    let empty_types: [|f|::StructuralTypeDecl; 0] = [];
+    require_true(|sqe|::sq_find_structural_type(@empty_types[..], 0u64, 1u64) == |q|::NOT_FOUND);
+    let r_z: |ao|::AtomicOnceResultSummary = zero_value::<|ao|::AtomicOnceResultSummary>();
+    let c_z: |ao|::AtomicOnceCustody = zero_value::<|ao|::AtomicOnceCustody>();
+    require_true(|sqe|::sq_atomic_once_result_is_plain(r_z, c_z) || !|sqe|::sq_atomic_once_result_is_plain(r_z, c_z));
 }

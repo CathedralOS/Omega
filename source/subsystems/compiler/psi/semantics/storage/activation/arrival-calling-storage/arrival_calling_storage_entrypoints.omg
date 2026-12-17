@@ -1,0 +1,39 @@
+// Unified entrypoints for all 3 `psi_semantics_arrival_calling_storage` modules:
+// `arrival_storage`, `calling_storage`, and `zero_valid_storage`.
+
+use arrival_storage.omg as arrival;
+use calling_storage.omg as calling;
+use zero_valid_storage.omg as zero;
+
+// 1. arrival_storage.omg
+public machine acs_is_reading_borrow(
+    access: u8
+) -> bool {
+    |arrival|::is_reading_borrow(access)
+}
+
+public machine acs_access_admits_referent(
+    outer: u8,
+    ceiling: u8
+) -> bool {
+    |arrival|::access_admits_referent(outer, ceiling)
+}
+
+// 2. calling_storage.omg
+public machine acs_callback_storage_has_slots(
+    types: @[|calling|::ForeignTypeRow],
+    fields: @[|calling|::RecordFieldEdge],
+    record_id: u64,
+    stack: @mutable [|calling|::SlotFrame],
+    clear: @mutable [u64],
+    fuel: u64
+) -> u8 {
+    |calling|::callback_storage_has_slots(types, fields, record_id, stack, clear, fuel)
+}
+
+// 3. zero_valid_storage.omg
+public machine acs_scalar_declaration_accepts_zero(
+    decl: |zero|::ZeroValidScalarDecl
+) -> bool {
+    |zero|::scalar_declaration_accepts_zero(decl)
+}
