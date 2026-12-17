@@ -7833,3 +7833,275 @@ public machine emit_scalar_representation_view(
         }
     }
 }
+
+// =========================================================================
+// Alpha projected sum case base address, membership, dispatch, projected
+// structural byte copy, and projected/field byte-sequence backing pointers
+// (mirrors PR #20421 in Rust `isa-alpha/selection.rs`).
+// =========================================================================
+
+public data AlphaCasePointerSlot [copy] {
+    byte_offset: u64;
+    index_start: u64;
+    index_end: u64;
+    scalar_descriptor: bool;
+}
+
+public data AlphaRuntimeIndex [copy] {
+    index_reg: u8;
+    stride: u64;
+}
+
+machine validate_case_indices_loop(
+    indices: @[AlphaRuntimeIndex],
+    cursor: u64
+) -> bool
+    requires cursor <= indices.length
+    terminates by indices.length - cursor
+{
+    transition cursor == indices.length {
+        true -> true,
+        false -> {
+            transition indices[cursor].index_reg >= 32u8 {
+                true -> false,
+                false -> validate_case_indices_loop(indices, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_case_pointer_slots_loop(
+    pointer_slots: @[AlphaCasePointerSlot],
+    index_count: u64,
+    cursor: u64,
+    leaf_index: u64
+) -> bool
+    requires cursor <= pointer_slots.length && leaf_index <= index_count
+    terminates by pointer_slots.length - cursor
+{
+    transition cursor == pointer_slots.length {
+        true -> true,
+        false -> {
+            let slot: AlphaCasePointerSlot = pointer_slots[cursor];
+            transition slot.scalar_descriptor || slot.index_start < leaf_index || slot.index_start > slot.index_end || slot.index_end > index_count {
+                true -> false,
+                false -> validate_case_pointer_slots_loop(pointer_slots, index_count, cursor + 1u64, slot.index_end)
+            }
+        }
+    }
+}
+
+machine emit_scale_case_indices_range(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    indices: @[AlphaRuntimeIndex],
+    cursor: u64,
+    end: u64
+)
+    requires cursor <= end && end <= indices.length
+    terminates by end - cursor
+{
+    transition cursor == end {
+        true -> {},
+        false -> {
+            let idx: AlphaRuntimeIndex = indices[cursor];
+            match idx.stride != 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 4u8, idx.index_reg);
+                    match idx.stride != 1u64 {
+                        true -> {
+                            |tape|::immediate(t, out, 5u8, idx.stride);
+                            |tape|::pair(t, out, |tape|::MUL, 4u8, 5u8);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                },
+                false -> {}
+            };
+            emit_scale_case_indices_range(t, out, indices, cursor + 1u64, end)
+        }
+    }
+}
+
+machine emit_case_pointer_slots_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    cursor: u64,
+    leaf_index: u64
+) -> u64
+    requires cursor <= pointer_slots.length && leaf_index <= indices.length
+    ensures result <= indices.length
+    terminates by pointer_slots.length - cursor
+{
+    transition cursor == pointer_slots.length {
+        true -> leaf_index,
+        false -> {
+            let slot: AlphaCasePointerSlot = pointer_slots[cursor];
+            transition slot.index_start <= slot.index_end && slot.index_end <= indices.length {
+                true -> {
+                    emit_scale_case_indices_range(t, out, indices, slot.index_start, slot.index_end);
+                    emit_flush_static_offset(t, out, 11u8, slot.byte_offset);
+                    |tape|::pair(t, out, |tape|::LOAD, 11u8, 11u8);
+                    emit_case_pointer_slots_loop(t, out, pointer_slots, indices, cursor + 1u64, slot.index_end)
+                },
+                false -> leaf_index
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_case_base_address`: starting from
+// `base_ptr_reg`, chases each `pointer_slot` (scaling its pre-chase runtime
+// index slice and adding `slot.byte_offset` before `LOAD`), then scales the
+// trailing leaf runtime indices into `dst_ptr_reg`. Fails closed on
+// `scalar_descriptor` slots or out-of-range registers/index slices.
+// Clobbers `R3..R5`, `R11`.
+public machine emit_case_base_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    dst_ptr_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition !validate_case_indices_loop(indices, 0u64) || !validate_case_pointer_slots_loop(pointer_slots, indices.length, 0u64, 0u64) {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
+                    let leaf_index: u64 = emit_case_pointer_slots_loop(t, out, pointer_slots, indices, 0u64, 0u64);
+                    emit_scale_case_indices_range(t, out, indices, leaf_index, indices.length);
+                    |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `case_membership_projected`: chases
+// `pointer_slots` and scales `indices` from `base_ptr_reg` into scratch `R15`,
+// then evaluates sum case membership at `tag_byte_offset` into `dst_reg`.
+// Clobbers `R3..R8`, `R11..R13`, `R15`.
+public machine emit_sum_case_membership_projected(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    discriminant_kind: u8,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    case_tag: u64,
+    dst_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
+        true -> false,
+        false -> {
+            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
+                true -> false,
+                false -> {
+                    match emit_case_base_address(t, out, base_ptr_reg, pointer_slots, indices, 15u8) {
+                        false -> false,
+                        true -> emit_sum_case_membership(t, out, 15u8, discriminant_kind, tag_byte_offset, tag_byte_size, case_tag, dst_reg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_case_dispatch_projected`: chases
+// `pointer_slots` and scales `indices` from `base_ptr_reg` into scratch `R15`,
+// then dispatches on the sum tag at `tag_byte_offset` across `arms` (failing
+// closed with `TRAP` if no arm matches).
+// Clobbers `R3..R8`, `R11..R13`, `R15`.
+public machine emit_sum_case_dispatch_projected(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    discriminant_kind: u8,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    arms: @[AlphaCaseArm]
+) -> bool {
+    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
+        true -> false,
+        false -> {
+            transition !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
+                true -> false,
+                false -> {
+                    match emit_case_base_address(t, out, base_ptr_reg, pointer_slots, indices, 15u8) {
+                        false -> false,
+                        true -> emit_sum_case_dispatch(t, out, 15u8, discriminant_kind, tag_byte_offset, tag_byte_size, arms)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `copy_projected_into_local`: resolves
+// `src_base_ptr_reg` through `src_steps` into scratch `R15`, then copies
+// `byte_size` bytes into `dst_ptr_reg`.
+// Clobbers `R3..R6`, `R11`, `R12`, `R15`.
+public machine emit_copy_projected_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    src_base_ptr_reg: u8,
+    src_steps: @[AlphaPathStep],
+    byte_size: u64
+) -> bool {
+    transition dst_ptr_reg >= 32u8 || src_base_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            match emit_projected_path(t, out, src_base_ptr_reg, src_steps, 15u8) {
+                false -> false,
+                true -> emit_copy_ptr_bytes(t, out, dst_ptr_reg, 15u8, byte_size)
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_byte_sequence_operand_backing_ptr`:
+// resolves `base_ptr_reg` through `steps` into scratch `R15`, then either loads
+// the backing pointer from a `{ ptr, len }` view slot (`is_view_slot == true`)
+// or advances past the 8-byte length header of a bounded owned byte sequence
+// (`is_view_slot == false`), writing the backing byte pointer to `dst_ptr_reg`.
+// Aliasing-safe when `dst_ptr_reg == base_ptr_reg`. Clobbers `R3..R5`, `R11`, `R15`.
+public machine emit_projected_byte_sequence_backing_ptr(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    steps: @[AlphaPathStep],
+    is_view_slot: bool,
+    dst_ptr_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            match emit_projected_path(t, out, base_ptr_reg, steps, 15u8) {
+                false -> false,
+                true -> {
+                    match is_view_slot {
+                        true -> |tape|::pair(t, out, |tape|::LOAD, dst_ptr_reg, 15u8),
+                        false -> {
+                            |tape|::immediate(t, out, 3u8, 8u64);
+                            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 15u8);
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
