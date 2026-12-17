@@ -229,3 +229,116 @@ machine test_configuration_decodes_claims_subsystems_and_facets()
     require_true(!contra.has_overrides && contra.override_count == 0u64);
     require_true(contra.conflict_feature.tag == |xf|::X86_FEAT_AVX);
 }
+
+machine test_admit_build_value_from_summary_validates_plan_and_refuses_forgeries()
+    satisfies BuildValueTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "x86_deployment_featuresX86DeploymentFeaturesoptimizationsOptimizationsproductBuildProductpackage_rootBuildPackageRootdirectoriesBuildDirectoriesBuildLogBuildTestsProofWorkPolicy";
+    let fields: [|cfg|::BuildActivationFieldSummary; 5] = [
+        |cfg|::BuildActivationFieldSummary {
+            name_start: 0u64,
+            name_len: 23u64,
+            has_exact_toolchain_type: true,
+            exact_type_start: 23u64,
+            exact_type_len: 21u64,
+            matches_storage_lifetime: false
+        },
+        |cfg|::BuildActivationFieldSummary {
+            name_start: 44u64,
+            name_len: 13u64,
+            has_exact_toolchain_type: true,
+            exact_type_start: 57u64,
+            exact_type_len: 13u64,
+            matches_storage_lifetime: false
+        },
+        |cfg|::BuildActivationFieldSummary {
+            name_start: 70u64,
+            name_len: 7u64,
+            has_exact_toolchain_type: true,
+            exact_type_start: 77u64,
+            exact_type_len: 12u64,
+            matches_storage_lifetime: true
+        },
+        |cfg|::BuildActivationFieldSummary {
+            name_start: 89u64,
+            name_len: 12u64,
+            has_exact_toolchain_type: true,
+            exact_type_start: 101u64,
+            exact_type_len: 16u64,
+            matches_storage_lifetime: false
+        },
+        |cfg|::BuildActivationFieldSummary {
+            name_start: 117u64,
+            name_len: 11u64,
+            has_exact_toolchain_type: true,
+            exact_type_start: 128u64,
+            exact_type_len: 16u64,
+            matches_storage_lifetime: false
+        }
+    ];
+    let facets: [|cfg|::BuildActivationTextSpan; 3] = [
+        |cfg|::BuildActivationTextSpan { start: 144u64, len: 8u64 },
+        |cfg|::BuildActivationTextSpan { start: 152u64, len: 10u64 },
+        |cfg|::BuildActivationTextSpan { start: 162u64, len: 15u64 }
+    ];
+    let valid_summary: |cfg|::BuildActivationSummary = |cfg|::BuildActivationSummary {
+        build_plan_count: 1u64,
+        storage_lifetime_count: 1u64,
+        seal_field_count: 1u64,
+        seal_is_valid_issued_toolchain_seal: true,
+        has_identifier_field: true
+    };
+
+    // Positive: valid source-free summary admits exact BuildValueAdmission flags.
+    let ok_res: |cfg|::BuildValueAdmissionResult = |cfg|::admit_build_value_from_summary(valid_summary, @fields[..], @facets[..], pool);
+    require_true(ok_res.status == |cfg|::ACTIVATION_ADMIT_OK);
+    require_true(ok_res.admission.identifier && ok_res.admission.log && ok_res.admission.tests && ok_res.admission.proof);
+    require_true(!ok_res.admission.declarations && !ok_res.admission.elf_interpreter && !ok_res.admission.cpu_features);
+    require_true(|cfg|::initial_build_field_count(ok_res.admission) == 10u64);
+
+    // Negative twin 1: missing BuildPlan fails closed and clears admission.
+    mutable missing: |cfg|::BuildActivationSummary = valid_summary;
+    missing.build_plan_count = 0u64;
+    let r_missing: |cfg|::BuildValueAdmissionResult = |cfg|::admit_build_value_from_summary(missing, @fields[..], @facets[..], pool);
+    require_true(r_missing.status == |cfg|::ACTIVATION_ERR_MISSING_BUILD_PLAN && !r_missing.admission.identifier && !r_missing.admission.log);
+
+    // Negative twin 2: duplicate BuildPlan fails closed.
+    mutable multi: |cfg|::BuildActivationSummary = valid_summary;
+    multi.build_plan_count = 2u64;
+    require_true(|cfg|::admit_build_value_from_summary(multi, @fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_MULTIPLE_BUILD_PLANS);
+
+    // Negative twin 3: missing storage lifetime fails closed.
+    mutable bad_life: |cfg|::BuildActivationSummary = valid_summary;
+    bad_life.storage_lifetime_count = 0u64;
+    require_true(|cfg|::admit_build_value_from_summary(bad_life, @fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_STORAGE_LIFETIME_COUNT);
+
+    // Negative twin 4: product field without storage lifetime match fails closed.
+    mutable bad_prod_fields: [|cfg|::BuildActivationFieldSummary; 5] = fields;
+    bad_prod_fields[2u64].matches_storage_lifetime = false;
+    require_true(|cfg|::admit_build_value_from_summary(valid_summary, @bad_prod_fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_FIELD_TYPE_MISMATCH);
+
+    // Negative twin 5: duplicate required field fails closed.
+    let dup_fields: [|cfg|::BuildActivationFieldSummary; 6] = [
+        fields[0u64],
+        fields[1u64],
+        fields[1u64],
+        fields[2u64],
+        fields[3u64],
+        fields[4u64]
+    ];
+    require_true(|cfg|::admit_build_value_from_summary(valid_summary, @dup_fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_FIELD_CARDINALITY);
+
+    // Negative twin 6: forged seal and invalid seal cardinality fail closed.
+    mutable forged: |cfg|::BuildActivationSummary = valid_summary;
+    forged.seal_is_valid_issued_toolchain_seal = false;
+    require_true(|cfg|::admit_build_value_from_summary(forged, @fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_FORGED_SEAL);
+
+    mutable no_seal: |cfg|::BuildActivationSummary = valid_summary;
+    no_seal.seal_field_count = 0u64;
+    require_true(|cfg|::admit_build_value_from_summary(no_seal, @fields[..], @facets[..], pool).status == |cfg|::ACTIVATION_ERR_SEAL_FIELD_COUNT);
+
+    // Negative twin 7: out-of-bounds facet span fails closed.
+    let bad_facets: [|cfg|::BuildActivationTextSpan; 1] = [|cfg|::BuildActivationTextSpan { start: 170u64, len: 20u64 }];
+    require_true(|cfg|::admit_build_value_from_summary(valid_summary, @fields[..], @bad_facets[..], pool).status == |cfg|::ACTIVATION_ERR_INVALID_SPAN);
+}
