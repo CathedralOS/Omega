@@ -17,7 +17,6 @@ use dense_values.omg;
 use value_types.omg;
 use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
-use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 
 public const BRIDGE_STAGE_DECODE: u8 = 10u8;
 public const BRIDGE_ERR_INVALID_PSIART: u32 = 500u32;
@@ -806,7 +805,6 @@ machine translate_machines(
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     entry_machine_id: u64,
-    register_count: u64,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -841,9 +839,11 @@ machine translate_machines(
             };
             let argument_end: u64 = machine_summary.body.argument_end;
             let fields: u64 = machine_summary.body.layout.parameter.count;
+            // The checked fields occupy scalar positions. Only the call plan
+            // decides which positions need stack slots on a register target.
             let arity: u64 = param_count +| fields;
             let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
-                || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || (fields != 0 && (param_count != 0 || fields > register_count || fields > machine_summary.body.layout.fields.length));
+                || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || (fields != 0 && (param_count != 0 || fields > machine_summary.body.layout.fields.length));
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
@@ -936,7 +936,6 @@ machine translate_machines(
                                         ops,
                                         arguments,
                                         entry_machine_id,
-                                        register_count,
                                         machine_index + 1u64,
                                         machine_count,
                                         translated.total_blocks,
@@ -1064,14 +1063,11 @@ machine lower_input(
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus {
     let target_arch: u8 = arch_for_profile(selected_profile);
-    let max_reg_args: u64 = match target_arch == |abstract_ir|::TARGET_ARCH_WASM {
-        true -> |abstract_ir|::MAX_ABSTRACT_CALL_ARGS,
-        false -> |frame_proto|::argument_register_count(|driver|::abi_for_profile(selected_profile))
-    };
     let machine_count: u64 = program.count;
     let entry: |semantic_prefix|::CallableEntry = program.entry;
     transition {
-        target_arch == 255 || max_reg_args == 0 -> BlockTranslationStatus {
+        target_arch == 255 || (target_arch != |abstract_ir|::TARGET_ARCH_WASM && |driver|::abi_for_profile(selected_profile) == 0) ->
+            BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
                 error_site: selected_profile as u64,
                 ..
@@ -1111,7 +1107,6 @@ machine lower_input(
                                 operations,
                                 arguments,
                                 id,
-                                max_reg_args,
                                 0u64,
                                 machine_count,
                                 0u64,
