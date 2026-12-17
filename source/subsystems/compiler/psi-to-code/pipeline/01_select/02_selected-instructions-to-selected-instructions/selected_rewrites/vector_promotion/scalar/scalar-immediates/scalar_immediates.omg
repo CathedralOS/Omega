@@ -163,10 +163,7 @@ public machine wrapping_sub_u64(
         true -> a - b,
         _ -> {
             let d: u64 = b - a;
-            match d >= 1u64 {
-                true -> (18446744073709551615u64 - d) + 1u64,
-                _ -> 0u64
-            }
+            (18446744073709551615u64 - d) + 1u64
         }
     }
 }

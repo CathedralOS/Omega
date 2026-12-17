@@ -41,12 +41,7 @@ public machine wrap_add_u64(
         },
         false -> {
             let diff: u64 = b - rem;
-            transition diff > 0u64 {
-                true -> {
-                    diff - 1u64
-                },
-                false -> 0u64
-            }
+            diff - 1u64
         }
     }
 }
