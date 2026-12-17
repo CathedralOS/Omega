@@ -115,73 +115,37 @@ pub(crate) struct RankTable<'flow> {
     rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
     links: Box<[RankLink]>,
     /// Per-block `[start..end)` slice bounds in `rows` when block IDs are dense.
-    block_offsets: Box<[u32]>,
+    block_offsets: &'flow [u32],
 }
 
 impl<'flow> RankTable<'flow> {
-    fn from_order(
+    fn from_validated(
         rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
-        order: &[DescriptorPosition],
+        validated: &'flow super::super::case_flow::ValidatedGraph,
     ) -> Option<Self> {
-        if order.len() != rows.len() {
+        if validated.order_rows.len() != rows.len() {
             return None;
         }
         let mut links = vec![RankLink::default(); rows.len()].into_boxed_slice();
-        for (rank, position) in order.iter().enumerate() {
-            let row = rows.binary_search_by_key(position, |&(key, _)| key).ok()?;
-            if links[row].rank_for_row.is_some() {
+        for (rank, &row) in validated.order_rows.iter().enumerate() {
+            let row = row as usize;
+            let link = links.get_mut(row)?;
+            if link.rank_for_row.is_some() {
                 return None;
             }
-            links[row].rank_for_row = std::num::NonZeroUsize::new(rank + 1);
+            link.rank_for_row = std::num::NonZeroUsize::new(rank + 1);
             links[rank].row_for_rank = row;
         }
-        let block_offsets = if let Some(&((last_block, _), _)) = rows.last()
-            && let Ok(max_slot) = usize::try_from(last_block.get() - 1)
-            && max_slot < rows.len().saturating_mul(4).max(64)
-            && rows.len() <= u32::MAX as usize
-        {
-            let mut offsets = vec![0u32; max_slot + 2];
-            for &((block, _), _) in rows {
-                let slot = (block.get() - 1) as usize;
-                offsets[slot + 1] += 1;
-            }
-            for slot in 0..=max_slot {
-                offsets[slot + 1] += offsets[slot];
-            }
-            offsets.into_boxed_slice()
-        } else {
-            Box::new([])
-        };
         Some(Self {
             rows,
             links,
-            block_offsets,
+            block_offsets: &validated.block_offsets,
         })
     }
 
     #[inline]
     pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<usize> {
-        let row = if !self.block_offsets.is_empty() {
-            let slot = usize::try_from(position.0.get() - 1).ok()?;
-            if slot + 1 >= self.block_offsets.len() {
-                return None;
-            }
-            let start = self.block_offsets[slot] as usize;
-            let end = self.block_offsets[slot + 1] as usize;
-            let direct = start.saturating_add(position.1 as usize);
-            if direct < end && self.rows[direct].0 == *position {
-                direct
-            } else {
-                start
-                    + self.rows[start..end]
-                        .binary_search_by_key(&position.1, |&((_, ord), _)| ord)
-                        .ok()?
-            }
-        } else {
-            self.rows
-                .binary_search_by_key(position, |&(key, _)| key)
-                .ok()?
-        };
+        let row = super::super::case_flow::lookup_row(self.rows, self.block_offsets, position)?;
         Some(self.links[row].rank())
     }
 
@@ -192,8 +156,7 @@ impl<'flow> RankTable<'flow> {
     }
 
     /// Move snapshots out in flow order so the map never needs to sort states.
-    fn snapshots(&self, mut by_rank: Vec<Option<State>>) -> States {
-        let populated = by_rank.iter().filter(|state| state.is_some()).count();
+    fn snapshots_with_count(&self, mut by_rank: Vec<Option<State>>, populated: usize) -> States {
         if populated == 0 {
             return States::new();
         }
@@ -203,7 +166,7 @@ impl<'flow> RankTable<'flow> {
                 entries.push((self.rows[row].0, state));
             }
         }
-        States::from_unsorted(entries)
+        States::from_sorted_unique(entries)
     }
 }
 
@@ -485,7 +448,7 @@ impl<'a> DescriptorDataflow<'a> {
             None,
             "descriptor case graph or invocation owners are incomplete",
         );
-        let order = self.validate_graph_cached(machine)?;
+        let validated = self.validate_graph_cached(machine)?;
         *failure = incomplete(
             Some(machine.entry),
             "descriptor entry or initial slot inventory is incomplete",
@@ -495,13 +458,15 @@ impl<'a> DescriptorDataflow<'a> {
         let mut pruned_edges = PrunedEdgeTable::default();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
-        let ranks = RankTable::from_order(machine.flow.as_slice(), &order)?;
+        let ranks = RankTable::from_validated(machine.flow.as_slice(), &validated)?;
         let entry_rank = ranks.get(&machine.entry)?;
-        let mut states_by_rank: Vec<Option<State>> = vec![None; order.len()];
-        let mut arrivals_by_rank: Vec<Option<State>> = vec![None; order.len()];
-        let mut normal_exits_by_rank: Vec<Option<State>> = vec![None; order.len()];
+        let row_count = validated.order_rows.len();
+        let mut states_by_rank: Vec<Option<State>> = vec![None; row_count];
+        let mut arrivals = States::new();
+        let mut normal_exits = States::new();
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
-        let word_count = order.len().div_ceil(64);
+        let mut states_populated = 1usize;
+        let word_count = row_count.div_ceil(64);
         let mut inline = [RankWord::default(); 2];
         let mut larger;
         let words = if word_count <= inline.len() {
@@ -709,7 +674,7 @@ impl<'a> DescriptorDataflow<'a> {
                     .iter()
                     .any(|binding| matches!(binding.source, DescriptorFlowSource::Contents(_)))
             }) {
-                arrivals_by_rank[rank] = Some(after.clone());
+                arrivals.insert(position, after.clone());
             }
             *failure = incomplete(
                 Some(position),
@@ -762,7 +727,7 @@ impl<'a> DescriptorDataflow<'a> {
                 } else {
                     exit_after
                 };
-                normal_exits_by_rank[rank] = Some(completed);
+                normal_exits.insert(position, completed);
             }
             let edge_predicates = if has_call_input_predicates {
                 machine.payload_edge_predicates.get(&position)
@@ -872,6 +837,7 @@ impl<'a> DescriptorDataflow<'a> {
                 match &mut states_by_rank[target_rank] {
                     None => {
                         states_by_rank[target_rank] = Some(carried);
+                        states_populated += 1;
                         pending.insert(target_rank);
                     }
                     Some(existing) => {
@@ -882,7 +848,7 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        let states = ranks.snapshots(states_by_rank);
+        let states = ranks.snapshots_with_count(states_by_rank, states_populated);
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
             &ranks,
@@ -891,11 +857,9 @@ impl<'a> DescriptorDataflow<'a> {
             pruned_edges,
             depth,
             &case_storage,
-            &mut arrivals_by_rank,
+            &mut arrivals,
             &mut invocation_states,
         );
-        let arrivals = ranks.snapshots(arrivals_by_rank);
-        let normal_exits = ranks.snapshots(normal_exits_by_rank);
         let states = Arc::new(states);
         let callees = match self.requested_frame_starts.last() {
             Some(&start) => freeze_callees(&mut self.requested_machines[start..]),
@@ -931,7 +895,7 @@ impl<'a> DescriptorDataflow<'a> {
         pruned_edges: PrunedEdgeTable,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
-        arrivals_by_rank: &mut [Option<State>],
+        arrivals: &mut States,
         invocation_states: &mut InvocationStates,
     ) -> States {
         if pruned_edges.is_empty() {
@@ -1195,7 +1159,7 @@ impl<'a> DescriptorDataflow<'a> {
                     .iter()
                     .any(|binding| matches!(binding.source, DescriptorFlowSource::Contents(_)))
             }) {
-                arrivals_by_rank[rank] = Some(after.clone());
+                arrivals.insert(position, after.clone());
             }
             if is_normal_exit && let Ok(Some(cleanups)) = CleanupCalls::for_exit(calls_at_position)
             {
@@ -1507,12 +1471,18 @@ mod rank_tests {
 
     #[test]
     fn sparse_flow_ranks_round_trip_and_require_a_permutation() {
+        use super::super::case_flow::{ValidatedGraph, build_block_offsets};
+
         let first = (BlockId::new(1).unwrap(), 0);
         let second = (first.0, 5);
         let last = (BlockId::new(90).unwrap(), 2);
         let rows = [first, second, last].map(|point| (point, DescriptorFlowStep::default()));
         let order = [last, first, second];
-        let ranks = RankTable::from_order(&rows, &order).unwrap();
+        let validated = ValidatedGraph {
+            order_rows: Box::new([2, 0, 1]),
+            block_offsets: build_block_offsets(&rows),
+        };
+        let ranks = RankTable::from_validated(&rows, &validated).unwrap();
         for (rank, &point) in order.iter().enumerate() {
             assert_eq!(ranks.get(&point), Some(rank));
             let (position, step) = ranks.at(rank);
@@ -1523,19 +1493,36 @@ mod rank_tests {
             contents_invalidated: true,
             ..State::default()
         };
-        let snapshots = ranks.snapshots(vec![Some(invalidated), Some(State::default()), None]);
+        let snapshots =
+            ranks.snapshots_with_count(vec![Some(invalidated), Some(State::default()), None], 2);
         assert_eq!(snapshots.len(), 2);
         assert!(!snapshots.get(&first).unwrap().contents_invalidated);
         assert!(snapshots.get(&second).is_none());
         assert!(snapshots.get(&last).unwrap().contents_invalidated);
-        assert!(ranks.snapshots(vec![None; 3]).is_empty());
+        assert!(ranks.snapshots_with_count(vec![None; 3], 0).is_empty());
 
         let missing = (first.0, 1);
         assert_eq!(ranks.get(&missing), None);
-        assert!(RankTable::from_order(&rows, &[last, first, missing]).is_none());
-        assert!(RankTable::from_order(&rows, &[last, first, last]).is_none());
-        assert!(RankTable::from_order(&rows, &[last, first]).is_none());
-        assert!(RankTable::from_order(&[], &[]).is_some());
+        let oob = ValidatedGraph {
+            order_rows: Box::new([2, 0, 9]),
+            block_offsets: Box::new([]),
+        };
+        let dup = ValidatedGraph {
+            order_rows: Box::new([2, 0, 2]),
+            block_offsets: Box::new([]),
+        };
+        let short = ValidatedGraph {
+            order_rows: Box::new([2, 0]),
+            block_offsets: Box::new([]),
+        };
+        let empty = ValidatedGraph {
+            order_rows: Box::new([]),
+            block_offsets: Box::new([]),
+        };
+        assert!(RankTable::from_validated(&rows, &oob).is_none());
+        assert!(RankTable::from_validated(&rows, &dup).is_none());
+        assert!(RankTable::from_validated(&rows, &short).is_none());
+        assert!(RankTable::from_validated(&[], &empty).is_some());
     }
 
     #[test]

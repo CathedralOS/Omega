@@ -23,6 +23,7 @@ pub(super) enum RootStorage {
 }
 
 impl RootStorage {
+    #[inline]
     fn may_redirect(self, path: &[DescriptorPathSegment]) -> bool {
         match self {
             Self::Dependent => true,
@@ -35,10 +36,54 @@ impl RootStorage {
     }
 }
 
+const DENSE_INDEPENDENT_ROOT_LIMIT: usize = 4096;
+
+#[derive(Clone, Debug)]
+pub(super) enum IndependentRoots {
+    Dense(Arc<[RootStorage]>),
+    Sparse(Arc<[(PlaceId, RootStorage)]>),
+}
+
+impl IndependentRoots {
+    pub(super) fn from_sorted(entries: Vec<(PlaceId, RootStorage)>) -> Self {
+        let Some(&(last_root, _)) = entries.last() else {
+            return Self::Dense(Arc::from([]));
+        };
+        if let Ok(max_id) = usize::try_from(last_root.get())
+            && max_id <= DENSE_INDEPENDENT_ROOT_LIMIT
+        {
+            let mut table = vec![RootStorage::Dependent; max_id + 1];
+            for (root, storage) in entries {
+                table[root.get() as usize] = storage;
+            }
+            return Self::Dense(Arc::from(table));
+        }
+        Self::Sparse(Arc::from(entries))
+    }
+
+    #[inline]
+    fn get(&self, root: PlaceId) -> RootStorage {
+        match self {
+            Self::Dense(table) => usize::try_from(root.get())
+                .ok()
+                .and_then(|index| table.get(index).copied())
+                .unwrap_or(RootStorage::Dependent),
+            Self::Sparse(entries) => entries
+                .binary_search_by_key(&root, |row| row.0)
+                .map_or(RootStorage::Dependent, |index| entries[index].1),
+        }
+    }
+
+    #[inline]
+    fn may_redirect(&self, location: &DescriptorLocation) -> bool {
+        self.get(location.root).may_redirect(&location.path)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct AliasIndex {
-    /// Strictly sorted by place. Dependent roots have no row.
-    pub(super) independent: Arc<[(PlaceId, RootStorage)]>,
+    /// Independent root storage classification. Dependent roots map to `Dependent`.
+    pub(super) independent: IndependentRoots,
     pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
@@ -68,33 +113,9 @@ impl<Row> AliasEdit<'_, Row> {
 }
 
 impl AliasIndex {
-    fn root_storage(independent: &[(PlaceId, RootStorage)], root: PlaceId) -> RootStorage {
-        independent
-            .binary_search_by_key(&root, |row| row.0)
-            .map_or(RootStorage::Dependent, |index| independent[index].1)
-    }
-
+    #[inline]
     pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
-        Self::root_storage(&self.independent, location.root).may_redirect(&location.path)
-    }
-
-    /// Sorted batches group paths by place. Search once per root while leaving
-    /// the indirect keys free for an in-place merge.
-    fn cached_redirect_check(
-        independent: &[(PlaceId, RootStorage)],
-    ) -> impl FnMut(&DescriptorLocation) -> bool + '_ {
-        let mut cached = None;
-        move |location| {
-            let storage = match cached {
-                Some((root, storage)) if root == location.root => storage,
-                _ => {
-                    let storage = Self::root_storage(independent, location.root);
-                    cached = Some((location.root, storage));
-                    storage
-                }
-            };
-            storage.may_redirect(&location.path)
-        }
+        self.independent.may_redirect(location)
     }
 
     fn insert_indirect(&mut self, location: &DescriptorLocation) {
@@ -110,11 +131,10 @@ impl AliasIndex {
     // Count sparse insertions without walking untouched stretches of the
     // index. The input is strictly ordered, so each hit advances the search.
     fn missing_alias_count<Value>(&self, entries: &[(DescriptorLocation, Value)]) -> usize {
-        let mut may_redirect = Self::cached_redirect_check(&self.independent);
         let mut remaining = self.indirect.as_slice();
         let mut missing = 0;
         for (location, _) in entries {
-            if !may_redirect(location) {
+            if !self.independent.may_redirect(location) {
                 continue;
             }
             if remaining.first().is_some_and(|key| key < location) {
@@ -132,12 +152,11 @@ impl AliasIndex {
     // Only subtree replacements cover descendants. Both operations add
     // missing keys that can redirect.
     fn alias_edits<'batch, Value, Row: std::borrow::Borrow<DescriptorLocation>>(
-        independent: &[(PlaceId, RootStorage)],
-        existing: impl Iterator<Item = Row>,
+        independent: &'batch IndependentRoots,
+        existing: impl Iterator<Item = Row> + 'batch,
         entries: &'batch [(DescriptorLocation, Value)],
         operation: SlotWrite,
-    ) -> impl Iterator<Item = AliasEdit<'batch, Row>> {
-        let mut may_redirect = Self::cached_redirect_check(independent);
+    ) -> impl Iterator<Item = AliasEdit<'batch, Row>> + 'batch {
         let mut existing = existing.peekable();
         let mut updates = entries.iter().map(|(location, _)| location).peekable();
         // A subtree is contiguous. A nested write can restore its own key,
@@ -169,13 +188,13 @@ impl AliasIndex {
                 }
                 if order.is_eq() {
                     let row = existing.next().expect("matching alias");
-                    return Some(if covered && !may_redirect(update) {
+                    return Some(if covered && !independent.may_redirect(update) {
                         AliasEdit::Remove
                     } else {
                         AliasEdit::Keep(row)
                     });
                 }
-                if may_redirect(update) {
+                if independent.may_redirect(update) {
                     return Some(AliasEdit::Insert(update));
                 }
             }
@@ -227,12 +246,12 @@ impl AliasIndex {
             if owned.last().is_none_or(|last| last < first) {
                 // All additions follow the existing keys, so even a subtree
                 // replacement cannot remove an old descendant.
-                let mut may_redirect = Self::cached_redirect_check(&self.independent);
+                let independent = &self.independent;
                 owned.reserve(count - owned.len());
                 owned.extend(
                     entries
                         .iter()
-                        .filter(|(location, _)| may_redirect(location))
+                        .filter(|(location, _)| independent.may_redirect(location))
                         .map(|(location, _)| location.clone()),
                 );
                 return;
@@ -441,6 +460,7 @@ impl Slots {
 
     /// Whether `location` is an independent non-redirecting storage path whose
     /// canonical storage coordinate is guaranteed to be itself.
+    #[inline]
     pub(in crate::descriptors::dataflow) fn is_direct_storage(
         &self,
         location: &DescriptorLocation,
@@ -669,10 +689,9 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
         Self::default()
     }
 
-    pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
-        if entries.len() > 1 && !entries.is_sorted_by(|left, right| left.0 <= right.0) {
-            entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        }
+    #[inline]
+    pub(crate) fn from_sorted_unique(entries: Vec<(K, V)>) -> Self {
+        debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
         Self { entries }
     }
 
@@ -1544,7 +1563,7 @@ mod tests {
         indirect.sort();
         indirect.dedup();
         AliasIndex {
-            independent: Arc::from([
+            independent: IndependentRoots::from_sorted(vec![
                 (PlaceId::new(1).expect("p1"), RootStorage::DirectFields),
                 (PlaceId::new(2).expect("p2"), RootStorage::DirectRoot),
             ]),
@@ -1858,11 +1877,36 @@ mod tests {
         map.retain(|&k, _| k % 2 == 1);
         assert_eq!(map.as_slice(), &[(1, 10), (3, 31), (5, 50)]);
 
-        let built = FlatSortedMap::from_unsorted(vec![(5, 50), (1, 10), (3, 31)]);
+        let built = FlatSortedMap::from_sorted_unique(vec![(1, 10), (3, 31), (5, 50)]);
         assert_eq!(built, map);
         assert_eq!(
             FlatSortedMap::from([(3, 30), (1, 10), (3, 31), (5, 50)]),
             map
         );
+    }
+
+    #[test]
+    fn independent_roots_matches_dense_and_sparse_place_ids() {
+        let p1 = PlaceId::new(1).unwrap();
+        let p5 = PlaceId::new(5).unwrap();
+        let p6 = PlaceId::new(6).unwrap();
+        let dense = IndependentRoots::from_sorted(vec![
+            (p1, RootStorage::DirectRoot),
+            (p5, RootStorage::DirectFields),
+        ]);
+        assert!(matches!(dense, IndependentRoots::Dense(_)));
+        assert_eq!(dense.get(p1), RootStorage::DirectRoot);
+        assert_eq!(dense.get(p5), RootStorage::DirectFields);
+        assert_eq!(dense.get(p6), RootStorage::Dependent);
+
+        let far = PlaceId::new((DENSE_INDEPENDENT_ROOT_LIMIT + 5) as u64).unwrap();
+        let sparse = IndependentRoots::from_sorted(vec![
+            (p1, RootStorage::DirectRoot),
+            (far, RootStorage::DirectFields),
+        ]);
+        assert!(matches!(sparse, IndependentRoots::Sparse(_)));
+        assert_eq!(sparse.get(p1), RootStorage::DirectRoot);
+        assert_eq!(sparse.get(far), RootStorage::DirectFields);
+        assert_eq!(sparse.get(p6), RootStorage::Dependent);
     }
 }

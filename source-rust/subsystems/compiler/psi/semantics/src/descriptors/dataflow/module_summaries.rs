@@ -36,7 +36,7 @@ pub(crate) struct ReusableSummaries {
     machines: Vec<MachineId>,
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
-    validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
+    validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
     prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
 }
@@ -52,7 +52,7 @@ pub struct ModuleSummaries<'m> {
     /// Sorted: machines whose bodies make a dynamic call.
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
-    validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
+    validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     /// Completed acyclic transitive write frames (`prepare_precise_write_frame`),
     /// shared across every caller's analysis instead of recomputed per machine.
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
@@ -332,14 +332,14 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn validated_graph_or_init(
         &self,
         machine: MachineId,
-        compute: impl FnOnce() -> Option<Vec<DescriptorPosition>>,
-    ) -> Option<Arc<[DescriptorPosition]>> {
+        compute: impl FnOnce() -> Option<super::case_flow::ValidatedGraph>,
+    ) -> Option<Arc<super::case_flow::ValidatedGraph>> {
         let slot = self
             .rank(machine)
             .and_then(|rank| self.validated_graphs.get(rank));
         match slot {
-            Some(cell) => cell.get_or_init(|| compute().map(Arc::from)).clone(),
-            None => compute().map(Arc::from),
+            Some(cell) => cell.get_or_init(|| compute().map(Arc::new)).clone(),
+            None => compute().map(Arc::new),
         }
     }
 }

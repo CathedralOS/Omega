@@ -279,12 +279,12 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// Shared validated graph postorders across parallel `derive_write_frames`
     /// workers, indexed by `MachineId::get()`.
     pub(crate) precomputed_graphs:
-        Option<&'a [std::sync::OnceLock<Option<Arc<[DescriptorPosition]>>>]>,
+        Option<&'a [std::sync::OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>]>,
     pub(crate) snapshots: MachineTable<PreparedStateCache>,
     permission_states: Option<&'a PermissionStates<'a>>,
-    /// Local validated graph postorder cache when neither `shared` nor
+    /// Local validated graph postorder table when neither `shared` nor
     /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
-    validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
+    validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<super::case_flow::ValidatedGraph>>>>>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
     /// While sharing, flat frame stack holding the summaries each in-progress
@@ -520,7 +520,7 @@ impl<'a> DescriptorDataflow<'a> {
     pub(crate) fn validate_graph_cached(
         &self,
         machine: &DescriptorMachine,
-    ) -> Option<Arc<[DescriptorPosition]>> {
+    ) -> Option<Arc<super::case_flow::ValidatedGraph>> {
         if let Some(shared) = self.shared {
             return shared.validated_graph_or_init(machine.id, || {
                 super::case_flow::validate_graph(self, machine)
@@ -531,30 +531,30 @@ impl<'a> DescriptorDataflow<'a> {
             .and_then(|table| table.get(machine.id.get() as usize))
         {
             return slot
-                .get_or_init(|| super::case_flow::validate_graph(self, machine).map(Arc::from))
+                .get_or_init(|| super::case_flow::validate_graph(self, machine).map(Arc::new))
                 .clone();
         }
         let slot = usize::try_from(machine.id.get())
             .ok()
             .filter(|&idx| idx < 1_048_576);
         if let Some(idx) = slot
-            && let Some(Some(cached)) = self
+            && let Some(Some(existing)) = self
                 .validated_graphs
                 .lock()
                 .expect("validated graphs")
                 .get(idx)
         {
-            return cached.clone();
+            return existing.clone();
         }
-        let order = super::case_flow::validate_graph(self, machine).map(Arc::from);
+        let validated = super::case_flow::validate_graph(self, machine).map(Arc::new);
         if let Some(idx) = slot {
-            let mut cache = self.validated_graphs.lock().expect("validated graphs");
-            if idx >= cache.len() {
-                cache.resize(idx + 1, None);
+            let mut table = self.validated_graphs.lock().expect("validated graphs");
+            if idx >= table.len() {
+                table.resize(idx + 1, None);
             }
-            cache[idx] = Some(order.clone());
+            table[idx] = Some(validated.clone());
         }
-        order
+        validated
     }
     pub(crate) fn parameter(
         &self,

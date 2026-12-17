@@ -337,7 +337,7 @@ fn derive_write_frames(
             .collect();
     let validated_graphs: Vec<
         std::sync::OnceLock<
-            Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
+            Option<std::sync::Arc<crate::descriptors::dataflow::case_flow::ValidatedGraph>>,
         >,
     > = (0..=module.machines.len())
         .map(|_| std::sync::OnceLock::new())
@@ -361,7 +361,7 @@ fn derive_write_frames(
             Option<std::sync::Arc<crate::descriptors::dataflow::engine::Summary>>,
         >],
         validated_graphs: &'scope [std::sync::OnceLock<
-            Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
+            Option<std::sync::Arc<crate::descriptors::dataflow::case_flow::ValidatedGraph>>,
         >],
         sccs: &'scope FlatCsr,
         scc_callers: &'scope FlatCsr,

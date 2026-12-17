@@ -648,7 +648,7 @@ impl<'a> DescriptorAnalysis<'a> {
         slice_rows: &'a super::engine::SliceRowsById<'a>,
         precomputed: &'a [std::sync::OnceLock<Option<std::sync::Arc<super::engine::Summary>>>],
         precomputed_graphs: &'a [std::sync::OnceLock<
-            Option<std::sync::Arc<[DescriptorPosition]>>,
+            Option<std::sync::Arc<super::case_flow::ValidatedGraph>>,
         >],
     ) -> Self {
         let mut dataflow = DescriptorDataflow::with_type_index_and_rows(

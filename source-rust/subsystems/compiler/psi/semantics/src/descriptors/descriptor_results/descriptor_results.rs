@@ -401,18 +401,22 @@ impl<K, V> Default for FlatIdMap<K, V> {
 }
 
 impl<K: Ord, V> FlatIdMap<K, V> {
+    #[inline]
     pub fn new() -> Self {
         Self(Vec::new())
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    #[inline]
     pub fn get(&self, key: &K) -> Option<&V> {
         self.0
             .binary_search_by(|(entry, _)| entry.cmp(key))
@@ -420,10 +424,12 @@ impl<K: Ord, V> FlatIdMap<K, V> {
             .map(|index| &self.0[index].1)
     }
 
+    #[inline]
     pub fn contains_key(&self, key: &K) -> bool {
         self.0.binary_search_by(|(entry, _)| entry.cmp(key)).is_ok()
     }
 
+    #[inline]
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         if self.0.last().is_some_and(|(last, _)| *last < key) {
             self.0.push((key, value));
@@ -442,20 +448,24 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.retain_mut(|(key, value)| predicate(key, value));
     }
 
+    #[inline]
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
         Some(&mut self.0[index].1)
     }
 
+    #[inline]
     pub fn remove(&mut self, key: &K) -> Option<V> {
         let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
         Some(self.0.remove(index).1)
     }
 
+    #[inline]
     pub fn clear(&mut self) {
         self.0.clear();
     }
 
+    #[inline]
     pub fn entry_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
         if let Some((last_key, _)) = self.0.last() {
             match last_key.cmp(&key) {
@@ -492,6 +502,7 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.iter_mut().map(|(_, value)| value)
     }
 
+    #[inline]
     pub fn as_slice(&self) -> &[(K, V)] {
         &self.0
     }
