@@ -19,7 +19,13 @@ use {native_stage03_frame_layout}/callee_save_storage.omg as s3_fl_cs;
 use {native_stage03_frame_layout}/frame_layout.omg as s3_fl;
 use {native_stage03_frame_protocol}/frame_protocol.omg as s3_fp;
 use {home_assignment}/chordal_structure.omg as s3_ha;
+use {home_assignment}/domain.omg as s3_ha_dm;
 use {home_assignment}/exact_home_solver.omg as s3_solver;
+use {home_assignment}/physical_requirement_and_two_address.omg as s3_ha_pt;
+use {home_assignment}/placement.omg as s3_ha_pl;
+use {home_assignment}/prepared_conflicts.omg as s3_ha_pc;
+use {home_assignment}/preservation_preference.omg as s3_ha_pp;
+use {home_assignment}/same_home.omg as s3_ha_sh;
 use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
 use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
 use {post_allocation_opt}/optimization.omg as s3_pao;
@@ -1395,4 +1401,64 @@ public machine test_wired_stage03_allocate_pipeline_positive_and_fail_closed(
     bufs.selected.admitted = false;
     let unadmitted: u32 = |ar|::stage03_allocate_selected_instructions(@bufs.selected, |s3_fp|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(unadmitted == |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED && !bufs.bound.admitted);
+}
+
+public machine test_wired_stage03_home_assignment_facade()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // 1. Live-range point ordering positive and negative twins.
+    let early: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 1u32 };
+    let late: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 4u32 };
+    require_ok(|ar|::stage03_home_point_lt(early, late) && !|ar|::stage03_home_point_lt(late, early));
+
+    // 2. Physical requirement validation positive and negative twins.
+    let req_ok: |s3_ha_pt|::PhysicalReqFacts = |s3_ha_pt|::PhysicalReqFacts {
+        legality_vreg: 5u32,
+        legality_class: 2u16,
+        range_vreg: 5u32,
+        range_class: 2u16,
+        span_count: 1u32,
+        entry_transition_count: 0u32,
+        early_clobber_point_count: 0u32,
+        occurrence_count: 1u32,
+        fragment_count: 0u32,
+        edge_connector_count: 0u32,
+        fixed_constraint_count: 0u32
+    };
+    mutable req_bad: |s3_ha_pt|::PhysicalReqFacts = req_ok;
+    req_bad.span_count = 0u32;
+    let no_words: [u64; 0] = [];
+    require_ok(|ar|::stage03_home_validate_physical_requirement(req_ok, @no_words[..], false) == |s3_ha_pt|::REQ_OK);
+    require_ok(|ar|::stage03_home_validate_physical_requirement(req_bad, @no_words[..], false) == |s3_ha_pt|::REQ_ERR_NO_LIVE_POINTS);
+
+    // 3. Selection key packing, cross-class affinity views, and loop-depth affinity weights.
+    let key: u64 = |ar|::stage03_home_pack_selection_key(2u8, 4u16, 12u32, 11u16);
+    require_ok((key & 65535u64) == 11u64);
+    let phys_views: [|s3_ha_pl|::PhysicalViewUnit; 2] = [
+        |s3_ha_pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
+        |s3_ha_pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 }
+    ];
+    require_ok(|ar|::stage03_home_affinity_views_match(@phys_views[..], 0u16, 1u16));
+    require_ok(!|ar|::stage03_home_affinity_views_match(@phys_views[..], 0u16, 7u16));
+    let depths: [u32; 2] = [1u32, 3u32];
+    require_ok(|ar|::stage03_home_affinity_weight_for_block(@depths[..], 0u32) == 2u16);
+    require_ok(|ar|::stage03_home_affinity_weight_for_block(@depths[..], 1u32) == 8u16);
+
+    // 4. Conflict neighbor packing, preservation view selection, and same-home leader resolution.
+    let packed: u32 = |ar|::stage03_home_pack_neighbor(9u32, |s3_ha_pc|::DomainPair { interferes: true, left_defines: false, right_defines: true });
+    require_ok((packed >> 3u32) == 9u32);
+    let model: |s3_ha_pp|::PreservationModel = |s3_ha_pp|::neutral_preservation_model();
+    require_ok(|ar|::stage03_home_pick_preferred_view(model, 8u64, 0u64) == 3u16);
+    require_ok(|ar|::stage03_home_pick_preferred_view(model, 0u64, 0u64) == |s3_ha_pp|::VIEW_INVALID);
+    let regs: [u32; 2] = [2u32, 4u32];
+    let roots: [u32; 5] = [
+        |s3_ha_sh|::ROOT_UNASSIGNED,
+        |s3_ha_sh|::ROOT_UNASSIGNED,
+        0u32,
+        |s3_ha_sh|::ROOT_UNASSIGNED,
+        0u32
+    ];
+    require_ok(|ar|::stage03_home_same_home_leader(@regs[..], 2u64, @roots[..], 4u32) == 2u32);
+    require_ok(|ar|::stage03_home_same_home_leader(@regs[..], 2u64, @roots[..], 3u32) == 3u32);
 }

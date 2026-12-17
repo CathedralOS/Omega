@@ -17,6 +17,12 @@ use {fixed_view_copy_recovery}/fixed_view_copy.omg as s3_fvc;
 use {native_stage03_frame_layout}/callee_save_storage.omg as s3_fl;
 use {native_stage03_frame_protocol}/frame_protocol.omg as s3_fp;
 use {home_assignment}/chordal_structure.omg as s3_ha;
+use {home_assignment}/domain.omg as s3_ha_dm;
+use {home_assignment}/home_assignment_entrypoints.omg as s3_ha_entry;
+use {home_assignment}/physical_requirement_and_two_address.omg as s3_ha_pt;
+use {home_assignment}/placement.omg as s3_ha_pl;
+use {home_assignment}/prepared_conflicts.omg as s3_ha_pc;
+use {home_assignment}/preservation_preference.omg as s3_ha_pp;
 use {allocate_ipra}/ipra.omg as s3_ipra;
 use {native03_origins_and_returns}/assembly_returns.omg as s3_or;
 use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
@@ -282,4 +288,70 @@ public machine stage03_allocate_selected_instructions(
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram
 ) -> u32 {
     |s3_pipe|::allocate_selected_instructions(selected, abi, out_program)
+}
+
+public machine stage03_home_point_lt(
+    a: |s3_ha_dm|::LiveRangePoint,
+    b: |s3_ha_dm|::LiveRangePoint
+) -> bool {
+    |s3_ha_entry|::ha_point_lt(a, b)
+}
+
+public machine stage03_home_validate_physical_requirement(
+    facts: |s3_ha_pt|::PhysicalReqFacts,
+    referenced_words: @[u64],
+    has_referenced_table: bool
+) -> u8 {
+    |s3_ha_entry|::ha_validate_physical_requirement(facts, referenced_words, has_referenced_table)
+}
+
+public machine stage03_home_pack_selection_key(
+    viable: u8,
+    degree: u16,
+    first_point: u32,
+    domain_index: u16
+) -> u64 {
+    |s3_ha_entry|::ha_pack_selection_key(viable, degree, first_point, domain_index)
+}
+
+public machine stage03_home_affinity_weight_for_block(
+    block_depths: @[u32],
+    block_index: u32
+) -> u16 {
+    |s3_ha_entry|::ha_affinity_weight_for_block(block_depths, block_index)
+}
+
+public machine stage03_home_pack_neighbor(
+    neighbor: u32,
+    pair: |s3_ha_pc|::DomainPair
+) -> u32 {
+    |s3_ha_entry|::ha_pack_neighbor(neighbor, pair)
+}
+
+public machine stage03_home_pick_preferred_view(
+    model: |s3_ha_pp|::PreservationModel,
+    mask: u64,
+    used_mask: u64
+) -> u16 {
+    |s3_ha_entry|::ha_pick_preferred_view(model, mask, used_mask)
+}
+
+public machine stage03_home_affinity_views_match(
+    views: @[|s3_ha_pl|::PhysicalViewUnit],
+    left_view: u16,
+    right_view: u16
+) -> bool {
+    |s3_ha_entry|::ha_affinity_views_match(views, left_view, right_view)
+}
+
+public machine stage03_home_same_home_leader(
+    registers: @[u32],
+    reg_count: u64,
+    root_by_id: @[u32],
+    vreg: u32
+) -> u32
+    requires reg_count <=
+    registers.length
+{
+    |s3_ha_entry|::ha_same_home_leader(registers, reg_count, root_by_id, vreg)
 }
