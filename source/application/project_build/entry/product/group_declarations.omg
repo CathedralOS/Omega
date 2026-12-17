@@ -163,7 +163,7 @@ public machine select_pools(
                                     signatures,
                                     names,
                                     false
-                                ) {
+                                ) in |requirements|::Requirement::Closed {
                                 true -> Selection::Requirement { owner: owner, symbol: symbol },
                                 false -> Selection::Refused
                             }

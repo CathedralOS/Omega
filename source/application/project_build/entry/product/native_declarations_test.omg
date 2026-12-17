@@ -2,6 +2,7 @@
 // The Product text comes from system/targets/linux_x86_64/clock_native.omg.
 use host/installed_requests.omg as installed;
 use product/native_declarations.omg as declarations;
+use product/requirement_declarations.omg as requirements;
 use product/group_declarations_test.omg as fixtures;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -99,6 +100,16 @@ machine verify(
     // the checked trait and signature at the selected position.
     page.typed.boundary_owner[slot] = 0;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Requirement);
+    // A const or type parameter belongs to this exact signature page.
+    // Its declaration survives, but direct selection still needs a closed method.
+    page.signatures.items[0].generics.type_parameters = first;
+    page.product.type_parameters[slot] = first;
+    |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 7) in |requirements|::Requirement::Generic);
+    |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
+    |fixtures|::check(|requirements|::binders(page.signatures.items[0], |syntax|::page_handle_span(1, 2, 7), 0, 7) in |requirements|::Requirement::Invalid);
+    |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 8) in |requirements|::Requirement::Invalid);
+    page.signatures.items[0].generics.type_parameters = |syntax|::PageHandleSpan { .. };
+    page.product.type_parameters[slot] = |syntax|::PageHandleSpan { .. };
     page.product.symbol_decl_index[slot] = 1;
     |fixtures|::check(select(session, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.product.symbol_decl_index[slot] = 0;
