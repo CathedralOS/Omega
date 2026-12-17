@@ -12,6 +12,7 @@ use expressions/builtin_operators.omg as ops;
 use declarations/policy_operators.omg;
 use expressions/projection_embeddings.omg as projections;
 use expressions/const_implementation_arguments.omg as static_values;
+use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {typed_trees_type_system_indices}/substitution.omg;
 use expressions/inferred_call_types.omg;
@@ -338,32 +339,52 @@ machine bytes_equal(
     }
 }
 
-machine atomic_method_result(
+machine atomic_member(
     source: @[u8],
     arena: @|ids|::IdentifierTextArena,
-    member: |ids|::Identifier,
-    recv_ty: u32
-) -> u32 {
+    member: |ids|::Identifier
+) -> |atomic_ops|::AtomicCellMember {
     let span: |rel|::SyntaxSpan = member.source_span.span;
     let start: u64 = member.owned_start;
     let length: u64 = member.owned_len;
     transition {
-        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> classify(@source[span.start..span.end], recv_ty),
+        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+            |atomic_ops|::cell_member_from_name(@source[span.start..span.end]),
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
-            classify(@arena.owned_bytes[start..start + length], recv_ty),
-        _ -> |tside|::TYPE_NONE
+            |atomic_ops|::cell_member_from_name(@arena.owned_bytes[start..start + length]),
+        _ -> |atomic_ops|::AtomicCellMember { found: false, .. }
     }
+}
 
-    machine classify(
-        spelling: @[u8],
-        recv_ty: u32
-    ) -> u32 {
-        match {
-            bytes_equal(spelling, "store") -> |tside|::TYPE_UNIT,
-            bytes_equal(spelling, "compare_exchange") || bytes_equal(spelling, "compare_exchange_once") -> |tside|::TYPE_BOOL,
-            bytes_equal(spelling, "load") || bytes_equal(spelling, "swap") || bytes_equal(spelling, "fetch_add") || bytes_equal(spelling, "fetch_sub") || bytes_equal(spelling, "fetch_and") || bytes_equal(spelling, "fetch_or") || bytes_equal(spelling, "fetch_xor") ->
-                recv_ty,
-            _ -> |tside|::TYPE_NONE
+machine atomic_method_result(
+    member: |atomic_ops|::AtomicCellMember,
+    element: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = member.exchange_outcome as u64;
+    transition {
+        !member.found -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, element, 0);
+            |tside|::TYPE_NONE
+        },
+        member.tag == |atomic_ops|::CELL_MEMBER_STORE -> |tside|::TYPE_UNIT,
+        member.tag != |atomic_ops|::CELL_MEMBER_EXCHANGE -> element,
+        index >= resolved.atomic_outcomes.length || resolved.atomic_outcomes[index] == |rside|::SYMBOL_NONE -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNDECLARED_TYPE, start, end, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let first: u32 = typed.pool.args_count;
+            transition |tside|::append_type_arg(@mutable typed.pool, element) {
+                true -> |type_declarations|::finish_instance(resolved.atomic_outcomes[index], first, 1, typed),
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                    |tside|::TYPE_NONE
+                }
+            }
         }
     }
 }
@@ -383,8 +404,11 @@ machine atomic_call_return_type(
                     let raw_recv: u32 = get_expr_type(typed, value.receiver);
                     let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
                     let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);
-                    match recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL {
-                        true -> atomic_method_result(source, @tables.expressions.path_text, value.member, recv),
+                    // The member was typed before its call. Reuse that application,
+                    // including its exact owner and element argument.
+                    let operation: |atomic_ops|::AtomicCellMember = atomic_member(source, @tables.expressions.path_text, value.member);
+                    match operation.found && (recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL) {
+                        true -> get_expr_type(typed, callee),
                         false -> |tside|::TYPE_NONE
                     }
                 },
@@ -5022,8 +5046,15 @@ machine finish_expression_type(
                                         }
                                     }
                                 },
-                                (recv_kind == |tside|::TY_KIND_INT || recv_ty == |tside|::TYPE_BOOL) && atomic_method_result(source, @tables.expressions.path_text, value.member, recv_ty) != |tside|::TYPE_NONE ->
-                                    atomic_method_result(source, @tables.expressions.path_text, value.member, recv_ty),
+                                recv_kind == |tside|::TY_KIND_INT || recv_ty == |tside|::TYPE_BOOL ->
+                                    atomic_method_result(
+                                        atomic_member(source, @tables.expressions.path_text, value.member),
+                                        recv_ty,
+                                        resolved,
+                                        span_start,
+                                        span_end,
+                                        typed
+                                    ),
                                 _ -> {
                                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, recv_ty, 0u32);
                                     |tside|::TYPE_NONE

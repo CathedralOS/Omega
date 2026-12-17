@@ -5,6 +5,7 @@
 // import each other (`check-boundary`).
 
 use source_selection.omg as sources;
+use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -267,6 +268,8 @@ public data ResolvedSyntaxSideTable {
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
     shared_end: u32;
+    // Only the authenticated layout module supplies atomic result declarations.
+    atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
     build_plan: u32;
     request_protocol: u32;
     selection_protocol: u32;
@@ -1912,6 +1915,7 @@ public machine init_side_table(
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
+    resolved.atomic_outcomes = zero_value::<[u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT]>();
     resolved.build_plan = SYMBOL_NONE;
     resolved.request_protocol = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;

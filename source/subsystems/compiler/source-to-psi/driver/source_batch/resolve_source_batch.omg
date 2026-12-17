@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -864,6 +865,13 @@ machine index_vocabulary(
                         true -> {
                             let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, @source[start..end]);
                             resolved.is_layout_storage[id - 1] = intrinsic.found && intrinsic.intrinsic.tag == |sealed|::SI_LAYOUT_STORAGE_DATA;
+                            match id <= resolved.symbol_kind.length && id <= resolved.symbol_name.length && resolved.symbol_kind[id - 1] == |rside|::KIND_DATA {
+                                true -> {
+                                    let name_id: u32 = resolved.symbol_name[id - 1];
+                                    index_outcome(resolved, symbol, name_id, start, end, 0);
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -873,6 +881,31 @@ machine index_vocabulary(
         },
         _ -> {}
     };
+}
+
+machine index_outcome(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    name: u32,
+    start: u64,
+    end: u64,
+    index: u64
+)
+    requires index <= |atomic_ops|::OUTCOME_IDENTITY_COUNT
+    terminates by |atomic_ops|::OUTCOME_IDENTITY_COUNT - index
+{
+    transition {
+        index >= |atomic_ops|::OUTCOME_IDENTITY_COUNT || index >= resolved.atomic_outcomes.length -> {},
+        !|rside|::name_equals(@resolved.names, name, |atomic_ops|::outcome_identity_name(index as u8)) ->
+            index_outcome(resolved, symbol, name, start, end, index + 1),
+        resolved.atomic_outcomes[index] != |rside|::SYMBOL_NONE && resolved.atomic_outcomes[index] != symbol -> {
+            let previous: u32 = resolved.atomic_outcomes[index];
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_DUPLICATE_DECLARATION, start, end, symbol, previous);
+        },
+        _ -> {
+            resolved.atomic_outcomes[index] = symbol;
+        }
+    }
 }
 
 // Only the installed declaration page can own the Build selection protocol.
