@@ -595,3 +595,915 @@ public machine restore_block_local_refinements(
         }
     }
 }
+
+// =========================================================================
+// Function-wide single-def `ValueRange` CSR worklist propagation
+// (1:1 mirror of `aegraph/mod.rs::propagate_function_vreg_ranges`)
+// =========================================================================
+
+public const NO_WATCH_VREG: u32 = 4294967295u32;
+
+public const RANGE_PROP_NONE: u8 = 0u8;
+public const RANGE_PROP_MATERIALIZE_I64: u8 = 1u8;
+public const RANGE_PROP_COPY: u8 = 2u8;
+public const RANGE_PROP_LOW_BITS: u8 = 3u8;
+public const RANGE_PROP_SIGN_EXTEND_I8: u8 = 4u8;
+public const RANGE_PROP_SIGN_EXTEND_I16: u8 = 5u8;
+public const RANGE_PROP_SIGN_EXTEND_I32: u8 = 6u8;
+public const RANGE_PROP_EXTRACT_BITS_U64: u8 = 7u8;
+public const RANGE_PROP_BITWISE_AND_I64: u8 = 8u8;
+public const RANGE_PROP_SHIFT_RIGHT_U64_IMM: u8 = 9u8;
+public const RANGE_PROP_PACKED_ZERO: u8 = 10u8;
+public const RANGE_PROP_PACKED_WIDEN_U8X8: u8 = 11u8;
+public const RANGE_PROP_PACKED_WIDEN_I16X8: u8 = 12u8;
+public const RANGE_PROP_PACKED_PACK_I32X4_SAT: u8 = 13u8;
+
+public data RangePropInst [copy] {
+    kind: u8;
+    dst_vreg: u32;
+    src0_vreg: u32;
+    src1_vreg: u32;
+    shift: u8;
+    width: u8;
+    imm_i64: i64;
+}
+
+public data PropagateRangesOutcome [copy] {
+    ok: bool;
+    propagator_count: u64;
+    refinements_applied: u64;
+    worklist_pops: u64;
+}
+
+machine invalid_propagate_outcome(
+) -> PropagateRangesOutcome {
+    PropagateRangesOutcome {
+        ok: false,
+        propagator_count: 0u64,
+        refinements_applied: 0u64,
+        worklist_pops: 0u64
+    }
+}
+
+machine prop_input_arity(
+    kind: u8
+) -> u8 {
+    match kind {
+        2u8 -> 1u8,
+        3u8 -> 1u8,
+        7u8 -> 1u8,
+        8u8 -> 2u8,
+        9u8 -> 1u8,
+        12u8 -> 1u8,
+        13u8 -> 2u8,
+        _ -> 0u8
+    }
+}
+
+machine read_vreg_range(
+    ranges: @[|eg|::ValueRange],
+    vreg: u32
+) -> |eg|::ValueRange {
+    let idx: u64 = vreg as u64;
+    transition vreg != NO_WATCH_VREG && idx < ranges.length {
+        true -> ranges[idx],
+        false -> |eg|::range_none()
+    }
+}
+
+machine clamp_i64(
+    val: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    match val < lo {
+        true -> lo,
+        false ->
+            match val > hi {
+                true -> hi,
+                false -> val
+            }
+    }
+}
+
+public machine derive_inst_range(
+    inst: RangePropInst,
+    ranges: @[|eg|::ValueRange]
+) -> |eg|::ValueRange {
+    let i16_carrier: |eg|::ValueRange = |eg|::range_new(-32768i64, 32767i64);
+    match inst.kind {
+        1u8 -> |eg|::range_new(inst.imm_i64, inst.imm_i64),
+        2u8 -> read_vreg_range(ranges, inst.src0_vreg),
+        3u8 -> |eg|::low_bits_range(read_vreg_range(ranges, inst.src0_vreg), inst.width),
+        4u8 -> |eg|::range_new(-128i64, 127i64),
+        5u8 -> i16_carrier,
+        6u8 -> |eg|::range_new(-2147483648i64, 2147483647i64),
+        7u8 -> |eg|::extracted_range(read_vreg_range(ranges, inst.src0_vreg), inst.shift, inst.width),
+        8u8 -> {
+            let ra: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let rb: |eg|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
+            match ra.has && rb.has {
+                true ->
+                    match ra.min_v >= 0i64 && rb.min_v >= 0i64 {
+                        true -> {
+                            let hi: i64 = match ra.max_v < rb.max_v {
+                                true -> ra.max_v,
+                                false -> rb.max_v
+                            };
+                            |eg|::range_new(0i64, hi)
+                        },
+                        false ->
+                            match ra.min_v >= 0i64 {
+                                true -> |eg|::range_new(0i64, ra.max_v),
+                                false ->
+                                    match rb.min_v >= 0i64 {
+                                        true -> |eg|::range_new(0i64, rb.max_v),
+                                        false -> |eg|::range_none()
+                                    }
+                            }
+                    },
+                false ->
+                    match ra.has && ra.min_v >= 0i64 {
+                        true -> |eg|::range_new(0i64, ra.max_v),
+                        false ->
+                            match rb.has && rb.min_v >= 0i64 {
+                                true -> |eg|::range_new(0i64, rb.max_v),
+                                false -> |eg|::range_none()
+                            }
+                    }
+            }
+        },
+        9u8 ->
+            match inst.shift >= 1u8 && inst.shift <= 63u8 {
+                false -> |eg|::range_none(),
+                true -> {
+                    let r: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+                    let sh: u64 = inst.shift as u64;
+                    match r.has && r.min_v >= 0i64 && r.max_v >= r.min_v {
+                        true -> {
+                            let lo: i64 = ((r.min_v as u64) >> sh) as i64;
+                            let hi: i64 = ((r.max_v as u64) >> sh) as i64;
+                            |eg|::range_new(lo, hi)
+                        },
+                        false -> {
+                            let max_shifted: u64 = 18446744073709551615u64 >> sh;
+                            match max_shifted <= 9223372036854775807u64 {
+                                true -> |eg|::range_new(0i64, max_shifted as i64),
+                                false -> |eg|::range_none()
+                            }
+                        }
+                    }
+                }
+            },
+        10u8 -> |eg|::range_new(0i64, 0i64),
+        11u8 -> |eg|::range_new(0i64, 255i64),
+        12u8 -> {
+            let ra: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let inter: |eg|::ValueRange = |eg|::range_intersect(ra, i16_carrier);
+            match inter.has {
+                true -> inter,
+                false -> i16_carrier
+            }
+        },
+        13u8 -> {
+            let rl: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let rh: |eg|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
+            match rl.has && rh.has {
+                true -> {
+                    let hull: |eg|::ValueRange = |eg|::range_union(rl, rh);
+                    |eg|::range_new(clamp_i64(hull.min_v, -32768i64, 32767i64), clamp_i64(hull.max_v, -32768i64, 32767i64))
+                },
+                false -> i16_carrier
+            }
+        },
+        _ -> |eg|::range_none()
+    }
+}
+
+machine zero_prop_scratch_loop(
+    vreg_count: u64,
+    idx: u64,
+    watch_counts: @mutable [u32],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u8]
+)
+    requires vreg_count <= watch_counts.length && vreg_count <= in_worklist.length && vreg_count <= pop_counts.length && idx <= vreg_count
+    terminates by vreg_count - idx
+{
+    transition idx < vreg_count {
+        false -> {},
+        true -> {
+            watch_counts[idx] = 0u32;
+            in_worklist[idx] = false;
+            pop_counts[idx] = 0u8;
+            zero_prop_scratch_loop(vreg_count, idx + 1u64, watch_counts, in_worklist, pop_counts)
+        }
+    }
+}
+
+data InitialScanOutcome [copy] {
+    ok: bool;
+    prop_count: u64;
+    q_tail: u64;
+    refinements: u64;
+}
+
+machine normalize_watch_vreg(
+    vreg: u32,
+    vreg_count: u64
+) -> u32 {
+    match vreg != NO_WATCH_VREG && (vreg as u64) < vreg_count {
+        true -> vreg,
+        false -> NO_WATCH_VREG
+    }
+}
+
+machine initial_range_scan_loop(
+    insts: @[RangePropInst],
+    def_counts: @[u32],
+    vreg_count: u64,
+    inst_idx: u64,
+    ranges: @mutable [|eg|::ValueRange],
+    prop_indices: @mutable [u32],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    prop_count: u64,
+    q_tail: u64,
+    refinements: u64
+) -> InitialScanOutcome
+    requires inst_idx <= insts.length
+        && insts.length <= 4294967294u64
+        && vreg_count <= def_counts.length
+        && vreg_count <= ranges.length
+        && vreg_count <= in_worklist.length
+        && prop_count <= prop_indices.length
+        && q_tail <= worklist.length
+    ensures result.prop_count <= prop_indices.length && result.q_tail <= worklist.length
+    terminates by insts.length - inst_idx
+{
+    transition inst_idx < insts.length {
+        false -> InitialScanOutcome {
+                ok: true,
+                prop_count: prop_count,
+                q_tail: q_tail,
+                refinements: refinements
+            },
+        true -> {
+            let inst: RangePropInst = insts[inst_idx];
+            let dst_idx: u64 = inst.dst_vreg as u64;
+            transition inst.dst_vreg != NO_WATCH_VREG && dst_idx < vreg_count && def_counts[dst_idx] == 1u32 {
+                false ->
+                    initial_range_scan_loop(
+                        insts,
+                        def_counts,
+                        vreg_count,
+                        inst_idx + 1u64,
+                        ranges,
+                        prop_indices,
+                        in_worklist,
+                        worklist,
+                        prop_count,
+                        q_tail,
+                        refinements
+                    ),
+                true -> {
+                    let arity: u8 = prop_input_arity(inst.kind);
+                    let src0: u32 = match arity > 0u8 {
+                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1_raw: u32 = match arity >= 2u8 {
+                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1: u32 = match src1_raw != src0 {
+                        true -> src1_raw,
+                        false -> NO_WATCH_VREG
+                    };
+                    let record_prop: bool = src0 != NO_WATCH_VREG || src1 != NO_WATCH_VREG;
+                    transition record_prop && prop_count >= prop_indices.length {
+                        true -> InitialScanOutcome {
+                                ok: false,
+                                prop_count: prop_count,
+                                q_tail: q_tail,
+                                refinements: refinements
+                            },
+                        false -> {
+                            let next_prop_count: u64 = match record_prop {
+                                true -> {
+                                    prop_indices[prop_count] = inst_idx as u32;
+                                    prop_count + 1u64
+                                },
+                                false -> prop_count
+                            };
+                            let derived: |eg|::ValueRange = derive_inst_range(inst, @ranges[..]);
+                            let existing: |eg|::ValueRange = ranges[dst_idx];
+                            let updated: |eg|::ValueRange = match derived.has {
+                                true -> |eg|::range_refine(existing, derived),
+                                false -> existing
+                            };
+                            let changed: bool = !value_range_equal(updated, existing);
+                            match !changed {
+                                true ->
+                                    initial_range_scan_loop(
+                                        insts,
+                                        def_counts,
+                                        vreg_count,
+                                        inst_idx + 1u64,
+                                        ranges,
+                                        prop_indices,
+                                        in_worklist,
+                                        worklist,
+                                        next_prop_count,
+                                        q_tail,
+                                        refinements
+                                    ),
+                                false -> {
+                                    ranges[dst_idx] = updated;
+                                    let next_refs: u64 = match refinements < 18446744073709551615u64 {
+                                        true -> refinements + 1u64,
+                                        false -> refinements
+                                    };
+                                    match in_worklist[dst_idx] {
+                                        true ->
+                                            initial_range_scan_loop(
+                                                insts,
+                                                def_counts,
+                                                vreg_count,
+                                                inst_idx + 1u64,
+                                                ranges,
+                                                prop_indices,
+                                                in_worklist,
+                                                worklist,
+                                                next_prop_count,
+                                                q_tail,
+                                                next_refs
+                                            ),
+                                        false -> {
+                                            transition q_tail < worklist.length {
+                                                false -> InitialScanOutcome {
+                                                        ok: false,
+                                                        prop_count: next_prop_count,
+                                                        q_tail: q_tail,
+                                                        refinements: next_refs
+                                                    },
+                                                true -> {
+                                                    in_worklist[dst_idx] = true;
+                                                    worklist[q_tail] = inst.dst_vreg;
+                                                    initial_range_scan_loop(
+                                                        insts,
+                                                        def_counts,
+                                                        vreg_count,
+                                                        inst_idx + 1u64,
+                                                        ranges,
+                                                        prop_indices,
+                                                        in_worklist,
+                                                        worklist,
+                                                        next_prop_count,
+                                                        q_tail + 1u64,
+                                                        next_refs
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_watch_vreg(
+    vreg: u32,
+    vreg_count: u64,
+    watch_counts: @mutable [u32]
+) -> bool
+    requires vreg_count <= watch_counts.length
+{
+    transition vreg == NO_WATCH_VREG {
+        true -> true,
+        false -> {
+            let idx: u64 = vreg as u64;
+            transition idx < vreg_count {
+                false -> false,
+                true -> {
+                    let cur: u32 = watch_counts[idx];
+                    transition cur < 4294967295u32 {
+                        false -> false,
+                        true -> {
+                            watch_counts[idx] = cur + 1u32;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_watches_loop(
+    insts: @[RangePropInst],
+    prop_indices: @[u32],
+    prop_count: u64,
+    vreg_count: u64,
+    p_idx: u64,
+    watch_counts: @mutable [u32]
+) -> bool
+    requires prop_count <= prop_indices.length && p_idx <= prop_count && vreg_count <= watch_counts.length
+    terminates by prop_count - p_idx
+{
+    transition p_idx < prop_count {
+        false -> true,
+        true -> {
+            let inst_pos: u64 = prop_indices[p_idx] as u64;
+            transition inst_pos < insts.length {
+                false -> false,
+                true -> {
+                    let inst: RangePropInst = insts[inst_pos];
+                    let arity: u8 = prop_input_arity(inst.kind);
+                    let src0: u32 = match arity > 0u8 {
+                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1_raw: u32 = match arity >= 2u8 {
+                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1: u32 = match src1_raw != src0 {
+                        true -> src1_raw,
+                        false -> NO_WATCH_VREG
+                    };
+                    match count_watch_vreg(src0, vreg_count, watch_counts) && count_watch_vreg(src1, vreg_count, watch_counts) {
+                        false -> false,
+                        true -> count_watches_loop(insts, prop_indices, prop_count, vreg_count, p_idx + 1u64, watch_counts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data WatchPrefixOutcome [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine build_watch_offsets_loop(
+    vreg_count: u64,
+    idx: u64,
+    running: u64,
+    watch_counts: @mutable [u32],
+    watch_offsets: @mutable [u32]
+) -> WatchPrefixOutcome
+    requires vreg_count <= watch_counts.length && vreg_count < watch_offsets.length && idx <= vreg_count && running <= 4294967295u64
+    ensures result.total <= 4294967295u64
+    terminates by vreg_count - idx
+{
+    transition idx < vreg_count {
+        false -> {
+            watch_offsets[vreg_count] = running as u32;
+            WatchPrefixOutcome { ok: true, total: running }
+        },
+        true -> {
+            let cnt: u64 = watch_counts[idx] as u64;
+            watch_offsets[idx] = running as u32;
+            watch_counts[idx] = running as u32;
+            transition cnt <= 4294967295u64 - running {
+                false -> WatchPrefixOutcome { ok: false, total: 0u64 },
+                true -> build_watch_offsets_loop(vreg_count, idx + 1u64, running + cnt, watch_counts, watch_offsets)
+            }
+        }
+    }
+}
+
+machine push_watch_entry(
+    vreg: u32,
+    prop_u32: u32,
+    vreg_count: u64,
+    watch_cursors: @mutable [u32],
+    watch_props: @mutable [u32]
+) -> bool
+    requires vreg_count <= watch_cursors.length
+{
+    transition vreg == NO_WATCH_VREG {
+        true -> true,
+        false -> {
+            let idx: u64 = vreg as u64;
+            transition idx < vreg_count {
+                false -> false,
+                true -> {
+                    let slot: u64 = watch_cursors[idx] as u64;
+                    transition slot < watch_props.length && slot < 4294967295u64 {
+                        false -> false,
+                        true -> {
+                            watch_props[slot] = prop_u32;
+                            watch_cursors[idx] = (slot + 1u64) as u32;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_watches_loop(
+    insts: @[RangePropInst],
+    prop_indices: @[u32],
+    prop_count: u64,
+    vreg_count: u64,
+    p_idx: u64,
+    watch_cursors: @mutable [u32],
+    watch_props: @mutable [u32]
+) -> bool
+    requires prop_count <= prop_indices.length && prop_count <= 4294967294u64 && p_idx <= prop_count && vreg_count <= watch_cursors.length
+    terminates by prop_count - p_idx
+{
+    transition p_idx < prop_count {
+        false -> true,
+        true -> {
+            let inst_pos: u64 = prop_indices[p_idx] as u64;
+            transition inst_pos < insts.length {
+                false -> false,
+                true -> {
+                    let inst: RangePropInst = insts[inst_pos];
+                    let arity: u8 = prop_input_arity(inst.kind);
+                    let src0: u32 = match arity > 0u8 {
+                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1_raw: u32 = match arity >= 2u8 {
+                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        false -> NO_WATCH_VREG
+                    };
+                    let src1: u32 = match src1_raw != src0 {
+                        true -> src1_raw,
+                        false -> NO_WATCH_VREG
+                    };
+                    let prop_u32: u32 = p_idx as u32;
+                    match push_watch_entry(src0, prop_u32, vreg_count, watch_cursors, watch_props) && push_watch_entry(
+                            src1,
+                            prop_u32,
+                            vreg_count,
+                            watch_cursors,
+                            watch_props
+                        ) {
+                        false -> false,
+                        true -> fill_watches_loop(insts, prop_indices, prop_count, vreg_count, p_idx + 1u64, watch_cursors, watch_props)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data WatchEvalOutcome [copy] {
+    ok: bool;
+    q_tail: u64;
+    refinements: u64;
+}
+
+machine eval_watched_props_loop(
+    insts: @[RangePropInst],
+    prop_indices: @[u32],
+    watch_props: @[u32],
+    w_idx: u64,
+    w_end: u64,
+    vreg_count: u64,
+    ranges: @mutable [|eg|::ValueRange],
+    in_worklist: @mutable [bool],
+    pop_counts: @[u8],
+    worklist: @mutable [u32],
+    q_tail: u64,
+    refinements: u64
+) -> WatchEvalOutcome
+    requires w_idx <= w_end
+        && w_end <= watch_props.length
+        && vreg_count <= ranges.length
+        && vreg_count <= in_worklist.length
+        && vreg_count <= pop_counts.length
+        && q_tail <= worklist.length
+    ensures result.q_tail >= q_tail && result.q_tail <= worklist.length
+    terminates by w_end - w_idx
+{
+    transition w_idx < w_end {
+        false -> WatchEvalOutcome { ok: true, q_tail: q_tail, refinements: refinements },
+        true -> {
+            let p_idx: u64 = watch_props[w_idx] as u64;
+            transition p_idx < prop_indices.length {
+                false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: refinements },
+                true -> {
+                    let inst_pos: u64 = prop_indices[p_idx] as u64;
+                    transition inst_pos < insts.length {
+                        false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: refinements },
+                        true -> {
+                            let inst: RangePropInst = insts[inst_pos];
+                            let dst_idx: u64 = inst.dst_vreg as u64;
+                            transition inst.dst_vreg != NO_WATCH_VREG && dst_idx < vreg_count {
+                                false ->
+                                    eval_watched_props_loop(
+                                        insts,
+                                        prop_indices,
+                                        watch_props,
+                                        w_idx + 1u64,
+                                        w_end,
+                                        vreg_count,
+                                        ranges,
+                                        in_worklist,
+                                        pop_counts,
+                                        worklist,
+                                        q_tail,
+                                        refinements
+                                    ),
+                                true -> {
+                                    let derived: |eg|::ValueRange = derive_inst_range(inst, @ranges[..]);
+                                    let existing: |eg|::ValueRange = ranges[dst_idx];
+                                    let updated: |eg|::ValueRange = match derived.has {
+                                        true -> |eg|::range_refine(existing, derived),
+                                        false -> existing
+                                    };
+                                    let changed: bool = !value_range_equal(updated, existing);
+                                    match !changed {
+                                        true ->
+                                            eval_watched_props_loop(
+                                                insts,
+                                                prop_indices,
+                                                watch_props,
+                                                w_idx + 1u64,
+                                                w_end,
+                                                vreg_count,
+                                                ranges,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                q_tail,
+                                                refinements
+                                            ),
+                                        false -> {
+                                            ranges[dst_idx] = updated;
+                                            let next_refs: u64 = match refinements < 18446744073709551615u64 {
+                                                true -> refinements + 1u64,
+                                                false -> refinements
+                                            };
+                                            match !in_worklist[dst_idx] && pop_counts[dst_idx] < 4u8 {
+                                                false ->
+                                                    eval_watched_props_loop(
+                                                        insts,
+                                                        prop_indices,
+                                                        watch_props,
+                                                        w_idx + 1u64,
+                                                        w_end,
+                                                        vreg_count,
+                                                        ranges,
+                                                        in_worklist,
+                                                        pop_counts,
+                                                        worklist,
+                                                        q_tail,
+                                                        next_refs
+                                                    ),
+                                                true -> {
+                                                    transition q_tail < worklist.length {
+                                                        false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: next_refs },
+                                                        true -> {
+                                                            in_worklist[dst_idx] = true;
+                                                            worklist[q_tail] = inst.dst_vreg;
+                                                            eval_watched_props_loop(
+                                                                insts,
+                                                                prop_indices,
+                                                                watch_props,
+                                                                w_idx + 1u64,
+                                                                w_end,
+                                                                vreg_count,
+                                                                ranges,
+                                                                in_worklist,
+                                                                pop_counts,
+                                                                worklist,
+                                                                q_tail + 1u64,
+                                                                next_refs
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine range_worklist_loop(
+    insts: @[RangePropInst],
+    prop_indices: @[u32],
+    prop_count: u64,
+    vreg_count: u64,
+    watch_offsets: @[u32],
+    watch_props: @[u32],
+    ranges: @mutable [|eg|::ValueRange],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u8],
+    worklist: @mutable [u32],
+    q_head: u64,
+    q_tail: u64,
+    refinements: u64,
+    pops: u64
+) -> PropagateRangesOutcome
+    requires vreg_count < watch_offsets.length
+        && vreg_count <= ranges.length
+        && vreg_count <= in_worklist.length
+        && vreg_count <= pop_counts.length
+        && q_head <= q_tail
+        && q_tail <= worklist.length
+    terminates by worklist.length - q_head
+{
+    transition q_head < q_tail {
+        false -> PropagateRangesOutcome {
+                ok: true,
+                propagator_count: prop_count,
+                refinements_applied: refinements,
+                worklist_pops: pops
+            },
+        true -> {
+            let vreg_idx: u64 = worklist[q_head] as u64;
+            transition vreg_idx < vreg_count {
+                false -> invalid_propagate_outcome(),
+                true -> {
+                    in_worklist[vreg_idx] = false;
+                    let cur_pops: u8 = pop_counts[vreg_idx];
+                    match cur_pops >= 4u8 {
+                        true ->
+                            range_worklist_loop(
+                                insts,
+                                prop_indices,
+                                prop_count,
+                                vreg_count,
+                                watch_offsets,
+                                watch_props,
+                                ranges,
+                                in_worklist,
+                                pop_counts,
+                                worklist,
+                                q_head + 1u64,
+                                q_tail,
+                                refinements,
+                                pops
+                            ),
+                        false -> {
+                            pop_counts[vreg_idx] = cur_pops + 1u8;
+                            let next_pops: u64 = match pops < 18446744073709551615u64 {
+                                true -> pops + 1u64,
+                                false -> pops
+                            };
+                            let start: u64 = watch_offsets[vreg_idx] as u64;
+                            let end: u64 = watch_offsets[vreg_idx + 1u64] as u64;
+                            transition start <= end && end <= watch_props.length {
+                                false -> invalid_propagate_outcome(),
+                                true -> {
+                                    let step: WatchEvalOutcome = eval_watched_props_loop(
+                                        insts,
+                                        prop_indices,
+                                        watch_props,
+                                        start,
+                                        end,
+                                        vreg_count,
+                                        ranges,
+                                        in_worklist,
+                                        @pop_counts[..],
+                                        worklist,
+                                        q_tail,
+                                        refinements
+                                    );
+                                    match !step.ok {
+                                        true -> invalid_propagate_outcome(),
+                                        false ->
+                                            range_worklist_loop(
+                                                insts,
+                                                prop_indices,
+                                                prop_count,
+                                                vreg_count,
+                                                watch_offsets,
+                                                watch_props,
+                                                ranges,
+                                                in_worklist,
+                                                pop_counts,
+                                                worklist,
+                                                q_head + 1u64,
+                                                step.q_tail,
+                                                step.refinements,
+                                                next_pops
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_function_vreg_ranges_csr(
+    insts: @[RangePropInst],
+    def_counts: @[u32],
+    ranges: @mutable [|eg|::ValueRange],
+    prop_indices_scratch: @mutable [u32],
+    watch_counts_scratch: @mutable [u32],
+    watch_offsets_scratch: @mutable [u32],
+    watch_props_scratch: @mutable [u32],
+    in_worklist_scratch: @mutable [bool],
+    pop_counts_scratch: @mutable [u8],
+    worklist_scratch: @mutable [u32]
+) -> PropagateRangesOutcome {
+    let vreg_count: u64 = ranges.length;
+    transition vreg_count <= def_counts.length && vreg_count <= watch_counts_scratch.length && vreg_count < watch_offsets_scratch.length && vreg_count <= in_worklist_scratch.length
+            && vreg_count <= pop_counts_scratch.length && insts.length <= 4294967294u64 && prop_indices_scratch.length <= 4294967294u64 {
+        false -> invalid_propagate_outcome(),
+        true -> {
+            zero_prop_scratch_loop(vreg_count, 0u64, watch_counts_scratch, in_worklist_scratch, pop_counts_scratch);
+            let scanned: InitialScanOutcome = initial_range_scan_loop(
+                insts,
+                def_counts,
+                vreg_count,
+                0u64,
+                ranges,
+                prop_indices_scratch,
+                in_worklist_scratch,
+                worklist_scratch,
+                0u64,
+                0u64,
+                0u64
+            );
+            transition scanned.ok {
+                false -> invalid_propagate_outcome(),
+                true -> {
+                    transition scanned.q_tail == 0u64 || scanned.prop_count == 0u64 {
+                        true ->
+                            PropagateRangesOutcome {
+                                ok: true,
+                                propagator_count: scanned.prop_count,
+                                refinements_applied: scanned.refinements,
+                                worklist_pops: 0u64
+                            },
+                        false -> {
+                            transition count_watches_loop(insts, @prop_indices_scratch[..], scanned.prop_count, vreg_count, 0u64, watch_counts_scratch) {
+                                false -> invalid_propagate_outcome(),
+                                true -> {
+                                    let prefix: WatchPrefixOutcome = build_watch_offsets_loop(
+                                        vreg_count,
+                                        0u64,
+                                        0u64,
+                                        watch_counts_scratch,
+                                        watch_offsets_scratch
+                                    );
+                                    transition prefix.ok && prefix.total <= watch_props_scratch.length {
+                                        false -> invalid_propagate_outcome(),
+                                        true -> {
+                                            transition fill_watches_loop(
+                                                    insts,
+                                                    @prop_indices_scratch[..],
+                                                    scanned.prop_count,
+                                                    vreg_count,
+                                                    0u64,
+                                                    watch_counts_scratch,
+                                                    watch_props_scratch
+                                                ) {
+                                                false -> invalid_propagate_outcome(),
+                                                true ->
+                                                    range_worklist_loop(
+                                                        insts,
+                                                        @prop_indices_scratch[..],
+                                                        scanned.prop_count,
+                                                        vreg_count,
+                                                        @watch_offsets_scratch[..],
+                                                        @watch_props_scratch[..],
+                                                        ranges,
+                                                        in_worklist_scratch,
+                                                        pop_counts_scratch,
+                                                        worklist_scratch,
+                                                        0u64,
+                                                        scanned.q_tail,
+                                                        scanned.refinements,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1766,3 +1766,216 @@ public machine test_projection_widths_require_valid_known_bits(
 {
     check_projection_widths(0)
 }
+
+public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    let none_r: |eg|::ValueRange = |eg|::range_none();
+    let no_v: u32 = |er|::NO_WATCH_VREG;
+    // Reverse-ordered SSA chain so CSR watch worklist must propagate v0 -> v2 -> v3 -> v4,
+    // plus a multi-def v5 (must be skipped) and packed widening/saturating pack (v6, v7).
+    let insts: [|er|::RangePropInst; 8] = [
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_SHIFT_RIGHT_U64_IMM,
+            dst_vreg: 4u32,
+            src0_vreg: 3u32,
+            src1_vreg: no_v,
+            shift: 2u8,
+            width: 0u8,
+            imm_i64: 0i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_BITWISE_AND_I64,
+            dst_vreg: 3u32,
+            src0_vreg: 2u32,
+            src1_vreg: 1u32,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 0i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_COPY,
+            dst_vreg: 2u32,
+            src0_vreg: 0u32,
+            src1_vreg: no_v,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 0i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_MATERIALIZE_I64,
+            dst_vreg: 1u32,
+            src0_vreg: no_v,
+            src1_vreg: no_v,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 63i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_MATERIALIZE_I64,
+            dst_vreg: 0u32,
+            src0_vreg: no_v,
+            src1_vreg: no_v,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 200i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_MATERIALIZE_I64,
+            dst_vreg: 5u32,
+            src0_vreg: no_v,
+            src1_vreg: no_v,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 999i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_PACKED_WIDEN_U8X8,
+            dst_vreg: 6u32,
+            src0_vreg: no_v,
+            src1_vreg: no_v,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 0i64
+        },
+        |er|::RangePropInst {
+            kind: |er|::RANGE_PROP_PACKED_PACK_I32X4_SAT,
+            dst_vreg: 7u32,
+            src0_vreg: 0u32,
+            src1_vreg: 6u32,
+            shift: 0u8,
+            width: 0u8,
+            imm_i64: 0i64
+        }
+    ];
+    let def_counts: [u32; 8] = [1u32, 1u32, 1u32, 1u32, 1u32, 2u32, 1u32, 1u32];
+    mutable ranges: [|eg|::ValueRange; 8] = [none_r, none_r, none_r, none_r, none_r, none_r, none_r, none_r];
+    mutable prop_indices: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable watch_counts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable watch_offsets: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable watch_props: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable in_wl: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pop_counts: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable worklist: [u32; 32] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    let res: |er|::PropagateRangesOutcome = |er|::propagate_function_vreg_ranges_csr(
+        @insts[..],
+        @def_counts[..],
+        @mutable ranges[..],
+        @mutable prop_indices[..],
+        @mutable watch_counts[..],
+        @mutable watch_offsets[..],
+        @mutable watch_props[..],
+        @mutable in_wl[..],
+        @mutable pop_counts[..],
+        @mutable worklist[..]
+    );
+    require_true(res.ok && res.propagator_count == 4u64 && res.worklist_pops > 0u64);
+    require_true(ranges[0u64].has && ranges[0u64].min_v == 200i64 && ranges[0u64].max_v == 200i64);
+    require_true(ranges[1u64].has && ranges[1u64].min_v == 63i64 && ranges[1u64].max_v == 63i64);
+    require_true(ranges[2u64].has && ranges[2u64].min_v == 200i64 && ranges[2u64].max_v == 200i64);
+    require_true(ranges[3u64].has && ranges[3u64].min_v == 0i64 && ranges[3u64].max_v == 63i64);
+    require_true(ranges[4u64].has && ranges[4u64].min_v == 0i64 && ranges[4u64].max_v == 15i64);
+    require_true(!ranges[5u64].has);
+    require_true(ranges[6u64].has && ranges[6u64].min_v == 0i64 && ranges[6u64].max_v == 255i64);
+    require_true(ranges[7u64].has && ranges[7u64].min_v == 0i64 && ranges[7u64].max_v == 255i64);
+
+    // 2. Fast-exit path when no input-dependent propagators exist.
+    let const_only: [|er|::RangePropInst; 1] = [insts[4u64]];
+    mutable ranges_fast: [|eg|::ValueRange; 8] = [none_r, none_r, none_r, none_r, none_r, none_r, none_r, none_r];
+    let fast_res: |er|::PropagateRangesOutcome = |er|::propagate_function_vreg_ranges_csr(
+        @const_only[..],
+        @def_counts[..],
+        @mutable ranges_fast[..],
+        @mutable prop_indices[..],
+        @mutable watch_counts[..],
+        @mutable watch_offsets[..],
+        @mutable watch_props[..],
+        @mutable in_wl[..],
+        @mutable pop_counts[..],
+        @mutable worklist[..]
+    );
+    require_true(fast_res.ok && fast_res.propagator_count == 0u64 && fast_res.worklist_pops == 0u64);
+    require_true(ranges_fast[0u64].has && ranges_fast[0u64].min_v == 200i64 && ranges_fast[0u64].max_v == 200i64);
+
+    // 3. Fail-closed negative twins: undersized watch_props and undersized prop_indices.
+    mutable tiny_props: [u32; 1] = [0u32];
+    mutable ranges_fail: [|eg|::ValueRange; 8] = [none_r, none_r, none_r, none_r, none_r, none_r, none_r, none_r];
+    require_true(!|er|::propagate_function_vreg_ranges_csr(
+        @insts[..],
+        @def_counts[..],
+        @mutable ranges_fail[..],
+        @mutable prop_indices[..],
+        @mutable watch_counts[..],
+        @mutable watch_offsets[..],
+        @mutable tiny_props[..],
+        @mutable in_wl[..],
+        @mutable pop_counts[..],
+        @mutable worklist[..]
+    ).ok);
+    require_true(!|er|::propagate_function_vreg_ranges_csr(
+        @insts[..],
+        @def_counts[..],
+        @mutable ranges_fail[..],
+        @mutable tiny_props[..],
+        @mutable watch_counts[..],
+        @mutable watch_offsets[..],
+        @mutable watch_props[..],
+        @mutable in_wl[..],
+        @mutable pop_counts[..],
+        @mutable worklist[..]
+    ).ok);
+    bufs.parent[0u64] = res.worklist_pops;
+}
