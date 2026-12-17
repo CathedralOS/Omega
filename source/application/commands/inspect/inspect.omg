@@ -1,22 +1,42 @@
 use saved_program/identities.omg as index_pages;
-// Hosted console adapter for `omega psi inspect --artifact <file>`.
-// Mirrors `source-rust/application/src/commands/inspect/inspect.rs` (`InspectTerminalArguments::Artifact`):
-// reads a saved `.psi` file bounded by `--max-psi-input-bytes`, validates the closed
+// Hosted console adapter for `omega psi inspect` (both `--artifact <file>` and source mode).
+// Mirrors `source-rust/application/src/commands/inspect/inspect.rs`:
+// compiles a source root for `--machine <qualified>` (optionally writing `--output <file>`)
+// or reads a saved `.psi` file bounded by `--max-psi-input-bytes`, validates the closed
 // module and `PSIOEVD\0` proof seals, and prints the canonical summary + lowercase hex
 // `psi program_fingerprint=` footer to stdout.
 // All large buffers live in OS virtual memory (`VirtualMemoryHost`) so the command
 // runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
 
+use arguments/build_inputs.omg as capture;
+use arguments/invocation.omg;
 use saved_program/input.omg as saved;
 use read_file.omg as pages;
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_inputs.omg as build_catalog;
+use project_build/build_sources.omg;
+use project_build/bundled_input.omg as bundled;
+use project_build/host_target.omg as hosted;
+use project_build/project_build.omg as project;
+use project_build/source_diagnostics.omg as diagnostics;
+use project_build/staged_entry.omg as staged;
+use {backend_target}/target_profile.omg as targets;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {cli_inspection}/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics.omg as diag_policy;
+use {cli_options}/compile.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_observation_profile.omg as mobs;
@@ -24,6 +44,7 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as mrep;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {system}/arguments.omg as argv;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
@@ -35,6 +56,7 @@ use commands/inspect/inspection_error.omg;
 const REPORT_BUF_BYTES: u64 = 8388608u64;
 const OBS_BUF_BYTES: u64 = 524288u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const SOURCE_ARTIFACT_BUF_BYTES: u64 = 8388608u64;
 
 public data ProfileRequest [copy] {
     case None;
@@ -142,6 +164,46 @@ machine write_new_file(
     transition |bytes|::no_nul(path) {
         false -> FileCreateOutcome::InvalidPath,
         true -> blocks? open_and_write_new_file(path, data)
+    }
+}
+
+machine open_and_write_output_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
+        |fs|::OpenResult::Ok { file } -> {
+            let wrote: bool = blocks? write_file_chunks(file, data, 0u64);
+            let closed_res: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            transition wrote {
+                false -> FileCreateOutcome::WriteFailed,
+                true ->
+                    match closed_res {
+                        |fs|::UnitResult::Ok -> FileCreateOutcome::Ok,
+                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
+                    }
+            }
+        }
+    }
+}
+
+machine write_output_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileCreateOutcome::InvalidPath,
+        true -> blocks? open_and_write_output_file(path, data)
     }
 }
 
@@ -356,7 +418,7 @@ machine inspect_in_scratch(
                             false
                         },
                         |index_pages|::Allocation::Ready { index } -> {
-                            blocks? inspect_indexed(@storage[..length], move index, has_max_bytes, max_bytes, profile, scratch)
+                            blocks? inspect_indexed(@storage[..length], move index, "artifact", has_max_bytes, max_bytes, profile, scratch)
                         }
                     },
                 false -> false
@@ -370,6 +432,7 @@ machine inspect_in_scratch(
 machine inspect_indexed(
     artifact: @[u8],
     index: |index_pages|::Index,
+    selected_machine: @[u8],
     has_max_bytes: bool,
     max_bytes: u64,
     profile: ProfileRequest,
@@ -383,7 +446,7 @@ machine inspect_indexed(
 {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-    let accepted: bool = blocks? inspect_bytes(artifact, index_slots, has_max_bytes, max_bytes, profile, scratch);
+    let accepted: bool = blocks? inspect_bytes(artifact, index_slots, selected_machine, has_max_bytes, max_bytes, profile, scratch);
     |index_pages|::release(move active);
     accepted
 }
@@ -391,6 +454,7 @@ machine inspect_indexed(
 machine inspect_bytes(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
+    selected_machine: @[u8],
     has_max_bytes: bool,
     max_bytes: u64,
     profile: ProfileRequest,
@@ -447,7 +511,7 @@ machine inspect_bytes(
                                 ids,
                                 @summary,
                                 @scratch.tables,
-                                "artifact",
+                                selected_machine,
                                 @mutable scratch.report_buf[..]
                             );
                             transition rep.ok && rep.written <= REPORT_BUF_BYTES {
@@ -529,6 +593,726 @@ public machine run_artifact(
                         |run|::Run::as_mut_slice::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(@mutable storage)
                     );
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(failure_exit);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(failure_exit);
+                }
+            }
+        }
+    }
+}
+
+domain SourceInspectScratch::SourceInspectMemory;
+
+data SourceInspectScratch {
+    children: |bundled|::Workspace;
+    bound: |bound|::Workspace;
+    child: |project|::ChildWorkspace;
+    build_inputs: |build_sources|::Workspace;
+    roots: |planner|::EntryDeclarations;
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
+    runtime: |activation|::InterpreterWorkspace;
+    artifact_bytes: [u8; SOURCE_ARTIFACT_BUF_BYTES];
+    inspect: InspectScratch;
+}
+
+data SelectedMachine [copy] {
+    case NotFound;
+    case Ambiguous;
+    case Found(machine_id: u32, symbol: u32);
+}
+
+machine resolve_inspect_target(
+    has_target: bool,
+    target_arg_index: u64,
+    verbose: bool
+) -> u8
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    transition !has_target {
+        true -> |hosted|::HostTarget::profile(),
+        false -> {
+            mutable target_text: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable target_text[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= target_text.length {
+                        true -> {
+                            let target_name: @[u8] = @target_text[..length];
+                            let profile: u8 = |targets|::profile_from_target_name(target_name);
+                            match profile == |targets|::PROFILE_NONE {
+                                true -> {
+                                    mutable message: [u8; 18432];
+                                    let written: u64 = |compile|::render_target_refusal(target_name, false, verbose, @mutable message[..]);
+                                    match written > 0u64 && written <= message.length {
+                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
+                                        false -> |diagnostics|::report_error("invalid target profile", verbose)
+                                    };
+                                    |targets|::PROFILE_NONE
+                                },
+                                false -> profile
+                            }
+                        },
+                        false -> {
+                            |diagnostics|::report_error("target argument exceeds buffer", verbose);
+                            |targets|::PROFILE_NONE
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read target argument", verbose);
+                    |targets|::PROFILE_NONE
+                }
+            }
+        }
+    }
+}
+
+machine symbol_in_product(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> true,
+        current > resolved.symbol_count -> false,
+        _ -> {
+            let slot: u64 = (current - 1u32) as u64;
+            transition slot >= |resolved_table|::MAX_SYMBOLS {
+                true -> false,
+                false -> {
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    transition kind == |resolved_table|::KIND_MODULE && (resolved.module_is_toolchain[slot] || resolved.module_is_foundation[slot]) {
+                        true -> false,
+                        false -> symbol_in_product(resolved, resolved.symbol_parent[slot], remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_display_segments(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64,
+    segments: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= segments.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> count,
+        current > resolved.symbol_count -> 0u64,
+        _ -> {
+            let slot: u64 = (current - 1u32) as u64;
+            transition slot >= |resolved_table|::MAX_SYMBOLS {
+                true -> 0u64,
+                false -> {
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    transition kind == |resolved_table|::KIND_ROOT {
+                        true -> count,
+                        false -> {
+                            let name_id: u32 = resolved.symbol_name[slot];
+                            let parent: u32 = resolved.symbol_parent[slot];
+                            transition {
+                                name_id == 0u32 -> collect_display_segments(resolved, parent, remaining - 1u64, segments, count),
+                                count < segments.length -> {
+                                    segments[count] = name_id;
+                                    collect_display_segments(resolved, parent, remaining - 1u64, segments, count + 1u64)
+                                },
+                                _ -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_segments_forward(
+    pool: @|resolved_table|::NamePool,
+    segments: @[u32],
+    remaining: u64,
+    rest: @[u8]
+) -> bool
+    requires remaining <= segments.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> rest.length == 0u64,
+        false -> {
+            let name_id: u32 = segments[remaining - 1u64];
+            transition name_id == 0u32 {
+                true -> false,
+                false -> {
+                    let name_slot: u64 = (name_id - 1u32) as u64;
+                    transition name_slot >= (pool.count as u64) || name_slot >= |resolved_table|::MAX_NAMES {
+                        true -> false,
+                        false -> {
+                            let segment_length: u64 = pool.lengths[name_slot] as u64;
+                            transition segment_length <= rest.length && |resolved_table|::name_equals(pool, name_id, @rest[0u64..segment_length]) {
+                                false -> false,
+                                true -> {
+                                    let tail: @[u8] = @rest[segment_length..];
+                                    transition {
+                                        remaining == 1u64 -> tail.length == 0u64,
+                                        tail.length >= 2u64 -> {
+                                            transition tail[0u64] == 58u8 && tail[1u64] == 58u8 {
+                                                true -> match_segments_forward(pool, segments, remaining - 1u64, @tail[2u64..]),
+                                                false -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine display_path_matches(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    requested: @[u8]
+) -> bool {
+    mutable segments: [u32; 16];
+    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
+    transition count > 0u64 && count <= segments.length {
+        true -> match_segments_forward(@resolved.names, @segments[..], count, requested),
+        false -> false
+    }
+}
+
+machine select_inspected_machine(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    requested: @[u8]
+) -> SelectedMachine {
+    let count: u64 = program.machine_count as u64;
+    transition count > 0u64 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
+        false -> SelectedMachine::NotFound,
+        true -> scan(resolved, program, requested, 0u64, count, 0u32, 0u32)
+    }
+
+    machine scan(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        requested: @[u8],
+        slot: u64,
+        count: u64,
+        found_machine_id: u32,
+        found_symbol: u32
+    ) -> SelectedMachine
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot
+    {
+        transition slot == count {
+            true ->
+                match found_machine_id == 0u32 {
+                    true -> SelectedMachine::NotFound,
+                    false -> SelectedMachine::Found { machine_id: found_machine_id, symbol: found_symbol }
+                },
+            false -> {
+                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
+                let symbol: u32 = row.sym_id;
+                let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                let candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS
+                    && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE && symbol_in_product(
+                    resolved,
+                    symbol,
+                    |resolved_table|::MAX_WALK_DEPTH
+                ) && display_path_matches(resolved, symbol, requested);
+                transition candidate {
+                    false -> scan(resolved, program, requested, slot + 1u64, count, found_machine_id, found_symbol),
+                    true -> {
+                        transition {
+                            found_machine_id == 0u32 -> scan(resolved, program, requested, slot + 1u64, count, (slot + 1u64) as u32, symbol),
+                            found_symbol == symbol -> scan(resolved, program, requested, slot + 1u64, count, found_machine_id, found_symbol),
+                            _ -> SelectedMachine::Ambiguous
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine report_check_refusal(
+    check: |project|::SourceCheck,
+    display_path: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    let fallback: @[u8] = "could not check the selected source";
+    match check {
+        |project|::SourceCheck::Finished { outcome, position } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+                    match {
+                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                display_path,
+                                "",
+                                @position.bytes[..position.length]
+                            ),
+                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                _ -> |diagnostics|::report_error(fallback, verbose)
+            },
+        _ -> |diagnostics|::report_error(fallback, verbose)
+    }
+}
+
+machine write_inspected_output_argument(
+    output_arg_index: u64,
+    artifact: @[u8]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    mutable output_path: [u8; 4096];
+    match |argv|::ProcessArgumentReader::read_argument(output_arg_index, @mutable output_path[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output_path.length {
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot write Psi artifact: output path exceeds buffer");
+                    false
+                },
+                true ->
+                    match blocks? write_output_file(@output_path[..length], artifact) {
+                        FileCreateOutcome::Ok -> true,
+                        FileCreateOutcome::InvalidPath -> {
+                            |err|::ErrorConsole::write_line("cannot write Psi artifact: output path contains a NUL byte");
+                            false
+                        },
+                        FileCreateOutcome::AlreadyExists -> {
+                            |err|::ErrorConsole::write_line("cannot write Psi artifact: output file already exists");
+                            false
+                        },
+                        FileCreateOutcome::OpenFailed -> {
+                            |err|::ErrorConsole::write_line("cannot write Psi artifact: could not create output file");
+                            false
+                        },
+                        FileCreateOutcome::WriteFailed -> {
+                            |err|::ErrorConsole::write_line("cannot write Psi artifact: failed to write output file");
+                            false
+                        },
+                        FileCreateOutcome::CloseFailed -> {
+                            |err|::ErrorConsole::write_line("cannot write Psi artifact: failed to close output file");
+                            false
+                        }
+                    }
+            }
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line("cannot write Psi artifact: could not read output path argument");
+            false
+        }
+    }
+}
+
+machine publish_and_inspect_checked(
+    workspace: @|frontend|::Stage06Workspace,
+    target: u8,
+    machine_name: @[u8],
+    request: |invocation|::InspectSourceRequest,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact_bytes: @mutable [u8],
+    inspect: @mutable InspectScratch
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable message: [u8; 4608];
+    match select_inspected_machine(@workspace.resolved, @workspace.lowered, machine_name) {
+        SelectedMachine::NotFound -> {
+            let written: u64 = |diagnostics|::join_message(
+                @mutable message[..],
+                "cannot inspect machine `",
+                machine_name,
+                "`: no declaration has that source name",
+                "",
+                ""
+            );
+            match written > 0u64 && written <= message.length {
+                true -> |diagnostics|::report_error(@message[..written], request.verbose),
+                false -> |diagnostics|::report_error("cannot inspect machine: no declaration has that source name", request.verbose)
+            };
+            false
+        },
+        SelectedMachine::Ambiguous -> {
+            let written: u64 = |diagnostics|::join_message(
+                @mutable message[..],
+                "cannot inspect machine `",
+                machine_name,
+                "`: the source name is ambiguous",
+                "",
+                ""
+            );
+            match written > 0u64 && written <= message.length {
+                true -> |diagnostics|::report_error(@message[..written], request.verbose),
+                false -> |diagnostics|::report_error("cannot inspect machine: the source name is ambiguous", request.verbose)
+            };
+            false
+        },
+        SelectedMachine::Found { machine_id, symbol } -> {
+            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+            custody.requested_target_id = target as u32;
+            custody.selection_target_id = target as u32;
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
+                @workspace.resolved,
+                @workspace.typed,
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                machine_id,
+                symbol,
+                @mutable publication.publication,
+                artifact_bytes
+            );
+            transition published.result.ok && published.result.written > 0u64 && published.result.written <= artifact_bytes.length {
+                false -> {
+                    |diagnostics|::report_error("could not publish inspected machine to checked Psi", request.verbose);
+                    false
+                },
+                true -> {
+                    let written: u64 = published.result.written;
+                    let artifact: @[u8] = @artifact_bytes[..written];
+                    let output_ok: bool = match request.has_output {
+                        false -> true,
+                        true -> blocks? write_inspected_output_argument(request.output_arg_index, artifact)
+                    };
+                    transition output_ok {
+                        false -> false,
+                        true ->
+                            match |index_pages|::allocate(|index_pages|::required(artifact)) {
+                                |index_pages|::Allocation::Failed -> {
+                                    |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                                    false
+                                },
+                                |index_pages|::Allocation::Ready { index } ->
+                                    blocks? inspect_indexed(artifact, move index, machine_name, false, 0u64, ProfileRequest::None, inspect)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_and_inspect_source(
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    target: u8,
+    machine_name: @[u8],
+    request: |invocation|::InspectSourceRequest,
+    scratch: @mutable SourceInspectScratch
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
+    |bound|::begin(@mutable scratch.bound);
+    transition !|project|::parse_source(command, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
+        true -> false,
+        false -> {
+            mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            plan_request.check_only = true;
+            let plan: |planner|::SelectedStage = |planner|::select_stage(scratch.roots, logical_path, |targets|::profile_target_name(target), plan_request);
+            transition {
+                plan.status != |planner|::PLAN_OK -> {
+                    |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
+                    false
+                },
+                plan.stage_selection.has_build_root -> {
+                    transition blocks? |project|::retain_build(
+                            command,
+                            display_path,
+                            source,
+                            @scratch.frontend_workspace.parsed,
+                            logical_path,
+                            prefix,
+                            inventory,
+                            @mutable scratch.build_inputs
+                        ) {
+                        false -> false,
+                        true -> {
+                            |bundled|::reset(@mutable scratch.children);
+                            let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                                @plan,
+                                logical_path,
+                                @inventory.arguments,
+                                @mutable scratch.build_inputs,
+                                @mutable scratch.frontend_workspace,
+                                @mutable scratch.publication_workspace,
+                                @mutable scratch.artifact_bytes[..],
+                                @mutable scratch.runtime,
+                                command,
+                                display_path,
+                                root,
+                                @mutable scratch.children,
+                                @mutable scratch.child
+                            );
+                            let ready: bool = blocks? |project|::prepare_application(
+                                command,
+                                display_path,
+                                logical_path,
+                                plan_request,
+                                outcome,
+                                @scratch.build_inputs,
+                                @scratch.frontend_workspace.parsed,
+                                @mutable scratch.runtime,
+                                @scratch.publication_workspace,
+                                inventory,
+                                prefix,
+                                target,
+                                @mutable scratch.children,
+                                root,
+                                @mutable scratch.child,
+                                @mutable scratch.bound
+                            );
+                            transition ready {
+                                false -> false,
+                                true ->
+                                    blocks? publish_and_inspect_checked(
+                                        @scratch.bound.checked,
+                                        target,
+                                        machine_name,
+                                        request,
+                                        @mutable scratch.publication_workspace,
+                                        @mutable scratch.artifact_bytes[..],
+                                        @mutable scratch.inspect
+                                    )
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let check: |project|::SourceCheck = blocks? |project|::check_product(
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        @mutable scratch.build_inputs,
+                        @mutable scratch.frontend_workspace
+                    );
+                    transition |project|::accepted(check) {
+                        false -> {
+                            report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
+                            false
+                        },
+                        true ->
+                            blocks? publish_and_inspect_checked(
+                                @scratch.frontend_workspace,
+                                target,
+                                machine_name,
+                                request,
+                                @mutable scratch.publication_workspace,
+                                @mutable scratch.artifact_bytes[..],
+                                @mutable scratch.inspect
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inspect_source_in_slots(
+    inventory: @|capture|::Inventory,
+    request: |invocation|::InspectSourceRequest,
+    slots: @mutable [SourceInspectScratch]
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let target: u8 = resolve_inspect_target(request.has_target, request.target_arg_index, request.verbose);
+    transition target == |targets|::PROFILE_NONE || slots.length == 0u64 {
+        true -> false,
+        false -> {
+            mutable root_path_buf: [u8; 4096];
+            mutable machine_name_buf: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_path_buf[..]) {
+                |argv|::ArgumentRead::Ok { length as root_length } -> {
+                    match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
+                        |argv|::ArgumentRead::Ok { length as machine_length } -> {
+                            transition root_length <= root_path_buf.length && machine_length <= machine_name_buf.length {
+                                false -> {
+                                    |diagnostics|::report_error("inspect source argument exceeds buffer", request.verbose);
+                                    false
+                                },
+                                true -> {
+                                    let root_path: @[u8] = @root_path_buf[..root_length];
+                                    let machine_name: @[u8] = @machine_name_buf[..machine_length];
+                                    let host: u8 = |hosted|::HostTarget::profile();
+                                    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+                                    mutable resolved_path: [u8; 8192];
+                                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(
+                                        |entries|::staged_entry(root_path, windows),
+                                        root_path,
+                                        windows,
+                                        @mutable resolved_path[..]
+                                    );
+                                    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(
+                                        inventory,
+                                        prepared,
+                                        @mutable resolved_path[..],
+                                        |build_catalog|::Mode::Build
+                                    );
+                                    transition admitted {
+                                        |build_catalog|::Admission::Refused -> false,
+                                        |build_catalog|::Admission::Selected { entry } -> {
+                                            transition entry {
+                                                |staged|::Preparation::Ready { root_end, name_start, end } -> {
+                                                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                                                        false -> {
+                                                            |diagnostics|::report_error("invalid source path", request.verbose);
+                                                            false
+                                                        },
+                                                        true -> {
+                                                            transition blocks? |pages|::read(@resolved_path[..end]) {
+                                                                |pages|::Result::Loaded { buffer, length } -> {
+                                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                                                    let ok: bool = match length <= storage.length {
+                                                                        true ->
+                                                                            blocks? compile_and_inspect_source(
+                                                                                inventory,
+                                                                                @resolved_path[..root_end],
+                                                                                @resolved_path[..name_start],
+                                                                                @resolved_path[..end],
+                                                                                @resolved_path[name_start..end],
+                                                                                @storage[..length],
+                                                                                target,
+                                                                                machine_name,
+                                                                                request,
+                                                                                @mutable slots[0u64]
+                                                                            ),
+                                                                        false -> {
+                                                                            |diagnostics|::report_error("invalid source length", request.verbose);
+                                                                            false
+                                                                        }
+                                                                    };
+                                                                    |pages|::release(move buffer);
+                                                                    ok
+                                                                },
+                                                                |pages|::Result::Failed { kind as _ } -> {
+                                                                    |diagnostics|::report_error("could not read source", request.verbose);
+                                                                    false
+                                                                },
+                                                                |pages|::Result::OutOfMemory -> {
+                                                                    |diagnostics|::report_error("could not allocate source storage", request.verbose);
+                                                                    false
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], request.verbose);
+                                                    false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            |diagnostics|::report_error("could not read --machine argument", request.verbose);
+                            false
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read source path argument", request.verbose);
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine run_source(
+    inventory: @|capture|::Inventory,
+    request: |invocation|::InspectSourceRequest
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let failure_exit: i32 = |inspection_error|::refusal_exit_status(
+        false,
+        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
+    );
+    let raw_size: u64 = size_of::<SourceInspectScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: failed to size inspection workspace");
+            |process_exit|::ProcessExit::exit_process(failure_exit);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch> in |run|::Run::Live<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch> = |run|::Run::initialize_zeroed::<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch>(move extent);
+                    let ok: bool = blocks? inspect_source_in_slots(
+                        inventory,
+                        request,
+                        |run|::Run::as_mut_slice::<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch>(move storage);
                     |vmem|::VirtualMemoryHost::deallocate(move ext);
                     match ok {
                         true -> {},

@@ -22,7 +22,7 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | --- | --- | --- | --- |
 | `build` and bare inputs | [compile](arguments/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
 | `run` | [run](arguments/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
-| `psi inspect` | [inspect](arguments/inspect.omg) | [run_artifact](commands/inspect/inspect.omg) | [Read the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
+| `psi inspect` | [inspect](arguments/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
 | `source` | [source](arguments/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
 | `source analyze` | [analyze](arguments/analyze.omg) | [analyze](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
 | `source complexity` | [complexity](arguments/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
@@ -42,7 +42,7 @@ execute it. To follow a refusal, start at the last decision below.
 
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
-| `psi inspect` and `source analyze` | [Inspect](arguments/inspect.omg) and [analyze](arguments/analyze.omg) accept saved artifacts. A source request can return `Invocation::Unavailable` before the handler runs. | [Inspect](../../source-rust/application/src/commands/inspect/inspect.rs) and [analyze](../../source-rust/application/src/commands/analyze/analyze.rs) |
+| `source analyze` | [Analyze](arguments/analyze.omg) accepts saved artifacts. A source request can return `Invocation::Unavailable` before the handler runs. | [Analyze](../../source-rust/application/src/commands/analyze/analyze.rs) |
 | `source complexity` | [run_complexity](commands/source.omg) validates the target, limits and input files. It stops before lowering. | [Complexity](../../source-rust/application/src/commands/inspect/inspect.rs) |
 | `source rewrite` | [run_rewrite_on_bytes](commands/source.omg) can finish a check with no candidates. Semantic analysis of candidate clauses is still pending. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
 | `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |

@@ -30,6 +30,16 @@ public data ProfileActionKind [copy] {
     case Verify;
 }
 
+public data InspectSourceRequest [copy] {
+    root_arg_index: u64;
+    machine_arg_index: u64;
+    has_target: bool;
+    target_arg_index: u64;
+    has_output: bool;
+    output_arg_index: u64;
+    verbose: bool;
+}
+
 public data RunOptions [copy] {
     // Exclusive process argument range after the guest separator. Neither
     // the executable name nor values consumed by the Build belong here.
@@ -201,6 +211,7 @@ public data Invocation [copy] {
     case InspectHelp;
     case InspectUsage(reason: InspectUsageReason);
     case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
+    case InspectSource(request: InspectSourceRequest);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
     case RunSource(length: u64, options: RunOptions, tests: bool);
