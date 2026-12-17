@@ -824,8 +824,25 @@ machine test_catalog_and_machine_effects(
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(x86, |tp|::ARCH_AARCH64) == |ce|::EFF_ERR_ARCH_MISMATCH);
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
 
-    // Canonical required AArch64 constraint key inventory total (428 + 28 + 72*2 + 992*2 + 2 + 14 = 2600).
-    assert_true(|ce|::canonical_required_constraint_total() == 2600u64);
+    // Canonical required AArch64 constraint key inventory total (429 + 28 + 72*2 + 992*2 + 2 + 14 = 2601).
+    assert_true(|ce|::canonical_required_constraint_total() == 2601u64);
+
+    // PackedConvertF16x8ToF32x8Reg (key 1269): exact 28 bytes, reads [0], writes [1, 2], clobbers x9.
+    let f16x8_decl: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_PACKED_CONVERT_F16X8_F32X8_REG,
+        mac,
+        |ck|::INSN_PACKED_CONVERT_F16X8_F32X8_REG,
+        false,
+        0u16
+    );
+    assert_true(f16x8_decl.err == |ce|::EFF_ERR_NONE && f16x8_decl.constraint_variant == 1269u32);
+    assert_true(f16x8_decl.size.kind == |fe|::SIZE_EXACT && f16x8_decl.size.minimum_bytes == 28u16 && f16x8_decl.size.maximum_bytes == 28u16);
+    assert_true(f16x8_decl.effects.read_count == 1u8 && f16x8_decl.effects.reads[0u64] == 0u16);
+    assert_true(f16x8_decl.effects.write_count == 2u8 && f16x8_decl.effects.writes[0u64] == 1u16 && f16x8_decl.effects.writes[1u64] == 2u16);
+    assert_true(f16x8_decl.effects.clobbers.len == 1u8 && f16x8_decl.effects.clobbers.units[0u64] == 9u16);
+    // Out-of-range semantic tag 77 fails closed with EFF_ERR_TARGET_SEMANTIC_MISMATCH.
+    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(77u16, mac, 0u32, false, 0u16);
+    assert_true(bad_sem.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
     let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };

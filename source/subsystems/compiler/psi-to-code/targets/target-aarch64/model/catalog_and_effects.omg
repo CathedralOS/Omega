@@ -67,6 +67,7 @@ public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 11u8;
 public const CTRL_SUPERVISOR_CALL: u8 = 13u8;
 
 // Canonical AArch64 physical units used by catalog rows and machine effects.
+const UNIT_X9: u16 = 9u16;
 const UNIT_X30: u16 = 30u16;
 const UNIT_Q0_LO: u16 = 33u16;
 const UNIT_Q0_HI: u16 = 34u16;
@@ -207,6 +208,7 @@ public const MSEM_PACKED_MOVEMASK_U8X16_REG: u16 = 72u16;
 public const MSEM_PACKED_COPY_128_REG: u16 = 73u16;
 public const MSEM_PACKED_FMA_F32X4_REG: u16 = 74u16;
 public const MSEM_PACKED_TBL2_U8X16_REG: u16 = 75u16;
+public const MSEM_PACKED_CONVERT_F16X8_F32X8_REG: u16 = 76u16;
 public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 
 // --- Data types ---
@@ -1426,6 +1428,7 @@ public machine aarch64_semantic_size(
                 73u16 -> size_range(0u16, 4u16),
                 74u16 -> size_range(4u16, 12u16),
                 75u16 -> size_range(4u16, 20u16),
+                76u16 -> size_exact(28u16),
                 _ -> size_exact(4u16)
             }
         }
@@ -3090,6 +3093,27 @@ public machine aarch64_semantic_encoded_effects(
                 |fe|::TRAP_NEVER,
                 |fe|::CTRL_FALL_THROUGH
             ),
+        76u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                2u8,
+                1u16,
+                2u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                ul1(UNIT_X9),
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
         _ ->
             make_eff(
                 0u8,
@@ -3156,7 +3180,7 @@ public machine aarch64_machine_effect_declaration(
                 )
             },
         _ -> {
-            transition sem == 0u16 || sem > 75u16 {
+            transition sem == 0u16 || sem > 76u16 {
                 true ->
                     MachineEffectDecl {
                         err: EFF_ERR_TARGET_SEMANTIC_MISMATCH,
