@@ -89,6 +89,8 @@ use {psi_representation_views}/scalars.omg as pc_86;
 use {psi_home_layout}/home_layout.omg as pc_87;
 use {psi_types_structural_queries}/fields.omg as pc_88;
 use {psi_types_values}/places.omg as pc_89;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as pc_91;
+use {psi_verify}/verify.omg as pc_92;
 use {psi_declaration_encoding}/wire.omg as pc_46_u_wire;
 
 public const PSI_CORE_OK: u64 = 0u64;
@@ -339,10 +341,12 @@ public machine validate_psi_core_envelope(
                 |pc_89|::ResolvedSegment { kind: 0u8, a: 0u64, b: 0u64, has_b: false }
             );
             _ = touch_psi_sem_u16(|pc_90|::MAX_ADMITTED_INTEGER_BITS);
+            _ = |pc_91|::standalone_integer_geometry(64u16);
+            _ = |pc_92|::default_host_verify_policy();
             PsiCoreEnvelopeResult {
                 status: PSI_CORE_OK,
                 alignment_valid: true,
-                checked_subpackages: 91u64
+                checked_subpackages: 93u64
             }
         }
     }
@@ -351,5 +355,21 @@ public machine validate_psi_core_envelope(
 public machine psi_core_envelope_ready(
 ) -> bool {
     let res: PsiCoreEnvelopeResult = validate_psi_core_envelope(8u64);
-    res.status == PSI_CORE_OK && res.alignment_valid && res.checked_subpackages == 91u64
+    res.status == PSI_CORE_OK && res.alignment_valid && res.checked_subpackages == 93u64
+}
+
+public machine psi_core_standalone_integer_geometry(
+    bits: u16
+) -> |pc_91|::OptionalGeometry {
+    |pc_91|::standalone_integer_geometry(bits)
+}
+
+public machine psi_core_default_verify_requires_published(
+    contained: bool
+) -> bool {
+    let policy: |pc_92|::PsiVerifyPolicy = match contained {
+        true -> |pc_92|::default_contained_verify_policy(),
+        false -> |pc_92|::default_host_verify_policy()
+    };
+    policy.require_published_v4 && policy.require_portable_scope && policy.require_scalar_closure
 }
