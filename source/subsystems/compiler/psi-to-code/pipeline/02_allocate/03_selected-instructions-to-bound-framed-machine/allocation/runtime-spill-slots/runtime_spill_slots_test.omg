@@ -1,3 +1,4 @@
+use runtime_spill_core.omg as rsc;
 use runtime_spill_slots.omg as sl;
 
 public trait RuntimeSpillSlotsTests {
@@ -484,4 +485,197 @@ public machine test_shared_reload_index_and_same_slot_elision_guards()
     require_ok(!|sl|::can_elide_same_slot_store(false, 6u64, 6u64, 7u64, 10u32, true, @no_closes[..], @load_insts[..], true, @no_events[..], @no_stores[..]));
     let close_at_8: [u32; 1] = [8u32];
     require_ok(|sl|::can_elide_same_slot_store(false, 6u64, 6u64, 7u64, 10u32, true, @close_at_8[..], @load_insts[..], true, @no_events[..], @no_stores[..]));
+}
+
+public machine test_runtime_spill_core_classification_shapes_and_ids()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    // 1. `is_scalar_float_scratch_def`
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_NORMALIZED_FOREIGN_CALL, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, true, true));
+    require_ok(!|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, true, false));
+    require_ok(!|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, false, true));
+    require_ok(!|rsc|::is_scalar_float_scratch_def(|rsc|::INST_OTHER, true, true));
+
+    // 2. `SpillWidth` packed & slot shapes
+    require_ok(!|rsc|::spill_width_is_packed(|rsc|::SPILL_WIDTH_WORD));
+    require_ok(|rsc|::spill_width_is_packed(|rsc|::SPILL_WIDTH_PACKED128));
+    require_ok(|rsc|::spill_width_is_packed(|rsc|::SPILL_WIDTH_PACKED256));
+    require_ok(|rsc|::spill_width_is_packed(|rsc|::SPILL_WIDTH_PACKED512));
+    let w_shape: |rsc|::SpillSlotShape = |rsc|::spill_width_slot_shape(|rsc|::SPILL_WIDTH_WORD);
+    let p128: |rsc|::SpillSlotShape = |rsc|::spill_width_slot_shape(|rsc|::SPILL_WIDTH_PACKED128);
+    let p256: |rsc|::SpillSlotShape = |rsc|::spill_width_slot_shape(|rsc|::SPILL_WIDTH_PACKED256);
+    let p512: |rsc|::SpillSlotShape = |rsc|::spill_width_slot_shape(|rsc|::SPILL_WIDTH_PACKED512);
+    require_ok(w_shape.valid && w_shape.byte_size == 8u32 && w_shape.alignment == 8u16);
+    require_ok(p128.valid && p128.byte_size == 16u32 && p128.alignment == 16u16);
+    require_ok(p256.valid && p256.byte_size == 32u32 && p256.alignment == 16u16);
+    require_ok(p512.valid && p512.byte_size == 64u32 && p512.alignment == 16u16);
+    require_ok(!|rsc|::spill_width_slot_shape(99u8).valid);
+
+    // 3. `resident_whole_value`, `stored_transport_size`, `next_chunk`
+    require_ok(|rsc|::resident_whole_value(true, 7u32, 0u32, |rsc|::TRANSPORT_WHOLE_VALUE, 0u32, 7u32));
+    require_ok(!|rsc|::resident_whole_value(true, 7u32, 8u32, |rsc|::TRANSPORT_WHOLE_VALUE, 0u32, 7u32));
+    require_ok(!|rsc|::resident_whole_value(true, 7u32, 0u32, |rsc|::TRANSPORT_WHOLE_VALUE, 0u32, 8u32));
+
+    let s_desc: |rsc|::StoredTransportSize = |rsc|::stored_transport_size(|rsc|::TRANSPORT_SCALAR_REF_DESCRIPTOR, 0u32);
+    let s_whole: |rsc|::StoredTransportSize = |rsc|::stored_transport_size(|rsc|::TRANSPORT_WHOLE_VALUE, 24u32);
+    require_ok(s_desc.has_size && s_desc.byte_size == 16u32);
+    require_ok(s_whole.has_size && s_whole.byte_size == 24u32);
+    require_ok(!|rsc|::stored_transport_size(|rsc|::TRANSPORT_SCALAR_REF_CANONICAL, 16u32).has_size);
+    require_ok(!|rsc|::stored_transport_size(|rsc|::TRANSPORT_UNUSED, 16u32).has_size);
+
+    require_ok(|rsc|::next_chunk(15u32, 0u32) == 8u8);
+    require_ok(|rsc|::next_chunk(15u32, 8u32) == 4u8);
+    require_ok(|rsc|::next_chunk(15u32, 12u32) == 2u8);
+    require_ok(|rsc|::next_chunk(15u32, 14u32) == 1u8);
+    require_ok(|rsc|::next_chunk(15u32, 15u32) == 0u8);
+
+    // 4. `control_terminator_successors`, `next_instruction_id`, `next_register_id`
+    let c0: |rsc|::ControlSuccessors = |rsc|::control_terminator_successors(|rsc|::TERM_NO_SUCCESSOR, 1u32, 2u32);
+    let c1: |rsc|::ControlSuccessors = |rsc|::control_terminator_successors(|rsc|::TERM_JUMP, 5u32, 6u32);
+    let c2: |rsc|::ControlSuccessors = |rsc|::control_terminator_successors(|rsc|::TERM_COND_BRANCH_LESS, 7u32, 8u32);
+    require_ok(c0.count == 0u8 && c1.count == 1u8 && c1.first_block == 5u32 && c2.count == 2u8 && c2.first_block == 7u32 && c2.second_block == 8u32);
+
+    let ni_empty: |rsc|::NextIdOutcome = |rsc|::next_instruction_id(false, 0u32);
+    let ni_ok: |rsc|::NextIdOutcome = |rsc|::next_instruction_id(true, 41u32);
+    let ni_ovf: |rsc|::NextIdOutcome = |rsc|::next_instruction_id(true, |rsc|::U32_MAX_VAL);
+    require_ok(ni_empty.ok && ni_empty.id == 1u32 && ni_ok.ok && ni_ok.id == 42u32 && !ni_ovf.ok);
+
+    let nr_ok: |rsc|::NextIdOutcome = |rsc|::next_register_id(100u64);
+    let nr_ovf: |rsc|::NextIdOutcome = |rsc|::next_register_id(4294967296u64);
+    require_ok(nr_ok.ok && nr_ok.id == 100u32 && !nr_ovf.ok);
+}
+
+public machine test_runtime_spill_class_fits_word_and_surviving_home_fast_and_fallback()
+    satisfies RuntimeSpillSlotsTests::run
+    crashes? Trap
+{
+    // Two GPR views (bits=64, units {0} and {65}) + one non-allocatable wide view (bits=128) + one allocatable wide view (bits=128).
+    let views: [|rsc|::RegisterViewRow; 4] = [
+        |rsc|::RegisterViewRow {
+            view_id: 1u32,
+            allocatable: true,
+            bits: 64u16,
+            units_start: 0u64,
+            units_len: 1u64,
+            write_units_start: 0u64,
+            write_units_len: 1u64
+        },
+        |rsc|::RegisterViewRow {
+            view_id: 2u32,
+            allocatable: true,
+            bits: 64u16,
+            units_start: 1u64,
+            units_len: 1u64,
+            write_units_start: 1u64,
+            write_units_len: 1u64
+        },
+        |rsc|::RegisterViewRow {
+            view_id: 3u32,
+            allocatable: false,
+            bits: 128u16,
+            units_start: 2u64,
+            units_len: 1u64,
+            write_units_start: 2u64,
+            write_units_len: 0u64
+        },
+        |rsc|::RegisterViewRow {
+            view_id: 4u32,
+            allocatable: true,
+            bits: 128u16,
+            units_start: 2u64,
+            units_len: 1u64,
+            write_units_start: 2u64,
+            write_units_len: 0u64
+        }
+    ];
+    let gpr_class_views: [u32; 3] = [1u32, 2u32, 3u32];
+    let wide_class_views: [u32; 2] = [1u32, 4u32];
+    require_ok(|rsc|::class_fits_word(true, @gpr_class_views[..], @views[..]));
+    require_ok(!|rsc|::class_fits_word(true, @wide_class_views[..], @views[..]));
+    require_ok(!|rsc|::class_fits_word(false, @gpr_class_views[..], @views[..]));
+
+    // Fast path (all units < 128): view 1 uses unit 0 (writes unit 0), view 2 uses unit 65 (writes unit 10).
+    let units_pool: [u32; 3] = [0u32, 65u32, 200u32];
+    let write_pool: [u32; 2] = [0u32, 10u32];
+    let empty_u: [u32; 0] = [];
+    let block_u0: [u32; 1] = [0u32];
+    let block_u0_u65: [u32; 2] = [0u32, 65u32];
+    let res_u10: [u32; 1] = [10u32];
+
+    require_ok(|rsc|::surviving_home_exists(
+        true,
+        @gpr_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..]
+    ));
+    // Blocking unit 0 still leaves view 2 (unit 65) surviving.
+    require_ok(|rsc|::surviving_home_exists(
+        true,
+        @gpr_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @block_u0[..]
+    ));
+    // Blocking both unit 0 and unit 65 leaves no surviving allocatable view (view 3 is non-allocatable).
+    require_ok(!|rsc|::surviving_home_exists(
+        true,
+        @gpr_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @block_u0_u65[..]
+    ));
+    // Reserving write-unit 10 eliminates view 2 while blocking unit 0 eliminates view 1 -> false.
+    require_ok(!|rsc|::surviving_home_exists(
+        true,
+        @gpr_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @res_u10[..],
+        @empty_u[..],
+        @block_u0[..],
+        @empty_u[..]
+    ));
+
+    // Fallback path (unit >= 128 triggers fallback): view 4 uses unit 200.
+    let block_u200: [u32; 1] = [200u32];
+    require_ok(|rsc|::surviving_home_exists(
+        true,
+        @wide_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @block_u200[..]
+    ));
+    let block_u0_u200: [u32; 2] = [0u32, 200u32];
+    require_ok(!|rsc|::surviving_home_exists(
+        true,
+        @wide_class_views[..],
+        @views[..],
+        @units_pool[..],
+        @write_pool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @block_u0_u200[..]
+    ));
 }
