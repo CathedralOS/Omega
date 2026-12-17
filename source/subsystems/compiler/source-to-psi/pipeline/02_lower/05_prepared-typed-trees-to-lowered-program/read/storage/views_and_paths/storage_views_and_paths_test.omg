@@ -1,5 +1,6 @@
 use field_openings_and_views.omg;
 use storage_metadata_and_paths.omg;
+use views_and_paths_entrypoints.omg as ep;
 
 public trait Stage05StorageViewsAndPathsTests {
     machine run()
@@ -782,4 +783,28 @@ public machine test_primitive_carrier_table_min_id_across_rehash()
     verify_carriers_loop(@carriers, 0u64, 30u64);
     let missing: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |storage_metadata_and_paths|::primitive_carrier_get(@carriers, 999u64);
     assert_true(!missing.found);
+}
+
+public machine test_wired_all_views_and_paths_entrypoints()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    // field_openings_and_views.omg through facade
+    let k1: |field_openings_and_views|::FieldOpeningKey = |field_openings_and_views|::FieldOpeningKey {
+        machine_id: 1u64,
+        expression_index: 2u64,
+        expression_generation: 3u64
+    };
+    let k2: |field_openings_and_views|::FieldOpeningKey = |field_openings_and_views|::FieldOpeningKey {
+        machine_id: 1u64,
+        expression_index: 4u64,
+        expression_generation: 3u64
+    };
+    assert_true(|ep|::compare_field_opening_keys(k1, k1) == |field_openings_and_views|::KEY_EQUAL);
+    assert_true(|ep|::compare_field_opening_keys(k1, k2) == |field_openings_and_views|::KEY_LESS);
+
+    // storage_metadata_and_paths.omg through facade
+    let remap: [|storage_metadata_and_paths|::ValueRemapPair; 1] = [|storage_metadata_and_paths|::ValueRemapPair { original: 7u64, replacement: 42u64 }];
+    assert_true(|ep|::remap_scalar_value_leaf(7u64, @remap[..], 1u64) == 42u64);
+    assert_true(|ep|::remap_scalar_value_leaf(9u64, @remap[..], 1u64) == 9u64);
 }

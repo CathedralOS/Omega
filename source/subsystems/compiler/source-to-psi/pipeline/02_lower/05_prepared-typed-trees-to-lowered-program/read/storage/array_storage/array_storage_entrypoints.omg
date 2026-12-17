@@ -1,0 +1,94 @@
+// Package facade wiring all sibling Stage 05 `read/storage/array_storage` modules.
+use argument_types.omg as at;
+use extents.omg as ex;
+
+// argument_types.omg
+
+public machine extent_equal(
+    a: |at|::ArrayExtentDesc,
+    b: |at|::ArrayExtentDesc
+) -> bool {
+    |at|::extent_equal(a, b)
+}
+
+public machine forwarded_extent_matches(
+    caller: u64,
+    callee: u64,
+    actual: |at|::ArrayExtentDesc,
+    expected: |at|::ArrayExtentDesc,
+    req_vals: @[|at|::FormalValueSlot],
+    sup_vals: @[|at|::FormalValueSlot]
+) -> bool {
+    |at|::forwarded_extent_matches(caller, callee, actual, expected, req_vals, sup_vals)
+}
+
+public machine array_argument_storage_matches(
+    records: @[|at|::StorageRecordDesc],
+    fields: @[|at|::RecordFieldDesc],
+    actual: u64,
+    expected: u64,
+    caller: u64,
+    callee: u64,
+    req_vals: @[|at|::FormalValueSlot],
+    sup_vals: @[|at|::FormalValueSlot]
+) -> bool {
+    |at|::array_argument_storage_matches(records, fields, actual, expected, caller, callee, req_vals, sup_vals)
+}
+
+public machine apply_forwarded_array_lengths(
+    rigid: bool,
+    records: @[|at|::StorageRecordDesc],
+    fields: @[|at|::RecordFieldDesc],
+    caller: u64,
+    callee: u64,
+    req_vals: @[|at|::FormalValueSlot],
+    sup_vals: @[|at|::FormalValueSlot],
+    required: @[|at|::ParamTypeSlot],
+    supplied: @mutable [|at|::ParamTypeSlot]
+) -> |at|::ForwardResult {
+    |at|::apply_forwarded_array_lengths(rigid, records, fields, caller, callee, req_vals, sup_vals, required, supplied)
+}
+
+// extents.omg
+
+public machine extent_carrier_valid(
+    is_address: bool,
+    is_unsigned: bool,
+    has_bits: bool,
+    bits: u64
+) -> bool {
+    |ex|::extent_carrier_valid(is_address, is_unsigned, has_bits, bits)
+}
+
+public machine validate_template_extent(
+    is_const_expr: bool,
+    is_int: bool,
+    has_qual: bool,
+    is_address: bool,
+    is_unsigned: bool,
+    has_bits: bool,
+    bits: u64
+) -> u64 {
+    |ex|::validate_template_extent(is_const_expr, is_int, has_qual, is_address, is_unsigned, has_bits, bits)
+}
+
+public machine collect_open_identities(
+    nodes: @[|ex|::ExtentTypeNode],
+    field_refs: @[u64],
+    roots: @[u64],
+    want_kind: u64,
+    work: @mutable [u64],
+    apps: @mutable [u64],
+    out_ids: @mutable [u64]
+) -> u64
+    ensures result <= out_ids.length
+{
+    |ex|::collect_open_identities(nodes, field_refs, roots, want_kind, work, apps, out_ids)
+}
+
+public machine resolve_array_extent(
+    input: |ex|::ExtentResolveInput,
+    open_extents: @[|ex|::OpenExtentEntry]
+) -> |ex|::ExtentResolveResult {
+    |ex|::resolve_array_extent(input, open_extents)
+}

@@ -1,4 +1,5 @@
 use rankings.omg as rk;
+use rankings_and_theorems_entrypoints.omg as ep;
 use theorems.omg as thm;
 
 public trait Stage05RankingsAndTheoremsTests {
@@ -580,4 +581,43 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     mutable hex_buf: [u8; 8];
     let end_pos: u64 = |thm|::encode_carrier_key_hex(@key_bytes[..], @mutable hex_buf[..], 0u64);
     assert_true(end_pos == 4u64 && hex_buf[0u64] == 48u8 && hex_buf[1u64] == 97u8 && hex_buf[2u64] == 102u8 && hex_buf[3u64] == 101u8);
+}
+
+public machine test_wired_all_rankings_and_theorems_entrypoints()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // rankings.omg through facade
+    assert_true(|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 64u64));
+    assert_true(!|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 0u64));
+
+    // theorems.omg through facade
+    let ok_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: false,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: false,
+        has_non_scalar_header: false,
+        has_mutable_param: false,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    let bad_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: true,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: false,
+        has_non_scalar_header: false,
+        has_mutable_param: false,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    assert_true(|ep|::validate_theorem_contract_header(ok_hdr) == |thm|::THM_OK);
+    assert_true(|ep|::validate_theorem_contract_header(bad_hdr) == |thm|::THM_REJECT);
 }

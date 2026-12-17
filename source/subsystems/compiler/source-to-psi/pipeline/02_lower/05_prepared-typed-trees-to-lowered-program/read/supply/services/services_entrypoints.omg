@@ -1,0 +1,172 @@
+// Package facade wiring all sibling Stage 05 `read/supply/services` modules.
+use envelopes.omg as env;
+use policies.omg as pol;
+
+// envelopes.omg
+
+public machine compute_reaches_unranked_cycle(
+    n: u64,
+    is_unranked: @[u8],
+    has_self_loop: @[u8],
+    offsets: @[u64],
+    targets: @[u64],
+    discovery: @mutable [u64],
+    lowlink: @mutable [u64],
+    stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    out_reaches: @mutable [u8]
+)
+    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
+    requires n <= out_reaches.length
+    requires targets.length <= 18446744073709551615u64 - n
+{
+    |env|::compute_reaches_unranked_cycle(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
+}
+
+public machine settle_open_progress(
+    n: u64,
+    is_unranked: @[u8],
+    has_self_loop: @[u8],
+    offsets: @[u64],
+    targets: @[u64],
+    discovery: @mutable [u64],
+    lowlink: @mutable [u64],
+    stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    out_reaches: @mutable [u8]
+)
+    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
+    requires n <= out_reaches.length
+    requires targets.length <= 18446744073709551615u64 - n
+{
+    |env|::settle_open_progress(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
+}
+
+public machine compute_callback_downgrades(
+    n: u64,
+    has_binder_instance: @[u8],
+    authored_terminates: @[u8],
+    edges: @[|env|::CallbackCallEdge],
+    edge_count: u64,
+    first_edge: @mutable [u64],
+    previous: @mutable [u64],
+    pending: @mutable [u64],
+    downgraded: @mutable [u8]
+)
+    requires n <= has_binder_instance.length && n <= authored_terminates.length
+    requires edge_count <= edges.length && edge_count <= previous.length
+    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length
+{
+    |env|::compute_callback_downgrades(n, has_binder_instance, authored_terminates, edges, edge_count, first_edge, previous, pending, downgraded);
+}
+
+public machine propagate_binder_depends_worklist(
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_edges: @[|env|::ForwardedBinderEdge],
+    allowed_masks: @[|env|::BinderAxisMasks],
+    depends: @mutable [|env|::BinderAxisMasks],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= allowed_masks.length
+    requires machine_count <= depends.length
+    requires machine_count <= in_worklist.length
+    requires machine_count <= worklist.length
+{
+    |env|::propagate_binder_depends_worklist(machine_count, reverse_offsets, reverse_edges, allowed_masks, depends, in_worklist, worklist)
+}
+
+public machine propagate_service_envelopes_worklist(
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    policies: @[|env|::EnvelopePolicyRow],
+    rows: @mutable [|env|::ServiceEnvelopeRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= policies.length
+    requires machine_count <= rows.length
+    requires machine_count <= in_worklist.length
+    requires machine_count <= worklist.length
+{
+    |env|::propagate_service_envelopes_worklist(machine_count, reverse_offsets, reverse_callers, policies, rows, in_worklist, worklist)
+}
+
+// policies.omg
+
+public machine axes_all(
+) -> |pol|::KnownAxes {
+    |pol|::axes_all()
+}
+
+public machine axes_of_policy(
+    p: |pol|::PolicyAxes
+) -> |pol|::KnownAxes {
+    |pol|::axes_of_policy(p)
+}
+
+public machine axes_intersect(
+    a: |pol|::KnownAxes,
+    b: |pol|::KnownAxes
+) -> |pol|::KnownAxes {
+    |pol|::axes_intersect(a, b)
+}
+
+public machine axes_with_policy(
+    a: |pol|::KnownAxes,
+    p: |pol|::PolicyAxes
+) -> |pol|::KnownAxes {
+    |pol|::axes_with_policy(a, p)
+}
+
+public machine axes_is_complete(
+    a: |pol|::KnownAxes
+) -> bool {
+    |pol|::axes_is_complete(a)
+}
+
+public machine declared_operational_ceilings(
+    has_suspension: bool,
+    suspension: bool,
+    has_blocking: bool,
+    blocking: bool,
+    relax_suspension: bool,
+    relax_blocking: bool
+) -> |pol|::OperationalCeilingOut {
+    |pol|::declared_operational_ceilings(has_suspension, suspension, has_blocking, blocking, relax_suspension, relax_blocking)
+}
+
+public machine insert_sorted_u64(
+    destination: @mutable [u64],
+    count: u64,
+    value: u64
+) -> |pol|::UnionResult
+    requires count <= destination.length
+    ensures result.count <= destination.length
+{
+    |pol|::insert_sorted_u64(destination, count, value)
+}
+
+public machine union_sorted_u64(
+    destination: @mutable [u64],
+    count: u64,
+    source: @[u64],
+    source_count: u64
+) -> |pol|::UnionResult
+    requires count <= destination.length && source_count <= source.length
+    ensures result.count <= destination.length
+{
+    |pol|::union_sorted_u64(destination, count, source, source_count)
+}

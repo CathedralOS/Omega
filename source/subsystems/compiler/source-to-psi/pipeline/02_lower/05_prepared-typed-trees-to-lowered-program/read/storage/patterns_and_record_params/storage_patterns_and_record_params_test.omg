@@ -1,4 +1,5 @@
 use patterns.omg as pat;
+use patterns_and_record_params_entrypoints.omg as ep;
 use record_parameters.omg as rp;
 
 public trait Stage05StoragePatternsAndRecordParamsTests {
@@ -245,4 +246,33 @@ public machine test_static_record_parameters_and_dedup()
     new_q.target_header_hash = 99u64;
     let n_res: |rp|::ReqLookupResult = |rp|::lookup_or_reuse_requirement_instance(@new_q);
     assert_true(n_res.status == |rp|::rp_ok() && !n_res.reused_by_scope && !n_res.reused_by_header && n_res.machine_id == 88u64);
+}
+
+public machine test_wired_all_patterns_and_record_params_entrypoints()
+    satisfies Stage05StoragePatternsAndRecordParamsTests::run
+    crashes? Trap
+{
+    // patterns.omg through facade
+    let ok_arm: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
+        has_proof_selectors: false,
+        has_destructure_fields: false,
+        has_condition: true,
+        condition_is_bool: true
+    };
+    let bad_arm: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
+        has_proof_selectors: false,
+        has_destructure_fields: false,
+        has_condition: true,
+        condition_is_bool: false
+    };
+    assert_true(|ep|::validate_scalar_domain_arm(@ok_arm) == |pat|::pat_ok());
+    assert_true(|ep|::validate_scalar_domain_arm(@bad_arm) == |pat|::pat_err_non_bool_condition());
+
+    // record_parameters.omg through facade
+    let scopes: [|rp|::ScopeParentNode; 2] = [
+        |rp|::ScopeParentNode { valid: false, parent: 0u64 },
+        |rp|::ScopeParentNode { valid: true, parent: 0u64 }
+    ];
+    assert_true(|ep|::verify_lexical_visibility(@scopes[..], 1u64, 0u64) == |rp|::rp_ok());
+    assert_true(|ep|::verify_lexical_visibility(@scopes[..], 0u64, 1u64) == |rp|::rp_err_lexical_outside());
 }

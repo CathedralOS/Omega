@@ -1,0 +1,47 @@
+// Package facade wiring all sibling Stage 05 `read/storage/patterns_and_record_params` modules.
+use patterns.omg as pat;
+use record_parameters.omg as rp;
+
+// patterns.omg
+
+public machine lower_record_pattern(
+    input: @|pat|::RecordPatternInput
+) -> |pat|::RecordPatternResult {
+    |pat|::lower_record_pattern(input)
+}
+
+public machine validate_record_literal(
+    input: @|pat|::RecordLiteralInput
+) -> |pat|::RecordLiteralResult {
+    |pat|::validate_record_literal(input)
+}
+
+public machine validate_scalar_domain_arm(
+    input: @|pat|::ScalarDomainArmInput
+) -> u64 {
+    |pat|::validate_scalar_domain_arm(input)
+}
+
+// record_parameters.omg
+
+public machine verify_lexical_visibility(
+    nodes: @[|rp|::ScopeParentNode],
+    caller_owner: u64,
+    known_owner: u64
+) -> u64 {
+    |rp|::verify_lexical_visibility(nodes, caller_owner, known_owner)
+}
+
+public machine merge_trait_requirement_members(
+    incoming: @[|rp|::TraitReqEntry],
+    count: u64,
+    has_property_bounds: bool
+) -> |rp|::SchemaMergeResult {
+    |rp|::merge_trait_requirement_members(incoming, count, has_property_bounds)
+}
+
+public machine lookup_or_reuse_requirement_instance(
+    input: @|rp|::ReqLookupInput
+) -> |rp|::ReqLookupResult {
+    |rp|::lookup_or_reuse_requirement_instance(input)
+}

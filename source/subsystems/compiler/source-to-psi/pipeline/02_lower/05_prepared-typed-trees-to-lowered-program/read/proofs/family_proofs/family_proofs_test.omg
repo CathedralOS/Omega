@@ -1,4 +1,5 @@
 use evidence_body.omg as eb;
+use family_proofs_entrypoints.omg as ep;
 use theorems.omg as th;
 
 public data Trap {}
@@ -395,4 +396,26 @@ public machine test_forward_visit_table_inline_and_open_spill()
     assert_true(|th|::forward_visit_leave_active(table, @mutable rows[..], @slots[..], key_twenty));
     assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 999u64) == |th|::FORWARD_ADMIT_ADMITTED);
     assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 999u64) == |th|::FORWARD_ADMIT_ALREADY_VISITED);
+}
+
+public machine test_wired_all_family_proofs_entrypoints()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    // evidence_body.omg through facade
+    let terms: [|eb|::EvidenceTermRow; 1] = [|eb|::EvidenceTermRow { kind: |eb|::TERM_LITERAL, value_tag: 5u64 }];
+    mutable out_eqs: [|eb|::IndexEqualityOut; 2] = [
+        |eb|::IndexEqualityOut { left_tag: 0u64, right_tag: 0u64 },
+        |eb|::IndexEqualityOut { left_tag: 0u64, right_tag: 0u64 }
+    ];
+    let ok_idx: |eb|::SameIndicesResult = |ep|::require_same_indices(10u64, 10u64, @terms[..], @terms[..], @mutable out_eqs[..]);
+    let bad_idx: |eb|::SameIndicesResult = |ep|::require_same_indices(10u64, 20u64, @terms[..], @terms[..], @mutable out_eqs[..]);
+    assert_eq_u64(ok_idx.status, |eb|::STATUS_OK);
+    assert_eq_u64(bad_idx.status, |eb|::STATUS_VIOLATION);
+
+    // theorems.omg through facade
+    let empty_specs: [|th|::FamilyParamSpec; 0] = [];
+    assert_eq_u64(|ep|::validate_family_theorem_signature(true, true, true, 0u64, @empty_specs[..], 1u64, false), |th|::STATUS_OK);
+    assert_eq_u64(|ep|::validate_family_theorem_signature(true, false, true, 0u64, @empty_specs[..], 1u64, false), |th|::STATUS_VIOLATION);
+    assert_eq_u64(|ep|::validate_family_theorem_signature(false, true, true, 0u64, @empty_specs[..], 1u64, false), |th|::STATUS_FOREIGN_IDENTITY);
 }

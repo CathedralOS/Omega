@@ -1,0 +1,116 @@
+// Package facade wiring all sibling Stage 05 `read/storage/views_and_paths` modules.
+use field_openings_and_views.omg as fov;
+use storage_metadata_and_paths.omg as smp;
+
+// field_openings_and_views.omg
+
+public machine compare_field_opening_keys(
+    left_key: |fov|::FieldOpeningKey,
+    right_key: |fov|::FieldOpeningKey
+) -> u64 {
+    |fov|::compare_field_opening_keys(left_key, right_key)
+}
+
+public machine find_field_opening(
+    records: @[|fov|::FieldOpeningRecord],
+    target_key: |fov|::FieldOpeningKey
+) -> |fov|::FieldOpeningLookup {
+    |fov|::find_field_opening(records, target_key)
+}
+
+public machine check_opened_field_type(
+    input: |fov|::FieldOpeningInput,
+    candidate_witnesses: @[|fov|::OpenedWitnessInput],
+    existing_records: @[|fov|::FieldOpeningRecord],
+    existing_witness_pool: @[u64]
+) -> |fov|::FieldOpeningOutcome {
+    |fov|::check_opened_field_type(input, candidate_witnesses, existing_records, existing_witness_pool)
+}
+
+public machine resolve_source_view(
+    input: |fov|::SourceViewInput
+) -> |fov|::SourceViewOutcome {
+    |fov|::resolve_source_view(input)
+}
+
+// storage_metadata_and_paths.omg
+
+public machine validate_calling_storage_substitutions(
+    entries: @[|smp|::CallingSubstitutionEntry],
+    offset: u64,
+    count: u64
+) -> |smp|::SubstitutionCheckResult {
+    |smp|::validate_calling_storage_substitutions(entries, offset, count)
+}
+
+public machine prepare_calling_signature_storage(
+    type_purpose: u64,
+    projections: @[|smp|::CallingProjectionInput],
+    substitutions: @[|smp|::CallingSubstitutionEntry]
+) -> |smp|::CallingSignatureStorageResult {
+    |smp|::prepare_calling_signature_storage(type_purpose, projections, substitutions)
+}
+
+public machine resolve_capture(
+    subjects: @[|smp|::CaptureBinding],
+    target_capture: u64,
+    followed: u64
+) -> |smp|::CaptureResolveResult {
+    |smp|::resolve_capture(subjects, target_capture, followed)
+}
+
+public machine walk_storage_path(
+    nodes: @[|smp|::StorageExpressionNode],
+    subjects: @[|smp|::CaptureBinding],
+    start_expression_index: u64,
+    resolve_captures: bool
+) -> |smp|::StoragePathWalkResult {
+    |smp|::walk_storage_path(nodes, subjects, start_expression_index, resolve_captures)
+}
+
+public machine names_storage(
+    nodes: @[|smp|::StorageExpressionNode],
+    start_expression_index: u64
+) -> bool {
+    |smp|::names_storage(nodes, start_expression_index)
+}
+
+public machine remap_scalar_value_leaf(
+    value_id: u64,
+    remap: @[|smp|::ValueRemapPair],
+    remap_count: u64
+) -> u64
+    requires remap_count <= remap.length
+{
+    |smp|::remap_scalar_value_leaf(value_id, remap, remap_count)
+}
+
+public machine dedup_sorted_memberships(
+    items: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count
+{
+    |smp|::dedup_sorted_memberships(items, count)
+}
+
+public machine primitive_carrier_table_empty(
+) -> |smp|::PrimitiveCarrierTable {
+    |smp|::primitive_carrier_table_empty()
+}
+
+public machine primitive_carrier_record_min(
+    table: @mutable |smp|::PrimitiveCarrierTable,
+    scalar_key: u64,
+    carrier_type_id: u64
+) {
+    |smp|::primitive_carrier_record_min(table, scalar_key, carrier_type_id);
+}
+
+public machine primitive_carrier_get(
+    table: @|smp|::PrimitiveCarrierTable,
+    scalar_key: u64
+) -> |smp|::PrimitiveCarrierLookup {
+    |smp|::primitive_carrier_get(table, scalar_key)
+}
