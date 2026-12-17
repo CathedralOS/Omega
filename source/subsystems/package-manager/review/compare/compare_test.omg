@@ -946,3 +946,179 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     );
     assert_true(lim_res.status == |lim|::CMP_ERR_LIMIT_CONTEXT);
 }
+
+machine init_eighty_digests_step(
+    idx: u64,
+    digests: @mutable [[u8; 32]]
+)
+    requires 80u64 <= digests.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            digests[idx] = make_digest((idx + 1u64) as u8);
+            init_eighty_digests_step(idx + 1u64, digests)
+        }
+    }
+}
+
+machine init_eighty_edges_step(
+    idx: u64,
+    edges: @mutable [|pth|::DependencyEdgeRecord]
+)
+    requires 80u64 <= edges.length && 1u64 <= idx && idx <= 78u64
+    terminates by 78u64 - idx
+{
+    transition idx == 78u64 {
+        true -> {},
+        false -> {
+            // Slot idx+1 holds chain edge idx -> idx+1 (sorted by requester_idx).
+            edges[idx + 1u64] = |pth|::DependencyEdgeRecord {
+                requester_idx: idx as u32,
+                purpose: 0u8,
+                dependency_index: 0u64,
+                alias_len: 1u64,
+                alias: make_digest(0u8),
+                selected_idx: (idx + 1u64) as u32
+            };
+            init_eighty_edges_step(idx + 1u64, edges)
+        }
+    }
+}
+
+public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
+    _bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    // 80 packages (exceeding MAX_GRAPH_PACKAGES=64):
+    // - Package 0 has edges 0 -> 1 and shortcut 0 -> 40
+    // - Chain 1 -> 2 -> ... -> 78
+    // - Package 40 also has shortcut 40 -> 78, so shortest path 0 -> 78 is 2 steps [0->40, 40->78]!
+    // - Package 79 is unreachable.
+    mutable digests: [[u8; 32]; 80];
+    init_eighty_digests_step(0u64, @mutable digests[..]);
+
+    mutable edges: [|pth|::DependencyEdgeRecord; 80];
+    edges[0u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 0u32,
+        purpose: 0u8,
+        dependency_index: 0u64,
+        alias_len: 1u64,
+        alias: make_digest(0u8),
+        selected_idx: 1u32
+    };
+    edges[1u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 0u32,
+        purpose: 0u8,
+        dependency_index: 1u64,
+        alias_len: 2u64,
+        alias: make_digest(0u8),
+        selected_idx: 40u32
+    };
+    init_eighty_edges_step(1u64, @mutable edges[..]);
+    // Insert shortcut 40 -> 78 cleanly by overriding edge 41 (requester 40) to go directly to 78,
+    // leaving 41..77 reachable via 1..40 -> wait: let's override edge 40 (requester 39 -> 40) unchanged,
+    // and set edge 41 (requester 40 -> 78) so 0 -> 40 -> 78 is 2 steps and 0 -> 1 -> ... -> 39 is 39 steps!
+    edges[41u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 40u32,
+        purpose: 1u8,
+        dependency_index: 7u64,
+        alias_len: 3u64,
+        alias: make_digest(0u8),
+        selected_idx: 78u32
+    };
+
+    mutable parents: [|pth|::ParentLink; 80];
+    mutable queue: [u32; 80];
+    mutable budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+
+    let bfs_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget, @mutable parents[..], @mutable queue[..]);
+    assert_true(bfs_status == |lim|::CMP_OK);
+
+    // Shortest path 0 -> 78 must be 2 steps: 0 -> 40 -> 78.
+    mutable steps: [|pth|::DependencyPathStep; 48];
+    let r78: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        80u64,
+        0u64,
+        @parents[..],
+        @digests[..],
+        @edges[0u64..79u64],
+        78u64,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    assert_true(r78.status == |lim|::CMP_OK && r78.step_count == 2u64);
+    assert_true(steps[0u64].requester_digest[0u64] == 1u8 && steps[0u64].target_digest[0u64] == 41u8);
+    assert_true(steps[1u64].requester_digest[0u64] == 41u8 && steps[1u64].target_digest[0u64] == 79u8 && steps[1u64].dependency_index == 7u64);
+
+    // Path 0 -> 39 must be 39 steps along the chain 0 -> 1 -> ... -> 39.
+    let r39: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        80u64,
+        0u64,
+        @parents[..],
+        @digests[..],
+        @edges[0u64..79u64],
+        39u64,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    assert_true(r39.status == |lim|::CMP_OK && r39.step_count == 39u64);
+    assert_true(steps[0u64].requester_digest[0u64] == 1u8 && steps[0u64].target_digest[0u64] == 2u8);
+    assert_true(steps[38u64].requester_digest[0u64] == 39u8 && steps[38u64].target_digest[0u64] == 40u8);
+
+    // Root path is 0 steps.
+    let r0: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        80u64,
+        0u64,
+        @parents[..],
+        @digests[..],
+        @edges[0u64..79u64],
+        0u64,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
+
+    // Negative twin 1: unreachable package 79 fails closed with PATH_ERR_INVALID_SOURCE_PATH.
+    let r79: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        80u64,
+        0u64,
+        @parents[..],
+        @digests[..],
+        @edges[0u64..79u64],
+        79u64,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    assert_true(r79.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+
+    // Negative twin 2: tight step limit fails closed with PATH_ERR_LIMIT_STEPS.
+    mutable tight_step_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
+    tight_step_limits.maximum_dependency_path_steps = 1u64;
+    mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_step_limits);
+    let r_tight: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        80u64,
+        0u64,
+        @parents[..],
+        @digests[..],
+        @edges[0u64..79u64],
+        78u64,
+        @mutable tight_budget,
+        @mutable steps[..]
+    );
+    assert_true(r_tight.status == |pth|::PATH_ERR_LIMIT_STEPS);
+
+    // Negative twin 3: out-of-range selected_idx in edges fails closed with PATH_ERR_INVALID_SOURCE_PATH.
+    edges[41u64].selected_idx = 120u32;
+    mutable budget2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
+    let bad_edge_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable queue[..]);
+    assert_true(bad_edge_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+
+    // Negative twin 4: undersized queue slice fails closed with PATH_ERR_INVALID_SOURCE_PATH.
+    mutable tiny_queue: [u32; 8];
+    let bad_q_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
+    assert_true(bad_q_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+}

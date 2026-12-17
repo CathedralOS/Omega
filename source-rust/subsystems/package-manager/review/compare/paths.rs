@@ -80,7 +80,7 @@ fn first_requester_edge<T>(
 
 pub(super) struct Paths<'a> {
     subject: &'a CanonicalSourceClosureSubject,
-    root: usize,
+    root: u32,
     root_identity: PackageKeyIdentity,
     identities: Vec<PackageKeyIdentity>,
     parents: Vec<ParentLink>,
@@ -102,6 +102,7 @@ impl<'a> Paths<'a> {
                     package: Box::new(root_key.clone()),
                 }
             })?;
+        let root_u32 = root as u32;
         budget.slots::<PackageKeyIdentity>(packages.len())?;
         let mut identities = Vec::new();
         super::limits::reserve(&mut identities, packages.len())?;
@@ -117,7 +118,7 @@ impl<'a> Paths<'a> {
             budget.slots::<u32>(packages.len())?;
             let mut queue = Vec::new();
             super::limits::reserve(&mut queue, packages.len())?;
-            queue.push(root as u32);
+            queue.push(root_u32);
             let mut position = 0;
             while position < queue.len() {
                 let requester_index = queue[position];
@@ -129,14 +130,16 @@ impl<'a> Paths<'a> {
                     .enumerate()
                     .take_while(|(_, edge)| edge.requester() == requester)
                 {
+                    let selected_key = edge.selected().key();
+                    if selected_key == root_key || selected_key == requester {
+                        continue;
+                    }
                     let selected =
-                        lookup_package_index(packages, edge.selected().key(), |package| {
-                            package.key()
-                        })
-                        .ok_or_else(|| Error::InvalidSourcePath {
-                            package: Box::new(edge.selected().key().clone()),
-                        })?;
-                    if selected != root && parents[selected].is_none() {
+                        lookup_package_index(packages, selected_key, |package| package.key())
+                            .ok_or_else(|| Error::InvalidSourcePath {
+                                package: Box::new(selected_key.clone()),
+                            })?;
+                    if parents[selected].is_none() {
                         parents[selected] = ParentLink {
                             requester: requester_index,
                             edge: (first + offset) as u32,
@@ -148,7 +151,7 @@ impl<'a> Paths<'a> {
         }
         Ok(Self {
             subject,
-            root,
+            root: root_u32,
             root_identity,
             identities,
             parents,
@@ -166,6 +169,7 @@ impl<'a> Paths<'a> {
         budget: &mut Budget,
     ) -> Result<PackagePolicyDependencyPath, Error> {
         let packages = self.subject.packages();
+        let root = self.root as usize;
         let mut current = if packages
             .get(start)
             .is_some_and(|package| package.key() == key)
@@ -178,7 +182,7 @@ impl<'a> Paths<'a> {
                 }
             })?
         };
-        if current == self.root {
+        if current == root {
             return Ok(PackagePolicyDependencyPath {
                 root: self.root_identity,
                 steps: Vec::new(),
@@ -186,7 +190,7 @@ impl<'a> Paths<'a> {
         }
         let start = current;
         let mut count = 0;
-        while current != self.root {
+        while current != root {
             count += 1;
             if count > budget.limits.maximum_dependency_path_steps {
                 return Err(Error::LimitExceeded {
@@ -208,7 +212,7 @@ impl<'a> Paths<'a> {
         super::limits::reserve(&mut steps, count)?;
         current = start;
         let mut target_identity = self.identities[start];
-        while current != self.root {
+        while current != root {
             let (requester_index, edge) = self.parent(current, key)?;
             let requester_identity = self.identities[requester_index];
             let mut alias = String::new();
