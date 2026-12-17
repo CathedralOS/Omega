@@ -1003,14 +1003,35 @@ fn compute_flags_live_on_entry(
     flag_units: &[register_model::RegisterUnitId],
 ) -> Vec<bool> {
     let max_id = blocks.iter().map(|b| b.id.0 as usize).max().unwrap_or(0);
-    let mut live_in = vec![false; max_id + 1];
-    let mut transparent = vec![false; max_id + 1];
-    let mut pending = Vec::new();
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); max_id + 1];
+    let slot_count = max_id + 1;
+    let mut live_in = vec![false; slot_count];
+    if flag_units.is_empty() || blocks.is_empty() {
+        return live_in;
+    }
 
+    let mut flag_mask = 0u128;
+    let mut has_high_flag = false;
+    for &unit in flag_units {
+        if unit.0 < 128 {
+            flag_mask |= 1u128 << unit.0;
+        } else {
+            has_high_flag = true;
+        }
+    }
     let touches_flags = |units: &[register_model::RegisterUnitId]| {
-        units.iter().any(|unit| flag_units.contains(unit))
+        units.iter().any(|unit| {
+            if unit.0 < 128 {
+                (flag_mask & (1u128 << unit.0)) != 0
+            } else {
+                has_high_flag && flag_units.contains(unit)
+            }
+        })
     };
+
+    let mut transparent = vec![false; slot_count];
+    let mut pending: Vec<u32> = Vec::new();
+    let mut pred_counts: Vec<u32> = vec![0u32; slot_count];
+    let mut total_edges: usize = 0;
 
     for block in blocks {
         let id = block.id.0 as usize;
@@ -1018,7 +1039,7 @@ fn compute_flags_live_on_entry(
         for inst in &block.instructions {
             if touches_flags(&inst.implicit_uses) {
                 live_in[id] = true;
-                pending.push(id);
+                pending.push(block.id.0);
                 decided = true;
                 break;
             }
@@ -1031,24 +1052,57 @@ fn compute_flags_live_on_entry(
             let term = terminator_instruction(&block.terminator);
             if touches_flags(&term.implicit_uses) {
                 live_in[id] = true;
-                pending.push(id);
+                pending.push(block.id.0);
             } else if !touches_flags(&term.implicit_defs) && !touches_flags(&term.clobbers) {
                 transparent[id] = true;
             }
         }
         for succ in terminator_successors(&block.terminator) {
             let succ_id = succ.block.0 as usize;
-            if succ_id < preds.len() {
-                preds[succ_id].push(id);
+            if succ_id < slot_count {
+                pred_counts[succ_id] += 1;
+                total_edges += 1;
             }
         }
     }
 
-    while let Some(id) = pending.pop() {
-        for &pred in &preds[id] {
+    if pending.is_empty() || total_edges == 0 {
+        return live_in;
+    }
+
+    let mut pred_offsets: Vec<u32> = Vec::with_capacity(slot_count + 1);
+    let mut running: u32 = 0;
+    for &count in &pred_counts {
+        pred_offsets.push(running);
+        running = running
+            .checked_add(count)
+            .expect("predecessor edge count fits in u32");
+    }
+    pred_offsets.push(running);
+
+    let mut pred_cursors = pred_offsets[..slot_count].to_vec();
+    let mut pred_ids: Vec<u32> = vec![0u32; total_edges];
+    for block in blocks {
+        let pred_id = block.id.0;
+        for succ in terminator_successors(&block.terminator) {
+            let succ_id = succ.block.0 as usize;
+            if succ_id < slot_count {
+                let slot = pred_cursors[succ_id] as usize;
+                pred_ids[slot] = pred_id;
+                pred_cursors[succ_id] += 1;
+            }
+        }
+    }
+
+    while let Some(id_u32) = pending.pop() {
+        let id = id_u32 as usize;
+        let start = pred_offsets[id] as usize;
+        let end = pred_offsets[id + 1] as usize;
+        for &pred_u32 in &pred_ids[start..end] {
+            let pred = pred_u32 as usize;
             if transparent[pred] && !live_in[pred] {
                 live_in[pred] = true;
-                pending.push(pred);
+                pending.push(pred_u32);
             }
         }
     }

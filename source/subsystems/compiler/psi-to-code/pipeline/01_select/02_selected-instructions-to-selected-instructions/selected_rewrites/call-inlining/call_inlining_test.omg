@@ -1210,3 +1210,114 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
     require_true(retain_out.deleted_count == 0u64 && retain_out.still_has_xfer);
     require_true(retain_defs[1u64] == 1u64 && retain_defs[2u64] == 1u64 && retain_defs[3u64] == 1u64);
 }
+
+public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Block flag-effect classification: use-before-def, def-before-use, and transparent.
+    let use_first: [|cfg|::FlagInstEffect; 2] = [
+        |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false },
+        |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: true }
+    ];
+    let def_first: [|cfg|::FlagInstEffect; 2] = [
+        |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: true },
+        |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false }
+    ];
+    let noop_insts: [|cfg|::FlagInstEffect; 1] = [|cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: false }];
+    let noop_term: |cfg|::FlagInstEffect = |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: false };
+    let read_term: |cfg|::FlagInstEffect = |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false };
+    require_true(|cfg|::classify_block_flag_effect(@use_first[..], noop_term) == |cfg|::FLAG_EFFECT_USE_BEFORE_DEF);
+    require_true(|cfg|::classify_block_flag_effect(@def_first[..], read_term) == |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER);
+    require_true(|cfg|::classify_block_flag_effect(@noop_insts[..], read_term) == |cfg|::FLAG_EFFECT_USE_BEFORE_DEF);
+    require_true(|cfg|::classify_block_flag_effect(@noop_insts[..], noop_term) == |cfg|::FLAG_EFFECT_TRANSPARENT);
+
+    // 2. Diamond + barrier CFG:
+    //    b0 (transparent) -> b1 (transparent), b2 (def/clobber barrier)
+    //    b1 (transparent) -> b3 (use_before_def)
+    //    b2 (def/clobber) -> b3 (use_before_def)
+    //    b4 (transparent) -> b2 (blocked by b2's def/clobber barrier!)
+    // Expected live_in: b3=true, b1=true, b0=true, b2=false, b4=false.
+    let blocks: [|cfg|::FlagBlockSummary; 5] = [
+        |cfg|::FlagBlockSummary {
+            block_id: 0u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 1u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 2u32,
+            effect: |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 3u32,
+            effect: |cfg|::FLAG_EFFECT_USE_BEFORE_DEF,
+            succ_start: 4u64,
+            succ_len: 0u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 4u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 4u64,
+            succ_len: 1u64
+        }
+    ];
+    let succs: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 2u32];
+    mutable pred_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable pred_cursors: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable pred_ids: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable transparent: [bool; 5] = [false, false, false, false, false];
+    mutable pending: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable live_in: [bool; 5] = [false, false, false, false, false];
+
+    require_true(|cfg|::compute_flags_live_on_entry(
+        @blocks[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_ids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+    require_true(live_in[0u64] && live_in[1u64] && !live_in[2u64] && live_in[3u64] && !live_in[4u64]);
+
+    // 3. Empty-worklist fast path: no block reads flags before defining -> all false without needing pred_ids capacity.
+    mutable no_readers: [|cfg|::FlagBlockSummary; 5] = blocks;
+    no_readers[3u64].effect = |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER;
+    mutable zero_pids: [u32; 0] = [];
+    require_true(|cfg|::compute_flags_live_on_entry(
+        @no_readers[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable zero_pids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+    require_true(!live_in[0u64] && !live_in[1u64] && !live_in[2u64] && !live_in[3u64] && !live_in[4u64]);
+
+    // 4. Negative twin: undersized pred_ids buffer when propagation is needed fails closed.
+    require_true(!|cfg|::compute_flags_live_on_entry(
+        @blocks[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable zero_pids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+}
