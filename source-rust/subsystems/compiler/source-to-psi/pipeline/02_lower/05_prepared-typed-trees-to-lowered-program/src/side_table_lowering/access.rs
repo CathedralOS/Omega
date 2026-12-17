@@ -96,7 +96,9 @@ fn routes(
     context: &SideTableContext<'_>,
     policy: &StaticMachineArgument,
 ) -> Option<Vec<ExpressionHandle>> {
-    let application = policy.application.as_ref()?;
+    let Some(application) = policy.application.as_ref() else {
+        return super::views::is_empty_issuer_plan(context, policy).then(Vec::new);
+    };
     if application.member.is_valid() || !application.lifetime_arguments.is_empty() {
         return None;
     }
@@ -434,6 +436,15 @@ pub(super) fn domain_symbol(
             };
             (symbol != 0 && std::ptr::eq(candidate, definition)).then_some(symbol)
         })
+}
+
+pub(super) fn has_no_issuers(context: &SideTableContext<'_>, domain: DomainInstance) -> bool {
+    let Some(handle) = context.item_for_symbol(domain.declaration.arena_index()) else {
+        return false;
+    };
+    matches!(context.syntax.items.item(handle), Item::Domain(definition)
+        if definition.access_policy.as_deref().is_some_and(|policy|
+            super::views::is_empty_issuer_plan(context, policy)))
 }
 
 /// The admission of a boundary call establishes its routed result. The provider

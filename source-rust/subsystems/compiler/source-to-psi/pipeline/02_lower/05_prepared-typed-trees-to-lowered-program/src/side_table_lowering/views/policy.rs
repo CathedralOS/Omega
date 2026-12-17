@@ -22,7 +22,34 @@ pub(super) fn width(field: &RecordField) -> Option<u8> {
 
 struct Plan<'a, 'ctx>(&'a SideTableContext<'ctx>);
 
+/// A fresh plan with an empty issuer list has no accessor rules. Its values
+/// carry ordinary domain membership, with no route for source establishment.
+pub(in crate::side_table_lowering) fn is_empty_issuer_plan(
+    context: &SideTableContext<'_>,
+    policy: &syntax_trees::expression::StaticMachineArgument,
+) -> bool {
+    let [alias] = policy.path.as_ref() else {
+        return false;
+    };
+    policy.application.is_none() && Plan(context).empty_issuer_plan(alias).is_some()
+}
+
 impl<'ctx> Plan<'_, 'ctx> {
+    fn empty_issuer_plan(&self, alias: &Identifier) -> Option<()> {
+        let (parameter, [result]) = self.body(alias, "AccessPolicy", "")? else {
+            return None;
+        };
+        let [schema, issuance] = self.arguments(self.result(*result)?, ACCESS, "new_plan")? else {
+            return None;
+        };
+        self.borrow(*schema, language_core::ReferenceAccess::Shared, parameter)?;
+        let [routes] = self.fields(*issuance, "Issuance::Only", ["routes"])?;
+        let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
+            return None;
+        };
+        elements.is_empty().then_some(())
+    }
+
     /// The unnamed-slot record case of normalized_schema_report_fingerprint.
     fn schema_fingerprint(
         &self,

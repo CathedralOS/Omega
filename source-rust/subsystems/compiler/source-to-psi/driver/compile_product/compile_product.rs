@@ -1043,6 +1043,13 @@ pub fn compile_product_via_side_tables(
             }
         })
         .collect();
+    // Entry policies capture the callable declarations in their proof scope.
+    // Qualify the machines before taking that snapshot.
+    crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
+        &mut elaboration,
+        &typed.ast,
+        &source.parsed.files,
+    );
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
@@ -1164,12 +1171,6 @@ pub fn compile_product_via_side_tables(
                 refusal.reason, refusal.site, refusal.detail
             ))]
         })?;
-    crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
-        &mut elaboration,
-        &typed.ast,
-        &source.parsed.files,
-    );
-
     // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
     drop(prepared_side_table);
     drop(typed);

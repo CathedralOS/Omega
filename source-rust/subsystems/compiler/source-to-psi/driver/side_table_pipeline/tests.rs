@@ -765,6 +765,24 @@ fn access_policy_contract_refusals() {
 }
 
 #[test]
+fn empty_issuer_plan_refuses_source_establishment() {
+    let root = repo_root();
+    let Err(errors) = publish_sample_entry_with_imports(
+        &root,
+        "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/access/refuse/empty_issuers/main.omg",
+        &root.join("source/library"),
+    ) else {
+        panic!("source established a domain with no issuer")
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("access policy permits no source issuer")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn access_policy_contract_rejects_unadmitted_access_views() {
     let root = repo_root();
     let library = root.join("source/library");

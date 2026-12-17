@@ -1,0 +1,15 @@
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Token {}
+Sealed satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+domain Token::Issued access Sealed;
+
+machine main() -> Token in Issued {
+    Token {} as +Issued
+}
