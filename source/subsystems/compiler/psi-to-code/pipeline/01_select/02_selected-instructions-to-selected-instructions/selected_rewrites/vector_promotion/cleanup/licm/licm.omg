@@ -1080,7 +1080,7 @@ public machine build_licm_dominator_euler_from_idom(
                                         let child_start: u64 = offsets[node];
                                         let child_end: u64 = offsets[node + 1u64];
                                         transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start
-                                                && child_cursor <= 1048576u64 {
+                                                && child_cursor <= 1048576u64 && child_start <= 18446744073709551615u64 - child_cursor {
                                             true -> {
                                                 let child_slot: u64 = child_start + child_cursor;
                                                 transition child_slot < targets.length {

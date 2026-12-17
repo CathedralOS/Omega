@@ -26,16 +26,16 @@ machine put_u16_le(
     crashes? Trap
 {
     match off <= 0xffffffffffffffffu64 - 2u64 {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     match off + 2u64 <= buf.length {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     buf[off] = (val & 0xffu16) as u8;
     buf[off + 1u64] = ((val >> 8u16) & 0xffu16) as u8;
@@ -49,16 +49,16 @@ machine put_u32_le(
     crashes? Trap
 {
     match off <= 0xffffffffffffffffu64 - 4u64 {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     match off + 4u64 <= buf.length {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     buf[off] = (val & 0xffu32) as u8;
     buf[off + 1u64] = ((val >> 8u32) & 0xffu32) as u8;
@@ -77,10 +77,10 @@ machine put_u64_le(
     let hi: u32 = ((val >> 32u64) & 0xffffffffu64) as u32;
     put_u32_le(buf, off, lo);
     match off <= 0xffffffffffffffffu64 - 4u64 {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     put_u32_le(buf, off + 4u64, hi);
 }

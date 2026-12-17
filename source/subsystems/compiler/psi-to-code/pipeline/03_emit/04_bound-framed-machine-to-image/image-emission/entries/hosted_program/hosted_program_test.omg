@@ -26,16 +26,16 @@ machine put_u32_le(
     crashes? Trap
 {
     match off <= 0xffffffffffffffffu64 - 4u64 {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     match off + 4u64 <= buf.length {
+        true -> {},
         false -> {
             crash Trap;
-        },
-        true -> {}
+        }
     };
     buf[off] = (val & 0xffu32) as u8;
     buf[off + 1u64] = ((val >> 8u32) & 0xffu32) as u8;
