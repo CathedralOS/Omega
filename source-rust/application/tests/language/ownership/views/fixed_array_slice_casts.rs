@@ -69,7 +69,7 @@ public machine main() {
     let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("a reference to a fixed array is not a byte view"),
+        report.contains("TypeMismatch") && report.contains("main.omg:2:43"),
         "{report}"
     );
 }
@@ -131,6 +131,55 @@ public machine main() {{
             report.contains("cannot prove operation safety"),
             "{name}: {report}"
         );
+    }
+}
+
+#[test]
+fn dynamic_windows_update_only_the_selected_elements_and_require_exact_length() {
+    let program = "machine write_window(pixels: @mutable [u8], offset: u64)
+requires pixels.length >= 6u64 && offset <= 4u64
+{
+    let lane: @mutable [u8; 2] = @mutable pixels[offset..(offset + 2u64)] as @mutable [u8; 2];
+    lane[1] = 8u8;
+}
+public machine main() crashes? Trap {
+    mutable pixels: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    write_window(@mutable pixels[..], 3u64);
+    transition pixels[0] == 1u8 && pixels[3] == 4u8 && pixels[4] == 8u8 && pixels[5] == 6u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+";
+    let shared = program.replace("@mutable pixels[offset", "@pixels[offset");
+    let different = program
+        .replace("[u8; 2]", "[u16; 2]")
+        .replace("lane[1] = 8u8", "lane[1] = 8u16");
+    for invalid in [shared, different] {
+        let scratch = stage("incompatible-window", &invalid);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(
+            !output.status.success()
+                && report.contains("preserve the view's element type and access"),
+            "{report}"
+        );
+    }
+    for element in ["u8", "u16"] {
+        let typed = program.replace("u8", element);
+        observations::assert_silent_return(|| stage("dynamic-window", &typed), &["build.omg"]);
+        for length in ["1u64", "3u64"] {
+            let wrong = typed
+                .replace("offset + 2u64", &format!("offset + {length}"))
+                .replace("offset <= 4u64", "offset <= 3u64");
+            let scratch = stage("wrong-window-length", &wrong);
+            let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+            assert!(
+                !output.status.success() && report.contains("cannot prove operation safety"),
+                "{element} {length} {report}"
+            );
+        }
     }
 }
 
