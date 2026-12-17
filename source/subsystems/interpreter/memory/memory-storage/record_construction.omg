@@ -1,0 +1,658 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/record/`
+// (`operands.rs`, `byte_fields.rs`, `owned_value.rs`, `structural_array.rs`, `record.rs`, `storage.rs`).
+// Mirrors constructor claim transport & binding, operand affine/claim staging, byte-field
+// constructor preparation, owned-value move staging, structural array & record establishment,
+// packed-scalar slicing, home relocation, and resident-part custody checks.
+
+use byte_sequence_binding.omg as bsb;
+use byte_sequence_ops.omg as bso;
+use structural_storage.omg as sstor;
+
+public const RC_OK: u32 = 0u32;
+public const RC_ERR_MALFORMED: u32 = 1u32;
+public const RC_ERR_CLAIM_TRANSFER_MISMATCH: u32 = 2u32;
+public const RC_ERR_AFFINE_FRONTIER_MISMATCH: u32 = 3u32;
+public const RC_ERR_CONTENT_TRANSFORMATION_MISMATCH: u32 = 4u32;
+public const RC_ERR_UNSUPPORTED_VARIANT: u32 = 5u32;
+
+public const RC_CLAIM_ORIGIN_CONSTRUCTION: u32 = 0u32;
+public const RC_CLAIM_ORIGIN_TRANSFER: u32 = 1u32;
+
+public const RC_ARR_ROUTE_NONE: u32 = 0u32;
+public const RC_ARR_ROUTE_IMMUTABLE_ELEMENTS: u32 = 1u32;
+public const RC_ARR_ROUTE_FIXED_ARRAY: u32 = 2u32;
+
+public data TransportedClaim [copy] {
+    claim_id: u64;
+    seg: |sstor|::SegChain3;
+}
+
+public data ResultClaimSpec [copy] {
+    claim_id: u64;
+    seg: |sstor|::SegChain3;
+    active: bool;
+    already_live: bool;
+}
+
+public data BoundClaimRow [copy] {
+    claim_id: u64;
+    result_slot: u64;
+    seg: |sstor|::SegChain3;
+    multiplicity: u32;
+}
+
+public data ClaimLookupOutcome [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data BindClaimsOutcome [copy] {
+    status: u32;
+    bound_count: u64;
+}
+
+public data StageOperandOutcome [copy] {
+    status: u32;
+    transfers_custody: bool;
+}
+
+public data ConstructorByteFieldSpec [copy] {
+    is_access_child: bool;
+    arg_access: u32;
+    arg_seg_empty: bool;
+    carrier_kind: u32;
+    carrier_access: u32;
+    carrier_capacity: u64;
+    child_is_shared_readable_view: bool;
+    literal_quals_hold: bool;
+    field_byte_predicates_hold: bool;
+    binding_is_immutable: bool;
+    binding_is_representation: bool;
+    child_seg_empty: bool;
+    byte_length: u64;
+    child_shape_matches_carrier: bool;
+    has_live_affine_discard: bool;
+    predicates_imply_field: bool;
+    declared_type_matches_actual: bool;
+    descriptor_transfer_matches: bool;
+    child_projected_empty: bool;
+    mutable_referent_valid: bool;
+    operand_staged_ok: bool;
+    operand_transferred: bool;
+}
+
+public data StageOwnedMoveSpec [copy] {
+    source_access: u32;
+    child_type_matches: bool;
+    has_operation: bool;
+    result_type_matches: bool;
+    moved_owner_carries: bool;
+    has_live_loan: bool;
+    has_claims: bool;
+    frontier_hits_source: bool;
+    multiplicity: u32;
+}
+
+public data ArrayEstablishOutcome [copy] {
+    status: u32;
+    route_kind: u32;
+}
+
+public data PackedSliceOutcome [copy] {
+    status: u32;
+    start: u64;
+    count: u64;
+}
+
+public data RelocateHomeOutcome [copy] {
+    ok: bool;
+    home: |sstor|::RefHome;
+}
+
+public data StageResidentPartSpec [copy] {
+    owner_writes_empty: bool;
+    transfers_custody: bool;
+    all_references_shared: bool;
+    all_required_refs_present: bool;
+    has_provider_descriptors: bool;
+    all_providers_live: bool;
+    has_activation_descriptors: bool;
+    has_activation_host_atoms: bool;
+    all_byte_descriptors_immutable: bool;
+    decoded_cases_agree: bool;
+}
+
+// =========================================================================
+// 1. Constructor Claim Transport & Operand Staging (`operands.rs`)
+// =========================================================================
+
+machine bsearch_transported_claims_step(
+    transported: @[TransportedClaim],
+    target_id: u64,
+    limit_idx: u64,
+    low_idx: u64,
+    span: u64
+) -> ClaimLookupOutcome
+    requires limit_idx <= transported.length && low_idx <= limit_idx && span <= limit_idx - low_idx
+    terminates by span
+{
+    match span == 0u64 {
+        true -> ClaimLookupOutcome { found: false, index: 0u64 },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < limit_idx - low_idx {
+                false -> ClaimLookupOutcome { found: false, index: 0u64 },
+                true -> {
+                    let mid: u64 = low_idx + half;
+                    let cid: u64 = transported[mid].claim_id;
+                    transition {
+                        cid == target_id -> ClaimLookupOutcome { found: true, index: mid },
+                        cid < target_id -> bsearch_transported_claims_step(transported, target_id, limit_idx, mid + 1u64, span_m1 - half),
+                        _ -> bsearch_transported_claims_step(transported, target_id, limit_idx, low_idx, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operands.rs::lookup_transported_claim`: O(1) endpoints + dense-offset probe + O(log N) bsearch.
+public machine lookup_transported_claim(
+    transported: @[TransportedClaim],
+    claim_id: u64
+) -> ClaimLookupOutcome {
+    match transported.length == 0u64 {
+        true -> ClaimLookupOutcome { found: false, index: 0u64 },
+        false -> {
+            let first_id: u64 = transported[0u64].claim_id;
+            transition {
+                claim_id < first_id -> ClaimLookupOutcome { found: false, index: 0u64 },
+                claim_id == first_id -> ClaimLookupOutcome { found: true, index: 0u64 },
+                transported.length == 1u64 -> ClaimLookupOutcome { found: false, index: 0u64 },
+                _ -> {
+                    let last_idx: u64 = transported.length - 1u64;
+                    let last_id: u64 = transported[last_idx].claim_id;
+                    transition {
+                        claim_id > last_id -> ClaimLookupOutcome { found: false, index: 0u64 },
+                        claim_id == last_id -> ClaimLookupOutcome { found: true, index: last_idx },
+                        last_idx <= 1u64 -> ClaimLookupOutcome { found: false, index: 0u64 },
+                        _ -> {
+                            let offset: u64 = claim_id - first_id;
+                            match offset < transported.length && transported[offset].claim_id == claim_id {
+                                true -> ClaimLookupOutcome { found: true, index: offset },
+                                false -> bsearch_transported_claims_step(transported, claim_id, last_idx, 1u64, last_idx - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine claims_strictly_increasing_step(
+    transported: @[TransportedClaim],
+    idx: u64
+) -> bool
+    requires idx <= transported.length
+    terminates by transported.length - idx
+{
+    match transported.length == 0u64 || idx >= transported.length - 1u64 {
+        true -> true,
+        false ->
+            match transported[idx].claim_id < transported[idx + 1u64].claim_id {
+                true -> claims_strictly_increasing_step(transported, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bound_contains_id_step(
+    bound: @[BoundClaimRow],
+    count: u64,
+    claim_id: u64,
+    idx: u64
+) -> bool
+    requires count <= bound.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match bound[idx].claim_id == claim_id {
+                true -> true,
+                false -> bound_contains_id_step(bound, count, claim_id, idx + 1u64)
+            }
+    }
+}
+
+machine bind_claims_loop(
+    result_slot: u64,
+    transported: @[TransportedClaim],
+    consumed: @mutable [bool],
+    result_claims: @[ResultClaimSpec],
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    out_bound: @mutable [BoundClaimRow],
+    idx: u64,
+    remaining_transported: u64,
+    bound_count: u64
+) -> BindClaimsOutcome
+    requires transported.length == consumed.length
+        && idx <= result_claims.length
+        && remaining_transported <= transported.length
+        && bound_count <= out_bound.length
+    terminates by result_claims.length - idx
+{
+    match idx == result_claims.length {
+        true ->
+            match remaining_transported == 0u64 {
+                true -> BindClaimsOutcome { status: RC_OK, bound_count: bound_count },
+                false -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 }
+            },
+        false -> {
+            let spec: ResultClaimSpec = result_claims[idx];
+            let hit: ClaimLookupOutcome = lookup_transported_claim(transported, spec.claim_id);
+            let avail: bool = hit.found && hit.index < consumed.length && !consumed[hit.index];
+            match !spec.active {
+                true ->
+                    match avail || spec.already_live {
+                        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
+                        false ->
+                            bind_claims_loop(
+                                result_slot,
+                                transported,
+                                consumed,
+                                result_claims,
+                                has_nominal_root,
+                                nominal_root_id,
+                                out_bound,
+                                idx + 1u64,
+                                remaining_transported,
+                                bound_count
+                            )
+                    },
+                false -> {
+                    let dup_bound: bool = bound_contains_id_step(out_bound, bound_count, spec.claim_id, 0u64);
+                    match dup_bound || bound_count >= out_bound.length {
+                        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
+                        false ->
+                            match avail && hit.index < transported.length && |sstor|::seg_chain_eq(transported[hit.index].seg, spec.seg) && remaining_transported > 0u64 {
+                                true -> {
+                                    consumed[hit.index] = true;
+                                    out_bound[bound_count] = BoundClaimRow {
+                                        claim_id: spec.claim_id,
+                                        result_slot: result_slot,
+                                        seg: spec.seg,
+                                        multiplicity: |bsb|::BSB_MULT_LINEAR
+                                    };
+                                    bind_claims_loop(
+                                        result_slot,
+                                        transported,
+                                        consumed,
+                                        result_claims,
+                                        has_nominal_root,
+                                        nominal_root_id,
+                                        out_bound,
+                                        idx + 1u64,
+                                        remaining_transported - 1u64,
+                                        bound_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    match !avail && has_nominal_root && nominal_root_id == spec.claim_id {
+                                        true -> {
+                                            out_bound[bound_count] = BoundClaimRow {
+                                                claim_id: spec.claim_id,
+                                                result_slot: result_slot,
+                                                seg: spec.seg,
+                                                multiplicity: |bsb|::BSB_MULT_LINEAR
+                                            };
+                                            bind_claims_loop(
+                                                result_slot,
+                                                transported,
+                                                consumed,
+                                                result_claims,
+                                                has_nominal_root,
+                                                nominal_root_id,
+                                                out_bound,
+                                                idx + 1u64,
+                                                remaining_transported,
+                                                bound_count + 1u64
+                                            )
+                                        },
+                                        false -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operands.rs::bind_constructor_claims`: assumes `transported` is sorted by claim_id
+// and rejects duplicate IDs, Transfer + nominal root, inactive-claim hiding, or unconsumed claims.
+public machine bind_constructor_claims(
+    origin: u32,
+    result_slot: u64,
+    transported: @[TransportedClaim],
+    result_claims: @[ResultClaimSpec],
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    out_bound: @mutable [BoundClaimRow]
+) -> BindClaimsOutcome {
+    let fail: BindClaimsOutcome = BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 };
+    match (origin == RC_CLAIM_ORIGIN_TRANSFER && has_nominal_root) || transported.length > 16u64 || !claims_strictly_increasing_step(transported, 0u64) {
+        true -> fail,
+        false -> {
+            mutable consumed: [bool; 16];
+            bind_claims_loop(
+                result_slot,
+                transported,
+                @mutable consumed[0u64..transported.length],
+                result_claims,
+                has_nominal_root,
+                nominal_root_id,
+                out_bound,
+                0u64,
+                transported.length,
+                0u64
+            )
+        }
+    }
+}
+
+// Mirrors `operands.rs::stage_constructor_operand`.
+public machine admit_stage_constructor_operand(
+    owned_claims_ok: bool,
+    affine_hit: bool,
+    arg_seg_empty: bool,
+    removed_frontier_count: u64,
+    projected_affine_consumed: bool,
+    claimed_hit: bool,
+    prev_consumed_conflicts: bool
+) -> StageOperandOutcome {
+    let affine_ok: bool = !affine_hit || match arg_seg_empty {
+        true -> removed_frontier_count > 0u64,
+        false -> projected_affine_consumed
+    };
+    transition {
+        !owned_claims_ok -> StageOperandOutcome {
+                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
+                transfers_custody: false
+            },
+        !affine_ok -> StageOperandOutcome {
+                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
+                transfers_custody: false
+            },
+        claimed_hit && !affine_hit && prev_consumed_conflicts -> StageOperandOutcome {
+                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
+                transfers_custody: false
+            },
+        !claimed_hit && !affine_hit && !arg_seg_empty -> StageOperandOutcome {
+                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
+                transfers_custody: false
+            },
+        _ -> StageOperandOutcome { status: RC_OK, transfers_custody: affine_hit || claimed_hit }
+    }
+}
+
+// =========================================================================
+// 2. Constructor Byte Fields (`byte_fields.rs`)
+// =========================================================================
+
+// Mirrors `byte_fields.rs::prepare_constructor_byte_field`.
+public machine admit_constructor_byte_field(
+    spec: ConstructorByteFieldSpec
+) -> u32 {
+    let base_ok: bool = spec.is_access_child && spec.arg_access == |bsb|::BSB_ACCESS_OWNED && spec.arg_seg_empty;
+    let is_shared_view: bool = |bso|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
+    let is_bounded_owned: bool = spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_OWNED;
+    let is_borrowed_carrier: bool = spec.carrier_kind == |bso|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_VIEW;
+    match base_ok {
+        false -> RC_ERR_MALFORMED,
+        true -> {
+            transition {
+                is_shared_view ->
+                    match spec.child_is_shared_readable_view && spec.literal_quals_hold && spec.field_byte_predicates_hold && spec.operand_staged_ok {
+                        true -> RC_OK,
+                        false -> RC_ERR_MALFORMED
+                    },
+                is_bounded_owned ->
+                    match spec.binding_is_immutable && spec.child_seg_empty && spec.byte_length <= spec.carrier_capacity && spec.child_shape_matches_carrier
+                            && !spec.has_live_affine_discard && spec.predicates_imply_field {
+                        true -> RC_OK,
+                        false -> RC_ERR_MALFORMED
+                    },
+                is_borrowed_carrier -> {
+                    let bounded_view_len_ok: bool = spec.carrier_kind != |bso|::BSO_CARRIER_BOUNDED_VIEW || spec.byte_length == spec.carrier_capacity;
+                    match spec.declared_type_matches_actual && spec.descriptor_transfer_matches && !spec.binding_is_immutable && !spec.binding_is_representation
+                            && spec.child_projected_empty && spec.predicates_imply_field && spec.mutable_referent_valid && bounded_view_len_ok
+                            && spec.operand_staged_ok && spec.operand_transferred {
+                        true -> RC_OK,
+                        false -> RC_ERR_MALFORMED
+                    }
+                },
+                _ -> RC_ERR_MALFORMED
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. Owned Value Move Staging (`owned_value.rs`)
+// =========================================================================
+
+// Mirrors `owned_value.rs::stage_owned_value_for_move`.
+public machine admit_stage_owned_value_move(
+    spec: StageOwnedMoveSpec
+) -> StageOperandOutcome {
+    let type_ok: bool = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
+    let transfers: bool = spec.has_claims || spec.frontier_hits_source;
+    transition {
+        spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome {
+                status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
+                transfers_custody: false
+            },
+        !type_ok -> StageOperandOutcome { status: RC_ERR_MALFORMED, transfers_custody: false },
+        spec.has_live_loan -> StageOperandOutcome {
+                status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+                transfers_custody: false
+            },
+        spec.multiplicity != |bsb|::BSB_MULT_UNRESTRICTED && !transfers ->
+            StageOperandOutcome {
+                status: RC_ERR_AFFINE_FRONTIER_MISMATCH,
+                transfers_custody: false
+            },
+        _ -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers }
+    }
+}
+
+// =========================================================================
+// 4. Structural Array & Record Establishment (`structural_array.rs`, `record.rs`)
+// =========================================================================
+
+// Mirrors `structural_array.rs::establish_immutable_elements` header checks.
+public machine admit_establish_immutable_elements(
+    result_quals_empty: bool,
+    result_claims_empty: bool,
+    result_establishments_empty: bool,
+    result_in_use: bool,
+    elem_owns_linear_claim: bool,
+    elem_no_code_affine_cleanup: bool,
+    elem_descriptor_cleanup: bool
+) -> u32 {
+    let ok: bool = result_quals_empty && result_claims_empty && result_establishments_empty && !result_in_use && !elem_owns_linear_claim && elem_no_code_affine_cleanup
+        && elem_descriptor_cleanup;
+    match ok {
+        true -> RC_OK,
+        false -> RC_ERR_MALFORMED
+    }
+}
+
+// Mirrors `structural_array.rs::execute_establish_structural_array` routing & header checks.
+public machine admit_establish_structural_array(
+    is_shared_or_unqual_element_view: bool,
+    is_literal_fixed_array: bool,
+    supplied_elements: u64,
+    literal_length: u64,
+    result_quals_empty: bool,
+    has_live_affine_discard: bool,
+    result_is_claimed: bool
+) -> ArrayEstablishOutcome {
+    transition {
+        is_shared_or_unqual_element_view -> ArrayEstablishOutcome { status: RC_OK, route_kind: RC_ARR_ROUTE_IMMUTABLE_ELEMENTS },
+        is_literal_fixed_array && supplied_elements == literal_length && result_quals_empty && !has_live_affine_discard && !result_is_claimed ->
+            ArrayEstablishOutcome { status: RC_OK, route_kind: RC_ARR_ROUTE_FIXED_ARRAY },
+        _ -> ArrayEstablishOutcome { status: RC_ERR_MALFORMED, route_kind: RC_ARR_ROUTE_NONE }
+    }
+}
+
+// Mirrors `record.rs::establish_record` header, scalar field, and owned value argument checks.
+public machine admit_establish_record_header(
+    result_already_live: bool,
+    shape_is_record: bool,
+    supplied_fields: u64,
+    non_erased_declared_fields: u64
+) -> u32 {
+    match !result_already_live && shape_is_record && supplied_fields == non_erased_declared_fields {
+        true -> RC_OK,
+        false -> RC_ERR_MALFORMED
+    }
+}
+
+public machine admit_record_scalar_field(
+    field_id_matches: bool,
+    field_is_erased: bool,
+    exact_scalar_match: bool,
+    callable_widens: bool,
+    repacked_admitted: bool,
+    scalar_belongs_to_type: bool
+) -> u32 {
+    let type_ok: bool = exact_scalar_match || callable_widens || repacked_admitted;
+    match field_id_matches && !field_is_erased && type_ok && scalar_belongs_to_type {
+        true -> RC_OK,
+        false -> RC_ERR_MALFORMED
+    }
+}
+
+public machine should_stage_owned_value_arg(
+    param_access: u32,
+    param_multiplicity: u32,
+    is_composite: bool,
+    is_primitive_scalar: bool,
+    is_bounded_owned_bytes: bool
+) -> bool {
+    param_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && (is_composite || is_primitive_scalar || is_bounded_owned_bytes)
+}
+
+// =========================================================================
+// 5. Constructor Storage Slicing, Relocation, & Resident Custody (`storage.rs`)
+// =========================================================================
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> PackedSliceOutcome {
+    match a <= |bsb|::BSB_U64_MAX - b {
+        true -> PackedSliceOutcome { status: RC_OK, start: a + b, count: 0u64 },
+        false -> PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 }
+    }
+}
+
+// Mirrors `storage.rs:37-52` packed-scalar slice step.
+public machine slice_packed_scalar_step(
+    cur_start: u64,
+    cur_len: u64,
+    index: u64,
+    array_length: u64
+) -> PackedSliceOutcome {
+    let fail: PackedSliceOutcome = PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 };
+    match array_length > 0u64 && index < array_length && cur_len % array_length == 0u64 {
+        false -> fail,
+        true -> {
+            let count: u64 = cur_len / array_length;
+            match count == 0u64 || index <= |bsb|::BSB_U64_MAX / count {
+                false -> fail,
+                true -> {
+                    let rel_start: u64 = index *% count;
+                    match rel_start <= cur_len && count <= cur_len - rel_start {
+                        false -> fail,
+                        true -> {
+                            let added: PackedSliceOutcome = checked_add_u64(cur_start, rel_start);
+                            match added.status == RC_OK {
+                                true -> PackedSliceOutcome { status: RC_OK, start: added.start, count: count },
+                                false -> fail
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relocated_atom_at(
+    dest: |sstor|::SegChain3,
+    home: |sstor|::SegChain3,
+    src_len: u32,
+    pos: u32
+) -> |sstor|::SegAtom
+    requires src_len <= 3u32 && pos <= 2u32
+{
+    match pos < dest.len {
+        true -> |sstor|::seg_atom_at(dest, pos),
+        false -> |sstor|::seg_atom_at(home, src_len + (pos - dest.len))
+    }
+}
+
+// Mirrors `storage.rs::relocate_place` on up-to-3 segment chains.
+public machine relocate_storage_home(
+    source: |sstor|::RefHome,
+    dest: |sstor|::RefHome,
+    home: |sstor|::RefHome
+) -> RelocateHomeOutcome {
+    let fail: RelocateHomeOutcome = RelocateHomeOutcome { ok: false, home: home };
+    match home.opaque_identity == source.opaque_identity && |sstor|::seg_chain_starts_with(home.seg, source.seg) && source.seg.len <= home.seg.len
+            && source.seg.len <= 3u32 && dest.seg.len <= 3u32 {
+        false -> fail,
+        true -> {
+            let suffix_len: u32 = home.seg.len - source.seg.len;
+            match suffix_len <= 3u32 - dest.seg.len {
+                false -> fail,
+                true -> {
+                    let total: u32 = dest.seg.len + suffix_len;
+                    let a0: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 0u32);
+                    let a1: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 1u32);
+                    let a2: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 2u32);
+                    RelocateHomeOutcome {
+                        ok: true,
+                        home: |sstor|::RefHome {
+                            opaque_identity: dest.opaque_identity,
+                            seg: |sstor|::SegChain3 { len: total, s0: a0, s1: a1, s2: a2 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `storage.rs::stage_resident_part` custody and agreement invariants.
+public machine admit_stage_resident_part(
+    spec: StageResidentPartSpec
+) -> u32 {
+    transition {
+        !spec.owner_writes_empty -> RC_ERR_UNSUPPORTED_VARIANT,
+        !spec.transfers_custody && !spec.all_references_shared -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        !spec.all_required_refs_present -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+        spec.has_provider_descriptors && (!spec.transfers_custody || !spec.all_providers_live) -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+        spec.has_activation_descriptors && !spec.transfers_custody -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        spec.has_activation_host_atoms && !spec.transfers_custody -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        !spec.transfers_custody && !spec.all_byte_descriptors_immutable -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
+        !spec.decoded_cases_agree -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+        _ -> RC_OK
+    }
+}

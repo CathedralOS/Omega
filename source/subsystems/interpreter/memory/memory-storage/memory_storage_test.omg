@@ -7,6 +7,7 @@ use byte_sequence_binding.omg as bsb;
 use byte_sequence_ops.omg as bso;
 use element_views_core.omg as evc;
 use element_views_representation.omg as evr;
+use record_construction.omg as rcon;
 use scalar_array_bindings.omg as sab;
 use structural_storage.omg as sstor;
 
@@ -1610,4 +1611,218 @@ public machine test_scalar_array_initialization_and_loans()
         memberships_match: true
     };
     assert_true(|sab|::admit_scalar_array_loan(loan_spec) == |sab|::SAB_OK);
+}
+
+public machine test_record_constructor_claim_binding_and_operands()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let f1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };
+    let f2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 2u64 };
+    let c1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_CASE, val: 1u64 };
+    let c2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_CASE, val: 2u64 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: f1, s1: f1, s2: f1 };
+    let seg_f1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: f1, s1: f1, s2: f1 };
+    let seg_f2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: f2, s1: f1, s2: f1 };
+    let seg_c1f1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: c1, s1: f1, s2: f1 };
+    let seg_c2f2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: c2, s1: f2, s2: f1 };
+
+    // 1. Mirrors `operands.rs::transported_sibling_claims_stay_linear_in_an_affine_result`.
+    let sib_trans: [|rcon|::TransportedClaim; 2] = [
+        |rcon|::TransportedClaim { claim_id: 1u64, seg: seg_f1 },
+        |rcon|::TransportedClaim { claim_id: 2u64, seg: seg_f2 }
+    ];
+    let sib_res: [|rcon|::ResultClaimSpec; 2] = [
+        |rcon|::ResultClaimSpec {
+            claim_id: 1u64,
+            seg: seg_f1,
+            active: true,
+            already_live: false
+        },
+        |rcon|::ResultClaimSpec {
+            claim_id: 2u64,
+            seg: seg_f2,
+            active: true,
+            already_live: false
+        }
+    ];
+    mutable bound: [|rcon|::BoundClaimRow; 4];
+    let sib_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
+        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
+        1u64,
+        @sib_trans[..],
+        @sib_res[..],
+        false,
+        0u64,
+        @mutable bound[..]
+    );
+    assert_true(sib_out.status == |rcon|::RC_OK && sib_out.bound_count == 2u64);
+    assert_true(bound[0u64].multiplicity == |bsb|::BSB_MULT_LINEAR && bound[1u64].multiplicity == |bsb|::BSB_MULT_LINEAR);
+
+    // 2. Mirrors `operands.rs::a_new_root_never_subsumes_transported_children_or_mints_during_transfer`.
+    let root_res: [|rcon|::ResultClaimSpec; 1] = [|rcon|::ResultClaimSpec { claim_id: 3u64, seg: empty_seg, active: true, already_live: false }];
+    let empty_trans: [|rcon|::TransportedClaim; 0] = [];
+    let fresh_out: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
+        |rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION,
+        1u64,
+        @empty_trans[..],
+        @root_res[..],
+        true,
+        3u64,
+        @mutable bound[..]
+    );
+    assert_true(fresh_out.status == |rcon|::RC_OK && fresh_out.bound_count == 1u64);
+    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_TRANSFER, 1u64, @empty_trans[..], @root_res[..], true, 3u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION, 1u64, @sib_trans[..], @root_res[..], true, 3u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 3. Mirrors `operands.rs::inactive_case_bindings_cannot_hide_a_transported_claim`.
+    let case_res: [|rcon|::ResultClaimSpec; 2] = [
+        |rcon|::ResultClaimSpec {
+            claim_id: 1u64,
+            seg: seg_c1f1,
+            active: true,
+            already_live: false
+        },
+        |rcon|::ResultClaimSpec {
+            claim_id: 2u64,
+            seg: seg_c2f2,
+            active: false,
+            already_live: false
+        }
+    ];
+    let one_case_trans: [|rcon|::TransportedClaim; 1] = [|rcon|::TransportedClaim { claim_id: 1u64, seg: seg_c1f1 }];
+    let two_case_trans: [|rcon|::TransportedClaim; 2] = [
+        |rcon|::TransportedClaim { claim_id: 1u64, seg: seg_c1f1 },
+        |rcon|::TransportedClaim { claim_id: 2u64, seg: seg_c2f2 }
+    ];
+    let c_ok: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims(
+        |rcon|::RC_CLAIM_ORIGIN_TRANSFER,
+        1u64,
+        @one_case_trans[..],
+        @case_res[..],
+        false,
+        0u64,
+        @mutable bound[..]
+    );
+    assert_true(c_ok.status == |rcon|::RC_OK && c_ok.bound_count == 1u64);
+    assert_true(|rcon|::bind_constructor_claims(|rcon|::RC_CLAIM_ORIGIN_TRANSFER, 1u64, @two_case_trans[..], @case_res[..], false, 0u64, @mutable bound[..]).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 4. Operand staging custody & conflict rules.
+    let op_ok: |rcon|::StageOperandOutcome = |rcon|::admit_stage_constructor_operand(true, true, true, 1u64, false, false, false);
+    assert_true(op_ok.status == |rcon|::RC_OK && op_ok.transfers_custody);
+    assert_true(|rcon|::admit_stage_constructor_operand(true, false, true, 0u64, false, true, true).status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+    assert_true(|rcon|::admit_stage_constructor_operand(true, false, false, 0u64, false, false, false).status == |rcon|::RC_ERR_AFFINE_FRONTIER_MISMATCH);
+}
+
+public machine test_record_construction_byte_fields_move_and_resident_storage()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. Constructor byte field admission (`byte_fields.rs`).
+    let bf_owned: |rcon|::ConstructorByteFieldSpec = |rcon|::ConstructorByteFieldSpec {
+        is_access_child: true,
+        arg_access: |bsb|::BSB_ACCESS_OWNED,
+        arg_seg_empty: true,
+        carrier_kind: |bso|::BSO_CARRIER_BOUNDED_OWNED,
+        carrier_access: |bsb|::BSB_ACCESS_NONE,
+        carrier_capacity: 16u64,
+        child_is_shared_readable_view: false,
+        literal_quals_hold: false,
+        field_byte_predicates_hold: false,
+        binding_is_immutable: true,
+        binding_is_representation: false,
+        child_seg_empty: true,
+        byte_length: 12u64,
+        child_shape_matches_carrier: true,
+        has_live_affine_discard: false,
+        predicates_imply_field: true,
+        declared_type_matches_actual: false,
+        descriptor_transfer_matches: false,
+        child_projected_empty: true,
+        mutable_referent_valid: false,
+        operand_staged_ok: false,
+        operand_transferred: false
+    };
+    assert_true(|rcon|::admit_constructor_byte_field(bf_owned) == |rcon|::RC_OK);
+
+    // 2. Owned value move staging (`owned_value.rs`).
+    let move_ok: |rcon|::StageOperandOutcome = |rcon|::admit_stage_owned_value_move(|rcon|::StageOwnedMoveSpec {
+        source_access: |bsb|::BSB_ACCESS_OWNED,
+        child_type_matches: true,
+        has_operation: false,
+        result_type_matches: false,
+        moved_owner_carries: false,
+        has_live_loan: false,
+        has_claims: false,
+        frontier_hits_source: true,
+        multiplicity: |bsb|::BSB_MULT_AFFINE
+    });
+    assert_true(move_ok.status == |rcon|::RC_OK && move_ok.transfers_custody);
+    assert_true(|rcon|::admit_stage_owned_value_move(|rcon|::StageOwnedMoveSpec {
+        source_access: |bsb|::BSB_ACCESS_OWNED,
+        child_type_matches: true,
+        has_operation: false,
+        result_type_matches: false,
+        moved_owner_carries: false,
+        has_live_loan: true,
+        has_claims: false,
+        frontier_hits_source: true,
+        multiplicity: |bsb|::BSB_MULT_AFFINE
+    }).status == |rcon|::RC_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+
+    // 3. Structural array, record headers, packed-scalar slice, home relocation, & resident part.
+    assert_true(|rcon|::admit_establish_immutable_elements(true, true, true, false, false, true, true) == |rcon|::RC_OK);
+    let arr_r: |rcon|::ArrayEstablishOutcome = |rcon|::admit_establish_structural_array(false, true, 4u64, 4u64, true, false, false);
+    assert_true(arr_r.status == |rcon|::RC_OK && arr_r.route_kind == |rcon|::RC_ARR_ROUTE_FIXED_ARRAY);
+    assert_true(|rcon|::admit_establish_record_header(false, true, 3u64, 3u64) == |rcon|::RC_OK);
+    assert_true(|rcon|::admit_record_scalar_field(true, false, false, true, false, true) == |rcon|::RC_OK);
+    assert_true(|rcon|::should_stage_owned_value_arg(|bsb|::BSB_ACCESS_OWNED, |bsb|::BSB_MULT_UNRESTRICTED, true, false, false));
+
+    let ps1: |rcon|::PackedSliceOutcome = |rcon|::slice_packed_scalar_step(0u64, 12u64, 2u64, 3u64);
+    assert_true(ps1.status == |rcon|::RC_OK && ps1.start == 8u64 && ps1.count == 4u64);
+    let ps2: |rcon|::PackedSliceOutcome = |rcon|::slice_packed_scalar_step(ps1.start, ps1.count, 1u64, 2u64);
+    assert_true(ps2.status == |rcon|::RC_OK && ps2.start == 10u64 && ps2.count == 2u64);
+
+    let f1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };
+    let f2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 2u64 };
+    let i3: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 3u64 };
+    let src_h: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 5u64,
+        seg: |sstor|::SegChain3 { len: 1u32, s0: f1, s1: f1, s2: f1 }
+    };
+    let dst_h: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 9u64,
+        seg: |sstor|::SegChain3 { len: 1u32, s0: f2, s1: f1, s2: f1 }
+    };
+    let leaf_h: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 5u64,
+        seg: |sstor|::SegChain3 { len: 2u32, s0: f1, s1: i3, s2: f1 }
+    };
+    let rel: |rcon|::RelocateHomeOutcome = |rcon|::relocate_storage_home(src_h, dst_h, leaf_h);
+    assert_true(rel.ok && rel.home.opaque_identity == 9u64 && rel.home.seg.len == 2u32 && rel.home.seg.s0.val == 2u64 && rel.home.seg.s1.val == 3u64);
+
+    assert_true(|rcon|::admit_stage_resident_part(|rcon|::StageResidentPartSpec {
+        owner_writes_empty: true,
+        transfers_custody: true,
+        all_references_shared: false,
+        all_required_refs_present: true,
+        has_provider_descriptors: true,
+        all_providers_live: true,
+        has_activation_descriptors: true,
+        has_activation_host_atoms: true,
+        all_byte_descriptors_immutable: false,
+        decoded_cases_agree: true
+    }) == |rcon|::RC_OK);
+    assert_true(|rcon|::admit_stage_resident_part(|rcon|::StageResidentPartSpec {
+        owner_writes_empty: true,
+        transfers_custody: false,
+        all_references_shared: false,
+        all_required_refs_present: true,
+        has_provider_descriptors: false,
+        all_providers_live: true,
+        has_activation_descriptors: false,
+        has_activation_host_atoms: false,
+        all_byte_descriptors_immutable: true,
+        decoded_cases_agree: true
+    }) == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
 }
