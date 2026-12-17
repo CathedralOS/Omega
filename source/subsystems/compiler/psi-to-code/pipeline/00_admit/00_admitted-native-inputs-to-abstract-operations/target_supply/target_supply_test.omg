@@ -370,3 +370,137 @@ machine test_target_supply_fail_closed_guards()
     assert_true(!|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable oob_pos_index[..], r_a));
     assert_true(row_count == 2u64);
 }
+
+machine test_installation_reach_resolution_and_ceiling()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    // Empty requirements fast path.
+    assert_true(|target_supply_rules|::validate_empty_installation_requirements(0u64) == |target_supply_rules|::INSTALLATION_REACH_ADMIT);
+    assert_true(|target_supply_rules|::validate_empty_installation_requirements(2u64) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_MISSING_CENSUS);
+
+    // Service lookup: O(1) direct hit, O(log N) sparse sorted fallback, and fail-closed on zero/unsorted.
+    let dense_services: [u64; 3] = [1u64, 2u64, 3u64];
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@dense_services[..], 1u64) == 0u64);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@dense_services[..], 3u64) == 2u64);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@dense_services[..], 0u64) == |target_supply_rules|::SERVICE_INDEX_NOT_FOUND);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@dense_services[..], 4u64) == |target_supply_rules|::SERVICE_INDEX_NOT_FOUND);
+
+    let sparse_services: [u64; 3] = [2u64, 5u64, 9u64];
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@sparse_services[..], 2u64) == 0u64);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@sparse_services[..], 5u64) == 1u64);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@sparse_services[..], 9u64) == 2u64);
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@sparse_services[..], 7u64) == |target_supply_rules|::SERVICE_INDEX_NOT_FOUND);
+
+    let unsorted_services: [u64; 2] = [9u64, 2u64];
+    assert_true(|target_supply_rules|::resolve_service_index_fast(@unsorted_services[..], 9u64) == |target_supply_rules|::SERVICE_INDEX_NOT_FOUND);
+
+    // Candidate classification.
+    let reqs: [u64; 3] = [10u64, 20u64, 30u64];
+    let unsorted_reqs: [u64; 2] = [20u64, 10u64];
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(15u64, @reqs[..], true, 100u64, 100u64, true) == |target_supply_rules|::INSTALLATION_REACH_SKIP_UNREQUESTED);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @reqs[..], true, 100u64, 100u64, true) == |target_supply_rules|::INSTALLATION_REACH_ADMIT);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @unsorted_reqs[..], true, 100u64, 100u64, true) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_UNSORTED_INPUT);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @reqs[..], false, 100u64, 100u64, true) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_MISSING_BOUNDARY);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @reqs[..], true, 100u64, 101u64, true) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_IDENTITY_MISMATCH);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @reqs[..], true, 0u64, 0u64, true) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_IDENTITY_MISMATCH);
+    assert_true(|target_supply_rules|::classify_installation_reach_candidate(20u64, @reqs[..], true, 100u64, 100u64, false) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_IDENTITY_MISMATCH);
+
+    // Published service ceiling validation.
+    let ceiling: [u64; 3] = [2u64, 5u64, 9u64];
+    let ok_concrete: [u64; 2] = [9u64, 2u64];
+    let bad_concrete: [u64; 2] = [2u64, 7u64];
+    let zero_concrete: [u64; 1] = [0u64];
+    let empty_concrete: [u64; 0] = [];
+    assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@empty_concrete[..], @ceiling[..]) == |target_supply_rules|::INSTALLATION_REACH_ADMIT);
+    assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@ok_concrete[..], @ceiling[..]) == |target_supply_rules|::INSTALLATION_REACH_ADMIT);
+    assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@bad_concrete[..], @ceiling[..]) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_CEILING_EXCEEDED);
+    assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@zero_concrete[..], @ceiling[..]) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_CEILING_EXCEEDED);
+    assert_true(|target_supply_rules|::validate_installation_reach_ceiling(@ok_concrete[..], @unsorted_services[..]) == |target_supply_rules|::INSTALLATION_REACH_REFUSE_UNSORTED_INPUT);
+}
+
+machine test_incomplete_row_validation_and_diagnostics()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(false, 0u64, true, 1u64, 1u64, true) == |target_supply_rules|::INCOMPLETE_ROW_REFUSE_LOST_PROPOSAL);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 0u64, false, 0u64, 0u64, false) == |target_supply_rules|::INCOMPLETE_ROW_ADMIT_DIRECT_PROPOSAL);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 2u64, true, 1u64, 1u64, true) == |target_supply_rules|::INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_CONTRACT);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 2u64, true, 1u64, 1u64, false) == |target_supply_rules|::INCOMPLETE_ROW_REFUSE_MISSING_PROOF_SCOPE);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 1u64, false, 0u64, 3u64, true) == |target_supply_rules|::INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_MACHINES);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 1u64, false, 0u64, 3u64, false) == |target_supply_rules|::INCOMPLETE_ROW_REFUSE_MISSING_PROOF_SCOPE);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 1u64, false, 1u64, 3u64, true) == |target_supply_rules|::INCOMPLETE_ROW_REFUSE_NO_ENTRY_CONTRACT);
+    assert_true(|target_supply_rules|::classify_incomplete_row_validation(true, 1u64, false, 0u64, 0u64, true) == |target_supply_rules|::INCOMPLETE_ROW_REFUSE_NO_ENTRY_CONTRACT);
+
+    assert_true(|target_supply_rules|::classify_missing_supply_diagnostic(true, true) == |target_supply_rules|::MISSING_DIAG_SOURCE_LABEL);
+    assert_true(|target_supply_rules|::classify_missing_supply_diagnostic(true, false) == |target_supply_rules|::MISSING_DIAG_SOURCE_LABEL);
+    assert_true(|target_supply_rules|::classify_missing_supply_diagnostic(false, true) == |target_supply_rules|::MISSING_DIAG_BOUNDARY_IDENTITY);
+    assert_true(|target_supply_rules|::classify_missing_supply_diagnostic(false, false) == |target_supply_rules|::MISSING_DIAG_ANONYMOUS_BOUNDARY);
+}
+
+machine test_runtime_boundaries_shared_receivers_and_folded_entry()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    // Runtime-handled boundary executions.
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, true, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_OWNED_ACTIVATION, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ZEROED_RUN, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, true, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_RELOCATE, false, false, true, false));
+    assert_true(!|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_ACCESS_RELOCATE, false, false, false, false));
+    assert_true(|target_supply_rules|::is_runtime_handled_boundary_execution(|target_supply_rules|::EXECUTION_KIND_PROVIDER, false, false, false, true));
+
+    // Shared inherited receiver conflict detection (mirrors Rust `shared_inherited_receiver_compares_calling_promises`).
+    let left: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {
+        provider_identity_hash: 10u64,
+        provider_application_hash: 1u64,
+        shared_receiver_app_hash: 99u64,
+        calling_promise_hash: 1u64,
+        calling_commitment_hash: 1u64
+    };
+    let same_provider: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {
+        provider_identity_hash: 10u64,
+        provider_application_hash: 1u64,
+        shared_receiver_app_hash: 99u64,
+        calling_promise_hash: 1u64,
+        calling_commitment_hash: 2u64
+    };
+    let right_same_promise: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {
+        provider_identity_hash: 20u64,
+        provider_application_hash: 1u64,
+        shared_receiver_app_hash: 99u64,
+        calling_promise_hash: 1u64,
+        calling_commitment_hash: 2u64
+    };
+    let right_distinct_promise: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {
+        provider_identity_hash: 20u64,
+        provider_application_hash: 1u64,
+        shared_receiver_app_hash: 99u64,
+        calling_promise_hash: 2u64,
+        calling_commitment_hash: 2u64
+    };
+    let no_shared_receiver: |target_supply_rules|::ProviderReceiverRow = |target_supply_rules|::ProviderReceiverRow {
+        provider_identity_hash: 30u64,
+        provider_application_hash: 1u64,
+        shared_receiver_app_hash: 0u64,
+        calling_promise_hash: 1u64,
+        calling_commitment_hash: 1u64
+    };
+
+    let conflict_pair: [|target_supply_rules|::ProviderReceiverRow; 2] = [left, right_same_promise];
+    assert_true(|target_supply_rules|::check_shared_receiver_conflicts(@conflict_pair[..]) == |target_supply_rules|::SHARED_RECEIVER_REFUSE_CONFLICT);
+
+    let admitted_distinct: [|target_supply_rules|::ProviderReceiverRow; 3] = [left, same_provider, right_distinct_promise];
+    assert_true(|target_supply_rules|::check_shared_receiver_conflicts(@admitted_distinct[..]) == |target_supply_rules|::SHARED_RECEIVER_ADMIT);
+
+    let admitted_unshared: [|target_supply_rules|::ProviderReceiverRow; 2] = [no_shared_receiver, right_same_promise];
+    assert_true(|target_supply_rules|::check_shared_receiver_conflicts(@admitted_unshared[..]) == |target_supply_rules|::SHARED_RECEIVER_ADMIT);
+
+    // Folded entry closure verdicts.
+    assert_true(|target_supply_rules|::classify_folded_entry_closure(false, true, 1u64) == |target_supply_rules|::FOLDED_ENTRY_REFUSE_PROGRAM_MISMATCH);
+    assert_true(|target_supply_rules|::classify_folded_entry_closure(true, false, 1u64) == |target_supply_rules|::FOLDED_ENTRY_REFUSE_MISSING_TARGET);
+    assert_true(|target_supply_rules|::classify_folded_entry_closure(true, true, 0u64) == |target_supply_rules|::FOLDED_ENTRY_NO_DEPENDENCIES);
+    assert_true(|target_supply_rules|::classify_folded_entry_closure(true, true, 3u64) == |target_supply_rules|::FOLDED_ENTRY_CLOSE_AND_REBIND);
+}
