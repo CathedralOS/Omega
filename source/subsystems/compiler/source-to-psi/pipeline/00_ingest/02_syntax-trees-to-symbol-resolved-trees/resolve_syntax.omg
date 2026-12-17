@@ -4114,7 +4114,7 @@ machine enqueue_domain_constraints(
                 };
                 let selected: u32 = match attached != SYMBOL_NONE {
                     true -> attached,
-                    false -> |declarations|::resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved)
+                    false -> |declarations|::domain_constraint(source, tables, constraint.name, owner, scope_symbol, resolved)
                 };
                 // A single closed qualification has one declaration identity.
                 // Never represent a conjunction or an indexed family by its head.
