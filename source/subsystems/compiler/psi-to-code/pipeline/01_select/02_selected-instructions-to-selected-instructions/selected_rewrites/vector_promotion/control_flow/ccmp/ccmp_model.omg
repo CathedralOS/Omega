@@ -277,16 +277,32 @@ public machine ccmp_form_for(
     }
 }
 
+// Mirrors `ccmp.rs::nzcv_live_after` (`#19166`):
+// checks intra-block instructions after `after_idx`, then terminator NZCV
+// reads/writes, and finally cross-block successor NZCV entry liveness
+// (`!flags_dead_into_successors`).
+public machine nzcv_live_after_with_exit(
+    insts: @[InstRec],
+    inst_count: u64,
+    after_idx: u64,
+    term_reads_nzcv: bool,
+    term_writes_nzcv: bool,
+    succ_reads_nzcv: bool
+) -> bool {
+    let exit_reads_nzcv: bool = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
+    transition inst_count > insts.length || after_idx >= inst_count {
+        true -> true,
+        false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, exit_reads_nzcv)
+    }
+}
+
 public machine nzcv_live_after(
     insts: @[InstRec],
     inst_count: u64,
     after_idx: u64,
     term_reads_nzcv: bool
 ) -> bool {
-    transition inst_count > insts.length || after_idx >= inst_count {
-        true -> true,
-        false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, term_reads_nzcv)
-    }
+    nzcv_live_after_with_exit(insts, inst_count, after_idx, term_reads_nzcv, false, false)
 }
 
 machine nzcv_live_loop(

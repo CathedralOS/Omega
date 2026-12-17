@@ -1139,13 +1139,16 @@ machine write_inst_if(
 
 // ---------- Block-Level Fixpoint Driver ----------
 
-// Mirrors `ccmp.rs::fold_select_chains_to_ccmp` (`#19184`):
-// skips blocks carrying `boundary_settlements` so instruction rewriting and
-// compaction cannot shift settlement instruction indices.
-public machine fold_block_ccmp_chains_guarded(
+// Mirrors `ccmp.rs::fold_select_chains_to_ccmp` (`#19166`, `#19184`):
+// skips blocks carrying `boundary_settlements` and preserves NZCV when the
+// terminator reads flags or when a successor reads flags on entry without the
+// terminator overwriting NZCV.
+public machine fold_block_ccmp_chains_with_exit_guards(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
     term_reads_nzcv: bool,
+    term_writes_nzcv: bool,
+    succ_reads_nzcv: bool,
     can_transfer_work: bool,
     block_has_settlement: bool,
     is_multi_def: @[bool],
@@ -1155,13 +1158,14 @@ public machine fold_block_ccmp_chains_guarded(
     metas: @mutable [|cm|::ChainMeta],
     delete_flags: @mutable [bool]
 ) -> BlockFoldResult {
+    let exit_reads_nzcv: bool = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
     transition block_has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false ->
             fixpoint_loop(
                 insts,
                 inst_count,
-                term_reads_nzcv,
+                exit_reads_nzcv,
                 can_transfer_work,
                 is_multi_def,
                 use_counts,
@@ -1175,6 +1179,36 @@ public machine fold_block_ccmp_chains_guarded(
                 inst_count
             )
     }
+}
+
+public machine fold_block_ccmp_chains_guarded(
+    insts: @mutable [|cm|::InstRec],
+    inst_count: u64,
+    term_reads_nzcv: bool,
+    can_transfer_work: bool,
+    block_has_settlement: bool,
+    is_multi_def: @[bool],
+    use_counts: @mutable [u64],
+    const_01: @mutable [u8],
+    bool_chains: @mutable [|cm|::ActiveBoolChain],
+    metas: @mutable [|cm|::ChainMeta],
+    delete_flags: @mutable [bool]
+) -> BlockFoldResult {
+    fold_block_ccmp_chains_with_exit_guards(
+        insts,
+        inst_count,
+        term_reads_nzcv,
+        false,
+        false,
+        can_transfer_work,
+        block_has_settlement,
+        is_multi_def,
+        use_counts,
+        const_01,
+        bool_chains,
+        metas,
+        delete_flags
+    )
 }
 
 public machine fold_block_ccmp_chains(
@@ -1292,7 +1326,8 @@ machine finish_block_fold(
 }
 
 // =========================================================================
-// #19027 Entry-defined origins and full 5-role EdgeRegister use/def counting.
+// #19027 & #19166 Entry-defined origins, BlockParameter deduplication,
+// spill-register references, and full 5-role EdgeRegister use/def counting.
 // Mirrors `ccmp.rs::count_vreg_uses_and_multi_def`.
 // =========================================================================
 
@@ -1306,6 +1341,9 @@ public data CcmpVregOriginMeta [copy] {
     vreg: u64;
     is_entry_defined: bool;
     has_entry_fixed_view: bool;
+    is_block_parameter: bool;
+    has_spill_address_register: bool;
+    spill_address_register: u64;
 }
 
 public data CcmpEdgeRegister [copy] {
@@ -1313,36 +1351,47 @@ public data CcmpEdgeRegister [copy] {
     vreg: u64;
 }
 
-// Counts virtual register uses and multi-def flags across entry-defined origins
-// (`is_entry_defined || has_entry_fixed_view`), instruction operand accesses,
-// and all five successor edge roles (`Argument | Structural | Case` as uses;
-// `Parameter | CaseParameter` as definitions). Unknown edge roles fail closed
-// by bumping both uses and defs.
-public machine count_ccmp_vreg_uses_and_multi_def(
+// Counts virtual register uses and multi-def flags across:
+// - entry-defined origins (`is_entry_defined || has_entry_fixed_view`),
+// - `BlockParameter` origins (deduplicated with `Parameter | CaseParameter` edges),
+// - `SpillAddress`, `LocalStorageSlotId::Spill`, and spill `MemoryAccess` uses,
+// - instruction operand accesses, and
+// - all five successor edge roles (`Argument | Structural | Case` as uses;
+//   `Parameter | CaseParameter` as deduplicated definitions).
+// Unknown edge roles fail closed by bumping both uses and defs.
+// Returns `false` (fail-closed) if any referenced virtual register is out of bounds.
+public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
     vregs: @[CcmpVregOriginMeta],
     insts: @[|cm|::InstRec],
     inst_count: u64,
     edge_regs: @[CcmpEdgeRegister],
+    spill_slot_vregs: @[u64],
+    spill_access_vregs: @[u64],
     use_counts: @mutable [u64],
     def_counts: @mutable [u64],
+    block_param_seen: @mutable [bool],
     is_multi_def: @mutable [bool]
-)
+) -> bool
     requires inst_count <= insts.length
-    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length
+    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length
 {
-    zero_all(use_counts, def_counts, is_multi_def, 0u64);
-    count_entry_origins(vregs, def_counts, 0u64);
-    count_insts(insts, inst_count, use_counts, def_counts, 0u64);
-    count_edges(edge_regs, use_counts, def_counts, 0u64);
+    zero_all(use_counts, def_counts, block_param_seen, is_multi_def, 0u64);
+    let ok0: bool = count_entry_origins(vregs, use_counts, def_counts, block_param_seen, 0u64, true);
+    let ok1: bool = count_spill_vreg_uses(spill_slot_vregs, use_counts, 0u64, ok0);
+    let ok2: bool = count_spill_vreg_uses(spill_access_vregs, use_counts, 0u64, ok1);
+    let ok3: bool = count_insts(insts, inst_count, use_counts, def_counts, 0u64, ok2);
+    let ok4: bool = count_edges(edge_regs, use_counts, def_counts, block_param_seen, 0u64, ok3);
     finalize_multi_def(def_counts, is_multi_def, 0u64);
+    ok4
 
     machine zero_all(
         uses: @mutable [u64],
         defs: @mutable [u64],
+        seen_params: @mutable [bool],
         multi: @mutable [bool],
         pos: u64
     )
-        requires uses.length == defs.length && defs.length == multi.length && pos <= uses.length
+        requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && pos <= uses.length
         terminates by uses.length - pos
     {
         transition pos < uses.length {
@@ -1350,8 +1399,9 @@ public machine count_ccmp_vreg_uses_and_multi_def(
             true -> {
                 uses[pos] = 0u64;
                 defs[pos] = 0u64;
+                seen_params[pos] = false;
                 multi[pos] = false;
-                zero_all(uses, defs, multi, pos + 1u64)
+                zero_all(uses, defs, seen_params, multi, pos + 1u64)
             }
         }
     }
@@ -1359,32 +1409,84 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     machine bump_u64(
         buf: @mutable [u64],
         vreg: u64
-    ) {
+    ) -> bool {
         match vreg < buf.length {
             true -> {
                 buf[vreg] = sat_inc_u64(buf[vreg]);
+                true
             },
-            false -> {}
+            false -> false
+        }
+    }
+
+    machine bump_block_param_def(
+        defs: @mutable [u64],
+        seen_params: @mutable [bool],
+        vreg: u64
+    ) -> bool
+        requires defs.length == seen_params.length
+    {
+        match vreg < defs.length {
+            false -> false,
+            true -> {
+                match seen_params[vreg] {
+                    true -> true,
+                    false -> {
+                        seen_params[vreg] = true;
+                        defs[vreg] = sat_inc_u64(defs[vreg]);
+                        true
+                    }
+                }
+            }
         }
     }
 
     machine count_entry_origins(
         metas: @[CcmpVregOriginMeta],
+        uses: @mutable [u64],
         defs: @mutable [u64],
-        pos: u64
-    )
-        requires pos <= metas.length
+        seen_params: @mutable [bool],
+        pos: u64,
+        all_ok: bool
+    ) -> bool
+        requires defs.length == seen_params.length && pos <= metas.length
         terminates by metas.length - pos
     {
         transition pos < metas.length {
-            false -> {},
+            false -> all_ok,
             true -> {
                 let m: CcmpVregOriginMeta = metas[pos];
-                match m.is_entry_defined || m.has_entry_fixed_view {
+                let def_ok: bool = match m.is_entry_defined || m.has_entry_fixed_view {
                     true -> bump_u64(defs, m.vreg),
-                    false -> {}
+                    false ->
+                        match m.is_block_parameter {
+                            true -> bump_block_param_def(defs, seen_params, m.vreg),
+                            false -> true
+                        }
                 };
-                count_entry_origins(metas, defs, pos + 1u64)
+                let spill_ok: bool = match m.has_spill_address_register {
+                    true -> bump_u64(uses, m.spill_address_register),
+                    false -> true
+                };
+                count_entry_origins(metas, uses, defs, seen_params, pos + 1u64, all_ok && def_ok && spill_ok)
+            }
+        }
+    }
+
+    machine count_spill_vreg_uses(
+        spill_vregs: @[u64],
+        uses: @mutable [u64],
+        pos: u64,
+        all_ok: bool
+    ) -> bool
+        requires pos <= spill_vregs.length
+        terminates by spill_vregs.length - pos
+    {
+        transition pos < spill_vregs.length {
+            false -> all_ok,
+            true -> {
+                let ok: bool = bump_u64(uses, spill_vregs[pos]);
+                count_spill_vreg_uses(spill_vregs, uses, pos + 1u64, all_ok && ok)
             }
         }
     }
@@ -1395,18 +1497,19 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         access: u8,
         uses: @mutable [u64],
         defs: @mutable [u64]
-    ) {
+    ) -> bool {
         match active {
-            false -> {},
+            false -> true,
             true -> {
-                match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
+                let use_ok: bool = match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
                     true -> bump_u64(uses, vreg),
-                    false -> {}
+                    false -> true
                 };
-                match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
+                let def_ok: bool = match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
                     true -> bump_u64(defs, vreg),
-                    false -> {}
+                    false -> true
                 };
+                use_ok && def_ok
             }
         }
     }
@@ -1416,19 +1519,20 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         count: u64,
         uses: @mutable [u64],
         defs: @mutable [u64],
-        pos: u64
-    )
+        pos: u64,
+        all_ok: bool
+    ) -> bool
         requires count <= rows.length && pos <= count
         terminates by count - pos
     {
         transition pos < count {
-            false -> {},
+            false -> all_ok,
             true -> {
                 let r: |cm|::InstRec = rows[pos];
-                count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
-                count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
-                count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
-                count_insts(rows, count, uses, defs, pos + 1u64)
+                let ok0: bool = count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
+                let ok1: bool = count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
+                let ok2: bool = count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
+                count_insts(rows, count, uses, defs, pos + 1u64, all_ok && ok0 && ok1 && ok2)
             }
         }
     }
@@ -1437,29 +1541,32 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         edges: @[CcmpEdgeRegister],
         uses: @mutable [u64],
         defs: @mutable [u64],
-        pos: u64
-    )
-        requires pos <= edges.length
+        seen_params: @mutable [bool],
+        pos: u64,
+        all_ok: bool
+    ) -> bool
+        requires defs.length == seen_params.length && pos <= edges.length
         terminates by edges.length - pos
     {
         transition pos < edges.length {
-            false -> {},
+            false -> all_ok,
             true -> {
                 let e: CcmpEdgeRegister = edges[pos];
                 let is_use: bool = e.role == CCMP_EDGE_ROLE_ARGUMENT || e.role == CCMP_EDGE_ROLE_STRUCTURAL || e.role == CCMP_EDGE_ROLE_CASE;
                 let is_def: bool = e.role == CCMP_EDGE_ROLE_PARAMETER || e.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
-                match is_use {
+                let edge_ok: bool = match is_use {
                     true -> bump_u64(uses, e.vreg),
                     false ->
                         match is_def {
-                            true -> bump_u64(defs, e.vreg),
+                            true -> bump_block_param_def(defs, seen_params, e.vreg),
                             false -> {
-                                bump_u64(uses, e.vreg);
-                                bump_u64(defs, e.vreg);
+                                let u_ok: bool = bump_u64(uses, e.vreg);
+                                let d_ok: bool = bump_u64(defs, e.vreg);
+                                u_ok && d_ok
                             }
                         }
                 };
-                count_edges(edges, uses, defs, pos + 1u64)
+                count_edges(edges, uses, defs, seen_params, pos + 1u64, all_ok && edge_ok)
             }
         }
     }
@@ -1480,4 +1587,32 @@ public machine count_ccmp_vreg_uses_and_multi_def(
             }
         }
     }
+}
+
+public machine count_ccmp_vreg_uses_and_multi_def(
+    vregs: @[CcmpVregOriginMeta],
+    insts: @[|cm|::InstRec],
+    inst_count: u64,
+    edge_regs: @[CcmpEdgeRegister],
+    use_counts: @mutable [u64],
+    def_counts: @mutable [u64],
+    block_param_seen: @mutable [bool],
+    is_multi_def: @mutable [bool]
+) -> bool
+    requires inst_count <= insts.length
+    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length
+{
+    let no_spills: [u64; 0] = [];
+    count_ccmp_vreg_uses_and_multi_def_with_spills(
+        vregs,
+        insts,
+        inst_count,
+        edge_regs,
+        @no_spills[..],
+        @no_spills[..],
+        use_counts,
+        def_counts,
+        block_param_seen,
+        is_multi_def
+    )
 }
