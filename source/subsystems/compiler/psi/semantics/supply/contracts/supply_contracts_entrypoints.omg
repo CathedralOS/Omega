@@ -1,0 +1,110 @@
+// Unified package facade wiring body services, domain issuance routing, and
+// external completion validation into one entrypoint.
+
+use body_services.omg as bs;
+use domain_issuance.omg as di;
+use external_completions.omg as ec;
+
+public machine validate_service_hierarchy(
+    services: @[|bs|::ServiceDeclRow],
+    services_len: u64
+) -> u8
+    requires services_len <= services.length
+{
+    |bs|::validate_service_hierarchy(services, services_len)
+}
+
+public machine validate_service_contract_mask(
+    services: @[|bs|::ServiceDeclRow],
+    services_len: u64,
+    row_mask: u64
+) -> u8
+    requires services_len <= services.length
+{
+    |bs|::validate_service_contract_mask(services, services_len, row_mask)
+}
+
+public machine propagate_body_service_reaches(
+    edges: @[|bs|::CallEdgeRow],
+    edge_count: u64,
+    rows: @mutable [u64],
+    machine_count: u64
+) -> u8
+    requires edge_count <= edges.length && machine_count <= rows.length
+{
+    |bs|::propagate_body_service_reaches(edges, edge_count, rows, machine_count)
+}
+
+public machine issuer_route_authorizes(
+    declaration: |di|::CheckedMachineDeclRow,
+    route: |di|::IssuanceRouteRow,
+    conformances: @[|di|::ConformanceRow],
+    conformance_count: u64,
+    candidates: @[|di|::ProviderCandidateRow],
+    candidate_count: u64
+) -> bool
+    requires conformance_count <= conformances.length
+    requires candidate_count <= candidates.length
+{
+    |di|::issuer_route_authorizes(declaration, route, conformances, conformance_count, candidates, candidate_count)
+}
+
+public machine excludes_machine(
+    machine: |di|::CheckedMachineDeclRow,
+    routes: @[|di|::IssuanceRouteRow],
+    routes_len: u64,
+    confs: @[|di|::ConformanceRow],
+    confs_len: u64,
+    cands: @[|di|::ProviderCandidateRow],
+    cands_len: u64
+) -> bool
+    requires routes_len <= routes.length
+    requires confs_len <= confs.length
+    requires cands_len <= cands.length
+{
+    |di|::excludes_machine(machine, routes, routes_len, confs, confs_len, cands, cands_len)
+}
+
+public machine received_value(
+    formals: @[u32],
+    formals_len: u64,
+    blocks: @[|ec|::ExtBlockRow],
+    blocks_len: u64,
+    block_params: @[u32],
+    edge_args: @[u32],
+    value_id: u32
+) -> |ec|::ReceivedResult
+    requires formals_len <= formals.length
+    requires blocks_len <=
+    blocks.length
+{
+    |ec|::received_value(formals, formals_len, blocks, blocks_len, block_params, edge_args, value_id)
+}
+
+public machine validate_external_completion_machine(
+    has_ext_requirement: bool,
+    expected_kind: u8,
+    has_struct_params: bool,
+    formals: @[u32],
+    formals_len: u64,
+    blocks: @[|ec|::ExtBlockRow],
+    blocks_len: u64,
+    block_params: @[u32],
+    edge_args: @[u32]
+) -> u8
+    requires formals_len <= formals.length
+    requires blocks_len <=
+    blocks.length
+{
+    |ec|::validate_external_completion_machine(
+        has_ext_requirement,
+        expected_kind,
+        has_struct_params,
+        formals,
+        formals_len,
+        blocks,
+        blocks_len,
+        block_params,
+        edge_args
+    )
+}

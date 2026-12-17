@@ -3,6 +3,7 @@
 use opening.omg as op;
 use subjects_requirements.omg as sr;
 use versions.omg as ver;
+use package_opening_entrypoints.omg as ep;
 
 public trait PsiSemanticsPackageOpeningTests {
     machine run()
@@ -240,4 +241,96 @@ public machine package_subjects_and_requirements_rebind_test()
     // Mismatched supplied field rejects rebinding.
     let bad_supplied: [u64; 2] = [100u64, 999u64];
     assert_true(!|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @bad_supplied[..], @mutable used[..]));
+}
+
+public machine test_wired_all_package_opening_entrypoints()
+    satisfies PsiSemanticsPackageOpeningTests::run
+    crashes? Trap
+{
+    // opening: structural_access_covers, validate_package_projection, subject_reference_prefix_matches, validate_opened_invocation_arg
+    assert_true(|ep|::structural_access_covers(|op|::ACCESS_OWNED, |op|::ACCESS_SHARED_BORROW));
+    assert_true(!|ep|::structural_access_covers(|op|::ACCESS_SHARED_BORROW, |op|::ACCESS_OWNED));
+
+    mutable pinp: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
+        op_kind: |op|::PROJ_OP_SCALAR_READ,
+        move_source_is_owned: false,
+        tail_identity_matches: true,
+        same_storage_at_parent: true,
+        result_is_callable_scalar: true,
+        result_is_shared_ref: false,
+        public_uses_witness: false,
+        has_structural_result: false,
+        substitution_admits: true
+    };
+    let pres_ok: |op|::ProjectionCheckResult = |ep|::validate_package_projection(pinp);
+    assert_true(pres_ok.ok);
+    pinp.op_kind = |op|::PROJ_OP_OTHER;
+    let pres_bad: |op|::ProjectionCheckResult = |ep|::validate_package_projection(pinp);
+    assert_true(!pres_bad.ok);
+
+    assert_true(|ep|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, true, false));
+    assert_true(!|ep|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, false, false));
+
+    mutable iarg: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+        formal_nominal_uses_witness: false,
+        formal_is_direct_witness: false,
+        formal_access: |op|::ACCESS_SHARED_BORROW,
+        arg_access: |op|::ACCESS_OWNED,
+        arg_path_empty: true,
+        arg_place_type_matches: true,
+        owner_origin_matches: false,
+        parent_same_storage: true,
+        field_substitution_admits: true,
+        subject_ref_found: false,
+        subject_ref_matches_witness: false,
+        subject_ref_access: |op|::ACCESS_SHARED_BORROW
+    };
+    let ires_ok: |op|::InvocationArgResult = |ep|::validate_opened_invocation_arg(iarg);
+    assert_true(ires_ok.ok);
+    iarg.formal_is_direct_witness = true;
+    let ires_bad: |op|::InvocationArgResult = |ep|::validate_opened_invocation_arg(iarg);
+    assert_true(!ires_bad.ok);
+
+    // subjects_requirements: observations_same_value, observations_related, requirements_same_with_rebind
+    let ob1: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 1u64, pos_id: 2u64, unchanged_with_same_home: true };
+    let ob2: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 1u64, pos_id: 5u64, unchanged_with_same_home: true };
+    let ob3: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 2u64, pos_id: 5u64, unchanged_with_same_home: false };
+    assert_true(|ep|::observations_same_value(ob1, ob2));
+    assert_true(!|ep|::observations_same_value(ob1, ob3));
+    let left_obs: [|sr|::ObservationPoint; 1] = [ob1];
+    let right_obs: [|sr|::ObservationPoint; 1] = [ob2];
+    let bad_obs: [|sr|::ObservationPoint; 1] = [ob3];
+    assert_true(|ep|::observations_related(@left_obs[..], @right_obs[..], false));
+    assert_true(!|ep|::observations_related(@left_obs[..], @bad_obs[..], false));
+
+    let pub_c: [|sr|::ClauseFieldRef; 1] = [|sr|::ClauseFieldRef { root_place: 1u64, first_field_id: 10u64, clause_body_tag: 7u64 }];
+    let act_c: [|sr|::ClauseFieldRef; 1] = [|sr|::ClauseFieldRef { root_place: 1u64, first_field_id: 100u64, clause_body_tag: 7u64 }];
+    let fids: [u64; 1] = [10u64];
+    let sids_ok: [u64; 1] = [100u64];
+    let sids_bad: [u64; 1] = [200u64];
+    mutable used: [bool; 2];
+    assert_true(|ep|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_ok[..], @mutable used[..]));
+    assert_true(!|ep|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_bad[..], @mutable used[..]));
+
+    // versions: same_block_between_preserves_version, preserves_package_witness_op, primitive_output_storage_ok
+    let between_ok: [|ver|::BetweenOpRow; 1] = [|ver|::BetweenOpRow { kind: |ver|::BETWEEN_TRIVIAL_READ_OR_CONST, envelope_pure_sync: true, arity_matches: true, same_opening: true, has_witness_formal: false, all_args_safe: true }];
+    assert_true(|ep|::same_block_between_preserves_version(true, 1u32, 3u32, @between_ok[..]));
+    assert_true(!|ep|::same_block_between_preserves_version(false, 1u32, 3u32, @between_ok[..]));
+
+    mutable wop: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+        is_field_store_op: true,
+        subject_path_static: true,
+        in_package_sites: true,
+        site_is_matching_store: true,
+        is_scalar_field_store: false,
+        dest_matches_subject: false,
+        field_is_ordinary_scalar: false,
+        field_needs_opening: false
+    };
+    assert_true(|ep|::preserves_package_witness_op(wop));
+    wop.site_is_matching_store = false;
+    assert_true(!|ep|::preserves_package_witness_op(wop));
+
+    assert_true(|ep|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_BOOL));
+    assert_true(!|ep|::primitive_output_storage_ok(|ver|::SHAPE_OTHER, |ver|::LEAF_NONE));
 }
