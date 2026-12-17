@@ -1046,16 +1046,32 @@ public machine attached_domain(
 ) -> u32
     terminates by remaining
 {
-    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 && owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+    let local: |rside|::FileAlias = |rside|::FileAlias { scope: resolved.active_module, same_instance: true, .. };
+    attachment(resolved, local, leaf, owner, remaining)
+}
+
+// The file declaring a domain can differ from the file declaring its
+// carrier. Select both coordinates before comparing the leaf spelling.
+machine attachment(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    file: |rside|::FileAlias,
+    leaf: u32,
+    owner: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= resolved.domains.length && leaf != 0 && owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
         false -> |rside|::SYMBOL_NONE,
         true -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
             let domain: u64 = item.symbol as u64;
             let slot: u64 = (owner - 1) as u64;
             transition item.leaf_name == leaf && item.owner_name == resolved.symbol_name[slot] && item.owner_scope == resolved.symbol_parent[slot]
-                    && domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module {
+                    && domain > 0 && domain <= |rside|::MAX_SYMBOLS && resolved.symbol_parent[domain - 1] == file.scope && (file.same_instance
+                    || resolved.symbol_is_public[domain - 1]) {
                 true -> item.symbol,
-                false -> attached_domain(resolved, leaf, owner, remaining - 1)
+                false -> attachment(resolved, file, leaf, owner, remaining - 1)
             }
         }
     }
@@ -1343,6 +1359,61 @@ public machine visible_symbol(
     transition found > 0 && (found as u64) <= |rside|::MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]) {
         true -> found,
         false -> |rside|::SYMBOL_NONE
+    }
+}
+
+// For a nominal carrier, a file prefix selects the declaring module,
+// not a new carrier. The optional middle segment names the same record.
+// Type applications and carrier-generic domains keep their ordinary lookup.
+public machine domain_constraint(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    owner: u32,
+    scope: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = name.path.start.arena_index as u64;
+    let count: u64 = name.path.count as u64;
+    let last: u64 = (at -| 1) +| (count -| 1);
+    let carrier: u32 = match owner != 0 && owner <= resolved.symbol_count && (owner as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            let slot: u64 = (owner - 1) as u64;
+            match resolved.symbol_kind[slot] == |rside|::KIND_DATA {
+                true -> resolved.symbol_name[slot],
+                false -> 0
+            }
+        },
+        false -> 0
+    };
+    transition {
+        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || carrier == 0 ->
+            resolve_static_name(source, tables, name, scope, |rside|::NS_DOMAIN, resolved),
+        at == 0 || at > tables.type_references.names.length || count == 0 || count > 2 || last >= tables.type_references.used || last >= tables.type_references.names.length -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |rside|::SYMBOL_NONE
+        },
+        _ -> {
+            let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
+            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+            let site: |ids|::Identifier = tables.type_references.names[last];
+            let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, site, false, resolved);
+            let selected: u32 = match {
+                file.scope == 0 || alias == 0 || leaf == 0 -> |rside|::SYMBOL_NONE,
+                count == 2 && identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], false, resolved) != carrier ->
+                    |rside|::SYMBOL_NONE,
+                _ -> attachment(resolved, file, leaf, owner, resolved.domain_count)
+            };
+            let result: u32 = match selected == 0 && count == 1 {
+                true -> imported_domain(source, tables, name, resolved),
+                false -> selected
+            };
+            match result == 0 {
+                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, site.source_span.span.start, site.source_span.span.end, 0, 0),
+                false -> {}
+            };
+            result
+        }
     }
 }
 

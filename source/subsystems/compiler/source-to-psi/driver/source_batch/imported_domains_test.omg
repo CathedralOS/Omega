@@ -40,7 +40,7 @@ machine check_domain(
     bytes: @[u8],
     split: u64,
     refusal_at: u64,
-    imported: bool
+    owner_file: u8
 )
     crashes? Trap
 {
@@ -86,11 +86,12 @@ machine check_domain(
     match refusal_at == 0 {
         true -> {
             check(result in |resolve_batch|::ModuleResult::Complete);
-            let owner: u32 = match imported {
-                true -> bindings[0].module_scope,
-                false -> first.module_scope
+            let owner: u32 = match owner_file {
+                1 -> bindings[0].module_scope,
+                2 -> bindings[1].module_scope,
+                _ -> first.module_scope
             };
-            check(owner != 0 && owner != bindings[1].module_scope);
+            check(owner != 0 && bindings[0].module_scope != bindings[1].module_scope);
             check(symbols.domain_count == 1 && symbols.domains[0].owner_scope == owner);
         },
         false ->
@@ -113,31 +114,61 @@ public machine test_unqualified_domains_require_their_selected_carrier()
         "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |left|::Device in Live) reaches none; }public data Device {}public data Device {}",
         168,
         0,
-        true
+        1
     );
     check_domain(
         "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |also|::Device in Live) reaches none; }public data Device {}public data Device {}",
         168,
         147,
-        true
+        1
     );
     check_domain(
         "use left.omg as left; use also.omg as also; public data Device {} public domain |left|::Device::Live; public boundary trait Ops { machine read(device: Device in Live) reaches none; }public data Device {}public data Device {}",
         182,
         161,
-        false
+        0
     );
     check_domain(
         "use left.omg as left; use also.omg as also; public data Device {} public domain Device::Live; public boundary trait Ops { machine read(device: Device in Live) reaches none; }public data Device {}public data Device {}",
         174,
         0,
-        false
+        0
     );
     // The carrier's file cannot implicitly supply a foreign domain.
     check_domain(
         "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
         132,
         111,
-        true
+        1
+    );
+}
+
+public machine test_qualified_attachment_checks_the_carrier_file()
+    satisfies ImportedDomainTests::run
+    crashes? Trap
+{
+    check_domain(
+        "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in |also|::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
+        140,
+        0,
+        2
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |left|::Device in |also|::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
+        140,
+        119,
+        2
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in |also|::Device::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
+        148,
+        0,
+        2
+    );
+    check_domain(
+        "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |left|::Device in |also|::Device::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
+        148,
+        127,
+        2
     );
 }
