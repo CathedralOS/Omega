@@ -8,6 +8,7 @@ use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;
 use wasm/clock_and_wasm_host.omg as clk;
 use wasm/topology_and_wasm_intrinsics.omg as topo;
+use wasm/wasi_filesystem_and_preview1.omg as wp1;
 use wasm/wasi_preview2_codecs.omg as wp2;
 
 public trait InterpreterHostImportsExtraTests {
@@ -2024,4 +2025,60 @@ public machine test_wasi_preview2_op_selection_and_return_codecs()
     require_true(buf8[0u64] == 1u8 && buf8[4u64] == 3u8);
     |wp2|::encode_preview2_list_pair_u32(256u32, 2u32, @mutable buf8[..]);
     require_true(buf8[1u64] == 1u8 && buf8[4u64] == 2u8);
+}
+
+public machine test_wasi_preview1_and_wasm_host_normalization()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. WasmImportAdapter admission & synchronization classification (mirrors wasm/mod.rs unit test).
+    let p1_read: |wp1|::WasmImportAdmitResult = |wp1|::admit_wasm_import_locator(true, true, "wasi_snapshot_preview1", "fd_read");
+    require_true(p1_read.matched && p1_read.import_kind == |wp1|::WASM_IMPORT_KIND_WASI_P1 && p1_read.op == |wp1|::WASI_P1_OP_FD_READ && p1_read.synchronization == |wp1|::WASM_SYNC_DESCRIPTOR);
+    let p2_read: |wp1|::WasmImportAdmitResult = |wp1|::admit_wasm_import_locator(true, true, "wasi:io/streams@0.2.0", "[method]input-stream.blocking-read");
+    require_true(p2_read.matched && p2_read.import_kind == |wp1|::WASM_IMPORT_KIND_WASI_P2 && p2_read.synchronization == |wp1|::WASM_SYNC_DESCRIPTOR);
+    let p1_args: |wp1|::WasmImportAdmitResult = |wp1|::admit_wasm_import_locator(true, true, "wasi_snapshot_preview1", "args_get");
+    require_true(p1_args.matched && p1_args.synchronization == |wp1|::WASM_SYNC_LOCAL);
+    let p2_block: |wp1|::WasmImportAdmitResult = |wp1|::admit_wasm_import_locator(true, true, "wasi:io/poll@0.2.0", "[method]pollable.block");
+    require_true(p2_block.matched && p2_block.synchronization == |wp1|::WASM_SYNC_TIMER);
+    require_true(!|wp1|::admit_wasm_import_locator(false, true, "wasi_snapshot_preview1", "fd_read").matched);
+
+    // 2. Containment check (output limits + charged alloc + contained/absent clock + no host_directory).
+    require_true(|wp1|::wasm_import_serves_contained_execution(true, true, true, true, false));
+    require_true(!|wp1|::wasm_import_serves_contained_execution(true, true, true, true, true));
+    require_true(!|wp1|::wasm_import_serves_contained_execution(false, true, false, false, false));
+
+    // 3. Relative path normalization (mirrors normalize_rel_path_collapses_dots_and_refuses_escapes).
+    mutable norm_buf: [u8; 32];
+    let n_empty: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("", @mutable norm_buf[..]);
+    require_true(n_empty.errno == |wp1|::WASI_P1_ESUCCESS && n_empty.length == 1u64 && norm_buf[0u64] == 47u8);
+    let n_dot: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./", @mutable norm_buf[..]);
+    require_true(n_dot.errno == |wp1|::WASI_P1_ESUCCESS && n_dot.length == 1u64 && norm_buf[0u64] == 47u8);
+    let n_collapse: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path("./a/b/../c", @mutable norm_buf[..]);
+    // "/a/c" = [47, 97, 47, 99]
+    require_true(n_collapse.errno == |wp1|::WASI_P1_ESUCCESS && n_collapse.length == 4u64 && norm_buf[0u64] == 47u8 && norm_buf[1u64] == 97u8
+        && norm_buf[2u64] == 47u8 && norm_buf[3u64] == 99u8);
+    require_true(|wp1|::normalize_wasi_rel_path("../escape", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("/abs", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+    require_true(|wp1|::normalize_wasi_rel_path("a:b", @mutable norm_buf[..]).errno == |wp1|::WASI_P1_EACCES);
+
+    // 4. path_open rights, poll_oneoff wait & event encoding, handle slots, and io_error mapping.
+    let rights: |wp1|::WasiP1OpenRights = |wp1|::decode_wasi_p1_path_open_rights(66u64, 1u16);
+    require_true(rights.read && rights.write && rights.append);
+    require_true(|wp1|::compute_wasi_p1_poll_wait_ns(true, 500u64, 1u32, 300u64, 900u64) == 200u64);
+    require_true(|wp1|::compute_wasi_p1_poll_wait_ns(true, 500u64, 0u32, 300u64, 900u64) == 0u64);
+    require_true(|wp1|::compute_wasi_p1_poll_wait_ns(false, 500u64, 1u32, 300u64, 900u64) == 500u64);
+
+    let ud: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    mutable ev: [u8; 32];
+    |wp1|::encode_wasi_p1_poll_event(@ud[..], 0u8, @mutable ev[..]);
+    require_true(ev[0u64] == 1u8 && ev[7u64] == 8u8 && ev[10u64] == 0u8);
+
+    require_true(!|wp1|::validate_wasi_p1_fd(-1i32).ok && |wp1|::validate_wasi_p1_fd(-1i32).errno == |wp1|::WASI_P1_EBADF);
+    let fd_slot: |wp1|::WasmHandleSlotResult = |wp1|::wasm_fd_to_slot(3u32, 2u64);
+    require_true(fd_slot.valid && fd_slot.slot == 0u64);
+    require_true(!|wp1|::wasm_fd_to_slot(2u32, 2u64).valid);
+    let st_slot: |wp1|::WasmHandleSlotResult = |wp1|::wasm_one_based_handle_to_slot(2u32, 3u64);
+    require_true(st_slot.valid && st_slot.slot == 1u64);
+    require_true(|wp1|::map_io_error_kind_to_wasi(|wp1|::IO_ERROR_NOT_FOUND) == |wp1|::WASI_P1_ENOENT);
+    require_true(|wp1|::map_io_error_kind_to_wasi(|wp1|::IO_ERROR_DIRECTORY_NOT_EMPTY) == |wp1|::WASI_P1_ENOTEMPTY);
 }
