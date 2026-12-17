@@ -205,8 +205,8 @@ stage_error_display!(
 
 /// Flat CSR successor block indices for one function (2 allocations instead of `block_count + 1`).
 struct FunctionSuccessors {
-    offsets: Vec<usize>,
-    targets: Vec<usize>,
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
 }
 
 impl FunctionSuccessors {
@@ -214,9 +214,9 @@ impl FunctionSuccessors {
         self.offsets.len().saturating_sub(1)
     }
 
-    fn get(&self, block: usize) -> Option<&[usize]> {
-        let start = *self.offsets.get(block)?;
-        let end = *self.offsets.get(block + 1)?;
+    fn get(&self, block: usize) -> Option<&[u32]> {
+        let start = *self.offsets.get(block)? as usize;
+        let end = *self.offsets.get(block + 1)? as usize;
         self.targets.get(start..end)
     }
 
@@ -226,10 +226,10 @@ impl FunctionSuccessors {
         let total: usize = lists.iter().map(Vec::len).sum();
         let mut targets = Vec::with_capacity(total);
         for succs in lists {
-            offsets.push(targets.len());
-            targets.extend_from_slice(succs);
+            offsets.push(targets.len() as u32);
+            targets.extend(succs.iter().map(|&succ| succ as u32));
         }
-        offsets.push(targets.len());
+        offsets.push(targets.len() as u32);
         Self { offsets, targets }
     }
 }
@@ -288,7 +288,7 @@ fn successor_table(
             let mut offsets = Vec::with_capacity(function.blocks.len() + 1);
             let mut targets = Vec::with_capacity(function.blocks.len() * 2);
             for (block_index, block) in function.blocks.iter().enumerate() {
-                offsets.push(targets.len());
+                offsets.push(targets.len() as u32);
                 for successor in terminator_successors(&block.terminator) {
                     let target = function.block_index(successor.block).ok_or(
                         PostAllocationMachineOptimizationError::RosterMismatch {
@@ -296,10 +296,10 @@ fn successor_table(
                             block: block_index,
                         },
                     )?;
-                    targets.push(target);
+                    targets.push(target as u32);
                 }
             }
-            offsets.push(targets.len());
+            offsets.push(targets.len() as u32);
             Ok(FunctionSuccessors { offsets, targets })
         })
         .collect()
@@ -529,7 +529,7 @@ fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::Regist
 
 struct UnitLivenessTable {
     live_in: Vec<bool>,
-    suffix_offsets: Vec<usize>,
+    suffix_offsets: Vec<u32>,
     suffix_effects: Vec<BlockEffect>, // Flat CSR: per block and instruction index `i`, the effect of `instructions[i + 1..]`.
 }
 
@@ -563,11 +563,11 @@ impl UnitLivenessTable {
         let mut suffix_offsets = Vec::with_capacity(block_count + 1);
         let mut suffix_effects = vec![BlockEffect::Transparent; total_instructions];
         let mut live_in = vec![false; block_count];
-        let mut worklist = Vec::new();
+        let mut worklist: Vec<u32> = Vec::new();
         let mut has_transparent = false;
         let mut cursor = 0_usize;
         for (block_idx, block) in function.blocks.iter().enumerate() {
-            suffix_offsets.push(cursor);
+            suffix_offsets.push(cursor as u32);
             let len = block.instructions.len();
             let block_eff = fill_block_and_suffix_effects(
                 &block.instructions,
@@ -578,7 +578,7 @@ impl UnitLivenessTable {
             match block_eff {
                 BlockEffect::Reads => {
                     live_in[block_idx] = true;
-                    worklist.push(block_idx);
+                    worklist.push(block_idx as u32);
                 }
                 BlockEffect::Transparent => {
                     has_transparent = true;
@@ -587,50 +587,52 @@ impl UnitLivenessTable {
             }
             effects.push(block_eff);
         }
-        suffix_offsets.push(cursor);
+        suffix_offsets.push(cursor as u32);
         if has_transparent && !worklist.is_empty() {
             // Flat CSR of transparent predecessors: reuse `pred_counts` as write cursor.
-            let mut pred_counts = vec![0_usize; block_count];
+            let mut pred_counts = vec![0_u32; block_count];
             for (block_idx, &effect) in effects.iter().enumerate() {
                 if effect == BlockEffect::Transparent
                     && let Some(succs) = successors.get(block_idx)
                 {
                     for &succ in succs {
-                        if let Some(count) = pred_counts.get_mut(succ) {
+                        if let Some(count) = pred_counts.get_mut(succ as usize) {
                             *count += 1;
                         }
                     }
                 }
             }
             let mut pred_offsets = Vec::with_capacity(block_count + 1);
-            let mut total_preds = 0_usize;
+            let mut total_preds = 0_u32;
             for &count in &pred_counts {
                 pred_offsets.push(total_preds);
                 total_preds += count;
             }
             pred_offsets.push(total_preds);
             if total_preds > 0 {
-                let mut pred_blocks = vec![0_usize; total_preds];
+                let mut pred_blocks = vec![0_u32; total_preds as usize];
                 pred_counts.copy_from_slice(&pred_offsets[..block_count]);
                 for (block_idx, &effect) in effects.iter().enumerate() {
                     if effect == BlockEffect::Transparent
                         && let Some(succs) = successors.get(block_idx)
                     {
                         for &succ in succs {
-                            if let Some(slot) = pred_counts.get_mut(succ) {
-                                pred_blocks[*slot] = block_idx;
+                            if let Some(slot) = pred_counts.get_mut(succ as usize) {
+                                pred_blocks[*slot as usize] = block_idx as u32;
                                 *slot += 1;
                             }
                         }
                     }
                 }
-                while let Some(node) = worklist.pop() {
-                    let start = pred_offsets[node];
-                    let end = pred_offsets[node + 1];
-                    for &pred in &pred_blocks[start..end] {
+                while let Some(node_u32) = worklist.pop() {
+                    let node = node_u32 as usize;
+                    let start = pred_offsets[node] as usize;
+                    let end = pred_offsets[node + 1] as usize;
+                    for &pred_u32 in &pred_blocks[start..end] {
+                        let pred = pred_u32 as usize;
                         if !live_in[pred] {
                             live_in[pred] = true;
-                            worklist.push(pred);
+                            worklist.push(pred_u32);
                         }
                     }
                 }
@@ -661,7 +663,10 @@ impl UnitLivenessTable {
             .get(block)
             .and_then(|&start| {
                 let end = *self.suffix_offsets.get(block + 1)?;
-                self.suffix_effects.get(start..end)?.get(index).copied()
+                self.suffix_effects
+                    .get(start as usize..end as usize)?
+                    .get(index)
+                    .copied()
             })
             .unwrap_or_else(|| block_effect(instructions, units));
         match effect {
@@ -669,9 +674,12 @@ impl UnitLivenessTable {
             BlockEffect::Kills => (false, scanned),
             BlockEffect::Transparent => (
                 successors.get(block).is_some_and(|successors| {
-                    successors
-                        .iter()
-                        .any(|successor| self.live_in.get(*successor).copied().unwrap_or(true))
+                    successors.iter().any(|&successor| {
+                        self.live_in
+                            .get(successor as usize)
+                            .copied()
+                            .unwrap_or(true)
+                    })
                 }),
                 scanned,
             ),

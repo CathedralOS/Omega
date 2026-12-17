@@ -224,8 +224,8 @@ fn block_index_by_id(
 }
 
 struct BlockSettlements {
-    offsets: Vec<usize>,
-    indices: Vec<usize>,
+    offsets: Vec<u32>,
+    indices: Vec<u32>,
 }
 
 impl BlockSettlements {
@@ -237,7 +237,7 @@ impl BlockSettlements {
             };
         }
         let block_count = function.blocks.len();
-        let mut offsets = vec![0usize; block_count + 1];
+        let mut offsets = vec![0u32; block_count + 1];
         for settlement in &function.boundary_settlements {
             if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
                 offsets[block_index + 1] += 1;
@@ -246,12 +246,12 @@ impl BlockSettlements {
         for block_index in 0..block_count {
             offsets[block_index + 1] += offsets[block_index];
         }
-        let mut indices = vec![0usize; offsets[block_count]];
+        let mut indices = vec![0u32; offsets[block_count] as usize];
         for (settlement_index, settlement) in function.boundary_settlements.iter().enumerate() {
             if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
-                let slot = offsets[block_index];
-                indices[slot] = settlement_index;
-                offsets[block_index] = slot + 1;
+                let slot = offsets[block_index] as usize;
+                indices[slot] = settlement_index as u32;
+                offsets[block_index] += 1;
             }
         }
         offsets.copy_within(0..block_count, 1);
@@ -259,11 +259,11 @@ impl BlockSettlements {
         Self { offsets, indices }
     }
 
-    fn for_block(&self, block_index: usize) -> &[usize] {
+    fn for_block(&self, block_index: usize) -> &[u32] {
         if self.offsets.is_empty() {
             return &[];
         }
-        &self.indices[self.offsets[block_index]..self.offsets[block_index + 1]]
+        &self.indices[self.offsets[block_index] as usize..self.offsets[block_index + 1] as usize]
     }
 }
 
@@ -363,7 +363,7 @@ fn rewrite_function(
                 prepared_instructions.next();
             }
             for &settlement_idx in block_settlements.for_block(block_index) {
-                let settlement = &function.boundary_settlements[settlement_idx];
+                let settlement = &function.boundary_settlements[settlement_idx as usize];
                 if (settlement.instruction_index as usize) > block_inst_count {
                     return Err(FixedOccurrencesError::SourceMismatch);
                 }
@@ -406,6 +406,7 @@ fn rewrite_function(
                 .map_err(|_| FixedOccurrencesError::IdentityOverflow)?,
         );
         for &settlement_idx in block_settlements.for_block(block_index) {
+            let settlement_idx = settlement_idx as usize;
             let settlement = &function.boundary_settlements[settlement_idx];
             let new_pos = *positions
                 .get(settlement.instruction_index as usize)

@@ -685,8 +685,8 @@ impl UseReloadLookup {
 }
 
 struct BlockStructuralUseIndex {
-    offsets: Vec<usize>,
-    indices: Vec<usize>,
+    offsets: Vec<u32>,
+    indices: Vec<u32>,
     needs_use_reloads: Vec<bool>,
 }
 
@@ -701,7 +701,7 @@ impl BlockStructuralUseIndex {
                 needs_use_reloads: Vec::new(),
             };
         }
-        let mut offsets = vec![0usize; block_count + 1];
+        let mut offsets = vec![0u32; block_count + 1];
         let mut needs_use_reloads = vec![false; block_count];
         for pending in structural_uses {
             if pending.block < block_count {
@@ -715,12 +715,12 @@ impl BlockStructuralUseIndex {
             offsets[block_index + 1] += offsets[block_index];
         }
         let mut cursors = offsets[..block_count].to_vec();
-        let mut indices = vec![0usize; offsets[block_count]];
+        let mut indices = vec![0u32; offsets[block_count] as usize];
         for (use_index, pending) in structural_uses.iter().enumerate() {
             if pending.block < block_count {
-                let slot = cursors[pending.block];
-                indices[slot] = use_index;
-                cursors[pending.block] = slot + 1;
+                let slot = cursors[pending.block] as usize;
+                indices[slot] = use_index as u32;
+                cursors[pending.block] += 1;
             }
         }
         Self {
@@ -737,11 +737,11 @@ impl BlockStructuralUseIndex {
             .unwrap_or(false)
     }
 
-    fn indices_for_block(&self, block_index: usize) -> &[usize] {
+    fn indices_for_block(&self, block_index: usize) -> &[u32] {
         if self.offsets.is_empty() || block_index + 1 >= self.offsets.len() {
             return &[];
         }
-        &self.indices[self.offsets[block_index]..self.offsets[block_index + 1]]
+        &self.indices[self.offsets[block_index] as usize..self.offsets[block_index + 1] as usize]
     }
 }
 
@@ -810,10 +810,10 @@ pub(crate) fn apply_runtime_spill(
                 let self_pass_by_block = if admitted.self_pass_edges.is_empty() {
                     Vec::new()
                 } else {
-                    let mut table = vec![None; admitted.block_count];
+                    let mut table = vec![u32::MAX; admitted.block_count];
                     for (edge_index, edge) in admitted.self_pass_edges.iter().enumerate() {
-                        if edge.block_index < table.len() && table[edge.block_index].is_none() {
-                            table[edge.block_index] = Some(edge_index);
+                        if edge.block_index < table.len() && table[edge.block_index] == u32::MAX {
+                            table[edge.block_index] = edge_index as u32;
                         }
                     }
                     table
@@ -858,8 +858,8 @@ pub(crate) fn apply_runtime_spill(
                     let self_pass = self_pass_by_block
                         .get(block_index)
                         .copied()
-                        .flatten()
-                        .map(|edge_index| &admitted.self_pass_edges[edge_index]);
+                        .filter(|&edge_index| edge_index != u32::MAX)
+                        .map(|edge_index| &admitted.self_pass_edges[edge_index as usize]);
                     let has_block_elision = block_has_elision
                         .get(block_index)
                         .copied()
@@ -1485,7 +1485,7 @@ pub(crate) fn apply_runtime_spill(
                             let Some(pending) = structural_use_index
                                 .indices_for_block(block_index)
                                 .iter()
-                                .map(|&use_index| &admitted.structural_uses[use_index])
+                                .map(|&use_index| &admitted.structural_uses[use_index as usize])
                                 .find(|pending| {
                                     Some(pending.edge) == successor.psi_edge
                                         && pending.place == binding.semantic.argument.place
