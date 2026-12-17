@@ -2,9 +2,9 @@
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
 //! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into a 16-byte SIMD main loop
-//! (`PackedLoad128` -> `Packed*Reg` -> `PackedStore128`, stepping `i += VL`)
-//! followed by the original scalar tail loop for the remaining `0..VL-1`
-//! elements.
+//! followed by the original scalar tail. NEON can share one byte offset
+//! across all vector accesses. Entry guards and scalar cleanup always use
+//! element indices.
 //!
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
@@ -564,12 +564,19 @@ impl MemoryPlaceIndex {
     }
 }
 
+#[derive(Clone, Copy)]
+struct VectorMemory {
+    load: RegisterConstraintKey,
+    store: RegisterConstraintKey,
+    indexed: bool,
+}
+
 fn vectorize_scalar_loops_with_policy(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     allow_opportunistic_vector_registers: bool,
     allow_vector128_copy: bool,
-    allow_integer_broadcast: bool,
+    has_neon: bool,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
@@ -593,9 +600,25 @@ fn vectorize_scalar_loops_with_policy(
     let gpr_class = load128_row.operands[0].class;
     let vec128_class = load128_row.operands[1].class;
 
-    let broadcast_class = (allow_integer_broadcast
-        && constraints.keys.packed_broadcast_gpr.is_some())
-    .then_some(gpr_class);
+    let broadcast_class =
+        (has_neon && constraints.keys.packed_broadcast_gpr.is_some()).then_some(gpr_class);
+    // The indexed 128-bit forms share the packed indexed memory rows.
+    let memory = match (
+        has_neon,
+        constraints.keys.packed_load32_indexed,
+        constraints.keys.packed_store32_indexed,
+    ) {
+        (true, Some(load), Some(store)) => VectorMemory {
+            load,
+            store,
+            indexed: true,
+        },
+        _ => VectorMemory {
+            load: load128_key,
+            store: store128_key,
+            indexed: false,
+        },
+    };
     let initial_block_count = function.blocks.len();
     let mut cfg_index: Option<LoopCfgIndex> = None;
     let mut place_index: Option<MemoryPlaceIndex> = None;
@@ -632,8 +655,7 @@ fn vectorize_scalar_loops_with_policy(
             &candidate,
             constraints,
             catalog,
-            load128_key,
-            store128_key,
+            memory,
             gpr_class,
             vec128_class,
             &mut next_inst_id,
@@ -1847,8 +1869,7 @@ fn transform_loop(
     lp: &VectorizableLoop,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
-    load128_key: RegisterConstraintKey,
-    store128_key: RegisterConstraintKey,
+    memory: VectorMemory,
     gpr_class: RegisterClassId,
     vec128_class: RegisterClassId,
     next_inst_id: &mut u32,
@@ -1922,6 +1943,15 @@ fn transform_loop(
     // without ever forming a possibly overflowing index + lanes in the guard.
     // A dynamic bound still needs the initial index < end test before subtraction.
     let needs_remaining = matches!(lp.limit, LoopLimit::Register(_));
+    let single_vector = matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
+    // AArch64's Q-register addressing can scale an index by 1 or 16, never
+    // by 2 or 4. Keep the offset in bytes so every address is base + offset.
+    // Even the final increment must fit before we can recover the tail index.
+    let byte_index = memory.indexed
+        && shift != 0
+        && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
+    let advance_bytes = byte_index && !single_vector;
+    let guard_scale = needs_remaining && advance_bytes;
     let scalar_header_id = SelectedBlockId(
         function
             .blocks
@@ -1930,43 +1960,59 @@ fn transform_loop(
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     let vec_guard_id = SelectedBlockId(scalar_header_id.0 + 1);
-    let vec_preheader_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
+    let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
+    let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
     let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
+    let vector_exit = if advance_bytes {
+        SelectedBlockId(vec_body_id.0 + 1)
+    } else {
+        scalar_header_id
+    };
 
     let mut header_instructions = Vec::new();
     // Preserve the original bound in the scalar header. Larger fixed cutoffs
     // use a fresh register so an arbitrary u64 need never fit an immediate.
+    let constant_limit = |function: &mut SelectedFunction,
+                          instructions: &mut Vec<SelectedInstruction>,
+                          value: u64,
+                          next_inst_id: &mut u32|
+     -> Result<LoopLimit, SelectedInstructionError> {
+        if value <= 4095 {
+            return Ok(LoopLimit::Constant(value));
+        }
+        let instruction = alloc_inst(next_inst_id);
+        let bound = push_vreg(function, gpr_class, u64_ty, instruction, 0)?;
+        instructions.push(build_inst(
+            instruction,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(value)),
+            },
+            constraints.keys.materialize_i64,
+            &[bound],
+            catalog,
+            op_prov.clone(),
+        )?);
+        Ok(LoopLimit::Register(bound))
+    };
+    let element_cutoff = |end: u64| {
+        end.checked_sub(vl - 1)
+            .ok_or_else(SelectedInstructionError::custody)
+    };
     let cutoff = match lp.limit {
         LoopLimit::Register(_) => lp.limit,
-        LoopLimit::Constant(end) => {
-            let value = end
-                .checked_sub(vl - 1)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            if value <= 4095 {
-                LoopLimit::Constant(value)
-            } else {
-                let instruction = alloc_inst(next_inst_id);
-                let bound = push_vreg(function, gpr_class, u64_ty, instruction, 0)?;
-                header_instructions.push(build_inst(
-                    instruction,
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(value)),
-                    },
-                    constraints.keys.materialize_i64,
-                    &[bound],
-                    catalog,
-                    op_prov.clone(),
-                )?);
-                LoopLimit::Register(bound)
-            }
-        }
+        LoopLimit::Constant(end) => constant_limit(
+            function,
+            &mut header_instructions,
+            element_cutoff(end)?,
+            next_inst_id,
+        )?,
     };
-    let compare_index = |instruction| match cutoff {
+    let compare_index = |instruction, index, limit| match limit {
         LoopLimit::Register(register) => build_inst(
             instruction,
             SelectedInstructionKind::CompareI64,
             constraints.keys.compare_i64,
-            &[lp.iv, register],
+            &[index, register],
             catalog,
             op_prov.clone(),
         ),
@@ -1976,12 +2022,12 @@ fn transform_loop(
                 immediate: IntegerValue::Unsigned(u128::from(value)),
             },
             constraints.keys.compare_i64_immediate,
-            &[lp.iv],
+            &[index],
             catalog,
             op_prov.clone(),
         ),
     };
-    header_instructions.push(compare_index(alloc_inst(next_inst_id))?);
+    header_instructions.push(compare_index(alloc_inst(next_inst_id), lp.iv, cutoff)?);
     let header_br = build_inst(
         alloc_inst(next_inst_id),
         SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
@@ -2058,27 +2104,115 @@ fn transform_loop(
             terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                 instruction,
                 when_less: op_cont_edge(scalar_header_id),
-                when_not_less: op_cont_edge(vec_preheader_id),
+                when_not_less: op_cont_edge(scale_guard_id),
             },
         });
     }
 
-    // 3. Build `vec_preheader`: materialize `VL` once and load each distinct slice
-    //    descriptor base pointer ONCE before entering `vec_body`.
+    if let LoopLimit::Register(limit) = lp.limit
+        && guard_scale
+    {
+        // A runtime end with high bits set cannot be represented in bytes.
+        // Take the untouched scalar path before shifting either operand.
+        let mut instructions = Vec::new();
+        let overflow = constant_limit(
+            function,
+            &mut instructions,
+            1u64 << (64 - shift),
+            next_inst_id,
+        )?;
+        instructions.push(compare_index(alloc_inst(next_inst_id), limit, overflow)?);
+        function.blocks.push(SelectedBlock {
+            id: scale_guard_id,
+            origin: op_origin,
+            instructions,
+            terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                instruction: build_inst(
+                    alloc_inst(next_inst_id),
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                    constraints.keys.conditional_branch,
+                    &[],
+                    catalog,
+                    op_prov.clone(),
+                )?,
+                when_not_less: op_cont_edge(scalar_header_id),
+                when_less: op_cont_edge(vec_preheader_id),
+            },
+        });
+    }
+
+    // Set up the byte index only on the path with at least one full vector.
     let mut preheader_insts = Vec::new();
-    let vl_mat_id = alloc_inst(next_inst_id);
-    let vl_vreg = push_vreg(function, gpr_class, u64_ty, vl_mat_id, 0)?;
-    let vl_mat_inst = build_inst(
-        vl_mat_id,
+    let to_bytes = |function: &mut SelectedFunction,
+                    instructions: &mut Vec<SelectedInstruction>,
+                    index,
+                    next_inst_id: &mut u32|
+     -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let instruction = alloc_inst(next_inst_id);
+        let offset = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+        instructions.push(build_inst(
+            instruction,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+            constraints.keys.extend_integer_word,
+            &[index, offset],
+            catalog,
+            op_prov.clone(),
+        )?);
+        Ok(offset)
+    };
+    let initial_offset = if byte_index {
+        to_bytes(function, &mut preheader_insts, lp.iv, next_inst_id)?
+    } else {
+        lp.iv
+    };
+    // Compare against the first *invalid* vector start. The incoming index
+    // need not be a multiple of the lane count, even for a fixed-size array.
+    let backedge_cutoff = if advance_bytes {
+        match lp.limit {
+            LoopLimit::Constant(end) => constant_limit(
+                function,
+                &mut preheader_insts,
+                element_cutoff(end)? << shift,
+                next_inst_id,
+            )?,
+            LoopLimit::Register(limit) => {
+                let subtract = alloc_inst(next_inst_id);
+                let bound = push_vreg(function, gpr_class, u64_ty, subtract, 1)?;
+                preheader_insts.push(build_inst(
+                    subtract,
+                    SelectedInstructionKind::WrappingSubtractI64Immediate {
+                        immediate: IntegerValue::Unsigned(u128::from(vl - 1)),
+                    },
+                    constraints.keys.subtract_i64_immediate,
+                    &[limit, bound],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                LoopLimit::Register(to_bytes(
+                    function,
+                    &mut preheader_insts,
+                    bound,
+                    next_inst_id,
+                )?)
+            }
+        }
+    } else {
+        cutoff
+    };
+    let step = if advance_bytes { 16 } else { vl };
+    let step_id = alloc_inst(next_inst_id);
+    let step_register = push_vreg(function, gpr_class, u64_ty, step_id, 0)?;
+    let step_inst = build_inst(
+        step_id,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(vl)),
+            value: IntegerValue::Unsigned(u128::from(step)),
         },
         constraints.keys.materialize_i64,
-        &[vl_vreg],
+        &[step_register],
         catalog,
         op_prov.clone(),
     )?;
-    preheader_insts.push(vl_mat_inst);
+    preheader_insts.push(step_inst);
     let mut base_ptr_map: SmallMap<BasePointerSource, VirtualRegisterId> = SmallMap::new();
     let mut needed_bases: Vec<BasePointerSource> = Vec::new();
     for node in &lp.dag {
@@ -2135,65 +2269,111 @@ fn transform_loop(
         },
     };
 
-    // 4. Build `vec_body`: 16-byte SIMD load -> elementwise op DAG -> 16-byte SIMD store,
-    //    then `iv += VL` and branch back to `vec_body` while `limit - iv >= VL`.
+    // Wider offsets that cannot be advanced safely in bytes still share a
+    // single element-to-byte conversion per iteration.
     let mut body_insts = Vec::new();
-    let byte_off_vreg = if shift == 0 {
-        lp.iv
+    let byte_off_vreg = if byte_index || shift == 0 {
+        initial_offset
     } else {
-        let shl_id = alloc_inst(next_inst_id);
-        let off_vreg = push_vreg(function, gpr_class, u64_ty, shl_id, 1)?;
-        let shl_inst = build_inst(
-            shl_id,
-            SelectedInstructionKind::ShiftLeftI64Immediate { shift },
-            constraints.keys.extend_integer_word,
-            &[lp.iv, off_vreg],
-            catalog,
-            op_prov.clone(),
-        )?;
-        body_insts.push(shl_inst);
-        off_vreg
+        to_bytes(function, &mut body_insts, lp.iv, next_inst_id)?
     };
 
+    // Select register-offset memory directly while both operands are known.
+    // Even one-vector bodies must not fold a 2- or 4-byte scale into a Q access.
+    let emit_access = |function: &mut SelectedFunction,
+                       instructions: &mut Vec<SelectedInstruction>,
+                       base: BasePointerSource,
+                       place: PlaceId,
+                       store_value: Option<VirtualRegisterId>,
+                       next_inst_id: &mut u32|
+     -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let base_register = *base_ptr_map
+            .get(&base)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let address = if memory.indexed {
+            base_register
+        } else {
+            let addition = alloc_inst(next_inst_id);
+            let address = push_vreg(function, gpr_class, u64_ty, addition, 2)?;
+            instructions.push(build_inst(
+                addition,
+                SelectedInstructionKind::WrappingAddI64,
+                constraints.keys.add_i64,
+                &[base_register, byte_off_vreg, address],
+                catalog,
+                op_prov.clone(),
+            )?);
+            address
+        };
+        let instruction = alloc_inst(next_inst_id);
+        let (value, role, key, kind) = match store_value {
+            None => {
+                let operand = if memory.indexed { 2 } else { 1 };
+                let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, operand)?;
+                let kind = if memory.indexed {
+                    SelectedInstructionKind::PackedLoad128Indexed {
+                        byte_offset: 0,
+                        scale: 1,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
+                };
+                (
+                    loaded,
+                    SelectedMemoryAccessRole::ReadPlace,
+                    memory.load,
+                    kind,
+                )
+            }
+            Some(value) => {
+                let kind = if memory.indexed {
+                    SelectedInstructionKind::PackedStore128Indexed {
+                        byte_offset: 0,
+                        scale: 1,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+                };
+                (
+                    value,
+                    SelectedMemoryAccessRole::WritePlace,
+                    memory.store,
+                    kind,
+                )
+            }
+        };
+        let direct = [address, value];
+        let indexed = [address, byte_off_vreg, value];
+        instructions.push(build_inst(
+            instruction,
+            kind,
+            key,
+            if memory.indexed { &indexed } else { &direct },
+            catalog,
+            op_prov.clone(),
+        )?);
+        function.memory_accesses.push(SelectedMemoryAccess {
+            instruction,
+            origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
+            place,
+            byte_offset: 0,
+            byte_count: 16,
+            role,
+        });
+        Ok(value)
+    };
     let mut dag_vregs: Vec<VirtualRegisterId> = Vec::with_capacity(lp.dag.len());
     for node in &lp.dag {
         match node {
             VecDagNode::Load { base, place } => {
-                let base_ptr = *base_ptr_map
-                    .get(base)
-                    .ok_or_else(SelectedInstructionError::custody)?;
-                let addr_id = alloc_inst(next_inst_id);
-                let addr_vreg = push_vreg(function, gpr_class, u64_ty, addr_id, 2)?;
-                let addr_inst = build_inst(
-                    addr_id,
-                    SelectedInstructionKind::WrappingAddI64,
-                    constraints.keys.add_i64,
-                    &[base_ptr, byte_off_vreg, addr_vreg],
-                    catalog,
-                    op_prov.clone(),
-                )?;
-                body_insts.push(addr_inst);
-
-                let ld_id = alloc_inst(next_inst_id);
-                let vec_vreg = push_vreg(function, vec128_class, vec128_ty, ld_id, 1)?;
-                let ld_inst = build_inst(
-                    ld_id,
-                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                    load128_key,
-                    &[addr_vreg, vec_vreg],
-                    catalog,
-                    op_prov.clone(),
-                )?;
-                body_insts.push(ld_inst);
-                function.memory_accesses.push(SelectedMemoryAccess {
-                    instruction: ld_id,
-                    origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
-                    place: *place,
-                    byte_offset: 0,
-                    byte_count: 16,
-                    role: SelectedMemoryAccessRole::ReadPlace,
-                });
-                dag_vregs.push(vec_vreg);
+                dag_vregs.push(emit_access(
+                    function,
+                    &mut body_insts,
+                    *base,
+                    *place,
+                    None,
+                    next_inst_id,
+                )?);
             }
             VecDagNode::Broadcast(source) => {
                 let scalar = match *source {
@@ -2254,49 +2434,23 @@ fn transform_loop(
         }
     }
 
-    let dst_base_ptr = *base_ptr_map
-        .get(&lp.dst_base)
-        .ok_or_else(SelectedInstructionError::custody)?;
-    let dst_addr_id = alloc_inst(next_inst_id);
-    let dst_addr_vreg = push_vreg(function, gpr_class, u64_ty, dst_addr_id, 2)?;
-    let dst_addr_inst = build_inst(
-        dst_addr_id,
-        SelectedInstructionKind::WrappingAddI64,
-        constraints.keys.add_i64,
-        &[dst_base_ptr, byte_off_vreg, dst_addr_vreg],
-        catalog,
-        op_prov.clone(),
+    emit_access(
+        function,
+        &mut body_insts,
+        lp.dst_base,
+        lp.dst_place,
+        Some(dag_vregs[lp.store_root]),
+        next_inst_id,
     )?;
-    body_insts.push(dst_addr_inst);
 
-    let store_val_vreg = dag_vregs[lp.store_root];
-    let st_id = alloc_inst(next_inst_id);
-    let st_inst = build_inst(
-        st_id,
-        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-        store128_key,
-        &[dst_addr_vreg, store_val_vreg],
-        catalog,
-        op_prov.clone(),
-    )?;
-    body_insts.push(st_inst);
-    function.memory_accesses.push(SelectedMemoryAccess {
-        instruction: st_id,
-        origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
-        place: lp.dst_place,
-        byte_offset: 0,
-        byte_count: 16,
-        role: SelectedMemoryAccessRole::WritePlace,
-    });
-
-    // Advance `iv += VL`.
+    let counter = if advance_bytes { initial_offset } else { lp.iv };
     let iv_add_id = alloc_inst(next_inst_id);
     let iv_next_vreg = push_vreg(function, gpr_class, u64_ty, iv_add_id, 2)?;
     let iv_add_inst = build_inst(
         iv_add_id,
         SelectedInstructionKind::WrappingAddI64,
         constraints.keys.add_i64,
-        &[lp.iv, vl_vreg, iv_next_vreg],
+        &[counter, step_register, iv_next_vreg],
         catalog,
         op_prov.clone(),
     )?;
@@ -2307,14 +2461,14 @@ fn transform_loop(
         iv_copy_id,
         SelectedInstructionKind::CopyI64,
         constraints.keys.copy_i64,
-        &[iv_next_vreg, lp.iv],
+        &[iv_next_vreg, counter],
         catalog,
         op_prov.clone(),
     )?;
     body_insts.push(iv_copy_inst);
 
     // A constant smaller than two full vectors has no vector backedge.
-    let terminator = if matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl) {
+    let terminator = if single_vector {
         SelectedTerminator::Jump {
             instruction: build_inst(
                 alloc_inst(next_inst_id),
@@ -2322,7 +2476,7 @@ fn transform_loop(
                 constraints.keys.jump,
                 &[],
                 catalog,
-                op_prov,
+                op_prov.clone(),
             )?,
             successor: op_cont_edge(scalar_header_id),
         }
@@ -2339,28 +2493,31 @@ fn transform_loop(
                 op_prov.clone(),
             )
         };
-        match lp.limit {
-            LoopLimit::Constant(_) => {
-                body_insts.push(compare_index(alloc_inst(next_inst_id))?);
-                SelectedTerminator::ConditionalBranchU64LessThan {
-                    instruction: branch(
-                        SelectedInstructionKind::ConditionalBranchU64LessThan,
-                        next_inst_id,
-                    )?,
-                    when_less: op_cont_edge(vec_body_id),
-                    when_not_less: op_cont_edge(scalar_header_id),
-                }
+        if let LoopLimit::Register(limit) = lp.limit
+            && !advance_bytes
+        {
+            compare_remaining(function, &mut body_insts, limit, next_inst_id)?;
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                instruction: branch(
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                    next_inst_id,
+                )?,
+                when_not_less: op_cont_edge(vec_body_id),
+                when_less: op_cont_edge(scalar_header_id),
             }
-            LoopLimit::Register(limit) => {
-                compare_remaining(function, &mut body_insts, limit, next_inst_id)?;
-                SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-                    instruction: branch(
-                        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
-                        next_inst_id,
-                    )?,
-                    when_not_less: op_cont_edge(vec_body_id),
-                    when_less: op_cont_edge(scalar_header_id),
-                }
+        } else {
+            body_insts.push(compare_index(
+                alloc_inst(next_inst_id),
+                counter,
+                backedge_cutoff,
+            )?);
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch(
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                    next_inst_id,
+                )?,
+                when_less: op_cont_edge(vec_body_id),
+                when_not_less: op_cont_edge(vector_exit),
             }
         }
     };
@@ -2371,6 +2528,33 @@ fn transform_loop(
         instructions: body_insts,
         terminator,
     });
+    if advance_bytes {
+        // Only the vector exit carries a byte offset. The skip edges still
+        // carry the original element index, including very large starts.
+        function.blocks.push(SelectedBlock {
+            id: vector_exit,
+            origin: op_origin,
+            instructions: vec![build_inst(
+                alloc_inst(next_inst_id),
+                SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                constraints.keys.extend_integer_word,
+                &[counter, lp.iv],
+                catalog,
+                op_prov.clone(),
+            )?],
+            terminator: SelectedTerminator::Jump {
+                instruction: build_inst(
+                    alloc_inst(next_inst_id),
+                    SelectedInstructionKind::Jump,
+                    constraints.keys.jump,
+                    &[],
+                    catalog,
+                    op_prov,
+                )?,
+                successor: op_cont_edge(scalar_header_id),
+            },
+        });
+    }
 
     Ok(())
 }
@@ -3100,7 +3284,7 @@ mod tests {
                     Some(&structural),
                     true,
                     true,
-                    false,
+                    target == NativeTarget::macos_arm64(),
                     &constraints,
                     &catalog,
                 )
@@ -3113,10 +3297,20 @@ mod tests {
                 verify_selected_function_invariants_with_scratch(&func, &mut scratch)
                     .expect("vectorized function must satisfy all selected-function invariants");
                 assert!(
-                    has_instruction(&func, |k| matches!(
-                        k,
-                        SelectedInstructionKind::PackedLoad128 { .. }
-                    )),
+                    has_instruction(&func, |kind| if target == NativeTarget::macos_arm64() {
+                        matches!(
+                            kind,
+                            SelectedInstructionKind::PackedLoad128Indexed {
+                                byte_offset: 0,
+                                scale: 1
+                            }
+                        )
+                    } else {
+                        matches!(
+                            kind,
+                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
+                        )
+                    }),
                     "expected PackedLoad128 on {target:?}"
                 );
                 assert!(
@@ -3124,10 +3318,20 @@ mod tests {
                     "expected {expected_op:?} on {target:?}"
                 );
                 assert!(
-                    has_instruction(&func, |k| matches!(
-                        k,
-                        SelectedInstructionKind::PackedStore128 { .. }
-                    )),
+                    has_instruction(&func, |kind| if target == NativeTarget::macos_arm64() {
+                        matches!(
+                            kind,
+                            SelectedInstructionKind::PackedStore128Indexed {
+                                byte_offset: 0,
+                                scale: 1
+                            }
+                        )
+                    } else {
+                        matches!(
+                            kind,
+                            SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+                        )
+                    }),
                     "expected PackedStore128 on {target:?}"
                 );
             }
@@ -3150,7 +3354,7 @@ mod tests {
                     Some(&structural),
                     true,
                     true,
-                    false,
+                    target == NativeTarget::macos_arm64(),
                     &constraints,
                     &catalog,
                 )
@@ -3527,6 +3731,145 @@ mod tests {
         }
     }
 
+    fn packed_body(function: &SelectedFunction) -> &SelectedBlock {
+        function
+            .blocks
+            .iter()
+            .find(|block| {
+                block.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedStore128 { .. }
+                            | SelectedInstructionKind::PackedStore128Indexed { .. }
+                    )
+                })
+            })
+            .expect("vector loop with a packed store")
+    }
+
+    fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
+        let body = packed_body(function);
+        let SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } = &body.terminator
+        else {
+            panic!("the byte index must take the unsigned backedge")
+        };
+        assert_eq!(when_less.block, body.id);
+        let offset = body.instructions.last().unwrap().operands[0].virtual_register;
+        for instruction in &body.instructions {
+            match instruction.kind {
+                SelectedInstructionKind::PackedLoad128Indexed { byte_offset, scale }
+                | SelectedInstructionKind::PackedStore128Indexed { byte_offset, scale } => {
+                    assert_eq!((byte_offset, scale), (0, 1));
+                    assert_eq!(instruction.operands[1].virtual_register, offset);
+                }
+                SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                | SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedStore128 { .. } => {
+                    panic!("every packed access must share the unscaled byte counter");
+                }
+                _ => {}
+            }
+        }
+        let exit = function.block(when_not_less.block).unwrap();
+        let [restore] = exit.instructions.as_slice() else {
+            panic!("convert to elements exactly once on the vector exit")
+        };
+        assert_eq!(
+            restore.kind,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift }
+        );
+        assert!(restore.vreg_uses().eq([offset]));
+        assert!(restore.vreg_defs().eq([VirtualRegisterId(4)]));
+        let SelectedTerminator::Jump { successor, .. } = &exit.terminator else {
+            panic!("expected scalar cleanup")
+        };
+        let SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_not_less, .. } =
+            &function.blocks[0].terminator
+        else {
+            panic!("expected an element count guard")
+        };
+        assert_eq!(successor.block, when_not_less.block);
+    }
+
+    #[test]
+    fn dynamic_byte_offsets_require_indexed_rows_and_a_representable_end() {
+        for (kind, shift) in [(TestLoopKind::I16Add, 1), (TestLoopKind::I32Mul, 2)] {
+            for (load, store) in [(true, true), (false, true), (true, false)] {
+                let (mut function, structural, mut constraints, catalog) =
+                    build_loop_fixture(NativeTarget::macos_arm64(), kind);
+                if !load {
+                    constraints.keys.packed_load32_indexed = None;
+                }
+                if !store {
+                    constraints.keys.packed_store32_indexed = None;
+                }
+                let scalar_body = function.blocks[1].clone();
+                vectorize_scalar_loops_with_policy(
+                    &mut function,
+                    Some(&structural),
+                    true,
+                    true,
+                    true,
+                    &constraints,
+                    &catalog,
+                )
+                .unwrap();
+                verify_selected_function_invariants_with_scratch(
+                    &function,
+                    &mut SelectedInvariantScratch::new(),
+                )
+                .unwrap();
+                assert_eq!(function.blocks[1], scalar_body);
+                if load && store {
+                    assert_byte_induction(&function, shift);
+                    let overflow = IntegerValue::Unsigned(1u128 << (64 - shift));
+                    let guard = function
+                        .blocks
+                        .iter()
+                        .find(|block| {
+                            block.instructions.iter().any(|instruction| {
+                                instruction.kind
+                                    == SelectedInstructionKind::MaterializeI64 { value: overflow }
+                            })
+                        })
+                        .expect("the entire byte extent must be representable");
+                    let [threshold, compare] = guard.instructions.as_slice() else {
+                        panic!("expected an unsigned comparison with the overflow threshold")
+                    };
+                    assert_eq!(compare.kind, SelectedInstructionKind::CompareI64);
+                    assert!(
+                        compare
+                            .vreg_uses()
+                            .eq([VirtualRegisterId(3), threshold.operands[0].virtual_register])
+                    );
+                    let scalar_target = |block: &SelectedBlock| {
+                        let SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            when_not_less,
+                            ..
+                        } = &block.terminator
+                        else {
+                            panic!("expected an unsigned skip edge")
+                        };
+                        when_not_less.block
+                    };
+                    assert_eq!(scalar_target(guard), scalar_target(&function.blocks[0]));
+                } else {
+                    assert!(
+                        packed_body(&function)
+                            .instructions
+                            .iter()
+                            .any(|instruction| instruction.kind
+                                == SelectedInstructionKind::ShiftLeftI64Immediate { shift })
+                    );
+                }
+            }
+        }
+    }
+
     fn check_constant_loop(
         kind: TestLoopKind,
         limit: u64,
@@ -3576,7 +3919,7 @@ mod tests {
             Some(&structural),
             enabled,
             enabled,
-            false,
+            true,
             &constraints,
             &catalog,
         )
@@ -3588,7 +3931,38 @@ mod tests {
             )
             .unwrap();
             assert!(has_instruction(&function, |kind| kind == expected));
-            let body = function.blocks.last().unwrap();
+            let body = packed_body(&function);
+            let shift = match kind {
+                TestLoopKind::U8Add => 0,
+                TestLoopKind::I16Add => 1,
+                _ => 2,
+            };
+            let lanes = 16 >> shift;
+            if shift != 0 && limit >= 2 * lanes && limit <= u64::MAX >> shift {
+                let cutoff = (limit - lanes + 1) << shift;
+                let compare = body.instructions.last().unwrap();
+                if cutoff <= 4095 {
+                    assert_eq!(
+                        compare.kind,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(u128::from(cutoff)),
+                        }
+                    );
+                } else {
+                    let bound = compare.operands[1].virtual_register;
+                    assert!(function.instructions().any(|instruction| instruction.kind
+                        == SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(cutoff))
+                        }
+                        && instruction.vreg_defs().eq([bound])));
+                }
+                assert_byte_induction(&function, shift);
+            } else {
+                assert!(!has_instruction(&function, |kind| matches!(
+                    kind,
+                    SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                )));
+            }
             match &body.terminator {
                 SelectedTerminator::ConditionalBranchU64LessThan {
                     when_less,
@@ -3631,7 +4005,20 @@ mod tests {
             ),
         ] {
             check_constant_loop(kind, lanes - 1, true, None);
-            for limit in [lanes, lanes + 1, 2 * lanes, 4095, 4096, 8192] {
+            for limit in [
+                lanes,
+                lanes + 1,
+                2 * lanes,
+                256,
+                4095,
+                4096,
+                8192,
+                u64::MAX >> 2,
+                (u64::MAX >> 2) + 1,
+                u64::MAX >> 1,
+                (u64::MAX >> 1) + 1,
+                u64::MAX,
+            ] {
                 check_constant_loop(kind, limit, true, Some(expected));
             }
         }
@@ -3643,7 +4030,10 @@ mod tests {
             TestLoopKind::I32Copy,
             8,
             true,
-            Some(SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+            Some(SelectedInstructionKind::PackedStore128Indexed {
+                byte_offset: 0,
+                scale: 1,
+            }),
         );
         let (mut function, structural, constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Copy);
