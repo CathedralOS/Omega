@@ -1,4 +1,9 @@
 use psi_semantics_proofs.omg as pf;
+use claims_and_membership_entrypoints.omg as claims_mem;
+use {closed_conformances}/closed_conformances.omg as closed_conf;
+use {closed_reach}/closed_reach.omg;
+use {inhabitation}/inhabitation.omg;
+use {theorem_data_subjects}/theorem_data_subjects.omg as thm_subjects;
 
 public trait PsiSemanticsProofsTests {
     machine run()
@@ -25,11 +30,70 @@ public machine test_psi_semantics_proofs_envelope()
     let ok_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0x3f800000u32);
     require_ok(ok_res.status == |pf|::PROOFS_OK);
     require_ok(ok_res.finite_nonzero);
-    require_ok(ok_res.checked_subpackages == 46u64);
+    require_ok(ok_res.checked_subpackages == 59u64);
     require_ok(|pf|::psi_semantics_proofs_ready());
 
     // Negative twin: zero f32 bits must be refused by is_finite_nonzero_f32.
     let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0u32);
     require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT);
     require_ok(!bad_res.finite_nonzero);
+}
+
+public machine test_wired_claims_and_membership_subpackages()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    // 1. claims/closed-conformances
+    require_ok(|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_CONST, |closed_conf|::ARG_FINITE_CONST));
+    require_ok(!|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_TYPE, |closed_conf|::ARG_MACHINE));
+
+    // 2. claims/closed-reach
+    require_ok(|claims_mem|::closed_reach_telescope_status(true) == |closed_reach|::CR_OK);
+    require_ok(|claims_mem|::closed_reach_telescope_status(false) == |closed_reach|::CR_TELESCOPE_MISMATCH);
+
+    // 3. claims/complete-claims
+    require_ok(!|claims_mem|::complete_claims_has_duplicate_ids(1u64, 2u64));
+    require_ok(|claims_mem|::complete_claims_has_duplicate_ids(2u64, 2u64));
+
+    // 4. claims/fixed-index-symmetry
+    require_ok(|claims_mem|::fixed_index_symmetry_popcount(45u64) == 4u32);
+    require_ok(|claims_mem|::fixed_index_symmetry_popcount(0u64) == 0u32);
+
+    // 5. claims/inhabitation
+    require_ok(|claims_mem|::inhabitation_lookup_type_index(3u64) == 1u64);
+    require_ok(|claims_mem|::inhabitation_lookup_type_index(2u64) == |inhabitation|::MAX_TYPES);
+
+    // 6. claims/theorem-data-subjects
+    let flat_mixed: |thm_subjects|::FlattenedHeader = |claims_mem|::theorem_data_subjects_flatten(true);
+    require_ok(flat_mixed.scalar_param_count == 1u64 && flat_mixed.sum_subject_count == 1u64);
+    let flat_scalars: |thm_subjects|::FlattenedHeader = |claims_mem|::theorem_data_subjects_flatten(false);
+    require_ok(flat_scalars.scalar_param_count == 2u64 && flat_scalars.sum_subject_count == 0u64);
+
+    // 7. claims/theorems
+    require_ok(|claims_mem|::theorem_machine_is_noop(0u64));
+    require_ok(!|claims_mem|::theorem_machine_is_noop(1u64));
+
+    // 8. membership_facts/analysis
+    require_ok(|claims_mem|::membership_analysis_join_count(2u64) == 1u64);
+    require_ok(|claims_mem|::membership_analysis_join_count(3u64) == 0u64);
+
+    // 9. membership_facts/contracts
+    require_ok(|claims_mem|::membership_contracts_matches_result(4u64, 4u64));
+    require_ok(!|claims_mem|::membership_contracts_matches_result(4u64, 5u64));
+
+    // 10. membership_facts/inputs
+    require_ok(|claims_mem|::membership_inputs_binds_scalar(10u64) == 99u64);
+    require_ok(|claims_mem|::membership_inputs_binds_scalar(77u64) == 0u64);
+
+    // 11. membership_facts/promises
+    require_ok(|claims_mem|::membership_promises_domain_is_pure(false));
+    require_ok(!|claims_mem|::membership_promises_domain_is_pure(true));
+
+    // 12. membership_facts/state
+    require_ok(|claims_mem|::membership_state_path_contains(1u32, 1u32));
+    require_ok(!|claims_mem|::membership_state_path_contains(1u32, 2u32));
+
+    // 13. membership_facts/validation
+    require_ok(|claims_mem|::membership_validation_roster_is_canonical(1u64, 2u64));
+    require_ok(!|claims_mem|::membership_validation_roster_is_canonical(2u64, 2u64));
 }

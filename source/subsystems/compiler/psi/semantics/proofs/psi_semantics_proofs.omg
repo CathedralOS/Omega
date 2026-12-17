@@ -44,9 +44,11 @@ use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as 
 use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as pf_43;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as pf_44;
 use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as pf_45;
+use claims_and_membership_entrypoints.omg as claims_mem;
 
 public const PROOFS_OK: u64 = 0u64;
 public const PROOFS_ERR_FLOAT: u64 = 1u64;
+public const PROOFS_ERR_CLAIMS_MEMBERSHIP: u64 = 2u64;
 
 public data PsiSemanticsProofsEnvelopeResult [copy] {
     status: u64;
@@ -175,10 +177,17 @@ public machine validate_psi_semantics_proofs_envelope(
             _ = |pf_43|::u128_from_u64(0u64);
             _ = |pf_44|::kernel_int_zero();
             _ = |pf_45|::quotient_law_spec(0u32);
-            PsiSemanticsProofsEnvelopeResult {
-                status: PROOFS_OK,
-                finite_nonzero: true,
-                checked_subpackages: 46u64
+            transition |claims_mem|::claims_and_membership_subpackages_ready() {
+                false -> PsiSemanticsProofsEnvelopeResult {
+                        status: PROOFS_ERR_CLAIMS_MEMBERSHIP,
+                        finite_nonzero: true,
+                        checked_subpackages: 46u64
+                    },
+                true -> PsiSemanticsProofsEnvelopeResult {
+                        status: PROOFS_OK,
+                        finite_nonzero: true,
+                        checked_subpackages: 59u64
+                    }
             }
         }
     }
@@ -187,5 +196,5 @@ public machine validate_psi_semantics_proofs_envelope(
 public machine psi_semantics_proofs_ready(
 ) -> bool {
     let res: PsiSemanticsProofsEnvelopeResult = validate_psi_semantics_proofs_envelope(0x3f800000u32);
-    res.status == PROOFS_OK && res.finite_nonzero && res.checked_subpackages == 46u64
+    res.status == PROOFS_OK && res.finite_nonzero && res.checked_subpackages == 59u64
 }
