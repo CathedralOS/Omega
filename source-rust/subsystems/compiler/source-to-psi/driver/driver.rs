@@ -174,28 +174,23 @@ pub(crate) fn publish_stage_with_typing_and_stats(
     }
     {
         let _ = (retained, accounting);
-        let entry_name = match entry {
-            ProductEntry::BuildBindings => None,
-            ProductEntry::Inspection(machine) => Some(machine),
-            _ => {
-                return Err(vec![Diagnostic::error(
-                    "source-free side-table publication does not support legacy ProductEntry fallback",
-                )]);
-            }
+        let (entry_name, review_package) = match entry {
+            ProductEntry::BuildBindings => (None, false),
+            ProductEntry::PackageReview => (None, true),
+            ProductEntry::Inspection(machine) => (Some(machine), false),
         };
         let mut observed_usage = declaration_usage
             .as_ref()
             .map(|_| crate::DeclarationUsageAdvisories::default());
-        let (psi, checked_side_table) =
-            side_table_pipeline::publish_standalone_stage_via_side_tables(
-                &source.parsed,
-                &source.product,
-                entry_name,
-                observed_usage.as_mut(),
-                timings,
-            )?;
+        let compiled = compile_product::compile_product_via_side_tables_with_entry(
+            &source,
+            None,
+            entry_name,
+            observed_usage.as_mut(),
+            timings,
+        )?;
         if let Some(stats) = stats {
-            *stats = checked_side_table.stats;
+            *stats = compiled.stats;
             if let Some(started) = started_at {
                 stats.record_baseline(started.elapsed());
             }
@@ -206,13 +201,16 @@ pub(crate) fn publish_stage_with_typing_and_stats(
         if let Some(advisories) = advisories {
             let found = timings
                 .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                    Ok::<_, Vec<Diagnostic>>(checked_side_table.advisories.get())
+                    Ok::<_, Vec<Diagnostic>>(compiled.advisories.as_slice())
                 })?;
             advisories.extend_from_slice(found);
         }
-        let completed = CompletedProductSource::from_side_table(
-            checked_side_table.advisories,
-            checked_side_table.stats,
+        let psi = std::sync::Arc::clone(&compiled.psi);
+        let completed = CompletedProductSource::from_side_table_compiled(
+            compiled,
+            &source.parsed.files,
+            &source.product,
+            review_package,
         );
         Ok((psi, completed))
     }
@@ -234,14 +232,19 @@ impl ProductSourceInputs<'_> {
 /// One deployment of a checked source judgment. Several deployments of the
 /// same judgment share its artifact and differ only in their provider supply.
 pub(crate) fn published_target(
-    _artifact: PublishedPsi,
-    _checked: &compile_product::CompletedProductSource,
-    _target: &str,
-    _subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    artifact: PublishedPsi,
+    checked: &compile_product::CompletedProductSource,
+    target: &str,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
 ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    Err(vec![Diagnostic::error(
-        "source-free side-table publication does not retain legacy TypedTrees publication state",
-    )])
+    let providers = checked.publish_target_providers(&artifact, target)?;
+    Ok(PublishedTargetProgram {
+        subject,
+        artifact,
+        providers,
+        exclusions: checked.exclusions.clone(),
+        runtime_declarations: checked.runtime_declarations.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -452,5 +455,89 @@ machine main() -> u64 { test_ok() }
         )
         .expect("non-matching prefix succeeds with empty discovery");
         assert!(unmatched.is_empty());
+    }
+
+    #[test]
+    fn published_target_and_package_review_cutover_work_without_legacy_stubs() {
+        let source_text = "\
+machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }
+machine main() -> u64 { helper(41u64) }
+";
+        let package = PackageKeyIdentity::from_digest([0x72; 32]).expect("fixture package key");
+        let parsed = parse_standalone_stage(source_text);
+        let calling_targets = ["linux_x86_64"];
+        let targets = [crate::compile_product::source_targets::SourceTarget {
+            name: "linux_x86_64",
+            entry: semantic_vocabulary::ProgramEntrySourceContract {
+                owner: "linux_x86_64",
+                slot_name: "ProgramEntry",
+                schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                semantic_arrival_requirement: "core::ProgramEntry::run",
+                visible_parameters: &[],
+            },
+            boundary_schema: None,
+            alternate_entries: Vec::new(),
+            entry_contract: None,
+            layout: None,
+            address_model: None,
+            cpu_feature_policies: None,
+            numeric_support: language_core::float_operations::NumericTargetCapabilities {
+                target: "linux_x86_64",
+                operations: Vec::new(),
+            },
+        }];
+        let stage = StageSource {
+            parsed: Box::new(parsed),
+            product: ProductSourceInputs {
+                targets: &targets,
+                calling_targets: &calling_targets,
+                realization_targets: &calling_targets,
+                subject: Some(package),
+                ..standalone_product_inputs()
+            },
+        };
+        let mut accounting = Default::default();
+        let mut timings = CompileTimings::default();
+        let (psi, mut completed) = publish_stage(
+            stage,
+            ProductEntry::PackageReview,
+            None,
+            None,
+            &mut accounting,
+            &mut timings,
+        )
+        .expect("PackageReview publish_stage must route through side-table product compilation");
+
+        completed
+            .retain_package_review_bindings(package, "linux_x86_64")
+            .expect("retain_package_review_bindings must succeed on side-table publication");
+        let target_program =
+            published_target(psi.clone(), &completed, "linux_x86_64", Some(package))
+                .expect("published_target must succeed for selected deployment");
+        assert_eq!(target_program.subject(), Some(package));
+
+        // Fail-closed negative twin: unselected deployment target is refused.
+        let unselected = published_target(psi, &completed, "windows_x86_64", Some(package));
+        assert!(unselected.is_err());
+
+        // CheckedPackageDeclarations::supplied_declarations succeeds on side-table review.
+        let stage_review = StageSource {
+            parsed: Box::new(parse_standalone_stage(source_text)),
+            product: ProductSourceInputs {
+                targets: &targets,
+                calling_targets: &calling_targets,
+                realization_targets: &calling_targets,
+                subject: Some(package),
+                ..standalone_product_inputs()
+            },
+        };
+        let (declarations, reviewed_target) =
+            crate::review_package(stage_review, "linux_x86_64", &mut accounting)
+                .expect("review_package must succeed end-to-end on side-table publication");
+        assert_eq!(reviewed_target.subject(), Some(package));
+        let supplied = declarations
+            .supplied_declarations("linux_x86_64")
+            .expect("supplied_declarations must succeed without legacy stub error");
+        assert!(supplied.is_empty());
     }
 }

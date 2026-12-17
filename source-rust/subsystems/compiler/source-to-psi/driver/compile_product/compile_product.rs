@@ -406,13 +406,23 @@ pub fn compile_product_via_side_tables(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    compile_product_via_side_tables_with_entry(source, activation, None, declaration_usage, timings)
+}
+
+pub(crate) fn compile_product_via_side_tables_with_entry(
+    source: &crate::StageSource<'_>,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    explicit_entry_machine: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use std::time::Instant;
 
     let started = Instant::now();
     let request = crate::driver::side_table_pipeline::side_table_request_from_stage_source(
         &source.parsed,
         &source.product,
-        None,
+        explicit_entry_machine,
         timings,
     )?;
     let optimization = request.optimization.clone();
@@ -587,29 +597,69 @@ pub fn compile_product_via_side_tables(
         );
     }
 
-    let entry_specialization = entry_specialization.or_else(|| {
-        let entry_symbol = prepared_product
-            .root_bindings
-            .first()
-            .map(|binding| binding.implementation_symbol)?;
-        let entry_slot = typed
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, handle) == Some(entry_symbol) {
-                    typed.dense_index.item_slot(handle)
-                } else {
-                    None
-                }
-            })?;
+    let find_spec_by_machine_name = |name: &str| {
         prepared_side_table
             .specs
             .iter()
             .enumerate()
-            .find(|(_, spec)| !spec.is_nested && spec.declaration_index == entry_slot)
-            .map(|(slot_index, _)| prepared_source::side_table::SpecId::from_zero_based(slot_index))
+            .find_map(|(slot_index, spec)| {
+                if spec.is_nested {
+                    return None;
+                }
+                let handle = typed
+                    .ast
+                    .root_item_handles()
+                    .iter()
+                    .copied()
+                    .find(|&handle| {
+                        typed.dense_index.item_slot(handle) == Some(spec.declaration_index)
+                    })?;
+                let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle) else {
+                    return None;
+                };
+                let span = machine.name.source_span();
+                let is_user_product = source.parsed.files.get(span.source_id).is_some_and(|file| {
+                    file.origin == source_admission::SourceOrigin::User
+                        && file.dependency_scope == source_provenance::DependencyScope::Product
+                });
+                (is_user_product && machine.name.as_str(&typed.ast) == name)
+                    .then(|| prepared_source::side_table::SpecId::from_zero_based(slot_index))
+            })
+    };
+    let entry_specialization = entry_specialization.or_else(|| {
+        if let Some(name) = explicit_entry_machine
+            && let Some(spec) = find_spec_by_machine_name(name)
+        {
+            return Some(spec);
+        }
+        if let Some(entry_symbol) = prepared_product
+            .root_bindings
+            .first()
+            .map(|binding| binding.implementation_symbol)
+        {
+            let entry_slot = typed
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find_map(|handle| {
+                    if typed.resolved.item_symbol(&typed.dense_index, handle) == Some(entry_symbol)
+                    {
+                        typed.dense_index.item_slot(handle)
+                    } else {
+                        None
+                    }
+                })?;
+            return prepared_side_table
+                .specs
+                .iter()
+                .enumerate()
+                .find(|(_, spec)| !spec.is_nested && spec.declaration_index == entry_slot)
+                .map(|(slot_index, _)| {
+                    prepared_source::side_table::SpecId::from_zero_based(slot_index)
+                });
+        }
+        None
     });
 
     struct PreparedSideTableEntryContract<'a> {
@@ -1254,6 +1304,129 @@ pub(crate) struct CompletedProductSource {
     pub(crate) terminal_publication: Arc<judge_lowered_source::SourcePublication>,
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
+    pub(crate) supplied_providers: Vec<(Option<String>, crate::SuppliedProviderDeclaration)>,
+    pub(crate) runtime_declarations: crate::RuntimePermissionDeclarations,
+    pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
+    pub(crate) deployments: Vec<String>,
+    pub(crate) numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities>,
+    pub(crate) reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
+    pub(crate) unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
+    pub(crate) review_package: bool,
+    pub(crate) requires_dependency_check: bool,
+    pub(crate) side_table_explicit_providers: Vec<SideTableProviderSelection>,
+    pub(crate) exported_machine_symbols: Vec<symbol_resolved_trees::side_table::SymbolId>,
+    pub(crate) summary: Option<Arc<checked_program_to_psi::AcceptedTerminalSummary>>,
+}
+
+fn side_table_native_supply_to_build_supply(
+    supply: &SideTableNativeBuildSupply,
+    fallback_package: Option<semantic_vocabulary::PackageKeyIdentity>,
+) -> Option<provider_choice_inputs::NativeBuildSupply> {
+    let supplier_package = supply.selection.supplier_package.or(fallback_package)?;
+    let subject = symbols::SymbolHandle::from_parts(supply.selection.subject.raw(), 1);
+    Some(provider_choice_inputs::NativeBuildSupply {
+        selection: provider_choice_inputs::NativeBindingSelection {
+            application: None,
+            subject,
+            requirement: subject,
+            requirement_identity: supply.selection.requirement_name.clone(),
+            service_declaration: [0; 32],
+            target: supply.selection.target,
+            locator: supply.selection.locator.clone(),
+            producer: semantic_vocabulary::source_selections::NativeBindingProducer {
+                package: supplier_package,
+                declaration_path: supply.selection.requirement_name.clone(),
+                callable_identity: supply.selection.requirement_name.clone(),
+            },
+            source_occurrence_digest: [0; 32],
+            supplier_package,
+            source_span: supply.selection.source_span,
+        },
+        evaluation: Arc::clone(&supply.evaluation),
+    })
+}
+
+fn side_table_provider_to_selection(
+    selection: &SideTableProviderSelection,
+    activation: Option<&source_admission::RetainedDeclaration>,
+    package: Option<semantic_vocabulary::PackageKeyIdentity>,
+) -> Option<provider_choice_inputs::ProviderSelection> {
+    let activation = activation?;
+    let origin =
+        source_declarations::declaration_selection::BuildSelectionOrigin::from_retained_parts(
+            activation.clone(),
+            activation.clone(),
+            activation.span(),
+            None,
+        )
+        .ok()?;
+    Some(provider_choice_inputs::ProviderSelection {
+        target: selection.target,
+        subject: provider_choice_inputs::ProviderSelectionSubject::BoundaryTrait(
+            provider_choice_inputs::ProviderSelectionIdentity {
+                symbol: symbols::SymbolHandle::from_parts(selection.subject.symbol.raw(), 1),
+                application: provider_choice_inputs::ProviderApplicationId::default(),
+                applied: false,
+                application_identity: None,
+                package,
+                canonical_path: selection.subject.path.clone(),
+                authored_path: selection.subject.path.clone(),
+            },
+        ),
+        provider_type: provider_choice_inputs::ProviderSelectionIdentity {
+            symbol: symbols::SymbolHandle::from_parts(selection.provider.symbol.raw(), 1),
+            application: provider_choice_inputs::ProviderApplicationId::default(),
+            applied: false,
+            application_identity: None,
+            package,
+            canonical_path: selection.provider.path.clone(),
+            authored_path: selection.provider.path.clone(),
+        },
+        record_constants: Vec::new(),
+        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+        origin,
+    })
+}
+
+fn collect_supplied_provider_declarations(
+    explicit: &[SideTableProviderSelection],
+    defaults: &[SideTableProviderSelection],
+) -> Vec<(Option<String>, crate::SuppliedProviderDeclaration)> {
+    let mut rows = Vec::with_capacity(explicit.len() + defaults.len());
+    for selection in explicit.iter().chain(defaults.iter()) {
+        let target = selection
+            .target
+            .map(|target| target.canonical_name().to_owned());
+        let declaration = crate::SuppliedProviderDeclaration {
+            slot: symbols::SymbolHandle::from_parts(selection.subject.symbol.raw(), 1),
+            slot_application: None,
+            provider: symbols::SymbolHandle::from_parts(selection.provider.symbol.raw(), 1),
+            provider_application: None,
+        };
+        if !rows.iter().any(|(existing_target, existing_decl)| {
+            existing_target == &target && existing_decl == &declaration
+        }) {
+            rows.push((target, declaration));
+        }
+    }
+    rows
+}
+
+fn boundary_matches_requirement_identity(label: &str, requirement_identity: &str) -> bool {
+    label == requirement_identity
+        || label
+            .rsplit_once("::")
+            .is_some_and(|(_, tail)| tail == requirement_identity)
+        || requirement_identity
+            .rsplit_once("::")
+            .is_some_and(|(_, tail)| label.ends_with(&format!("::{tail}")))
+}
+
+fn boundary_matches_provider_slot(label: &str, slot_path: &str) -> bool {
+    let slot_leaf = slot_path.rsplit("::").next().unwrap_or(slot_path);
+    label.starts_with(&format!("{slot_path}::"))
+        || label.starts_with(&format!("{slot_leaf}::"))
+        || label.contains(&format!("::{slot_leaf}::"))
 }
 
 impl CompletedProductSource {
@@ -1272,6 +1445,115 @@ impl CompletedProductSource {
             ),
             explicit_providers: Vec::new(),
             native_supplies: Vec::new(),
+            supplied_providers: Vec::new(),
+            runtime_declarations: crate::RuntimePermissionDeclarations::from_parts(&[], Vec::new()),
+            exclusions: Vec::new(),
+            deployments: Vec::new(),
+            numeric_supports: Vec::new(),
+            reach_policy: Arc::new(
+                semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
+            ),
+            unsafe_services: Default::default(),
+            review_package: false,
+            requires_dependency_check: false,
+            side_table_explicit_providers: Vec::new(),
+            exported_machine_symbols: Vec::new(),
+            summary: None,
+        }
+    }
+
+    pub(crate) fn from_side_table_compiled(
+        compiled: SideTableCompiledProduct,
+        sources: &crate::source_inputs::SourceMap,
+        inputs: &ProductSourceInputs<'_>,
+        review_package: bool,
+    ) -> Self {
+        let grants: Vec<symbols::root_grants::AuthoredRootGrant> = compiled
+            .prepared
+            .policy
+            .grants
+            .iter()
+            .map(|grant| authored_root_grant_from_side_table(grant, sources).0)
+            .collect();
+        let declarations = crate::compile_product::declarations::AdmittedProductDeclarations {
+            service_audits: compiled
+                .prepared
+                .policy
+                .declarations
+                .service_audits
+                .iter()
+                .map(|symbol| symbols::SymbolHandle::from_parts(symbol.raw(), 1))
+                .collect(),
+        };
+        let explicit_providers: Vec<provider_choice_inputs::ProviderSelection> = compiled
+            .prepared
+            .providers
+            .iter()
+            .filter_map(|selection| {
+                side_table_provider_to_selection(
+                    selection,
+                    inputs.policy.activation,
+                    inputs.subject,
+                )
+            })
+            .collect();
+        let native_supplies: Vec<provider_choice_inputs::NativeBuildSupply> = compiled
+            .prepared
+            .native_supplies
+            .iter()
+            .filter_map(|supply| side_table_native_supply_to_build_supply(supply, inputs.subject))
+            .collect();
+        let supplied_providers = collect_supplied_provider_declarations(
+            &compiled.prepared.providers,
+            &compiled.prepared.default_providers,
+        );
+        let deployments: Vec<String> = if !inputs.calling_targets.is_empty() {
+            inputs
+                .calling_targets
+                .iter()
+                .copied()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            inputs
+                .targets
+                .iter()
+                .map(|target| target.name.to_owned())
+                .collect()
+        };
+        let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
+            inputs
+                .targets
+                .iter()
+                .map(|target| target.numeric_support.clone())
+                .collect();
+        let exported_machine_symbols: Vec<symbol_resolved_trees::side_table::SymbolId> = compiled
+            .prepared
+            .policy
+            .native_export_machines
+            .iter()
+            .map(|export| export.symbol)
+            .collect();
+        let requires_dependency_check = !inputs.reach_policy.edges.is_empty();
+        Self {
+            grants,
+            declarations,
+            #[cfg(test)]
+            terminal_publication: Arc::new(compiled.publication),
+            explicit_providers,
+            native_supplies,
+            supplied_providers,
+            runtime_declarations: compiled.runtime_declarations,
+            exclusions: compiled.behavior_exclusions,
+            deployments,
+            numeric_supports,
+            reach_policy: Arc::clone(&inputs.reach_policy),
+            unsafe_services: compiled.unsafe_services,
+            review_package,
+            requires_dependency_check,
+            side_table_explicit_providers: compiled.prepared.providers,
+            exported_machine_symbols,
+            summary: Some(Arc::new(compiled.summary)),
         }
     }
 
@@ -1284,17 +1566,325 @@ impl CompletedProductSource {
     /// boundary requirement declared in this Product.
     pub(crate) fn retain_package_review_bindings(
         &mut self,
-        _package: semantic_vocabulary::PackageKeyIdentity,
-        _target: &str,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        target: &str,
     ) -> Result<(), Vec<Diagnostic>> {
-        Err(vec![Diagnostic::error(
-            "source-free side-table publication does not retain legacy TypedTrees publication state",
-        )])
+        self.native_supplies
+            .retain(|supply| supply.selection.target.canonical_name() == target);
+        if self
+            .native_supplies
+            .iter()
+            .all(|supply| supply.selection.supplier_package == package)
+        {
+            return Ok(());
+        }
+        let Some(summary) = self.summary.as_ref() else {
+            self.native_supplies
+                .retain(|supply| supply.selection.supplier_package == package);
+            return Ok(());
+        };
+        let module = summary.module();
+        let declared_labels: Vec<&str> = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|header| module.identities.text(header.identity))
+            .collect();
+        self.native_supplies.retain(|supply| {
+            supply.selection.supplier_package == package
+                || declared_labels.iter().any(|label| {
+                    boundary_matches_requirement_identity(
+                        label,
+                        &supply.selection.requirement_identity,
+                    )
+                })
+        });
+        Ok(())
     }
 
     /// Validates dependency reach policies across every selected deployment.
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
+        if !self.requires_dependency_check {
+            return Ok(());
+        }
+        let Some(summary) = self.summary.as_ref() else {
+            return Ok(());
+        };
+        let module = summary.module();
+        let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
+            vec![
+                Diagnostic::error(format!(
+                    "provider closure lost its canonical identity: {error:?}"
+                ))
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]
+        })?;
+        if self.deployments.is_empty() {
+            let provider_reach =
+                psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                    module, identity,
+                );
+            let imported_calls = summary.dependency_calls();
+            let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+                policy: &self.reach_policy,
+                unsafe_services: &self.unsafe_services,
+                imported_calls: &imported_calls,
+            };
+            if let Some(entry) = summary.entry() {
+                let _ = psi_provider_selections::dependency_reach::check_provider_reach(
+                    &provider_reach,
+                    semantic_vocabulary::TargetMachineCallable::Machine(entry),
+                    &[],
+                    None,
+                    source_reach,
+                    psi_provider_selections::dependency_reach::Findings::Admission,
+                )?;
+            }
+            return Ok(());
+        }
+        for target in &self.deployments {
+            let _ = self.prepare_provider_demand_for_module(module, identity, target)?;
+        }
         Ok(())
+    }
+
+    /// Builds and seals deployment provider facts for `target` against this
+    /// accepted side-table Product's published artifact.
+    pub(crate) fn publish_target_providers(
+        &self,
+        artifact: &crate::PublishedPsi,
+        target: &str,
+    ) -> Result<checked_program_to_psi::PublishedTargetProviders, Vec<Diagnostic>> {
+        let demand = self.prepare_provider_demand_for_module(
+            artifact.semantic_module(),
+            artifact.view().identity(),
+            target,
+        )?;
+        let summary = self.summary.as_ref().ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!(
+                    "source compilation did not select deployment `{target}`",
+                ))
+                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+            ]
+        })?;
+        summary.publish_target_providers(artifact, target, demand)
+    }
+
+    fn prepare_provider_demand_for_module(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+        target: &str,
+    ) -> Result<checked_program_to_psi::SourceProviderDemand, Vec<Diagnostic>> {
+        if !self
+            .deployments
+            .iter()
+            .any(|deployment| deployment == target)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "source compilation did not select deployment `{target}`",
+                ))
+                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+            ]);
+        }
+        let provider_reach =
+            psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
+        let entry = if !module.interfaces.program_entry_contracts.is_empty() {
+            let contract = module.program_entry_contract(target).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+                ]
+            })?;
+            module.machine(contract.entry).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("selected target entry has no exact executable machine")
+                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+                ]
+            })?;
+            Some(contract.entry)
+        } else {
+            match module.entry {
+                Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+                _ => None,
+            }
+        };
+        let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+        if let Some(summary) = self.summary.as_ref() {
+            for &symbol in &self.exported_machine_symbols {
+                let handle = symbols::SymbolHandle::from_parts(symbol.raw(), 1);
+                if let Some(machine) = summary.machine_of(handle)
+                    && !demand_roots.contains(&machine)
+                {
+                    demand_roots.push(machine);
+                }
+            }
+        }
+        let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .map(|header| {
+                let label = module
+                    .identities
+                    .text(header.identity)
+                    .unwrap_or_default()
+                    .to_owned();
+                (header.id, label)
+            })
+            .collect();
+        if labels.len() > 1 && !labels.is_sorted_by_key(|(boundary, _)| *boundary) {
+            labels.sort_unstable_by_key(|(boundary, _)| *boundary);
+        }
+        let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+        for selection in self.side_table_explicit_providers.iter().filter(|choice| {
+            choice
+                .target
+                .is_none_or(|choice_target| choice_target.canonical_name() == target)
+        }) {
+            for (boundary_id, label) in &labels {
+                if boundary_matches_provider_slot(label, &selection.subject.path) {
+                    selected.push(*boundary_id);
+                }
+            }
+        }
+        selected.sort_unstable();
+        selected.dedup();
+
+        let numeric_support = self
+            .numeric_supports
+            .iter()
+            .find(|support| support.target == target);
+        let closed = provider_reach.close_roots_with_numeric_support(
+            target,
+            &demand_roots,
+            &selected,
+            numeric_support,
+        )?;
+        let mut roots = demand_roots;
+        if !selected.is_empty() {
+            roots.extend(
+                closed
+                    .bindings()
+                    .iter()
+                    .filter(|row| selected.binary_search(&row.boundary).is_ok())
+                    .map(|row| row.machine),
+            );
+        }
+        if roots.len() > 1 {
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
+            roots.dedup();
+        }
+        let imported_calls = if self.reach_policy.edges.is_empty() {
+            Default::default()
+        } else {
+            self.summary
+                .as_ref()
+                .map(|summary| summary.dependency_calls())
+                .unwrap_or_default()
+        };
+        let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+            policy: &self.reach_policy,
+            unsafe_services: &self.unsafe_services,
+            imported_calls: &imported_calls,
+        };
+        let audit = self.review_package
+            && self
+                .summary
+                .as_ref()
+                .is_none_or(|summary| !summary.is_invocation());
+        let mut admitted_paths = Vec::new();
+        for root in roots {
+            admitted_paths.extend(
+                psi_provider_selections::dependency_reach::check_provider_reach(
+                    &provider_reach,
+                    semantic_vocabulary::TargetMachineCallable::Machine(root),
+                    closed.bindings(),
+                    Some(target),
+                    source_reach,
+                    if audit {
+                        psi_provider_selections::dependency_reach::Findings::PackageAudit
+                    } else {
+                        psi_provider_selections::dependency_reach::Findings::Admission
+                    },
+                )?,
+            );
+        }
+        let mut bindings: Vec<checked_program_to_psi::SourceNativeBinding> = Vec::new();
+        for supply in self
+            .native_supplies
+            .iter()
+            .filter(|supply| supply.selection.target.canonical_name() == target)
+        {
+            let mut matched_count = 0usize;
+            for &boundary in closed.requirements() {
+                let Some(label) = module
+                    .boundary_machine(boundary)
+                    .and_then(|row| module.identities.text(row.identity))
+                else {
+                    continue;
+                };
+                if !boundary_matches_requirement_identity(
+                    label,
+                    &supply.selection.requirement_identity,
+                ) {
+                    continue;
+                }
+                matched_count += 1;
+                if matched_count > 1 {
+                    bindings.push(Err(
+                        "Build native binding has competing exact boundary occurrences".into(),
+                    ));
+                    continue;
+                }
+                let mut materialization = supply.materialization();
+                materialization.requirement_identity = label.to_owned();
+                bindings.push(Ok(materialization));
+            }
+        }
+        let review = audit.then(|| {
+            let mut applications = Vec::new();
+            let mut unused_generic_imports = Vec::new();
+            for supply in self
+                .native_supplies
+                .iter()
+                .filter(|supply| supply.selection.target.canonical_name() == target)
+            {
+                let mut matched = false;
+                for (boundary_id, label) in &labels {
+                    if boundary_matches_requirement_identity(
+                        label,
+                        &supply.selection.requirement_identity,
+                    ) {
+                        let mut materialization = supply.materialization();
+                        materialization.requirement_identity = label.clone();
+                        applications.push((*boundary_id, materialization));
+                        matched = true;
+                    }
+                }
+                if !matched {
+                    unused_generic_imports.push(supply.materialization());
+                }
+            }
+            checked_program_to_psi::SourcePackageReviewRequirements {
+                admitted_paths,
+                numeric: Ok(Vec::new()),
+                bindings: Ok(checked_program_to_psi::SourceNativeBindingInventory {
+                    applications,
+                    unused_generic_imports,
+                }),
+            }
+        });
+        Ok(checked_program_to_psi::SourceProviderDemand::Target {
+            closed,
+            labels,
+            bindings,
+            review,
+        })
     }
 }
 

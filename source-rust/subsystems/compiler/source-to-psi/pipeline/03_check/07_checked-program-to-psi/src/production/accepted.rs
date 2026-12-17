@@ -105,7 +105,7 @@ impl PreparedTerminalPublication {
     }
 
     pub fn uses_build_filesystem(&self) -> bool {
-        { false }
+        false
     }
 
     /// Attach authenticated source selection questions to this prepared

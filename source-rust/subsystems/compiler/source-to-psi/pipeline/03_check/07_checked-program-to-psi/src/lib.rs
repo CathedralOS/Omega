@@ -49,21 +49,6 @@ mod source;
 use source_declarations::declaration_selection;
 use source_symbol_table::source_inputs;
 
-/// One source file of a unit-test program, admitted at the base stratum.
-
-/// Admit, lex, parse, resolve and type the files in order. `bindings` receives
-/// each file's source id and returns the scoped top-level bindings to resolve.
-
-/// Source-free `CompilationForPublication` wrapper over a single side-table
-/// `Elaboration` for Stage 07 unit tests.
-
-/// Admit, lex, parse, and lower `files` directly through the additive
-/// side-table pipeline (`Stages 02 -> 03 -> 04 -> 05`) without constructing
-/// legacy `SymbolResolvedTrees` or `TypedTrees`.
-
-/// Side-table fixture lowering parameterized by [`terminal_codec::TerminalPublication`].
-
-/// Judge a prepared program whose only entry is the realized machine `entry`.
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
 pub use build::receiver::{
     BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
@@ -108,7 +93,8 @@ pub use production::custody::{
 };
 pub use provider_supply::{
     PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SideTableMachineProvenance,
-    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceProviderDemand,
+    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceNativeBinding,
+    SourceNativeBindingInventory, SourcePackageReviewRequirements, SourceProviderDemand,
     SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
     TargetSupplySourceContext, UnchosenSupply, choose_supply,
 };
