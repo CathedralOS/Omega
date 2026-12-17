@@ -3611,6 +3611,30 @@ machine all_record_fields_const(
     }
 }
 
+// A required constant has no runtime operation to publish. Read the
+// checked operand from the same call target that lowering consumes.
+machine layout_constant(
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |pside|::CallTarget
+) -> |pside|::ConstValue {
+    transition target {
+        |pside|::CallTarget::Layout { type_argument, alignment } -> {
+            let index: u64 = type_argument as u64;
+            transition index > 0 && index <= typed.static_types.length {
+                false -> |pside|::const_none(),
+                true -> {
+                    let layout: |tside|::LayoutQueryResult = |tside|::primitive_layout_query(@typed.pool, typed.static_types[index - 1], alignment);
+                    transition layout.known {
+                        true -> |pside|::const_uint(layout.bytes),
+                        false -> |pside|::const_none()
+                    }
+                }
+            }
+        },
+        _ -> |pside|::const_none()
+    }
+}
+
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -3844,7 +3868,7 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
-                                require_const && (caller != 0 || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
+                                require_const && ((caller != 0 && !|rside|::layout_builtin(resolved, resolved.expr_syms[expr_slot])) || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, work.destination_symbol),
                                 // The worklist prepares operands normally. Proof intrinsics
                                 // in contracts do not demand a runtime body.
@@ -3875,9 +3899,17 @@ machine finish_prep_expr(
                                         prepared
                                     )
                             };
-                            match require_const && |pside|::is_ok(prepared) {
-                                false -> |pside|::const_none(),
-                                true -> {
+                            match {
+                                !|pside|::is_ok(prepared) || !require_const -> |pside|::const_none(),
+                                prepared.calls[expr_slot].target in |pside|::CallTarget::Layout -> {
+                                    let folded: |pside|::ConstValue = layout_constant(typed, prepared.calls[expr_slot].target);
+                                    match folded.kind == |pside|::CONST_NONE {
+                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                                        false -> {}
+                                    };
+                                    folded
+                                },
+                                _ -> {
                                     let target: u32 = match prepared.calls[expr_slot].target {
                                         |pside|::CallTarget::Machine { spec } ->
                                             match spec > 0 && spec <= prepared.specs.count && spec as u64 <= prepared.specs.template_sym.length {

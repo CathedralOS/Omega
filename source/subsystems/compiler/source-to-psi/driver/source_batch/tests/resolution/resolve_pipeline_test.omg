@@ -1255,6 +1255,27 @@ public machine test_prepare_dispatch_checks_arithmetic_inside_every_arm()
     require_ok(workspace.prepared.refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO);
 }
 
+public machine test_module_constants_use_resolved_layout_queries()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "const TOTAL: u64 = WIDTH + align_of::<i24>(); const WIDTH: u64 = size_of::<u24>();";
+    require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let width: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "WIDTH");
+    let total: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "TOTAL");
+    require_ok(width.kind == |envelope|::STAGE04_CONST_UINT && width.u64_val == 3);
+    require_ok(total.kind == |envelope|::STAGE04_CONST_UINT && total.u64_val == 7);
+
+    let missing: @[u8] = "const WIDTH: u64 = size_of::<Missing>();";
+    require_ok(|envelope|::parse_through_prepare_text(missing, @mutable workspace) in |envelope|::ParseThroughPrepareResult::ResolveRefused);
+    let overflow: @[u8] = "const WIDTH: u64 = 18446744073709551615u64 + size_of::<u16>();";
+    match |envelope|::parse_through_prepare_text(overflow, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_parse_through_prepare_const_eval_and_specs()
     satisfies ResolvePipelineTests::run
     crashes? Trap
