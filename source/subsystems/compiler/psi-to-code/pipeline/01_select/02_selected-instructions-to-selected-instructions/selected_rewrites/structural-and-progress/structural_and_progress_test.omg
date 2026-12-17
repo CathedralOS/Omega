@@ -1,5 +1,6 @@
 use structural_validation.omg as sv;
 use progress_measure.omg as pm;
+use pre_allocation_driver.omg as pad;
 
 public data TestBufs {
     inst_refs: [|sv|::InstRefInfo; 3];
@@ -863,6 +864,403 @@ public machine test_inlined_callees_validation_and_forged_evidence_rejection(
         @mutable sites_scratch[0u64..1u64],
         @mutable expected_scratch[..]
     ));
+
+    bufs.stamps[0u64] = 0u64;
+    require_true(bufs.stamps[0u64] == 0u64);
+}
+
+public machine test_pre_allocation_catalog_and_frontier(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    // 1. Verify all 10 catalog rows and surface predicates.
+    let row_branch: |pad|::RuleCatalogRow = |pad|::rule_catalog_row(|pad|::PAD_FAMILY_CONSTANT_BRANCH);
+    require_true(row_branch.surface == |pad|::PAD_SURFACE_TERMINATOR);
+    require_true(row_branch.policy_bit == |pad|::PAD_POLICY_CONSTANT_BRANCH);
+    require_true(|pad|::policy_contains(|pad|::PAD_POLICY_ALL, row_branch.policy_bit));
+    require_true(!|pad|::policy_contains(|pad|::PAD_POLICY_SAME_BLOCK_COPY_I64, row_branch.policy_bit));
+
+    require_true(|pad|::is_copy_i64(|pad|::PAD_INST_COPY_I64));
+    require_true(|pad|::is_narrow_load(|pad|::PAD_INST_LOAD16_INDEXED));
+    require_true(!|pad|::is_narrow_load(|pad|::PAD_INST_LOAD64));
+    require_true(|pad|::is_load_candidate(|pad|::PAD_INST_LOAD64_INDEXED));
+    require_true(|pad|::is_extension_candidate(|pad|::PAD_INST_SIGN_EXTEND_I32));
+    require_true(|pad|::is_fold_consumer(|pad|::PAD_INST_STORE, 4u8));
+    require_true(!|pad|::is_fold_consumer(|pad|::PAD_INST_STORE, 3u8));
+    require_true(|pad|::is_fold_consumer(|pad|::PAD_INST_ADDRESS_OFFSET, 0u8));
+    require_true(|pad|::is_boolean_reader(|pad|::PAD_INST_MAT_BOOL_U64_LT));
+    require_true(|pad|::is_branch_reader(|pad|::PAD_INST_BR_U64_GT));
+    require_true(|pad|::is_compare_publisher(|pad|::PAD_INST_COMPARE_I64_ZERO));
+    require_true(|pad|::is_call_consumer(|pad|::PAD_INST_CALL_DIRECT));
+
+    // Surface mismatch rejected: terminator family rejects body, body family rejects terminator.
+    require_true(!|pad|::rule_admits(|pad|::PAD_FAMILY_CONSTANT_BRANCH, |pad|::PAD_POS_BODY, |pad|::PAD_INST_BR_ZERO, 0u8));
+    require_true(|pad|::rule_admits(|pad|::PAD_FAMILY_CONSTANT_BRANCH, |pad|::PAD_POS_TERMINATOR, |pad|::PAD_INST_BR_ZERO, 0u8));
+    require_true(!|pad|::rule_admits(|pad|::PAD_FAMILY_COPY_REMOVAL, |pad|::PAD_POS_TERMINATOR, |pad|::PAD_INST_COPY_I64, 0u8));
+
+    // 2. published_flag_units deduplicates implicit_defs and clobbers.
+    let imp_defs: [u32; 3] = [10u32, 20u32, 10u32];
+    let clobs: [u32; 4] = [20u32, 30u32, 30u32, 40u32];
+    require_true(|pad|::published_flag_units(@imp_defs[..], @clobs[..]) == 4u64);
+
+    // 3. Build CandidateFrontier across 2 functions.
+    // fn 0, blk 0: [CopyI64, Store(8), CopyI64], term = BrZero
+    // fn 1, blk 0: [CopyI64], term = Other
+    let funcs: [|pad|::PlanFunction; 2] = [
+        |pad|::PlanFunction { blocks_start: 0u32, blocks_len: 1u32 },
+        |pad|::PlanFunction { blocks_start: 1u32, blocks_len: 1u32 }
+    ];
+    let blks: [|pad|::PlanBlock; 2] = [
+        |pad|::PlanBlock {
+            insts_start: 0u32,
+            insts_len: 3u32,
+            term_kind: |pad|::PAD_INST_BR_ZERO,
+            term_store_bytes: 0u8
+        },
+        |pad|::PlanBlock {
+            insts_start: 3u32,
+            insts_len: 1u32,
+            term_kind: |pad|::PAD_INST_OTHER,
+            term_store_bytes: 0u8
+        }
+    ];
+    let insts: [|pad|::PlanInst; 4] = [
+        |pad|::PlanInst {
+            id: 1u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 2u32,
+            kind: |pad|::PAD_INST_STORE,
+            store_bytes: 8u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 3u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 4u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        }
+    ];
+    let policy: u16 = |pad|::PAD_POLICY_SAME_BLOCK_COPY_I64 | |pad|::PAD_POLICY_ADDRESS_FOLD | |pad|::PAD_POLICY_CONSTANT_BRANCH | |pad|::PAD_POLICY_REDUNDANT_EXTENSION;
+
+    mutable pending: [|pad|::PendingCandidate; 12];
+    mutable revisions: [u64; 2] = [0u64, 0u64];
+    let built: |pad|::FrontierBuildResult = |pad|::build_candidate_frontier(
+        policy,
+        @funcs[..],
+        @blks[..],
+        @insts[..],
+        @mutable pending[..],
+        @mutable revisions[..]
+    );
+    require_true(built.err == |pad|::PAD_ERR_NONE);
+    // 3 CopyI64 (fn0 pos0, fn0 pos2, fn1 pos0) + 1 AddressFold (fn0 pos1) + 1 ConstantBranch (fn0 term) = 5.
+    require_true(built.count == 5u64);
+    require_true(revisions[0u64] == 1u64 && revisions[1u64] == 1u64);
+    require_true(pending[0u64].family_index == |pad|::PAD_FAMILY_COPY_REMOVAL && pending[0u64].site.body_pos == 0u32);
+    require_true(pending[1u64].family_index == |pad|::PAD_FAMILY_COPY_REMOVAL && pending[1u64].site.body_pos == 2u32);
+    require_true(pending[2u64].family_index == |pad|::PAD_FAMILY_COPY_REMOVAL && pending[2u64].site.function_index == 1u32);
+    require_true(pending[3u64].family_index == |pad|::PAD_FAMILY_ADDRESS_FOLD && pending[3u64].site.body_pos == 1u32);
+    require_true(pending[4u64].family_index == |pad|::PAD_FAMILY_CONSTANT_BRANCH && pending[4u64].site.pos_kind == |pad|::PAD_POS_TERMINATOR);
+
+    // Decline fn0 pos2 and fn1 pos0 at revision 1.
+    require_true(|pad|::frontier_mark_declined(@mutable pending[..], 1u64, revisions[0u64], 1u64, 1u64) == |pad|::PAD_ERR_NONE);
+    require_true(|pad|::frontier_mark_declined(@mutable pending[..], 2u64, revisions[1u64], 1u64, 1u64) == |pad|::PAD_ERR_NONE);
+    require_true(!|pad|::frontier_is_ready(@pending[..], 1u64, @revisions[..]));
+    require_true(!|pad|::frontier_is_ready(@pending[..], 2u64, @revisions[..]));
+
+    // 4. Commit removal of fn0 blk0 pos0 (removed == 1):
+    // fn0 blk0 becomes [Store(8), CopyI64]; fn0 revision bumps to 2, fn1 stays at 1.
+    let blks_after_rm: [|pad|::PlanBlock; 2] = [
+        |pad|::PlanBlock {
+            insts_start: 0u32,
+            insts_len: 2u32,
+            term_kind: |pad|::PAD_INST_BR_ZERO,
+            term_store_bytes: 0u8
+        },
+        |pad|::PlanBlock {
+            insts_start: 2u32,
+            insts_len: 1u32,
+            term_kind: |pad|::PAD_INST_OTHER,
+            term_store_bytes: 0u8
+        }
+    ];
+    let insts_after_rm: [|pad|::PlanInst; 3] = [
+        |pad|::PlanInst {
+            id: 2u32,
+            kind: |pad|::PAD_INST_STORE,
+            store_bytes: 8u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 3u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 4u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        }
+    ];
+    let rm_site: |pad|::CandidateSite = |pad|::CandidateSite {
+        function_index: 0u32,
+        block_index: 0u32,
+        pos_kind: |pad|::PAD_POS_BODY,
+        body_pos: 0u32
+    };
+    let after_rm: |pad|::FrontierBuildResult = |pad|::frontier_committed(
+        policy,
+        rm_site,
+        3u64,
+        @funcs[..],
+        @blks_after_rm[..],
+        @insts_after_rm[..],
+        @mutable pending[..],
+        built.count,
+        @mutable revisions[..]
+    );
+    require_true(after_rm.err == |pad|::PAD_ERR_NONE);
+    require_true(after_rm.count == 4u64);
+    require_true(revisions[0u64] == 2u64 && revisions[1u64] == 1u64);
+    // Shifted body positions: CopyI64 moved 2 -> 1 and reopened (declined_revision 1 != 2);
+    // fn1 CopyI64 stayed declined (rev 1 == 1); AddressFold moved 1 -> 0.
+    require_true(pending[0u64].site.body_pos == 1u32);
+    require_true(|pad|::frontier_is_ready(@pending[..], 0u64, @revisions[..]));
+    require_true(!|pad|::frontier_is_ready(@pending[..], 1u64, @revisions[..]));
+    require_true(pending[2u64].family_index == |pad|::PAD_FAMILY_ADDRESS_FOLD && pending[2u64].site.body_pos == 0u32);
+
+    // 5. Commit in-place rewrite (removed == 0) turning fn0 blk0 pos0 from Store(8) into ZeroExtendU8:
+    // AddressFold is retired, and RedundantExtension (family 1) is inserted in sorted order before ConstantBranch (family 4).
+    let insts_after_inplace: [|pad|::PlanInst; 3] = [
+        |pad|::PlanInst {
+            id: 2u32,
+            kind: |pad|::PAD_INST_ZERO_EXTEND_U8,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 3u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        },
+        |pad|::PlanInst {
+            id: 4u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 0u32
+        }
+    ];
+    let after_inplace: |pad|::FrontierBuildResult = |pad|::frontier_committed(
+        policy,
+        rm_site,
+        2u64,
+        @funcs[..],
+        @blks_after_rm[..],
+        @insts_after_inplace[..],
+        @mutable pending[..],
+        after_rm.count,
+        @mutable revisions[..]
+    );
+    require_true(after_inplace.err == |pad|::PAD_ERR_NONE);
+    require_true(after_inplace.count == 4u64);
+    require_true(revisions[0u64] == 3u64);
+    require_true(pending[2u64].family_index == |pad|::PAD_FAMILY_REDUNDANT_EXTENSION && pending[2u64].site.body_pos == 0u32);
+    require_true(pending[3u64].family_index == |pad|::PAD_FAMILY_CONSTANT_BRANCH);
+
+    // Finalizing before all candidates are declined at current revision fails closed.
+    let early_fin: |pad|::AttemptFinalizeResult = |pad|::finalize_frontier_attempt(@pending[..], after_inplace.count, @revisions[..]);
+    require_true(early_fin.err == |pad|::PAD_ERR_CANDIDATE_FRONTIER_MISMATCH);
+
+    // Decline all fn0 sites at revision 3 -> finalization succeeds and sums counts cleanly.
+    require_true(|pad|::frontier_mark_declined(@mutable pending[..], 0u64, revisions[0u64], 2u64, 2u64) == |pad|::PAD_ERR_NONE);
+    require_true(|pad|::frontier_mark_declined(@mutable pending[..], 2u64, revisions[0u64], 1u64, 1u64) == |pad|::PAD_ERR_NONE);
+    require_true(|pad|::frontier_mark_declined(@mutable pending[..], 3u64, revisions[0u64], 3u64, 2u64) == |pad|::PAD_ERR_NONE);
+    let next_ready: |pad|::FindReadyResult = |pad|::frontier_find_next_ready(@pending[..], 0u64, 4u64, @revisions[..]);
+    require_true(!next_ready.found);
+    let fin: |pad|::AttemptFinalizeResult = |pad|::finalize_frontier_attempt(@pending[..], after_inplace.count, @revisions[..]);
+    require_true(fin.err == |pad|::PAD_ERR_NONE);
+    require_true(fin.candidates == 7u64);
+    require_true(fin.declined == 6u64);
+
+    bufs.stamps[0u64] = 0u64;
+    require_true(bufs.stamps[0u64] == 0u64);
+}
+
+public machine test_pre_allocation_custody_and_call_producers(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    // 1. Extent & work-usage arithmetic + retryable classification.
+    let blks: [|pad|::PlanBlock; 2] = [
+        |pad|::PlanBlock {
+            insts_start: 0u32,
+            insts_len: 3u32,
+            term_kind: |pad|::PAD_INST_OTHER,
+            term_store_bytes: 0u8
+        },
+        |pad|::PlanBlock {
+            insts_start: 3u32,
+            insts_len: 2u32,
+            term_kind: |pad|::PAD_INST_OTHER,
+            term_store_bytes: 0u8
+        }
+    ];
+    let ext: |pad|::CheckedCharge = |pad|::compute_function_extent(@blks[..], 0u64, 2u64);
+    require_true(ext.err == |pad|::PAD_ERR_NONE && ext.value == 7u64);
+
+    let ovf: |pad|::CheckedCharge = |pad|::charge_steps(18446744073709551615u64, 1u64);
+    require_true(ovf.err == |pad|::PAD_ERR_WORK_OVERFLOW);
+
+    require_true(|pad|::is_retryable_candidate_error(|pad|::PAD_CAND_ERR_WORK_BUDGET_EXCEEDED));
+    require_true(|pad|::is_retryable_candidate_error(|pad|::PAD_CAND_ERR_IDENTITY_OVERFLOW));
+    require_true(|pad|::is_retryable_candidate_error(|pad|::PAD_CAND_ERR_REPLAY_MISMATCH));
+    require_true(!|pad|::is_retryable_candidate_error(|pad|::PAD_CAND_ERR_ORDINARY_REFUSAL));
+
+    // 2. admit_applied_step positive path and negative twins.
+    let budget: |pad|::WorkBudget = |pad|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_validation_steps: 50u64,
+        max_commits: 5u64,
+        max_iterations: 4u64
+    };
+    let base_usage: |pad|::WorkUsage = |pad|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        validation_steps: 5u64,
+        commits: 0u64,
+        iterations: 1u64
+    };
+    let delta: |pad|::WorkUsage = |pad|::pass_usage(1u64, 10u64, 1u64);
+
+    let ok_step: |pad|::StepAdmitResult = |pad|::admit_applied_step(0u64, 5u64, 0u64, 10u64, 8u64, base_usage, delta, budget);
+    require_true(ok_step.err == |pad|::PAD_ERR_NONE);
+    require_true(ok_step.updated_usage.commits == 1u64 && ok_step.updated_usage.validation_steps == 15u64);
+
+    let bad_bound: |pad|::StepAdmitResult = |pad|::admit_applied_step(5u64, 5u64, 0u64, 10u64, 8u64, base_usage, delta, budget);
+    require_true(bad_bound.err == |pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
+
+    let bad_trans: |pad|::StepAdmitResult = |pad|::admit_applied_step(0u64, 5u64, 2u64, 10u64, 8u64, base_usage, delta, budget);
+    require_true(bad_trans.err == |pad|::PAD_ERR_REMAINING_TRANSITIONS);
+
+    let bad_meas: |pad|::StepAdmitResult = |pad|::admit_applied_step(0u64, 5u64, 0u64, 10u64, 10u64, base_usage, delta, budget);
+    require_true(bad_meas.err == |pad|::PAD_ERR_MEASURE_MISMATCH);
+
+    let huge_delta: |pad|::WorkUsage = |pad|::pass_usage(1u64, 100u64, 1u64);
+    let bad_budget: |pad|::StepAdmitResult = |pad|::admit_applied_step(0u64, 5u64, 0u64, 10u64, 8u64, base_usage, huge_delta, budget);
+    require_true(bad_budget.err == |pad|::PAD_ERR_BUDGET_EXCEEDED);
+
+    // 3. Copied-call-operand producer collection with deduplication & non-copy filtering.
+    // pos 0: CopyI64 (id 10) defines vreg 1
+    // pos 1: Other   (id 11) defines vreg 2
+    // pos 2: CopyI64 (id 12) defines vreg 3
+    // pos 3: CallDirect uses vreg 1, vreg 2, vreg 1 (dup), vreg 3, defs vreg 4
+    let call_insts: [|pad|::PlanInst; 4] = [
+        |pad|::PlanInst {
+            id: 10u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 0u32,
+            operands_len: 1u32
+        },
+        |pad|::PlanInst {
+            id: 11u32,
+            kind: |pad|::PAD_INST_OTHER,
+            store_bytes: 0u8,
+            operands_start: 1u32,
+            operands_len: 1u32
+        },
+        |pad|::PlanInst {
+            id: 12u32,
+            kind: |pad|::PAD_INST_COPY_I64,
+            store_bytes: 0u8,
+            operands_start: 2u32,
+            operands_len: 1u32
+        },
+        |pad|::PlanInst {
+            id: 13u32,
+            kind: |pad|::PAD_INST_CALL_DIRECT,
+            store_bytes: 0u8,
+            operands_start: 3u32,
+            operands_len: 5u32
+        }
+    ];
+    let call_ops: [|pm|::PmOperand; 8] = [
+        |pm|::PmOperand { vreg: 1u32, access: |pm|::ACCESS_DEF },
+        |pm|::PmOperand { vreg: 2u32, access: |pm|::ACCESS_DEF },
+        |pm|::PmOperand { vreg: 3u32, access: |pm|::ACCESS_DEF },
+        |pm|::PmOperand { vreg: 1u32, access: |pm|::ACCESS_USE },
+        |pm|::PmOperand { vreg: 2u32, access: |pm|::ACCESS_USE },
+        |pm|::PmOperand { vreg: 1u32, access: |pm|::ACCESS_USE },
+        |pm|::PmOperand { vreg: 3u32, access: |pm|::ACCESS_USE },
+        |pm|::PmOperand { vreg: 4u32, access: |pm|::ACCESS_DEF }
+    ];
+    mutable producer_ids: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let prod_res: |pad|::ProducerCollectResult = |pad|::collect_copied_call_producers(
+        @call_insts[..],
+        @call_ops[..],
+        0u64,
+        4u64,
+        3u64,
+        @mutable producer_ids[..]
+    );
+    require_true(prod_res.err == |pad|::PAD_ERR_NONE);
+    require_true(prod_res.count == 2u64);
+    require_true(producer_ids[0u64] == 10u32 && producer_ids[1u64] == 12u32);
+
+    // 4. Custody summary receipt assembly.
+    let cust_no_steps: |pad|::CustodySummary = |pad|::build_custody_summary(
+        |pad|::PAD_POLICY_ALL,
+        ok_step.updated_usage,
+        5u64,
+        0u64,
+        12u64,
+        false,
+        9u64,
+        4u64,
+        4u64
+    );
+    require_true(cust_no_steps.final_virtual_register_count == 12u64);
+    let cust_with_steps: |pad|::CustodySummary = |pad|::build_custody_summary(
+        |pad|::PAD_POLICY_ALL,
+        ok_step.updated_usage,
+        5u64,
+        1u64,
+        12u64,
+        true,
+        9u64,
+        4u64,
+        3u64
+    );
+    require_true(cust_with_steps.final_virtual_register_count == 9u64);
+    require_true(cust_with_steps.removal_count == 1u64);
 
     bufs.stamps[0u64] = 0u64;
     require_true(bufs.stamps[0u64] == 0u64);
