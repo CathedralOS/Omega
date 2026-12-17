@@ -399,3 +399,25 @@ public machine test_package_field_moves_and_call_identity_transfers()
     mutable scratch_bad: [bool; 2] = [false, false];
     assert_true(|idx|::places_are_interned(@roots_bad[..], @places_bad_kind[..], @empty_children[0u64..0u64], @mutable scratch_bad[..]) == |idx|::INTERN_UNLISTED_PLACE);
 }
+
+public machine test_written_roots_bitset()
+    satisfies StorageLogTests::run
+    crashes? Trap
+{
+    let written: [u64; 5] = [1u64, 1u64, 64u64, 65u64, 128u64];
+    mutable words: [u64; 2] = [999u64, 999u64];
+    assert_true(|idx|::build_written_roots_bitset(@written[..], @mutable words[..]) == 0u64);
+    assert_true(|idx|::written_roots_contains(@words[..], 1u64));
+    assert_true(|idx|::written_roots_contains(@words[..], 64u64));
+    assert_true(|idx|::written_roots_contains(@words[..], 65u64));
+    assert_true(|idx|::written_roots_contains(@words[..], 128u64));
+    assert_true(!|idx|::written_roots_contains(@words[..], 2u64));
+    assert_true(!|idx|::written_roots_contains(@words[..], 63u64));
+    assert_true(!|idx|::written_roots_contains(@words[..], 66u64));
+    assert_true(!|idx|::written_roots_contains(@words[..], 0u64));
+    assert_true(!|idx|::written_roots_contains(@words[..], 129u64));
+
+    // Overflow beyond bitset capacity fails closed with 1u64.
+    let overflow: [u64; 1] = [129u64];
+    assert_true(|idx|::build_written_roots_bitset(@overflow[..], @mutable words[..]) == 1u64);
+}

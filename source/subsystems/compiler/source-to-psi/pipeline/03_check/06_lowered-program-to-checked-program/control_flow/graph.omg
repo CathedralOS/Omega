@@ -67,6 +67,29 @@ public machine interval_dominates(
     }
 }
 
+// 1:1 port of `graph.rs::Graph::dominated_by_entry` (#20018).
+// Returns DOM_OK_TRUE iff every control-flow path from the virtual root to
+// `block_id` enters through `entry_block` (so `block_id` is reachable from
+// `entry_block` and has no disconnected entry root reaching it).
+// Returns DOM_ERR_FOREIGN when `entry_block` or `block_id` is out of range.
+public machine block_dominated_by_entry(
+    entry_block: u64,
+    block_id: u64,
+    block_count: u64,
+    dominance: @[DominanceInterval]
+) -> u8
+    requires block_count <= dominance.length
+{
+    match entry_block == 0u64 || entry_block > block_count || block_id == 0u64 || block_id > block_count {
+        true -> DOM_ERR_FOREIGN,
+        false ->
+            match interval_dominates(dominance[entry_block - 1u64], dominance[block_id - 1u64]) {
+                true -> DOM_OK_TRUE,
+                false -> DOM_OK_FALSE
+            }
+    }
+}
+
 // Counts outgoing and incoming block edges in pass 1 and scatters CSR targets in pass 2.
 public machine build_csr_topology(
     block_count: u64,

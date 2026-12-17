@@ -791,3 +791,24 @@ public machine test_graph_dag_fast_path_and_self_dominance()
         |g|::DOM_ERR_FOREIGN
     );
 }
+
+public machine test_block_dominated_by_entry()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    // Dominance forest for 3 blocks:
+    //   block 1 (entry): [1..4] dominates block 2 ([2..3]).
+    //   block 3 (disconnected root): [5..6] is NOT dominated by entry.
+    let doms: [|g|::DominanceInterval; 3] = [
+        |g|::DominanceInterval { start: 1u64, end: 4u64, depth: 1u64 },
+        |g|::DominanceInterval { start: 2u64, end: 3u64, depth: 2u64 },
+        |g|::DominanceInterval { start: 5u64, end: 6u64, depth: 1u64 }
+    ];
+    assert_eq_u8(|g|::block_dominated_by_entry(1u64, 1u64, 3u64, @doms[..]), |g|::DOM_OK_TRUE);
+    assert_eq_u8(|g|::block_dominated_by_entry(1u64, 2u64, 3u64, @doms[..]), |g|::DOM_OK_TRUE);
+    assert_eq_u8(|g|::block_dominated_by_entry(1u64, 3u64, 3u64, @doms[..]), |g|::DOM_OK_FALSE);
+    // Out-of-range block or entry fails closed with DOM_ERR_FOREIGN.
+    assert_eq_u8(|g|::block_dominated_by_entry(1u64, 0u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
+    assert_eq_u8(|g|::block_dominated_by_entry(1u64, 4u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
+    assert_eq_u8(|g|::block_dominated_by_entry(0u64, 1u64, 3u64, @doms[..]), |g|::DOM_ERR_FOREIGN);
+}
