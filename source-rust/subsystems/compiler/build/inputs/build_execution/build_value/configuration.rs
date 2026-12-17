@@ -16,7 +16,7 @@ use crate::normalized_build_settings::{
 use build_model::values::BuildTimeValue;
 use target::{ApplicationIdentifier, HostedApplicationIntent};
 
-pub(crate) fn extract_build_settings(
+pub fn extract_build_settings(
     build: &BuildTimeValue,
 ) -> Result<
     (
