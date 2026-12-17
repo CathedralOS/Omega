@@ -13,6 +13,7 @@ use std::hash::BuildHasher;
 use terminal_psi::{StructuralAccess, StructuralFieldType};
 
 const INLINE_LOOKUP_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn hash_runtime_coordinates(place: &StructuralRuntimePlace) -> u64 {
     let segment_hash = arena::BuildIndexHasher.hash_one(place.path.as_slice());
@@ -45,7 +46,7 @@ fn hash_canonical_segments(segments: &[CanonicalStructuralPathSegment]) -> u64 {
 #[derive(Default)]
 pub(crate) struct LentScalarViewTable {
     entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl LentScalarViewTable {
@@ -61,7 +62,11 @@ impl LentScalarViewTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (entry_hash, existing, _, _) = &self.entries[entry_index];
             if *entry_hash == key_hash && existing == key {
                 return Some(entry_index);
@@ -92,29 +97,32 @@ impl LentScalarViewTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _, _)) in self.entries.iter().enumerate() {
+            let slot_value =
+                u32::try_from(entry_index).expect("lent scalar view table exceeds u32");
             let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
+        let slot_value = u32::try_from(entry_index).expect("lent scalar view table exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 }
 
@@ -124,7 +132,7 @@ struct DestinationLeafTable {
         Vec<CanonicalStructuralPathSegment>,
         Option<StorageLeafKind>,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
     remaining: usize,
 }
 
@@ -150,7 +158,11 @@ impl DestinationLeafTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (entry_hash, existing, _) = &self.entries[entry_index];
             if *entry_hash == key_hash && existing.as_slice() == segments {
                 return Some(entry_index);
@@ -205,35 +217,38 @@ impl DestinationLeafTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let slot_value =
+                u32::try_from(entry_index).expect("destination leaf table exceeds u32");
             let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
+        let slot_value = u32::try_from(entry_index).expect("destination leaf table exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 }
 
 struct ScalarAddressTable {
     entries: Vec<(u64, ScalarStorageAddressKey, ScalarStorageAddress)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ScalarAddressTable {
@@ -254,7 +269,11 @@ impl ScalarAddressTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (entry_hash, existing, _) = &self.entries[entry_index];
             if *entry_hash == key_hash && existing == key {
                 return Some(entry_index);
@@ -291,29 +310,31 @@ impl ScalarAddressTable {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
             let mut slot_position = (*entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
         let key_hash = self.entries[entry_index].0;
+        let slot_value = u32::try_from(entry_index).expect("scalar address table exceeds u32");
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = slot_value;
     }
 }
 
