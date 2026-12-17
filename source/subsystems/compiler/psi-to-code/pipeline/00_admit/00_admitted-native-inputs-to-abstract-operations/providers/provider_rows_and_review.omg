@@ -961,3 +961,210 @@ public machine validate_provider_execution_inputs(
         }
     }
 }
+
+// Provider demand kinds (`providers/provider_selection.rs`).
+public const DEMAND_KIND_UNSCOPED: u64 = 1u64;
+public const DEMAND_KIND_TARGET: u64 = 2u64;
+
+// Provider demand artifact trust verdicts (`provider_selection.rs::admit_provider_demand`).
+public const PROVIDER_TRUST_OK: u64 = 0u64;
+public const PROVIDER_TRUST_ERR_PRODUCER_REQUIRED: u64 = 1u64;
+public const PROVIDER_TRUST_ERR_ARTIFACT_MISMATCH: u64 = 2u64;
+public const PROVIDER_TRUST_ERR_INVALID_DEMAND_KIND: u64 = 3u64;
+
+// Target planning outcome kinds (`provider_selection.rs::plan_provider_inputs`).
+public const PLANNING_RESULT_OK: u64 = 1u64;
+public const PLANNING_RESULT_SUPPLY_ERR: u64 = 2u64;
+public const PLANNING_RESULT_ADMISSION_ERR: u64 = 3u64;
+public const PLANNING_RESULT_INCOMPLETE: u64 = 4u64;
+
+// Target preparation verdicts (`provider_selection.rs::TargetPreparationError`).
+public const PREP_ADMIT_UNSCOPED: u64 = 1u64;
+public const PREP_ADMIT_TARGET: u64 = 2u64;
+public const PREP_ERR_INVALID_SUPPLY: u64 = 10u64;
+public const PREP_ERR_INVALID_ADMISSION: u64 = 11u64;
+public const PREP_ERR_INCOMPLETE_SUPPLY: u64 = 12u64;
+public const PREP_ERR_INVALID_INPUT: u64 = 13u64;
+
+// Package review native binding preparation verdicts (`providers/package_review.rs::prepare`).
+public const REVIEW_BINDING_OK: u64 = 0u64;
+public const REVIEW_BINDING_ERR_NO_DECLARATION: u64 = 1u64;
+public const REVIEW_BINDING_ERR_NO_CALLABLE_IDENTITY: u64 = 2u64;
+public const REVIEW_BINDING_ERR_NORMALIZATION: u64 = 3u64;
+public const REVIEW_BINDING_ERR_UNUSED_NON_IMPORT: u64 = 4u64;
+
+public data ProviderDemandTrustCheck [copy] {
+    demand_kind: u64;
+    requires_host_trust: bool;
+    has_host_producer_trust: bool;
+    authorized_manifest_identity_hash: u64;
+    demanded_manifest_identity_hash: u64;
+}
+
+public data ReviewBindingApplicationRow [copy] {
+    boundary_identifier: u64;
+    has_checked_declaration: bool;
+    has_callable_identity: bool;
+    normalization_ok: bool;
+}
+
+public data ReviewUnusedGenericImportRow [copy] {
+    requirement_identifier: u64;
+    normalization_ok: bool;
+    normalized_locator_kind: u64;
+}
+
+public data ReviewBindingsValidationSummary [copy] {
+    status_code: u64;
+    detail_identifier: u64;
+    normalized_application_count: u64;
+    unused_import_count: u64;
+}
+
+// Mirrors `providers/provider_selection.rs::admit_provider_demand`.
+// Binds host producer trust and exact manifest identity between the authorized artifact and demand.
+public machine admit_provider_demand_trust(
+    check: ProviderDemandTrustCheck
+) -> u64 {
+    let valid_kind: bool = check.demand_kind == DEMAND_KIND_UNSCOPED || check.demand_kind == DEMAND_KIND_TARGET;
+    match valid_kind {
+        false -> PROVIDER_TRUST_ERR_INVALID_DEMAND_KIND,
+        true -> {
+            match check.requires_host_trust && !check.has_host_producer_trust {
+                true -> PROVIDER_TRUST_ERR_PRODUCER_REQUIRED,
+                false -> {
+                    match check.authorized_manifest_identity_hash == check.demanded_manifest_identity_hash {
+                        true -> PROVIDER_TRUST_OK,
+                        false -> PROVIDER_TRUST_ERR_ARTIFACT_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `providers/provider_selection.rs::plan_provider_inputs` refusal classification.
+public machine classify_target_preparation_outcome(
+    demand_kind: u64,
+    planning_result_kind: u64
+) -> u64 {
+    match demand_kind {
+        1u64 -> {
+            match planning_result_kind {
+                1u64 -> PREP_ADMIT_UNSCOPED,
+                2u64 -> PREP_ERR_INVALID_SUPPLY,
+                3u64 -> PREP_ERR_INVALID_ADMISSION,
+                _ -> PREP_ERR_INVALID_INPUT
+            }
+        },
+        2u64 -> {
+            match planning_result_kind {
+                1u64 -> PREP_ADMIT_TARGET,
+                2u64 -> PREP_ERR_INVALID_SUPPLY,
+                3u64 -> PREP_ERR_INVALID_ADMISSION,
+                4u64 -> PREP_ERR_INCOMPLETE_SUPPLY,
+                _ -> PREP_ERR_INVALID_INPUT
+            }
+        },
+        _ -> PREP_ERR_INVALID_INPUT
+    }
+}
+
+// Mirrors `providers/package_review.rs::prepare` binding application and unused generic import checks.
+public machine validate_review_native_bindings(
+    applications: @[ReviewBindingApplicationRow],
+    unused_generic_imports: @[ReviewUnusedGenericImportRow]
+) -> ReviewBindingsValidationSummary {
+    scan_applications(applications, unused_generic_imports, 0u64)
+
+    machine scan_applications(
+        apps: @[ReviewBindingApplicationRow],
+        unused: @[ReviewUnusedGenericImportRow],
+        idx: u64
+    ) -> ReviewBindingsValidationSummary
+        requires idx <= apps.length
+        terminates by apps.length - idx
+    {
+        transition idx < apps.length {
+            false -> scan_unused_imports(unused, 0u64, apps.length),
+            true -> {
+                let row: ReviewBindingApplicationRow = apps[idx];
+                match row.has_checked_declaration {
+                    false ->
+                        ReviewBindingsValidationSummary {
+                            status_code: REVIEW_BINDING_ERR_NO_DECLARATION,
+                            detail_identifier: row.boundary_identifier,
+                            normalized_application_count: idx,
+                            unused_import_count: 0u64
+                        },
+                    true -> {
+                        match row.has_callable_identity {
+                            false ->
+                                ReviewBindingsValidationSummary {
+                                    status_code: REVIEW_BINDING_ERR_NO_CALLABLE_IDENTITY,
+                                    detail_identifier: row.boundary_identifier,
+                                    normalized_application_count: idx,
+                                    unused_import_count: 0u64
+                                },
+                            true -> {
+                                match row.normalization_ok {
+                                    false ->
+                                        ReviewBindingsValidationSummary {
+                                            status_code: REVIEW_BINDING_ERR_NORMALIZATION,
+                                            detail_identifier: row.boundary_identifier,
+                                            normalized_application_count: idx,
+                                            unused_import_count: 0u64
+                                        },
+                                    true -> scan_applications(apps, unused, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_unused_imports(
+        unused: @[ReviewUnusedGenericImportRow],
+        idx: u64,
+        app_count: u64
+    ) -> ReviewBindingsValidationSummary
+        requires idx <= unused.length
+        terminates by unused.length - idx
+    {
+        transition idx < unused.length {
+            false ->
+                ReviewBindingsValidationSummary {
+                    status_code: REVIEW_BINDING_OK,
+                    detail_identifier: 0u64,
+                    normalized_application_count: app_count,
+                    unused_import_count: unused.length
+                },
+            true -> {
+                let row: ReviewUnusedGenericImportRow = unused[idx];
+                match row.normalization_ok {
+                    false ->
+                        ReviewBindingsValidationSummary {
+                            status_code: REVIEW_BINDING_ERR_NORMALIZATION,
+                            detail_identifier: row.requirement_identifier,
+                            normalized_application_count: app_count,
+                            unused_import_count: idx
+                        },
+                    true -> {
+                        match row.normalized_locator_kind == LOCATOR_FOREIGN_IMPORT {
+                            false ->
+                                ReviewBindingsValidationSummary {
+                                    status_code: REVIEW_BINDING_ERR_UNUSED_NON_IMPORT,
+                                    detail_identifier: row.requirement_identifier,
+                                    normalized_application_count: app_count,
+                                    unused_import_count: idx
+                                },
+                            true -> scan_unused_imports(unused, idx + 1u64, app_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
