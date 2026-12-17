@@ -217,6 +217,16 @@ fn terminal_callable_values_with_error_context(
 /// type from rows it owns, and a row cannot be copied out of the shared
 /// family. The rows are the ones `terminal_reference_graph_from` returns for
 /// every machine.
+/// Build the module's owned callable-value rows once through a shared
+/// `ModuleAnalyses` bundle while preserving structured preparation errors.
+pub fn prepare_callable_value_rows(
+    module: &TerminalModule,
+) -> Result<CallableValueRows, CallableValuePreparationError> {
+    let analyses = crate::module_analyses::ModuleAnalyses::new(module)
+        .map_err(CallableValuePreparationError::StorageFlow)?;
+    terminal_callable_values_in(&analyses).map(CallableValueProgram::into_rows)
+}
+
 pub(crate) fn terminal_callable_values_in<'m>(
     analyses: &crate::module_analyses::ModuleAnalyses<'m>,
 ) -> Result<CallableValueProgram<'m>, CallableValuePreparationError> {

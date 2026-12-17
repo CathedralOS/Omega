@@ -874,9 +874,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         if layouts_match && geometry_match {
             return std::sync::Arc::clone(&self.program);
         }
-        std::sync::Arc::new(AdmittedTerminalProgram::new(
-            self.program.identity.clone(),
-            std::sync::Arc::clone(&self.program.catalogs),
+        std::sync::Arc::new(self.program.with_context(
             layouts.map(std::sync::Arc::clone),
             geometry.map(std::sync::Arc::clone),
         ))

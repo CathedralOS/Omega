@@ -539,8 +539,7 @@ impl TerminalBuildHost {
     ) -> Result<Arc<Self>, String> {
         let artifact = produced.view();
         let parameter = machine.receiver_for(artifact.module())?;
-        let program = TerminalProgram::borrow(artifact).map_err(|error| error.to_string())?;
-        let entry = program.entry().map_err(describe)?;
+        let entry = providers.program.entry().map_err(describe)?;
         // The evaluator is the build entry's caller, so it owes the entry's
         // `requires` clauses before it runs anything. It hands the entry a
         // Build it promises nothing about, so the only clauses it can owe
@@ -682,12 +681,10 @@ impl TerminalBuildHost {
 
     fn instantiate(self: &Arc<Self>) -> Result<TerminalInstance<'static, 'static>, String> {
         let artifact = self.produced.view();
-        let program = TerminalProgram::retain(self.produced.retain_code())
-            .map_err(|error| error.to_string())?;
-        let proof_override =
-            default_proof_policy_override(&program, self.original.structural_type)?;
+        let program = &self.providers.program;
+        let proof_override = default_proof_policy_override(program, self.original.structural_type)?;
         let argument_override =
-            arguments::initial_values(&program, self.original.structural_type, &self.arguments)?;
+            arguments::initial_values(program, self.original.structural_type, &self.arguments)?;
         let mut instance = program
             .instantiate(TerminalInstantiation {
                 float_evaluation:

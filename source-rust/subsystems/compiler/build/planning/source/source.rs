@@ -695,14 +695,6 @@ pub fn finish_assembled_in_project(
         .source_map()
         .cloned()
         .ok_or_else(|| refusal("Build stage publication is missing a source map".into()))?;
-    validate_side_table_build_admission(
-        &judgment.invocation,
-        root,
-        &execution,
-        inputs,
-        assembled.anonymous_owner.as_ref(),
-    )
-    .map_err(refusal)?;
     let preceding_entries = preparations.stages[preparations.first_stage_in_package..]
         .iter()
         .map(|(_, stage)| {
@@ -765,156 +757,6 @@ fn check_provisional_subject_via_side_tables_result(
     let interval = stage.prepare_side_table(timings)?;
     let (_constants, usage) = interval.check_whole_subject_with_timings(timings)?;
     Ok(usage)
-}
-
-/// Pre-check that a compiled [`source_compiler::SideTableBuildInvocation`] can
-/// be admitted by the zero-`TypedTrees` Build host before moving `execution`
-/// out of `prepare_in_project`. Admits interpreted providers, `Build::*` host
-/// boundary bindings (`Request`, `Binding`, `Filesystem`), and awaited
-/// `ProviderReadiness` boundaries while failing closed on any unbound foreign
-/// boundary import.
-fn validate_side_table_build_admission(
-    invocation: &source_compiler::SideTableBuildInvocation,
-    root_path: &Path,
-    execution: &BuildExecutionInputs,
-    package_inputs: Option<&PackageCompilationInputs>,
-    anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
-) -> Result<(), String> {
-    use source_compiler::representations::declaration_selection::BuildSelectionRequest;
-
-    if let Err(reason) = &invocation.build_receiver_validation {
-        return Err(reason.clone());
-    }
-    let artifact = invocation.produced.view();
-    if artifact.module().identities.invocation_scope().is_none() {
-        return Err("Build artifact is missing an invocation scope".into());
-    }
-    let checked = psi_provider_selections::logical_reach::admit_interpreted_providers(
-        artifact,
-        Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter.canonical_name()),
-    )
-    .map_err(|error| format!("interpreted provider admission failed: {error:?}"))?;
-    let requests = invocation
-        .produced
-        .build_requests()
-        .calls_for(artifact)
-        .ok_or_else(|| "Build artifact is missing build_requests table".to_owned())?;
-    let bindings = invocation
-        .produced
-        .build_bindings()
-        .calls_for(artifact)
-        .ok_or_else(|| "Build artifact is missing build_bindings calls table".to_owned())?;
-    let queries = invocation
-        .produced
-        .build_bindings()
-        .queries_for(artifact)
-        .ok_or_else(|| "Build artifact is missing build_bindings queries table".to_owned())?;
-    let filesystem = invocation
-        .produced
-        .build_filesystem()
-        .calls_for(artifact)
-        .ok_or_else(|| "Build artifact is missing build_filesystem table".to_owned())?;
-
-    let mut awaited = Vec::new();
-    let mut host_imports =
-        Vec::with_capacity(requests.len() + bindings.len() + queries.len() + filesystem.len());
-    for call in requests.iter() {
-        host_imports.push(call.site.boundary);
-    }
-    for call in bindings.iter() {
-        host_imports.push(call.site.boundary);
-        if let BuildSelectionRequest::ProviderReadiness(request) = &call.request {
-            awaited.extend_from_slice(&request.requirement.boundaries);
-        }
-    }
-    for call in queries.iter() {
-        host_imports.push(call.site.boundary);
-    }
-    for call in filesystem.iter() {
-        host_imports.push(call.site.boundary);
-    }
-    host_imports.sort_unstable();
-    host_imports.dedup();
-    awaited.sort_unstable();
-    awaited.dedup();
-
-    let program = terminal_interpreter::TerminalProgram::borrow(artifact)
-        .map_err(|error| format!("TerminalProgram::borrow failed: {error:?}"))?;
-    let mut supplies = program
-        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
-            installation: Some(&checked),
-            native_code_layouts: None,
-            host_imports: &host_imports,
-            external_completions: &[],
-            entry: None,
-            x86_flags: None,
-            memory_ordering: None,
-            target_machines: None,
-            target_layouts: None,
-        })
-        .map_err(|error| format!("admit_runtime_supplies failed: {error:?}"))?;
-    for &boundary in &awaited {
-        supplies = program
-            .defer_component(supplies, boundary)
-            .map_err(|error| format!("defer_component failed: {error:?}"))?;
-    }
-    let demand = program
-        .execution_requirements(Some(&supplies))
-        .map_err(|error| format!("execution_requirements failed: {error:?}"))?;
-    if !demand.missing_providers.is_empty()
-        || demand.imports.iter().any(|slot| {
-            host_imports.binary_search(slot).is_err() && awaited.binary_search(slot).is_err()
-        })
-    {
-        return Err(format!(
-            "Build stage has unbound execution requirements (missing_providers={}, unbound_imports={})",
-            demand.missing_providers.len(),
-            demand
-                .imports
-                .iter()
-                .filter(|slot| {
-                    host_imports.binary_search(slot).is_err()
-                        && awaited.binary_search(slot).is_err()
-                })
-                .count()
-        ));
-    }
-    let fallback_sources = SourceMap::from_files(Vec::new());
-    let sources = invocation
-        .accepted
-        .source_map()
-        .map(Arc::as_ref)
-        .unwrap_or(&fallback_sources);
-    crate::build_execution::prepare_filesystem_scope(
-        root_path,
-        package_inputs,
-        anonymous_source,
-        sources,
-        execution.profile,
-        execution.directory.as_deref(),
-        execution.filesystem_sponsor.clone(),
-        execution.snapshot.as_ref(),
-    )
-    .map(|_| ())
-    .map_err(|error| format!("prepare_filesystem_scope failed: {error:?}"))
-}
-
-#[cfg(test)]
-fn can_admit_side_table_build_without_moving_execution(
-    invocation: &source_compiler::SideTableBuildInvocation,
-    root_path: &Path,
-    execution: &BuildExecutionInputs,
-    package_inputs: Option<&PackageCompilationInputs>,
-    anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
-) -> bool {
-    validate_side_table_build_admission(
-        invocation,
-        root_path,
-        execution,
-        package_inputs,
-        anonymous_source,
-    )
-    .is_ok()
 }
 
 /// Compile, execute, and settle an eligible [`source_compiler::BuildStageSource`]
@@ -1400,20 +1242,35 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 }
 "#;
         let mut timings = CompileTimings::default();
-        let execution = BuildExecutionInputs::default();
+        let admit = |invocation: source_compiler::SideTableBuildInvocation| {
+            let mut admit_timings = CompileTimings::default();
+            crate::build_execution::prepare_side_table_build_evaluation(
+                crate::build_execution::SideTableBuildEvaluationRequest {
+                    preceding_entries: Vec::new(),
+                    execution_purpose:
+                        artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+                    root_path: Path::new("."),
+                    invocation,
+                    package_inputs: None,
+                    anonymous_source: None,
+                    generated_source_custody: &[],
+                    source_acquisition: None,
+                    needs_owner_check: false,
+                    execution: BuildExecutionInputs::default(),
+                    artifact_only: false,
+                    default_source: false,
+                },
+                &mut admit_timings,
+            )
+            .is_ok()
+        };
 
-        // 1. Invocation publication is admitted by `can_admit_side_table_build_without_moving_execution`.
+        // 1. Invocation publication is admitted by `prepare_side_table_build_evaluation`.
         let valid_judgment = standalone_build_stage_with_prelude(valid_source, "build")
             .compile_side_table_with_timings(&mut timings)
             .expect("compile valid build");
-        assert!(can_admit_side_table_build_without_moving_execution(
-            &valid_judgment.invocation,
-            Path::new("."),
-            &execution,
-            None,
-            None,
-        ));
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
+        assert!(admit(valid_judgment.invocation));
 
         // 1b. Spoofed user BuildPlan fails closed even when structurally identical.
         let spoof_source = r#"
@@ -1436,13 +1293,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             .compile_side_table_with_timings(&mut timings)
             .expect("compile spoof build");
         assert!(
-            !can_admit_side_table_build_without_moving_execution(
-                &spoof_judgment.invocation,
-                Path::new("."),
-                &execution,
-                None,
-                None,
-            ),
+            !admit(spoof_judgment.invocation),
             "spoofed user BuildPlan must fail closed for Build execution"
         );
 
@@ -1464,13 +1315,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             )
             .expect("publish portable");
         assert!(
-            !can_admit_side_table_build_without_moving_execution(
-                &portable.invocation,
-                Path::new("."),
-                &execution,
-                None,
-                None,
-            ),
+            !admit(portable.invocation),
             "Portable publication must fail closed for Build execution"
         );
 
@@ -1499,13 +1344,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
             .compile_side_table_with_timings(&mut timings)
             .expect("compile build with foreign boundary trait");
         assert!(
-            !can_admit_side_table_build_without_moving_execution(
-                &unbound_judgment.invocation,
-                Path::new("."),
-                &execution,
-                None,
-                None,
-            ),
+            !admit(unbound_judgment.invocation),
             "unbound foreign boundary import must fail closed"
         );
     }
