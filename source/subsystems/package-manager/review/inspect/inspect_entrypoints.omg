@@ -1,0 +1,30 @@
+// Parent facade wiring `review-document-and-report`
+// (`pm_review_document_and_report`) into `package_manager_review_inspect`.
+
+use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
+
+public machine validate_inspection_report_inputs(
+    input: |rdr|::ReportCheckInput
+) -> u8 {
+    |rdr|::validate_report_inputs(input)
+}
+
+public machine inspection_package_needs_disambiguation(
+    pkgs: @[|rdr|::PackageSummary],
+    len: u64,
+    name_id: u64,
+    owner_identity: u64
+) -> bool
+    requires len <= pkgs.length
+{
+    |rdr|::package_name_needs_disambiguation(pkgs, len, name_id, owner_identity)
+}
+
+public machine inspection_reviews_sorted_by_key(
+    review_keys: @[u64],
+    review_count: u64
+) -> bool
+    requires review_count <= review_keys.length
+{
+    |rdr|::reviews_sorted_by_key(review_keys, review_count)
+}
