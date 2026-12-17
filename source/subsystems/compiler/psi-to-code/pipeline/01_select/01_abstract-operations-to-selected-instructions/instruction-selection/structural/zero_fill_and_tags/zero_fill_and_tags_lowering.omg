@@ -1,0 +1,2810 @@
+// 1:1 port of instruction-selection structural zero-fill, zeroed establishment,
+// tag storage, case membership, scalar case tag stores, and indirect result ABI lowering
+// (`selection/structural/aggregates/{zero_fill,zeroed,tag_storage,case_membership,scalar_case,indirect_results}.rs`).
+
+use structural_zero_fill_and_tags.omg as zt;
+
+public const ARCH_X86_64: u32 = 1u32;
+public const ARCH_AARCH64: u32 = 2u32;
+
+public const MAX_U32_U64: u64 = 4294967295u64;
+public const MAX_U64: u64 = 18446744073709551615u64;
+public const I32_MAX_U32: u32 = 2147483647u32;
+
+public const INLINE_VECTOR_MAX_STORES: u64 = 16u64;
+public const INLINE_MAX_LEAF_STORES: u64 = 8u64;
+
+public data ZtStatus [copy] {
+    case Ok;
+    case Custody;
+    case Invalid;
+    case MissingConstraint;
+    case CapacityExceeded;
+}
+
+public data ZtInstKind [copy] {
+    case PackedMaterializeZero256;
+    case PackedMaterializeZero;
+    case MaterializeI64;
+    case PackedStore256;
+    case PackedStore128;
+    case Store;
+    case ZeroBytes;
+    case FrameAddress;
+    case AddressOffset;
+    case Load8;
+    case Load16;
+    case Load32;
+    case Load64;
+    case WrappingShiftLeftI64;
+    case BitwiseOrI64;
+    case BitwiseAndI64;
+    case ZeroExtendU8;
+    case ZeroExtendU16;
+    case ZeroExtendU32;
+    case CopyI64;
+    case CompareI64;
+    case MaterializeBooleanEqual;
+    case MaterializeBooleanU64LessThan;
+    case CopyBytes;
+    case ReturnScalar;
+    case ReturnUnit;
+}
+
+public data ZtMemoryRole [copy] {
+    case ReadPlace;
+    case WritePlace;
+    case CopyRead;
+    case CopyWrite;
+}
+
+public data ZtMemoryOrigin [copy] {
+    case Operation;
+    case Block;
+}
+
+public data ZtRegOrigin [copy] {
+    case Transport;
+    case InstructionScratch;
+    case CaseTag;
+    case ScalarValue;
+    case WideScratch;
+}
+
+public data ZtConstraintKeys [copy] {
+    allow_vector128_copy: bool;
+    has_packed_materialize_zero_256: bool;
+    packed_materialize_zero_256: u32;
+    vec256_class: u32;
+    has_packed_store_256: bool;
+    packed_store_256: u32;
+    has_packed_materialize_zero: bool;
+    packed_materialize_zero: u32;
+    vec128_class: u32;
+    has_packed_store_128: bool;
+    packed_store_128: u32;
+    has_zero_bytes: bool;
+    zero_bytes: u32;
+    materialize_i64: u32;
+    store: u32;
+    frame_address: u32;
+    address_offset: u32;
+    has_load8: bool;
+    load8: u32;
+    has_load16: bool;
+    load16: u32;
+    has_load32: bool;
+    load32: u32;
+    has_load64: bool;
+    load64: u32;
+    shl_i64: u32;
+    or_i64: u32;
+    and_i64: u32;
+    copy_i64: u32;
+    compare_i64: u32;
+    materialize_boolean: u32;
+    has_copy_bytes: bool;
+    copy_bytes: u32;
+    return_i64: u32;
+    return_unit: u32;
+    gpr_class: u32;
+}
+
+public data ZtInst [copy] {
+    kind: ZtInstKind;
+    constraint_key: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op_count: u8;
+    byte_offset: u32;
+    width_bytes: u8;
+    imm_u64: u64;
+    slot_index: u32;
+    provenance_op: u32;
+    provenance_value: u32;
+    provenance_edge: u32;
+    has_value_provenance: bool;
+}
+
+public data ZtVReg [copy] {
+    id: u32;
+    bits: u16;
+    class_id: u32;
+    origin: ZtRegOrigin;
+    place: u32;
+    byte_offset: u32;
+    operand_index: u32;
+    observed: bool;
+    has_entry_fixed_view: bool;
+    entry_fixed_view: u32;
+}
+
+public data ZtFootprint [copy] {
+    origin: ZtMemoryOrigin;
+    origin_id: u32;
+    place: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    role: ZtMemoryRole;
+    index_count: u32;
+}
+
+public data ZtLocalSlot [copy] {
+    operation: u32;
+    place: u32;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data ZtPlacePointer [copy] {
+    place: u32;
+    pointer_reg: u32;
+}
+
+public data ZtAddrCacheEntry [copy] {
+    base_reg: u32;
+    offset: u32;
+    derived_reg: u32;
+}
+
+public data ZtFragmentEntry [copy] {
+    place: u32;
+    byte_offset: u32;
+    reg: u32;
+}
+
+public data ZtState [copy] {
+    arch: u32;
+    keys: ZtConstraintKeys;
+    inst_len: u64;
+    reg_len: u64;
+    footprint_len: u64;
+    slot_len: u64;
+    pointer_len: u64;
+    addr_cache_len: u64;
+    pending_provenance_count: u64;
+    has_result_pointer: bool;
+    result_pointer: u32;
+}
+
+public data ZtRegResult [copy] {
+    status: ZtStatus;
+    has_reg: bool;
+    reg: u32;
+}
+
+public data ZtPointerResult [copy] {
+    status: ZtStatus;
+    base_reg: u32;
+    displacement: u32;
+}
+
+public data CoalesceResult [copy] {
+    status: ZtStatus;
+    count: u64;
+}
+
+public data ZeroedEstablishSpec [copy] {
+    operation: u32;
+    place: u32;
+    byte_size: u32;
+    alignment: u32;
+    is_deferred: bool;
+    is_overwritten_before_read: bool;
+    has_leaf_stores: bool;
+}
+
+public data TagReadSpec [copy] {
+    origin: ZtMemoryOrigin;
+    origin_id: u32;
+    provenance_op: u32;
+    place: u32;
+    offset: u32;
+    width: u32;
+    index_count: u32;
+    observed: bool;
+}
+
+public data CaseMembershipSpec [copy] {
+    operation: u32;
+    place: u32;
+    path_len: u32;
+    case_tag: u64;
+    tag_byte_offset: u32;
+    tag_byte_size: u32;
+    discriminant: u64;
+    index_count: u32;
+    has_result: bool;
+    result_is_boolean: bool;
+    result_value: u32;
+    has_pointer: bool;
+    pointer_reg: u32;
+}
+
+public data ScalarCaseTagSpec [copy] {
+    operation: u32;
+    place: u32;
+    pointer_reg: u32;
+    discriminant: u64;
+    ordinal: u64;
+    has_selector: bool;
+    selector: u64;
+    tag_byte_offset: u32;
+    tag_byte_size: u32;
+}
+
+public data IndirectEntrySpec [copy] {
+    has_result_placement: bool;
+    is_indirect_result: bool;
+    policy_matches_target: bool;
+    has_structural_result: bool;
+    result_place: u32;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+    shape_matches_structural: bool;
+    has_fixed_register_view: bool;
+    fixed_register_view: u32;
+}
+
+public data IndirectCallSpec [copy] {
+    operation: u32;
+    has_call_completion: bool;
+    is_indirect_result: bool;
+    result_place: u32;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data IndirectReturnSpec [copy] {
+    block_id: u32;
+    return_edge: u32;
+    has_structural_result: bool;
+    source_place: u32;
+    dest_place: u32;
+    input_reg: u32;
+    byte_size: u32;
+    returns_pointer_in_abi: bool;
+}
+
+public machine new_zt_state(
+    arch: u32,
+    keys: ZtConstraintKeys
+) -> ZtState {
+    ZtState {
+        arch: arch,
+        keys: keys,
+        inst_len: 0u64,
+        reg_len: 0u64,
+        footprint_len: 0u64,
+        slot_len: 0u64,
+        pointer_len: 0u64,
+        addr_cache_len: 0u64,
+        pending_provenance_count: 0u64,
+        has_result_pointer: false,
+        result_pointer: 0u32
+    }
+}
+
+public machine status_is_ok(
+    status: ZtStatus
+) -> bool {
+    match status {
+        ZtStatus::Ok -> true,
+        _ -> false
+    }
+}
+
+machine admits_displacement(
+    arch: u32,
+    offset: u32,
+    width: u32
+) -> bool {
+    match offset == 0u32 {
+        true -> true,
+        false ->
+            match arch == ARCH_X86_64 {
+                true -> offset <= I32_MAX_U32,
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        true ->
+                            match width == 1u32 || width == 2u32 || width == 4u32 || width == 8u32 || width == 16u32 {
+                                true -> (offset % width) == 0u32 && (offset / width) <= 4095u32,
+                                false -> false
+                            },
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine alloc_vreg(
+    st: @mutable ZtState,
+    regs: @mutable [ZtVReg],
+    bits: u16,
+    class_id: u32,
+    origin: ZtRegOrigin,
+    place: u32,
+    byte_offset: u32,
+    operand_index: u32,
+    observed: bool,
+    has_entry_fixed_view: bool,
+    entry_fixed_view: u32
+) -> ZtRegResult {
+    match st.reg_len >= regs.length {
+        true -> ZtRegResult {
+                status: ZtStatus::CapacityExceeded,
+                has_reg: false,
+                reg: 0u32
+            },
+        false ->
+            match st.reg_len > MAX_U32_U64 {
+                true -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
+                false -> {
+                    let id: u32 = st.reg_len as u32;
+                    regs[st.reg_len] = ZtVReg {
+                        id: id,
+                        bits: bits,
+                        class_id: class_id,
+                        origin: origin,
+                        place: place,
+                        byte_offset: byte_offset,
+                        operand_index: operand_index,
+                        observed: observed,
+                        has_entry_fixed_view: has_entry_fixed_view,
+                        entry_fixed_view: entry_fixed_view
+                    };
+                    st.reg_len = st.reg_len + 1u64;
+                    ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: id }
+                }
+            }
+    }
+}
+
+machine push_inst(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    inst: ZtInst
+) -> ZtStatus {
+    match st.inst_len >= insts.length {
+        true -> ZtStatus::CapacityExceeded,
+        false -> {
+            insts[st.inst_len] = inst;
+            st.inst_len = st.inst_len + 1u64;
+            ZtStatus::Ok
+        }
+    }
+}
+
+machine push_footprint(
+    st: @mutable ZtState,
+    footprints: @mutable [ZtFootprint],
+    origin: ZtMemoryOrigin,
+    origin_id: u32,
+    place: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    role: ZtMemoryRole,
+    index_count: u32
+) -> ZtStatus {
+    match st.footprint_len >= footprints.length {
+        true -> ZtStatus::CapacityExceeded,
+        false -> {
+            footprints[st.footprint_len] = ZtFootprint {
+                origin: origin,
+                origin_id: origin_id,
+                place: place,
+                byte_offset: byte_offset,
+                byte_size: byte_size,
+                role: role,
+                index_count: index_count
+            };
+            st.footprint_len = st.footprint_len + 1u64;
+            ZtStatus::Ok
+        }
+    }
+}
+
+machine push_pointer(
+    st: @mutable ZtState,
+    pointers: @mutable [ZtPlacePointer],
+    place: u32,
+    pointer_reg: u32
+) -> ZtStatus {
+    match st.pointer_len >= pointers.length {
+        true -> ZtStatus::CapacityExceeded,
+        false -> {
+            pointers[st.pointer_len] = ZtPlacePointer { place: place, pointer_reg: pointer_reg };
+            st.pointer_len = st.pointer_len + 1u64;
+            ZtStatus::Ok
+        }
+    }
+}
+
+machine find_addr_cache_loop(
+    cache: @[ZtAddrCacheEntry],
+    len: u64,
+    idx: u64,
+    base_reg: u32,
+    offset: u32
+) -> ZtRegResult
+    requires len <= cache.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+        false -> {
+            let entry: ZtAddrCacheEntry = cache[idx];
+            match entry.base_reg == base_reg && entry.offset == offset {
+                true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: entry.derived_reg },
+                false -> find_addr_cache_loop(cache, len, idx + 1u64, base_reg, offset)
+            }
+        }
+    }
+}
+
+machine displaced_memory_pointer(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    place: u32,
+    pointer: u32,
+    offset: u32,
+    width: u32,
+    provenance_op: u32
+) -> ZtPointerResult {
+    let arch: u32 = st.arch;
+    match admits_displacement(arch, offset, width) {
+        true -> ZtPointerResult {
+                status: ZtStatus::Ok,
+                base_reg: pointer,
+                displacement: offset
+            },
+        false -> {
+            let cache_len: u64 = st.addr_cache_len;
+            match cache_len > addr_cache.length {
+                true -> ZtPointerResult {
+                        status: ZtStatus::Custody,
+                        base_reg: 0u32,
+                        displacement: 0u32
+                    },
+                false -> {
+                    let cached: ZtRegResult = find_addr_cache_loop(@addr_cache[..], cache_len, 0u64, pointer, offset);
+                    match cached.has_reg {
+                        true -> ZtPointerResult {
+                                status: ZtStatus::Ok,
+                                base_reg: cached.reg,
+                                displacement: 0u32
+                            },
+                        false -> {
+                            let keys: ZtConstraintKeys = st.keys;
+                            let r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                            match status_is_ok(r.status) {
+                                false -> ZtPointerResult { status: r.status, base_reg: 0u32, displacement: 0u32 },
+                                true -> {
+                                    let ps: ZtStatus = push_inst(
+                                        st,
+                                        insts,
+                                        ZtInst {
+                                            kind: ZtInstKind::AddressOffset,
+                                            constraint_key: keys.address_offset,
+                                            op0: pointer,
+                                            op1: r.reg,
+                                            op2: 0u32,
+                                            op_count: 2u8,
+                                            byte_offset: offset,
+                                            width_bytes: 0u8,
+                                            imm_u64: 0u64,
+                                            slot_index: 0u32,
+                                            provenance_op: provenance_op,
+                                            provenance_value: 0u32,
+                                            provenance_edge: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    );
+                                    match status_is_ok(ps) {
+                                        false -> ZtPointerResult { status: ps, base_reg: 0u32, displacement: 0u32 },
+                                        true -> {
+                                            match st.addr_cache_len < addr_cache.length {
+                                                true -> {
+                                                    addr_cache[st.addr_cache_len] = ZtAddrCacheEntry { base_reg: pointer, offset: offset, derived_reg: r.reg };
+                                                    st.addr_cache_len = st.addr_cache_len + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            ZtPointerResult { status: ZtStatus::Ok, base_reg: r.reg, displacement: 0u32 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. `zero_fill.rs`: `emit_zero_chunks` and `emit_whole_home_zero_fill`
+// ============================================================================
+
+data ZeroNeeds [copy] {
+    status: ZtStatus;
+    needs_vec256: bool;
+    needs_vec128: bool;
+    needs_gpr: bool;
+}
+
+machine scan_zero_chunk_needs_loop(
+    chunks: @[|zt|::ZeroChunk],
+    count: u64,
+    idx: u64,
+    needs_256: bool,
+    needs_128: bool,
+    needs_gpr: bool
+) -> ZeroNeeds
+    requires count <= chunks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> ZeroNeeds {
+                status: ZtStatus::Ok,
+                needs_vec256: needs_256,
+                needs_vec128: needs_128,
+                needs_gpr: needs_gpr
+            },
+        false -> {
+            let c: |zt|::ZeroChunk = chunks[idx];
+            match c.offset > MAX_U32_U64 {
+                true -> ZeroNeeds {
+                        status: ZtStatus::Invalid,
+                        needs_vec256: false,
+                        needs_vec128: false,
+                        needs_gpr: false
+                    },
+                false ->
+                    match c.width == 32u64 {
+                        true -> scan_zero_chunk_needs_loop(chunks, count, idx + 1u64, true, needs_128, needs_gpr),
+                        false ->
+                            match c.width == 16u64 {
+                                true -> scan_zero_chunk_needs_loop(chunks, count, idx + 1u64, needs_256, true, needs_gpr),
+                                false ->
+                                    match c.width == 8u64 || c.width == 4u64 || c.width == 2u64 || c.width == 1u64 {
+                                        true -> scan_zero_chunk_needs_loop(chunks, count, idx + 1u64, needs_256, needs_128, true),
+                                        false -> ZeroNeeds {
+                                                status: ZtStatus::Invalid,
+                                                needs_vec256: false,
+                                                needs_vec128: false,
+                                                needs_gpr: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine emit_zero_chunks_loop(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    chunks: @[|zt|::ZeroChunk],
+    count: u64,
+    idx: u64,
+    operation: u32,
+    place: u32,
+    pointer: u32,
+    role: ZtMemoryRole,
+    has_vec256: bool,
+    vec256_reg: u32,
+    has_vec128: bool,
+    vec128_reg: u32,
+    has_gpr: bool,
+    gpr_reg: u32
+) -> ZtStatus
+    requires count <= chunks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> ZtStatus::Ok,
+        false -> {
+            let c: |zt|::ZeroChunk = chunks[idx];
+            match c.offset > MAX_U32_U64 || c.width == 0u64 || c.width > 32u64 {
+                true -> ZtStatus::Invalid,
+                false -> {
+                    let off_u32: u32 = c.offset as u32;
+                    let w_u32: u32 = c.width as u32;
+                    let pr: ZtPointerResult = displaced_memory_pointer(st, insts, regs, addr_cache, place, pointer, off_u32, w_u32, operation);
+                    match status_is_ok(pr.status) {
+                        false -> pr.status,
+                        true -> {
+                            let fs: ZtStatus = push_footprint(st, footprints, ZtMemoryOrigin::Operation, operation, place, off_u32, w_u32, role, 0u32);
+                            match status_is_ok(fs) {
+                                false -> fs,
+                                true -> {
+                                    let keys: ZtConstraintKeys = st.keys;
+                                    let emit_s: ZtStatus = match c.width == 32u64 {
+                                        true ->
+                                            match has_vec256 {
+                                                false -> ZtStatus::Custody,
+                                                true ->
+                                                    push_inst(
+                                                        st,
+                                                        insts,
+                                                        ZtInst {
+                                                            kind: ZtInstKind::PackedStore256,
+                                                            constraint_key: keys.packed_store_256,
+                                                            op0: pr.base_reg,
+                                                            op1: vec256_reg,
+                                                            op2: 0u32,
+                                                            op_count: 2u8,
+                                                            byte_offset: pr.displacement,
+                                                            width_bytes: 32u8,
+                                                            imm_u64: 0u64,
+                                                            slot_index: 0u32,
+                                                            provenance_op: operation,
+                                                            provenance_value: 0u32,
+                                                            provenance_edge: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    )
+                                            },
+                                        false ->
+                                            match c.width == 16u64 {
+                                                true ->
+                                                    match has_vec128 {
+                                                        false -> ZtStatus::Custody,
+                                                        true ->
+                                                            push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: ZtInstKind::PackedStore128,
+                                                                    constraint_key: keys.packed_store_128,
+                                                                    op0: pr.base_reg,
+                                                                    op1: vec128_reg,
+                                                                    op2: 0u32,
+                                                                    op_count: 2u8,
+                                                                    byte_offset: pr.displacement,
+                                                                    width_bytes: 16u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: operation,
+                                                                    provenance_value: 0u32,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            )
+                                                    },
+                                                false ->
+                                                    match has_gpr {
+                                                        false -> ZtStatus::Custody,
+                                                        true ->
+                                                            push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: ZtInstKind::Store,
+                                                                    constraint_key: keys.store,
+                                                                    op0: pr.base_reg,
+                                                                    op1: gpr_reg,
+                                                                    op2: 0u32,
+                                                                    op_count: 2u8,
+                                                                    byte_offset: pr.displacement,
+                                                                    width_bytes: c.width as u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: operation,
+                                                                    provenance_value: 0u32,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            )
+                                                    }
+                                            }
+                                    };
+                                    match status_is_ok(emit_s) {
+                                        false -> emit_s,
+                                        true ->
+                                            emit_zero_chunks_loop(
+                                                st,
+                                                insts,
+                                                regs,
+                                                footprints,
+                                                addr_cache,
+                                                chunks,
+                                                count,
+                                                idx + 1u64,
+                                                operation,
+                                                place,
+                                                pointer,
+                                                role,
+                                                has_vec256,
+                                                vec256_reg,
+                                                has_vec128,
+                                                vec128_reg,
+                                                has_gpr,
+                                                gpr_reg
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_zero_chunks(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    operation: u32,
+    place: u32,
+    pointer: u32,
+    chunks: @[|zt|::ZeroChunk],
+    chunk_count: u64,
+    role: ZtMemoryRole
+) -> ZtStatus
+    requires chunk_count <= chunks.length
+{
+    match chunk_count == 0u64 {
+        true -> ZtStatus::Ok,
+        false -> {
+            let needs: ZeroNeeds = scan_zero_chunk_needs_loop(chunks, chunk_count, 0u64, false, false, false);
+            match status_is_ok(needs.status) {
+                false -> needs.status,
+                true -> {
+                    let keys: ZtConstraintKeys = st.keys;
+                    let r256: ZtRegResult = match needs.needs_vec256 {
+                        false -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+                        true ->
+                            match keys.allow_vector128_copy && keys.has_packed_materialize_zero_256 && keys.has_packed_store_256 {
+                                false -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
+                                true -> {
+                                    let ar: ZtRegResult = alloc_vreg(
+                                        st,
+                                        regs,
+                                        256u16,
+                                        keys.vec256_class,
+                                        ZtRegOrigin::InstructionScratch,
+                                        place,
+                                        0u32,
+                                        0u32,
+                                        false,
+                                        false,
+                                        0u32
+                                    );
+                                    match status_is_ok(ar.status) {
+                                        false -> ar,
+                                        true -> {
+                                            let ps: ZtStatus = push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::PackedMaterializeZero256,
+                                                    constraint_key: keys.packed_materialize_zero_256,
+                                                    op0: ar.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 32u8,
+                                                    imm_u64: 0u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: operation,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: ar.reg }
+                                        }
+                                    }
+                                }
+                            }
+                    };
+                    match status_is_ok(r256.status) {
+                        false -> r256.status,
+                        true -> {
+                            let r128: ZtRegResult = match needs.needs_vec128 {
+                                false -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+                                true ->
+                                    match keys.allow_vector128_copy && keys.has_packed_materialize_zero && keys.has_packed_store_128 {
+                                        false -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
+                                        true -> {
+                                            let ar: ZtRegResult = alloc_vreg(
+                                                st,
+                                                regs,
+                                                128u16,
+                                                keys.vec128_class,
+                                                ZtRegOrigin::InstructionScratch,
+                                                place,
+                                                0u32,
+                                                0u32,
+                                                false,
+                                                false,
+                                                0u32
+                                            );
+                                            match status_is_ok(ar.status) {
+                                                false -> ar,
+                                                true -> {
+                                                    let ps: ZtStatus = push_inst(
+                                                        st,
+                                                        insts,
+                                                        ZtInst {
+                                                            kind: ZtInstKind::PackedMaterializeZero,
+                                                            constraint_key: keys.packed_materialize_zero,
+                                                            op0: ar.reg,
+                                                            op1: 0u32,
+                                                            op2: 0u32,
+                                                            op_count: 1u8,
+                                                            byte_offset: 0u32,
+                                                            width_bytes: 16u8,
+                                                            imm_u64: 0u64,
+                                                            slot_index: 0u32,
+                                                            provenance_op: operation,
+                                                            provenance_value: 0u32,
+                                                            provenance_edge: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    );
+                                                    ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: ar.reg }
+                                                }
+                                            }
+                                        }
+                                    }
+                            };
+                            match status_is_ok(r128.status) {
+                                false -> r128.status,
+                                true -> {
+                                    let rgpr: ZtRegResult = match needs.needs_gpr {
+                                        false -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+                                        true -> {
+                                            let ar: ZtRegResult = alloc_vreg(
+                                                st,
+                                                regs,
+                                                64u16,
+                                                keys.gpr_class,
+                                                ZtRegOrigin::Transport,
+                                                place,
+                                                0u32,
+                                                0u32,
+                                                false,
+                                                false,
+                                                0u32
+                                            );
+                                            match status_is_ok(ar.status) {
+                                                false -> ar,
+                                                true -> {
+                                                    let ps: ZtStatus = push_inst(
+                                                        st,
+                                                        insts,
+                                                        ZtInst {
+                                                            kind: ZtInstKind::MaterializeI64,
+                                                            constraint_key: keys.materialize_i64,
+                                                            op0: ar.reg,
+                                                            op1: 0u32,
+                                                            op2: 0u32,
+                                                            op_count: 1u8,
+                                                            byte_offset: 0u32,
+                                                            width_bytes: 8u8,
+                                                            imm_u64: 0u64,
+                                                            slot_index: 0u32,
+                                                            provenance_op: operation,
+                                                            provenance_value: 0u32,
+                                                            provenance_edge: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    );
+                                                    ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: ar.reg }
+                                                }
+                                            }
+                                        }
+                                    };
+                                    match status_is_ok(rgpr.status) {
+                                        false -> rgpr.status,
+                                        true ->
+                                            emit_zero_chunks_loop(
+                                                st,
+                                                insts,
+                                                regs,
+                                                footprints,
+                                                addr_cache,
+                                                chunks,
+                                                chunk_count,
+                                                0u64,
+                                                operation,
+                                                place,
+                                                pointer,
+                                                role,
+                                                r256.has_reg,
+                                                r256.reg,
+                                                r128.has_reg,
+                                                r128.reg,
+                                                rgpr.has_reg,
+                                                rgpr.reg
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_whole_home_zero_fill(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    operation: u32,
+    place: u32,
+    pointer: u32,
+    byte_size: u32,
+    role: ZtMemoryRole
+) -> ZtStatus {
+    let keys: ZtConstraintKeys = st.keys;
+    let has_v256: bool = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
+    let has_v128: bool = keys.has_packed_materialize_zero && keys.has_packed_store_128;
+    let max_width: u64 = |zt|::vector_zero_max_width(keys.allow_vector128_copy, has_v256, has_v128);
+    mutable chunks: [|zt|::ZeroChunk; 20];
+    let plan: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(byte_size as u64, max_width, @mutable chunks[..]);
+    match plan.mode == |zt|::ZERO_MODE_NONE {
+        true -> ZtStatus::Ok,
+        false ->
+            match plan.mode == |zt|::ZERO_MODE_INLINE {
+                true ->
+                    match plan.chunk_count > 20u64 {
+                        true -> ZtStatus::Custody,
+                        false -> emit_zero_chunks(st, insts, regs, footprints, addr_cache, operation, place, pointer, @chunks[..], plan.chunk_count, role)
+                    },
+                false ->
+                    match keys.has_zero_bytes {
+                        false -> ZtStatus::Custody,
+                        true -> {
+                            let count_r: ZtRegResult = alloc_vreg(
+                                st,
+                                regs,
+                                64u16,
+                                keys.gpr_class,
+                                ZtRegOrigin::Transport,
+                                place,
+                                0u32,
+                                0u32,
+                                false,
+                                false,
+                                0u32
+                            );
+                            match status_is_ok(count_r.status) {
+                                false -> count_r.status,
+                                true -> {
+                                    let ps1: ZtStatus = push_inst(
+                                        st,
+                                        insts,
+                                        ZtInst {
+                                            kind: ZtInstKind::MaterializeI64,
+                                            constraint_key: keys.materialize_i64,
+                                            op0: count_r.reg,
+                                            op1: 0u32,
+                                            op2: 0u32,
+                                            op_count: 1u8,
+                                            byte_offset: 0u32,
+                                            width_bytes: 8u8,
+                                            imm_u64: byte_size as u64,
+                                            slot_index: 0u32,
+                                            provenance_op: operation,
+                                            provenance_value: 0u32,
+                                            provenance_edge: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    );
+                                    match status_is_ok(ps1) {
+                                        false -> ps1,
+                                        true -> {
+                                            let cursor_r: ZtRegResult = alloc_vreg(
+                                                st,
+                                                regs,
+                                                64u16,
+                                                keys.gpr_class,
+                                                ZtRegOrigin::InstructionScratch,
+                                                place,
+                                                0u32,
+                                                2u32,
+                                                false,
+                                                false,
+                                                0u32
+                                            );
+                                            match status_is_ok(cursor_r.status) {
+                                                false -> cursor_r.status,
+                                                true -> {
+                                                    let fs: ZtStatus = push_footprint(
+                                                        st,
+                                                        footprints,
+                                                        ZtMemoryOrigin::Operation,
+                                                        operation,
+                                                        place,
+                                                        0u32,
+                                                        byte_size,
+                                                        role,
+                                                        0u32
+                                                    );
+                                                    match status_is_ok(fs) {
+                                                        false -> fs,
+                                                        true ->
+                                                            push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: ZtInstKind::ZeroBytes,
+                                                                    constraint_key: keys.zero_bytes,
+                                                                    op0: pointer,
+                                                                    op1: count_r.reg,
+                                                                    op2: cursor_r.reg,
+                                                                    op_count: 3u8,
+                                                                    byte_offset: 0u32,
+                                                                    width_bytes: 0u8,
+                                                                    imm_u64: byte_size as u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: operation,
+                                                                    provenance_value: 0u32,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// ============================================================================
+// 2. `zeroed.rs`: `coalesce_leaf_stores_with_max` and `emit_zeroed_establish`
+// ============================================================================
+
+machine chunk_comes_before(
+    a: |zt|::ZeroChunk,
+    b: |zt|::ZeroChunk
+) -> bool {
+    match a.offset < b.offset {
+        true -> true,
+        false ->
+            match a.offset == b.offset {
+                true -> a.width > b.width,
+                false -> false
+            }
+    }
+}
+
+machine copy_chunks_loop(
+    src: @[|zt|::ZeroChunk],
+    dst: @mutable [|zt|::ZeroChunk],
+    len: u64,
+    idx: u64
+) -> ZtStatus
+    requires len <= src.length
+    requires len <= dst.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> ZtStatus::Ok,
+        false -> {
+            let c: |zt|::ZeroChunk = src[idx];
+            match c.offset > MAX_U32_U64 || c.width == 0u64 || c.width > 32u64 {
+                true -> ZtStatus::Invalid,
+                false -> {
+                    dst[idx] = c;
+                    copy_chunks_loop(src, dst, len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_chunk_shift_loop(
+    buf: @mutable [|zt|::ZeroChunk],
+    key: |zt|::ZeroChunk,
+    pos: u64
+) -> bool
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: |zt|::ZeroChunk = buf[pos - 1u64];
+            match chunk_comes_before(key, prev) {
+                true -> {
+                    buf[pos] = prev;
+                    insert_chunk_shift_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_chunks_loop(
+    buf: @mutable [|zt|::ZeroChunk],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            let key: |zt|::ZeroChunk = buf[idx];
+            let _: bool = insert_chunk_shift_loop(buf, key, idx);
+            sort_chunks_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine emit_run_chunks_loop(
+    run_start: u64,
+    run_end: u64,
+    cursor: u64,
+    max_width: u64,
+    out_chunks: @mutable [|zt|::ZeroChunk],
+    out_len: u64
+) -> CoalesceResult
+    requires cursor >= run_start
+    requires cursor <= run_end
+    requires out_len <= out_chunks.length
+    terminates by run_end - cursor
+{
+    match cursor >= run_end {
+        true -> CoalesceResult { status: ZtStatus::Ok, count: out_len },
+        false -> {
+            let rem: u64 = run_end - cursor;
+            let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
+                true -> 32u64,
+                false ->
+                    match max_width >= 16u64 && rem >= 16u64 {
+                        true -> 16u64,
+                        false ->
+                            match rem >= 8u64 {
+                                true -> 8u64,
+                                false ->
+                                    match rem >= 4u64 {
+                                        true -> 4u64,
+                                        false ->
+                                            match rem >= 2u64 {
+                                                true -> 2u64,
+                                                false -> 1u64
+                                            }
+                                    }
+                            }
+                    }
+            };
+            match out_len >= out_chunks.length {
+                true -> CoalesceResult { status: ZtStatus::CapacityExceeded, count: 0u64 },
+                false ->
+                    match cursor > MAX_U32_U64 || cursor > run_end - w {
+                        true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
+                        false -> {
+                            out_chunks[out_len] = |zt|::ZeroChunk { offset: cursor, width: w };
+                            emit_run_chunks_loop(run_start, run_end, cursor + w, max_width, out_chunks, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine coalesce_sorted_runs_loop(
+    sorted: @[|zt|::ZeroChunk],
+    len: u64,
+    idx: u64,
+    run_start: u64,
+    run_end: u64,
+    max_width: u64,
+    out_chunks: @mutable [|zt|::ZeroChunk],
+    out_len: u64
+) -> CoalesceResult
+    requires len <= sorted.length
+    requires idx <= len
+    requires run_start <= run_end
+    requires out_len <= out_chunks.length
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> emit_run_chunks_loop(run_start, run_end, run_start, max_width, out_chunks, out_len),
+        false -> {
+            let c: |zt|::ZeroChunk = sorted[idx];
+            let end_val: u64 = match c.width > MAX_U32_U64 || c.offset > MAX_U32_U64 - c.width {
+                true -> MAX_U32_U64,
+                false -> c.offset + c.width
+            };
+            match c.offset <= run_end {
+                true -> {
+                    let next_end: u64 = match end_val > run_end {
+                        true -> end_val,
+                        false -> run_end
+                    };
+                    coalesce_sorted_runs_loop(sorted, len, idx + 1u64, run_start, next_end, max_width, out_chunks, out_len)
+                },
+                false -> {
+                    let flushed: CoalesceResult = emit_run_chunks_loop(run_start, run_end, run_start, max_width, out_chunks, out_len);
+                    match status_is_ok(flushed.status) {
+                        false -> flushed,
+                        true ->
+                            match flushed.count > out_chunks.length || c.offset > end_val {
+                                true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
+                                false -> coalesce_sorted_runs_loop(sorted, len, idx + 1u64, c.offset, end_val, max_width, out_chunks, flushed.count)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine coalesce_leaf_stores_with_max(
+    in_stores: @[|zt|::ZeroChunk],
+    in_len: u64,
+    max_width: u64,
+    work_buf: @mutable [|zt|::ZeroChunk],
+    out_chunks: @mutable [|zt|::ZeroChunk]
+) -> CoalesceResult
+    requires in_len <= in_stores.length
+{
+    match in_len == 0u64 {
+        true -> CoalesceResult { status: ZtStatus::Ok, count: 0u64 },
+        false ->
+            match in_len == 1u64 {
+                true ->
+                    match out_chunks.length < 1u64 {
+                        true -> CoalesceResult { status: ZtStatus::CapacityExceeded, count: 0u64 },
+                        false -> {
+                            let c0: |zt|::ZeroChunk = in_stores[0u64];
+                            match c0.offset > MAX_U32_U64 || c0.width == 0u64 || c0.width > 32u64 {
+                                true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
+                                false -> {
+                                    out_chunks[0u64] = c0;
+                                    CoalesceResult { status: ZtStatus::Ok, count: 1u64 }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match work_buf.length < in_len {
+                        true -> CoalesceResult { status: ZtStatus::CapacityExceeded, count: 0u64 },
+                        false -> {
+                            let cp: ZtStatus = copy_chunks_loop(in_stores, work_buf, in_len, 0u64);
+                            match status_is_ok(cp) {
+                                false -> CoalesceResult { status: cp, count: 0u64 },
+                                true -> {
+                                    let _: bool = sort_chunks_loop(work_buf, in_len, 1u64);
+                                    let first: |zt|::ZeroChunk = work_buf[0u64];
+                                    let first_end: u64 = match first.width > MAX_U32_U64 || first.offset > MAX_U32_U64 - first.width {
+                                        true -> MAX_U32_U64,
+                                        false -> first.offset + first.width
+                                    };
+                                    match first.offset > first_end {
+                                        true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
+                                        false -> coalesce_sorted_runs_loop(@work_buf[..], in_len, 1u64, first.offset, first_end, max_width, out_chunks, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine emit_zeroed_establish(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    slots: @mutable [ZtLocalSlot],
+    pointers: @mutable [ZtPlacePointer],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    spec: ZeroedEstablishSpec,
+    leaf_stores: @[|zt|::ZeroChunk],
+    leaf_store_len: u64,
+    work_buf: @mutable [|zt|::ZeroChunk],
+    coalesced_buf: @mutable [|zt|::ZeroChunk]
+) -> ZtStatus
+    requires leaf_store_len <= leaf_stores.length
+{
+    let keys: ZtConstraintKeys = st.keys;
+    let has_v256: bool = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
+    let has_v128: bool = keys.has_packed_materialize_zero && keys.has_packed_store_128;
+    let max_width: u64 = |zt|::vector_zero_max_width(keys.allow_vector128_copy, has_v256, has_v128);
+    let inline_max_bytes: u64 = match max_width >= 16u64 {
+        true -> |zt|::INLINE_HOME_MAX_BYTES,
+        false -> |zt|::INLINE_SCALAR_MAX_BYTES
+    };
+    let should_coalesce: bool = !spec.is_deferred && spec.byte_size != 0u32 && !spec.is_overwritten_before_read && spec.has_leaf_stores && (spec.byte_size as u64) <= inline_max_bytes;
+    let coal: CoalesceResult = match should_coalesce {
+        true -> coalesce_leaf_stores_with_max(leaf_stores, leaf_store_len, max_width, work_buf, coalesced_buf),
+        false -> CoalesceResult { status: ZtStatus::Ok, count: 0u64 }
+    };
+    let coal_ok: bool = should_coalesce && status_is_ok(coal.status);
+    let mode: u64 = |zt|::plan_zeroed_structural_establish(
+        spec.is_deferred,
+        spec.byte_size as u64,
+        spec.is_overwritten_before_read,
+        max_width,
+        coal_ok,
+        coal.count
+    );
+    match mode == |zt|::ZEROED_ESTABLISH_DEFERRED {
+        true ->
+            match st.pending_provenance_count == MAX_U64 {
+                true -> ZtStatus::Custody,
+                false -> {
+                    st.pending_provenance_count = st.pending_provenance_count + 1u64;
+                    ZtStatus::Ok
+                }
+            },
+        false ->
+            match st.slot_len >= slots.length || st.slot_len > MAX_U32_U64 {
+                true -> ZtStatus::CapacityExceeded,
+                false -> {
+                    let slot_size: u32 = match spec.byte_size == 0u32 {
+                        true -> 1u32,
+                        false -> spec.byte_size
+                    };
+                    let slot_idx: u32 = st.slot_len as u32;
+                    slots[st.slot_len] = ZtLocalSlot {
+                        operation: spec.operation,
+                        place: spec.place,
+                        byte_size: slot_size,
+                        alignment: spec.alignment
+                    };
+                    st.slot_len = st.slot_len + 1u64;
+                    let ptr_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, 0u32, 0u32, false, false, 0u32);
+                    match status_is_ok(ptr_r.status) {
+                        false -> ptr_r.status,
+                        true -> {
+                            let fa_s: ZtStatus = push_inst(
+                                st,
+                                insts,
+                                ZtInst {
+                                    kind: ZtInstKind::FrameAddress,
+                                    constraint_key: keys.frame_address,
+                                    op0: ptr_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 0u8,
+                                    imm_u64: slot_size as u64,
+                                    slot_index: slot_idx,
+                                    provenance_op: spec.operation,
+                                    provenance_value: 0u32,
+                                    provenance_edge: 0u32,
+                                    has_value_provenance: false
+                                }
+                            );
+                            match status_is_ok(fa_s) {
+                                false -> fa_s,
+                                true -> {
+                                    let init_s: ZtStatus = match mode == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE {
+                                        true -> ZtStatus::Ok,
+                                        false ->
+                                            match mode == |zt|::ZEROED_ESTABLISH_LEAF_CHUNKS {
+                                                true ->
+                                                    match coal.count > coalesced_buf.length {
+                                                        true -> ZtStatus::Custody,
+                                                        false ->
+                                                            emit_zero_chunks(
+                                                                st,
+                                                                insts,
+                                                                regs,
+                                                                footprints,
+                                                                addr_cache,
+                                                                spec.operation,
+                                                                spec.place,
+                                                                ptr_r.reg,
+                                                                @coalesced_buf[..],
+                                                                coal.count,
+                                                                ZtMemoryRole::WritePlace
+                                                            )
+                                                    },
+                                                false ->
+                                                    emit_whole_home_zero_fill(
+                                                        st,
+                                                        insts,
+                                                        regs,
+                                                        footprints,
+                                                        addr_cache,
+                                                        spec.operation,
+                                                        spec.place,
+                                                        ptr_r.reg,
+                                                        spec.byte_size,
+                                                        ZtMemoryRole::WritePlace
+                                                    )
+                                            }
+                                    };
+                                    match status_is_ok(init_s) {
+                                        false -> init_s,
+                                        true -> push_pointer(st, pointers, spec.place, ptr_r.reg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ============================================================================
+// 3. `tag_storage.rs`: `emit_tag_read_memory` and `emit_tag_low_bits`
+// ============================================================================
+
+machine emit_word_binary(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    kind: ZtInstKind,
+    key: u32,
+    place: u32,
+    offset: u32,
+    left: u32,
+    right: u32,
+    provenance_op: u32
+) -> ZtRegResult {
+    let keys: ZtConstraintKeys = st.keys;
+    let out_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+    match status_is_ok(out_r.status) {
+        false -> out_r,
+        true -> {
+            let ps: ZtStatus = push_inst(
+                st,
+                insts,
+                ZtInst {
+                    kind: kind,
+                    constraint_key: key,
+                    op0: left,
+                    op1: right,
+                    op2: out_r.reg,
+                    op_count: 3u8,
+                    byte_offset: 0u32,
+                    width_bytes: 8u8,
+                    imm_u64: 0u64,
+                    slot_index: 0u32,
+                    provenance_op: provenance_op,
+                    provenance_value: 0u32,
+                    provenance_edge: 0u32,
+                    has_value_provenance: false
+                }
+            );
+            ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: out_r.reg }
+        }
+    }
+}
+
+machine emit_tag_read_chunks_loop(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    spec: TagReadSpec,
+    pointer: u32,
+    chunks: @[|zt|::ZeroChunk],
+    count: u64,
+    idx: u64,
+    has_assembled: bool,
+    assembled_reg: u32
+) -> ZtRegResult
+    requires count <= chunks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true ->
+            match has_assembled {
+                true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: assembled_reg },
+                false -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 }
+            },
+        false -> {
+            let c: |zt|::ZeroChunk = chunks[idx];
+            match c.offset > 8u64 || c.width == 0u64 || c.width > 8u64 {
+                true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                false -> {
+                    let start_u32: u32 = c.offset as u32;
+                    let width_u32: u32 = c.width as u32;
+                    match spec.offset > 4294967295u32 - start_u32 {
+                        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                        false -> {
+                            let at: u32 = spec.offset + start_u32;
+                            let pr: ZtPointerResult = displaced_memory_pointer(
+                                st,
+                                insts,
+                                regs,
+                                addr_cache,
+                                spec.place,
+                                pointer,
+                                at,
+                                width_u32,
+                                spec.provenance_op
+                            );
+                            match status_is_ok(pr.status) {
+                                false -> ZtRegResult { status: pr.status, has_reg: false, reg: 0u32 },
+                                true -> {
+                                    let keys: ZtConstraintKeys = st.keys;
+                                    let reg_bits: u16 = match spec.observed && width_u32 == spec.width {
+                                        true -> (width_u32 * 8u32) as u16,
+                                        false -> 64u16
+                                    };
+                                    let part_r: ZtRegResult = alloc_vreg(
+                                        st,
+                                        regs,
+                                        reg_bits,
+                                        keys.gpr_class,
+                                        ZtRegOrigin::CaseTag,
+                                        spec.place,
+                                        at,
+                                        0u32,
+                                        spec.observed,
+                                        false,
+                                        0u32
+                                    );
+                                    match status_is_ok(part_r.status) {
+                                        false -> part_r,
+                                        true -> {
+                                            let fs: ZtStatus = push_footprint(
+                                                st,
+                                                footprints,
+                                                spec.origin,
+                                                spec.origin_id,
+                                                spec.place,
+                                                at,
+                                                width_u32,
+                                                ZtMemoryRole::ReadPlace,
+                                                spec.index_count
+                                            );
+                                            match status_is_ok(fs) {
+                                                false -> ZtRegResult { status: fs, has_reg: false, reg: 0u32 },
+                                                true -> {
+                                                    let load_ok: bool = match width_u32 == 1u32 {
+                                                        true -> keys.has_load8,
+                                                        false ->
+                                                            match width_u32 == 2u32 {
+                                                                true -> keys.has_load16,
+                                                                false ->
+                                                                    match width_u32 == 4u32 {
+                                                                        true -> keys.has_load32,
+                                                                        false ->
+                                                                            match width_u32 == 8u32 {
+                                                                                true -> keys.has_load64,
+                                                                                false -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                    };
+                                                    match load_ok {
+                                                        false -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                                                        true -> {
+                                                            let load_kind: ZtInstKind = match width_u32 == 1u32 {
+                                                                true -> ZtInstKind::Load8,
+                                                                false ->
+                                                                    match width_u32 == 2u32 {
+                                                                        true -> ZtInstKind::Load16,
+                                                                        false ->
+                                                                            match width_u32 == 4u32 {
+                                                                                true -> ZtInstKind::Load32,
+                                                                                false -> ZtInstKind::Load64
+                                                                            }
+                                                                    }
+                                                            };
+                                                            let load_key: u32 = match width_u32 == 1u32 {
+                                                                true -> keys.load8,
+                                                                false ->
+                                                                    match width_u32 == 2u32 {
+                                                                        true -> keys.load16,
+                                                                        false ->
+                                                                            match width_u32 == 4u32 {
+                                                                                true -> keys.load32,
+                                                                                false -> keys.load64
+                                                                            }
+                                                                    }
+                                                            };
+                                                            let ld_s: ZtStatus = push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: load_kind,
+                                                                    constraint_key: load_key,
+                                                                    op0: pr.base_reg,
+                                                                    op1: part_r.reg,
+                                                                    op2: 0u32,
+                                                                    op_count: 2u8,
+                                                                    byte_offset: pr.displacement,
+                                                                    width_bytes: width_u32 as u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: spec.provenance_op,
+                                                                    provenance_value: 0u32,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            );
+                                                            match status_is_ok(ld_s) {
+                                                                false -> ZtRegResult { status: ld_s, has_reg: false, reg: 0u32 },
+                                                                true ->
+                                                                    match has_assembled {
+                                                                        false ->
+                                                                            emit_tag_read_chunks_loop(
+                                                                                st,
+                                                                                insts,
+                                                                                regs,
+                                                                                footprints,
+                                                                                addr_cache,
+                                                                                spec,
+                                                                                pointer,
+                                                                                chunks,
+                                                                                count,
+                                                                                idx + 1u64,
+                                                                                true,
+                                                                                part_r.reg
+                                                                            ),
+                                                                        true -> {
+                                                                            let shift_r: ZtRegResult = alloc_vreg(
+                                                                                st,
+                                                                                regs,
+                                                                                64u16,
+                                                                                keys.gpr_class,
+                                                                                ZtRegOrigin::Transport,
+                                                                                spec.place,
+                                                                                at,
+                                                                                0u32,
+                                                                                false,
+                                                                                false,
+                                                                                0u32
+                                                                            );
+                                                                            match status_is_ok(shift_r.status) {
+                                                                                false -> shift_r,
+                                                                                true -> {
+                                                                                    let ms: ZtStatus = push_inst(
+                                                                                        st,
+                                                                                        insts,
+                                                                                        ZtInst {
+                                                                                            kind: ZtInstKind::MaterializeI64,
+                                                                                            constraint_key: keys.materialize_i64,
+                                                                                            op0: shift_r.reg,
+                                                                                            op1: 0u32,
+                                                                                            op2: 0u32,
+                                                                                            op_count: 1u8,
+                                                                                            byte_offset: 0u32,
+                                                                                            width_bytes: 8u8,
+                                                                                            imm_u64: (start_u32 as u64) * 8u64,
+                                                                                            slot_index: 0u32,
+                                                                                            provenance_op: spec.provenance_op,
+                                                                                            provenance_value: 0u32,
+                                                                                            provenance_edge: 0u32,
+                                                                                            has_value_provenance: false
+                                                                                        }
+                                                                                    );
+                                                                                    match status_is_ok(ms) {
+                                                                                        false -> ZtRegResult { status: ms, has_reg: false, reg: 0u32 },
+                                                                                        true -> {
+                                                                                            let sh_r: ZtRegResult = emit_word_binary(
+                                                                                                st,
+                                                                                                insts,
+                                                                                                regs,
+                                                                                                ZtInstKind::WrappingShiftLeftI64,
+                                                                                                keys.shl_i64,
+                                                                                                spec.place,
+                                                                                                spec.offset,
+                                                                                                part_r.reg,
+                                                                                                shift_r.reg,
+                                                                                                spec.provenance_op
+                                                                                            );
+                                                                                            match status_is_ok(sh_r.status) {
+                                                                                                false -> sh_r,
+                                                                                                true -> {
+                                                                                                    let or_r: ZtRegResult = emit_word_binary(
+                                                                                                        st,
+                                                                                                        insts,
+                                                                                                        regs,
+                                                                                                        ZtInstKind::BitwiseOrI64,
+                                                                                                        keys.or_i64,
+                                                                                                        spec.place,
+                                                                                                        spec.offset,
+                                                                                                        assembled_reg,
+                                                                                                        sh_r.reg,
+                                                                                                        spec.provenance_op
+                                                                                                    );
+                                                                                                    match status_is_ok(or_r.status) {
+                                                                                                        false -> or_r,
+                                                                                                        true ->
+                                                                                                            emit_tag_read_chunks_loop(
+                                                                                                                st,
+                                                                                                                insts,
+                                                                                                                regs,
+                                                                                                                footprints,
+                                                                                                                addr_cache,
+                                                                                                                spec,
+                                                                                                                pointer,
+                                                                                                                chunks,
+                                                                                                                count,
+                                                                                                                idx + 1u64,
+                                                                                                                true,
+                                                                                                                or_r.reg
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_tag_read_memory(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    spec: TagReadSpec,
+    pointer: u32
+) -> ZtRegResult {
+    mutable chunks: [|zt|::ZeroChunk; 4];
+    let n: u64 = |zt|::plan_tag_chunks(spec.width as u64, @mutable chunks[..]);
+    match n == 0u64 || n > 4u64 {
+        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+        false -> emit_tag_read_chunks_loop(st, insts, regs, footprints, addr_cache, spec, pointer, @chunks[..], n, 0u64, false, 0u32)
+    }
+}
+
+public machine emit_tag_low_bits(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    place: u32,
+    offset: u32,
+    width: u32,
+    input_reg: u32,
+    provenance_op: u32
+) -> ZtRegResult {
+    let plan: |zt|::TagLowBitsPlan = |zt|::classify_tag_low_bits(width as u64);
+    let keys: ZtConstraintKeys = st.keys;
+    match plan.kind == |zt|::LOW_BITS_INVALID {
+        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+        false ->
+            match plan.kind == |zt|::LOW_BITS_MASK {
+                true -> {
+                    let mask_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                    match status_is_ok(mask_r.status) {
+                        false -> mask_r,
+                        true -> {
+                            let ms: ZtStatus = push_inst(
+                                st,
+                                insts,
+                                ZtInst {
+                                    kind: ZtInstKind::MaterializeI64,
+                                    constraint_key: keys.materialize_i64,
+                                    op0: mask_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 8u8,
+                                    imm_u64: plan.mask,
+                                    slot_index: 0u32,
+                                    provenance_op: provenance_op,
+                                    provenance_value: 0u32,
+                                    provenance_edge: 0u32,
+                                    has_value_provenance: false
+                                }
+                            );
+                            match status_is_ok(ms) {
+                                false -> ZtRegResult { status: ms, has_reg: false, reg: 0u32 },
+                                true ->
+                                    emit_word_binary(
+                                        st,
+                                        insts,
+                                        regs,
+                                        ZtInstKind::BitwiseAndI64,
+                                        keys.and_i64,
+                                        place,
+                                        offset,
+                                        input_reg,
+                                        mask_r.reg,
+                                        provenance_op
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let ext_kind: ZtInstKind = match plan.kind == |zt|::LOW_BITS_ZEXT8 {
+                        true -> ZtInstKind::ZeroExtendU8,
+                        false ->
+                            match plan.kind == |zt|::LOW_BITS_ZEXT16 {
+                                true -> ZtInstKind::ZeroExtendU16,
+                                false ->
+                                    match plan.kind == |zt|::LOW_BITS_ZEXT32 {
+                                        true -> ZtInstKind::ZeroExtendU32,
+                                        false -> ZtInstKind::CopyI64
+                                    }
+                            }
+                    };
+                    let out_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                    match status_is_ok(out_r.status) {
+                        false -> out_r,
+                        true -> {
+                            let ps: ZtStatus = push_inst(
+                                st,
+                                insts,
+                                ZtInst {
+                                    kind: ext_kind,
+                                    constraint_key: keys.copy_i64,
+                                    op0: input_reg,
+                                    op1: out_r.reg,
+                                    op2: 0u32,
+                                    op_count: 2u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 8u8,
+                                    imm_u64: 0u64,
+                                    slot_index: 0u32,
+                                    provenance_op: provenance_op,
+                                    provenance_value: 0u32,
+                                    provenance_edge: 0u32,
+                                    has_value_provenance: false
+                                }
+                            );
+                            ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: out_r.reg }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ============================================================================
+// 4. `case_membership.rs`: `emit_case_membership_observe`
+// ============================================================================
+
+machine find_zero_fragment_loop(
+    fragments: @[ZtFragmentEntry],
+    len: u64,
+    idx: u64,
+    place: u32
+) -> ZtRegResult
+    requires len <= fragments.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+        false -> {
+            let f: ZtFragmentEntry = fragments[idx];
+            match f.place == place && f.byte_offset == 0u32 {
+                true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: f.reg },
+                false -> find_zero_fragment_loop(fragments, len, idx + 1u64, place)
+            }
+        }
+    }
+}
+
+public machine emit_case_membership_observe(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    fragments: @[ZtFragmentEntry],
+    fragment_len: u64,
+    spec: CaseMembershipSpec
+) -> ZtRegResult
+    requires fragment_len <= fragments.length
+{
+    match !spec.has_result || !spec.result_is_boolean {
+        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+        false -> {
+            let tag_r: ZtRegResult = match spec.has_pointer {
+                true ->
+                    emit_tag_read_memory(
+                        st,
+                        insts,
+                        regs,
+                        footprints,
+                        addr_cache,
+                        TagReadSpec {
+                            origin: ZtMemoryOrigin::Operation,
+                            origin_id: spec.operation,
+                            provenance_op: spec.operation,
+                            place: spec.place,
+                            offset: spec.tag_byte_offset,
+                            width: spec.tag_byte_size,
+                            index_count: spec.index_count,
+                            observed: false
+                        },
+                        spec.pointer_reg
+                    ),
+                false ->
+                    match spec.path_len != 0u32 || spec.tag_byte_offset != 0u32 || spec.index_count != 0u32 {
+                        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                        false -> {
+                            let frag_r: ZtRegResult = find_zero_fragment_loop(fragments, fragment_len, 0u64, spec.place);
+                            match status_is_ok(frag_r.status) {
+                                false -> frag_r,
+                                true -> emit_tag_low_bits(st, insts, regs, spec.place, spec.tag_byte_offset, spec.tag_byte_size, frag_r.reg, spec.operation)
+                            }
+                        }
+                    }
+            };
+            match status_is_ok(tag_r.status) {
+                false -> tag_r,
+                true -> {
+                    let cmp_op: u64 = |zt|::plan_case_membership_cmp(spec.discriminant, spec.case_tag);
+                    match cmp_op == |zt|::CMP_OP_INVALID {
+                        true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                        false -> {
+                            let keys: ZtConstraintKeys = st.keys;
+                            let out_r: ZtRegResult = alloc_vreg(
+                                st,
+                                regs,
+                                1u16,
+                                keys.gpr_class,
+                                ZtRegOrigin::ScalarValue,
+                                spec.place,
+                                0u32,
+                                spec.result_value,
+                                false,
+                                false,
+                                0u32
+                            );
+                            match status_is_ok(out_r.status) {
+                                false -> out_r,
+                                true -> {
+                                    let imm_val: u64 = match cmp_op == |zt|::CMP_OP_EQ_TAG {
+                                        true -> spec.case_tag,
+                                        false -> 0u64
+                                    };
+                                    let cmp_reg_r: ZtRegResult = alloc_vreg(
+                                        st,
+                                        regs,
+                                        64u16,
+                                        keys.gpr_class,
+                                        ZtRegOrigin::Transport,
+                                        spec.place,
+                                        0u32,
+                                        0u32,
+                                        false,
+                                        false,
+                                        0u32
+                                    );
+                                    match status_is_ok(cmp_reg_r.status) {
+                                        false -> cmp_reg_r,
+                                        true -> {
+                                            let ms: ZtStatus = push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::MaterializeI64,
+                                                    constraint_key: keys.materialize_i64,
+                                                    op0: cmp_reg_r.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 8u8,
+                                                    imm_u64: imm_val,
+                                                    slot_index: 0u32,
+                                                    provenance_op: 0u32,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            match status_is_ok(ms) {
+                                                false -> ZtRegResult { status: ms, has_reg: false, reg: 0u32 },
+                                                true -> {
+                                                    let lhs: u32 = match cmp_op == |zt|::CMP_OP_ZERO_ULT_TAG {
+                                                        true -> cmp_reg_r.reg,
+                                                        false -> tag_r.reg
+                                                    };
+                                                    let rhs: u32 = match cmp_op == |zt|::CMP_OP_ZERO_ULT_TAG {
+                                                        true -> tag_r.reg,
+                                                        false -> cmp_reg_r.reg
+                                                    };
+                                                    let cs: ZtStatus = push_inst(
+                                                        st,
+                                                        insts,
+                                                        ZtInst {
+                                                            kind: ZtInstKind::CompareI64,
+                                                            constraint_key: keys.compare_i64,
+                                                            op0: lhs,
+                                                            op1: rhs,
+                                                            op2: 0u32,
+                                                            op_count: 2u8,
+                                                            byte_offset: 0u32,
+                                                            width_bytes: 8u8,
+                                                            imm_u64: 0u64,
+                                                            slot_index: 0u32,
+                                                            provenance_op: 0u32,
+                                                            provenance_value: 0u32,
+                                                            provenance_edge: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    );
+                                                    match status_is_ok(cs) {
+                                                        false -> ZtRegResult { status: cs, has_reg: false, reg: 0u32 },
+                                                        true -> {
+                                                            let mat_kind: ZtInstKind = match cmp_op == |zt|::CMP_OP_ZERO_ULT_TAG {
+                                                                true -> ZtInstKind::MaterializeBooleanU64LessThan,
+                                                                false -> ZtInstKind::MaterializeBooleanEqual
+                                                            };
+                                                            let bs: ZtStatus = push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: mat_kind,
+                                                                    constraint_key: keys.materialize_boolean,
+                                                                    op0: out_r.reg,
+                                                                    op1: 0u32,
+                                                                    op2: 0u32,
+                                                                    op_count: 1u8,
+                                                                    byte_offset: 0u32,
+                                                                    width_bytes: 1u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: 0u32,
+                                                                    provenance_value: spec.result_value,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: true
+                                                                }
+                                                            );
+                                                            ZtRegResult { status: bs, has_reg: status_is_ok(bs), reg: out_r.reg }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5. `scalar_case.rs`: `append_tagged_case_coverage` and `emit_scalar_case_tag_stores`
+// ============================================================================
+
+public machine append_tagged_case_coverage(
+    discriminant: u64,
+    tag_byte_offset: u32,
+    tag_byte_size: u32,
+    total_byte_size: u32,
+    ranges: @mutable [|zt|::ByteRange],
+    current_len: u64
+) -> u64 {
+    match discriminant == |zt|::DISC_TAGGED {
+        false -> current_len,
+        true ->
+            match tag_byte_offset > 4294967295u32 - tag_byte_size {
+                true -> current_len,
+                false -> {
+                    let tag_end: u32 = tag_byte_offset + tag_byte_size;
+                    match tag_end <= total_byte_size && current_len < ranges.length {
+                        true -> {
+                            ranges[current_len] = |zt|::ByteRange {
+                                start_offset: tag_byte_offset as u64,
+                                end_offset: tag_end as u64
+                            };
+                            current_len + 1u64
+                        },
+                        false -> current_len
+                    }
+                }
+            }
+    }
+}
+
+machine emit_scalar_case_tag_chunks_loop(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    spec: ScalarCaseTagSpec,
+    chunks: @[|zt|::ZeroChunk],
+    count: u64,
+    idx: u64
+) -> ZtStatus
+    requires count <= chunks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> ZtStatus::Ok,
+        false -> {
+            let c: |zt|::ZeroChunk = chunks[idx];
+            match c.offset > 8u64 || c.width == 0u64 || c.width > 8u64 {
+                true -> ZtStatus::Invalid,
+                false -> {
+                    let start_u32: u32 = c.offset as u32;
+                    let width_u32: u32 = c.width as u32;
+                    match spec.tag_byte_offset > 4294967295u32 - start_u32 {
+                        true -> ZtStatus::Invalid,
+                        false -> {
+                            let at: u32 = spec.tag_byte_offset + start_u32;
+                            let keys: ZtConstraintKeys = st.keys;
+                            let tag_r: ZtRegResult = alloc_vreg(
+                                st,
+                                regs,
+                                64u16,
+                                keys.gpr_class,
+                                ZtRegOrigin::Transport,
+                                spec.place,
+                                at,
+                                0u32,
+                                false,
+                                false,
+                                0u32
+                            );
+                            match status_is_ok(tag_r.status) {
+                                false -> tag_r.status,
+                                true -> {
+                                    let word: u64 = |zt|::extract_tag_chunk_word(spec.selector, c.offset, c.width);
+                                    let ms: ZtStatus = push_inst(
+                                        st,
+                                        insts,
+                                        ZtInst {
+                                            kind: ZtInstKind::MaterializeI64,
+                                            constraint_key: keys.materialize_i64,
+                                            op0: tag_r.reg,
+                                            op1: 0u32,
+                                            op2: 0u32,
+                                            op_count: 1u8,
+                                            byte_offset: 0u32,
+                                            width_bytes: 8u8,
+                                            imm_u64: word,
+                                            slot_index: 0u32,
+                                            provenance_op: spec.operation,
+                                            provenance_value: 0u32,
+                                            provenance_edge: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    );
+                                    match status_is_ok(ms) {
+                                        false -> ms,
+                                        true -> {
+                                            let pr: ZtPointerResult = displaced_memory_pointer(
+                                                st,
+                                                insts,
+                                                regs,
+                                                addr_cache,
+                                                spec.place,
+                                                spec.pointer_reg,
+                                                at,
+                                                width_u32,
+                                                spec.operation
+                                            );
+                                            match status_is_ok(pr.status) {
+                                                false -> pr.status,
+                                                true -> {
+                                                    let fs: ZtStatus = push_footprint(
+                                                        st,
+                                                        footprints,
+                                                        ZtMemoryOrigin::Operation,
+                                                        spec.operation,
+                                                        spec.place,
+                                                        at,
+                                                        width_u32,
+                                                        ZtMemoryRole::WritePlace,
+                                                        0u32
+                                                    );
+                                                    match status_is_ok(fs) {
+                                                        false -> fs,
+                                                        true -> {
+                                                            let ss: ZtStatus = push_inst(
+                                                                st,
+                                                                insts,
+                                                                ZtInst {
+                                                                    kind: ZtInstKind::Store,
+                                                                    constraint_key: keys.store,
+                                                                    op0: pr.base_reg,
+                                                                    op1: tag_r.reg,
+                                                                    op2: 0u32,
+                                                                    op_count: 2u8,
+                                                                    byte_offset: pr.displacement,
+                                                                    width_bytes: width_u32 as u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: spec.operation,
+                                                                    provenance_value: 0u32,
+                                                                    provenance_edge: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            );
+                                                            match status_is_ok(ss) {
+                                                                false -> ss,
+                                                                true ->
+                                                                    emit_scalar_case_tag_chunks_loop(
+                                                                        st,
+                                                                        insts,
+                                                                        regs,
+                                                                        footprints,
+                                                                        addr_cache,
+                                                                        spec,
+                                                                        chunks,
+                                                                        count,
+                                                                        idx + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_scalar_case_tag_stores(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    addr_cache: @mutable [ZtAddrCacheEntry],
+    spec: ScalarCaseTagSpec
+) -> ZtStatus {
+    match spec.discriminant == |zt|::DISC_TAGGED {
+        true ->
+            match !spec.has_selector {
+                true -> ZtStatus::Invalid,
+                false -> {
+                    mutable chunks: [|zt|::ZeroChunk; 4];
+                    let n: u64 = |zt|::plan_tag_chunks(spec.tag_byte_size as u64, @mutable chunks[..]);
+                    match n == 0u64 || n > 4u64 {
+                        true -> ZtStatus::Invalid,
+                        false -> emit_scalar_case_tag_chunks_loop(st, insts, regs, footprints, addr_cache, spec, @chunks[..], n, 0u64)
+                    }
+                }
+            },
+        false ->
+            match spec.discriminant == |zt|::DISC_ZERO_SENTINEL {
+                true ->
+                    match spec.ordinal > 1u64 {
+                        true -> ZtStatus::Invalid,
+                        false -> ZtStatus::Ok
+                    },
+                false -> ZtStatus::Invalid
+            }
+    }
+}
+
+// ============================================================================
+// 6. `indirect_results.rs`: entry, prepare_call, finish_call, returned
+// ============================================================================
+
+public machine emit_indirect_result_entry(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    spec: IndirectEntrySpec
+) -> ZtStatus {
+    match !spec.has_result_placement || !spec.is_indirect_result {
+        true -> ZtStatus::Ok,
+        false ->
+            match !spec.policy_matches_target || !spec.has_fixed_register_view {
+                true -> ZtStatus::Invalid,
+                false -> {
+                    let kind: u64 = |zt|::plan_indirect_result_entry(
+                        spec.has_structural_result,
+                        spec.shape_byte_size,
+                        spec.shape_alignment,
+                        spec.shape_matches_structural
+                    );
+                    match kind == |zt|::ENTRY_IND_INVALID {
+                        true -> ZtStatus::Invalid,
+                        false -> {
+                            let keys: ZtConstraintKeys = st.keys;
+                            let origin: ZtRegOrigin = match kind == |zt|::ENTRY_IND_WIDE_SCALAR {
+                                true -> ZtRegOrigin::WideScratch,
+                                false -> ZtRegOrigin::Transport
+                            };
+                            let place: u32 = match kind == |zt|::ENTRY_IND_WIDE_SCALAR {
+                                true -> 0u32,
+                                false -> spec.result_place
+                            };
+                            let in_r: ZtRegResult = alloc_vreg(
+                                st,
+                                regs,
+                                64u16,
+                                keys.gpr_class,
+                                origin,
+                                place,
+                                0u32,
+                                0u32,
+                                false,
+                                true,
+                                spec.fixed_register_view
+                            );
+                            match status_is_ok(in_r.status) {
+                                false -> in_r.status,
+                                true -> {
+                                    let ret_op: u32 = match kind == |zt|::ENTRY_IND_WIDE_SCALAR {
+                                        true -> 1u32,
+                                        false -> 0u32
+                                    };
+                                    let ret_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, origin, place, 0u32, ret_op, false, false, 0u32);
+                                    match status_is_ok(ret_r.status) {
+                                        false -> ret_r.status,
+                                        true -> {
+                                            let cs: ZtStatus = push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::CopyI64,
+                                                    constraint_key: keys.copy_i64,
+                                                    op0: in_r.reg,
+                                                    op1: ret_r.reg,
+                                                    op2: 0u32,
+                                                    op_count: 2u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 8u8,
+                                                    imm_u64: 0u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: 0u32,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            match status_is_ok(cs) {
+                                                false -> cs,
+                                                true -> {
+                                                    st.has_result_pointer = true;
+                                                    st.result_pointer = ret_r.reg;
+                                                    ZtStatus::Ok
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine find_slot_loop(
+    slots: @[ZtLocalSlot],
+    len: u64,
+    idx: u64,
+    operation: u32,
+    place: u32
+) -> ZtRegResult
+    requires len <= slots.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+        false -> {
+            let s: ZtLocalSlot = slots[idx];
+            match s.operation == operation && s.place == place {
+                true ->
+                    match idx > MAX_U32_U64 {
+                        true -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
+                        false -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: idx as u32 }
+                    },
+                false -> find_slot_loop(slots, len, idx + 1u64, operation, place)
+            }
+        }
+    }
+}
+
+public machine emit_indirect_prepare_call(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    slots: @mutable [ZtLocalSlot],
+    spec: IndirectCallSpec
+) -> ZtRegResult {
+    match !spec.has_call_completion || !spec.is_indirect_result {
+        true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
+        false -> {
+            let cur_len: u64 = st.slot_len;
+            match cur_len > slots.length {
+                true -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
+                false -> {
+                    let dup: ZtRegResult = find_slot_loop(@slots[..], cur_len, 0u64, spec.operation, spec.result_place);
+                    match !status_is_ok(dup.status) {
+                        true -> dup,
+                        false ->
+                            match dup.has_reg {
+                                true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
+                                false ->
+                                    match cur_len >= slots.length || cur_len > MAX_U32_U64 {
+                                        true -> ZtRegResult {
+                                                status: ZtStatus::CapacityExceeded,
+                                                has_reg: false,
+                                                reg: 0u32
+                                            },
+                                        false -> {
+                                            let slot_idx: u32 = cur_len as u32;
+                                            slots[cur_len] = ZtLocalSlot {
+                                                operation: spec.operation,
+                                                place: spec.result_place,
+                                                byte_size: spec.byte_size,
+                                                alignment: spec.alignment
+                                            };
+                                            st.slot_len = cur_len + 1u64;
+                                            let keys: ZtConstraintKeys = st.keys;
+                                            let ptr_r: ZtRegResult = alloc_vreg(
+                                                st,
+                                                regs,
+                                                64u16,
+                                                keys.gpr_class,
+                                                ZtRegOrigin::Transport,
+                                                spec.result_place,
+                                                0u32,
+                                                0u32,
+                                                false,
+                                                false,
+                                                0u32
+                                            );
+                                            match status_is_ok(ptr_r.status) {
+                                                false -> ptr_r,
+                                                true -> {
+                                                    let fa_s: ZtStatus = push_inst(
+                                                        st,
+                                                        insts,
+                                                        ZtInst {
+                                                            kind: ZtInstKind::FrameAddress,
+                                                            constraint_key: keys.frame_address,
+                                                            op0: ptr_r.reg,
+                                                            op1: 0u32,
+                                                            op2: 0u32,
+                                                            op_count: 1u8,
+                                                            byte_offset: 0u32,
+                                                            width_bytes: 0u8,
+                                                            imm_u64: spec.byte_size as u64,
+                                                            slot_index: slot_idx,
+                                                            provenance_op: spec.operation,
+                                                            provenance_value: 0u32,
+                                                            provenance_edge: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    );
+                                                    ZtRegResult { status: fa_s, has_reg: status_is_ok(fa_s), reg: ptr_r.reg }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_indirect_finish_call(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    slots: @[ZtLocalSlot],
+    pointers: @mutable [ZtPlacePointer],
+    spec: IndirectCallSpec
+) -> ZtStatus {
+    match !spec.has_call_completion {
+        true -> ZtStatus::Invalid,
+        false -> {
+            let cur_len: u64 = st.slot_len;
+            match cur_len > slots.length {
+                true -> ZtStatus::Custody,
+                false -> {
+                    let found: ZtRegResult = find_slot_loop(slots, cur_len, 0u64, spec.operation, spec.result_place);
+                    match !status_is_ok(found.status) {
+                        true -> found.status,
+                        false ->
+                            match !found.has_reg {
+                                true -> ZtStatus::Invalid,
+                                false -> {
+                                    let keys: ZtConstraintKeys = st.keys;
+                                    let ptr_r: ZtRegResult = alloc_vreg(
+                                        st,
+                                        regs,
+                                        64u16,
+                                        keys.gpr_class,
+                                        ZtRegOrigin::Transport,
+                                        spec.result_place,
+                                        0u32,
+                                        0u32,
+                                        false,
+                                        false,
+                                        0u32
+                                    );
+                                    match status_is_ok(ptr_r.status) {
+                                        false -> ptr_r.status,
+                                        true -> {
+                                            let fa_s: ZtStatus = push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::FrameAddress,
+                                                    constraint_key: keys.frame_address,
+                                                    op0: ptr_r.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 0u8,
+                                                    imm_u64: spec.byte_size as u64,
+                                                    slot_index: found.reg,
+                                                    provenance_op: spec.operation,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            match status_is_ok(fa_s) {
+                                                false -> fa_s,
+                                                true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_indirect_return(
+    st: @mutable ZtState,
+    insts: @mutable [ZtInst],
+    regs: @mutable [ZtVReg],
+    footprints: @mutable [ZtFootprint],
+    spec: IndirectReturnSpec
+) -> ZtStatus {
+    match !spec.has_structural_result || !st.has_result_pointer {
+        true -> ZtStatus::Invalid,
+        false -> {
+            let result_ptr: u32 = st.result_pointer;
+            let keys: ZtConstraintKeys = st.keys;
+            let plan: |zt|::IndirectReturnPlan = |zt|::plan_indirect_result_return(spec.input_reg == result_ptr, spec.returns_pointer_in_abi);
+            let copy_s: ZtStatus = match plan.needs_copy && spec.byte_size > 0u32 {
+                false -> ZtStatus::Ok,
+                true ->
+                    match !keys.has_copy_bytes {
+                        true -> ZtStatus::Custody,
+                        false -> {
+                            let f1: ZtStatus = push_footprint(
+                                st,
+                                footprints,
+                                ZtMemoryOrigin::Block,
+                                spec.block_id,
+                                spec.source_place,
+                                0u32,
+                                spec.byte_size,
+                                ZtMemoryRole::CopyRead,
+                                0u32
+                            );
+                            match status_is_ok(f1) {
+                                false -> f1,
+                                true -> {
+                                    let f2: ZtStatus = push_footprint(
+                                        st,
+                                        footprints,
+                                        ZtMemoryOrigin::Block,
+                                        spec.block_id,
+                                        spec.dest_place,
+                                        0u32,
+                                        spec.byte_size,
+                                        ZtMemoryRole::CopyWrite,
+                                        0u32
+                                    );
+                                    match status_is_ok(f2) {
+                                        false -> f2,
+                                        true ->
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::CopyBytes,
+                                                    constraint_key: keys.copy_bytes,
+                                                    op0: spec.input_reg,
+                                                    op1: result_ptr,
+                                                    op2: 0u32,
+                                                    op_count: 2u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 0u8,
+                                                    imm_u64: spec.byte_size as u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: 0u32,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: spec.return_edge,
+                                                    has_value_provenance: false
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            match status_is_ok(copy_s) {
+                false -> copy_s,
+                true ->
+                    match plan.returns_scalar_pointer {
+                        true -> {
+                            let out_r: ZtRegResult = alloc_vreg(
+                                st,
+                                regs,
+                                64u16,
+                                keys.gpr_class,
+                                ZtRegOrigin::Transport,
+                                spec.dest_place,
+                                0u32,
+                                0u32,
+                                false,
+                                false,
+                                0u32
+                            );
+                            match status_is_ok(out_r.status) {
+                                false -> out_r.status,
+                                true -> {
+                                    let cp_s: ZtStatus = push_inst(
+                                        st,
+                                        insts,
+                                        ZtInst {
+                                            kind: ZtInstKind::CopyI64,
+                                            constraint_key: keys.copy_i64,
+                                            op0: result_ptr,
+                                            op1: out_r.reg,
+                                            op2: 0u32,
+                                            op_count: 2u8,
+                                            byte_offset: 0u32,
+                                            width_bytes: 8u8,
+                                            imm_u64: 0u64,
+                                            slot_index: 0u32,
+                                            provenance_op: 0u32,
+                                            provenance_value: 0u32,
+                                            provenance_edge: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    );
+                                    match status_is_ok(cp_s) {
+                                        false -> cp_s,
+                                        true ->
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                ZtInst {
+                                                    kind: ZtInstKind::ReturnScalar,
+                                                    constraint_key: keys.return_i64,
+                                                    op0: out_r.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 8u8,
+                                                    imm_u64: 0u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: 0u32,
+                                                    provenance_value: 0u32,
+                                                    provenance_edge: spec.return_edge,
+                                                    has_value_provenance: false
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            push_inst(
+                                st,
+                                insts,
+                                ZtInst {
+                                    kind: ZtInstKind::ReturnUnit,
+                                    constraint_key: keys.return_unit,
+                                    op0: 0u32,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 0u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 0u8,
+                                    imm_u64: 0u64,
+                                    slot_index: 0u32,
+                                    provenance_op: 0u32,
+                                    provenance_value: 0u32,
+                                    provenance_edge: spec.return_edge,
+                                    has_value_provenance: false
+                                }
+                            )
+                    }
+            }
+        }
+    }
+}
