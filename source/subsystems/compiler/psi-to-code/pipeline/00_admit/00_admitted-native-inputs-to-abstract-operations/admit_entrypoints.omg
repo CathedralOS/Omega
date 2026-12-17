@@ -1,3 +1,5 @@
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
 use {admit_folded_entry_and_settlements}/folded_entry.omg as fe;
 use {admit_native_bindings}/plans.omg as nb;
@@ -86,4 +88,11 @@ public machine stage00_validate_composition_mode_and_component(
     component_matches_plan: bool
 ) -> u64 {
     |ts|::validate_composition_mode_and_component(composition_mode, has_component, component_matches_plan)
+}
+
+public machine stage00_admit_native_inputs_to_abstract_operations(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    out_program: @mutable |abstract_ir|::AbstractOperationProgram
+) -> u32 {
+    |admit_pipe|::admit_native_inputs_to_abstract_operations(input, out_program)
 }

@@ -5,7 +5,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admitted_native_inputs_to_abstract_operations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "admit_pipeline" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/callback-storage-and-signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/calling-policy-selection" }));
@@ -22,4 +24,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/storage-lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target_supply" }));
     _ = builder.tests.group::<|test|::AdmitLoweringTests::run>();
+    _ = builder.tests.group::<|test|::AdmitPipelineBridgeTests::run, |test|::with_stage00_pipeline_bufs>();
 }
