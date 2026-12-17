@@ -467,10 +467,8 @@ impl<'a> Storage<'a> {
         let mut validated = Vec::new();
         let boundaries = std::iter::once((None, self.boundaries.entry_cases.as_slice())).chain(
             self.boundaries
-                .call_cases
-                .iter()
-                .enumerate()
-                .map(|(position, names)| (Some(position), names.as_slice())),
+                .call_case_boundaries()
+                .map(|(position, names)| (Some(position), names)),
         );
         for (call, names) in boundaries.filter(|(_, names)| !names.is_empty()) {
             let after = call
@@ -1185,14 +1183,9 @@ impl<'a> Storage<'a> {
             return Ok(Vec::new());
         };
         let names = match after {
-            None => Some(self.boundaries.entry_cases.as_slice()),
-            Some(call) => self
-                .boundaries
-                .call_cases
-                .get(index(call.get()))
-                .map(Vec::as_slice),
-        }
-        .unwrap_or_default();
+            None => self.boundaries.entry_cases.as_slice(),
+            Some(call) => self.boundaries.call_case_values(index(call.get())),
+        };
         Ok(cases
             .iter()
             .filter_map(|edge| {

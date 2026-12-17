@@ -380,13 +380,77 @@ pub(in crate::storage::places) fn asked_root(asked: Asked<'_>) -> PlaceId {
 /// can publish contracts. Each proof phase reads the same boundary indices.
 pub(crate) struct StorageBoundaries {
     pub(in crate::storage::places) entry: Vec<Option<ValueId>>,
-    pub(in crate::storage::places) calls: Vec<Vec<(ExactPlaceId, ValueId)>>,
+    call_offsets: Vec<u32>,
+    call_entries: Vec<(ExactPlaceId, ValueId)>,
     pub(in crate::storage::places) entry_cases: Vec<CaseName>,
-    pub(in crate::storage::places) call_cases: Vec<Vec<CaseName>>,
+    call_case_offsets: Vec<u32>,
+    call_case_entries: Vec<CaseName>,
     pub(in crate::storage::places) reaching_budget: usize,
 }
 
 impl StorageBoundaries {
+    #[inline]
+    pub(in crate::storage::places) fn call_values(
+        &self,
+        op_slot: usize,
+    ) -> &[(ExactPlaceId, ValueId)] {
+        if self.call_offsets.is_empty() || op_slot + 1 >= self.call_offsets.len() {
+            return &[];
+        }
+        let start = self.call_offsets[op_slot] as usize;
+        let end = self.call_offsets[op_slot + 1] as usize;
+        &self.call_entries[start..end]
+    }
+
+    #[inline]
+    pub(in crate::storage::places) fn call_case_values(&self, op_slot: usize) -> &[CaseName] {
+        if self.call_case_offsets.is_empty() || op_slot + 1 >= self.call_case_offsets.len() {
+            return &[];
+        }
+        let start = self.call_case_offsets[op_slot] as usize;
+        let end = self.call_case_offsets[op_slot + 1] as usize;
+        &self.call_case_entries[start..end]
+    }
+
+    #[inline]
+    pub(in crate::storage::places) fn call_case_boundaries(
+        &self,
+    ) -> impl Iterator<Item = (usize, &[CaseName])> + '_ {
+        let op_count = self.call_case_offsets.len().saturating_sub(1);
+        (0..op_count).filter_map(move |op_slot| {
+            let start = self.call_case_offsets[op_slot] as usize;
+            let end = self.call_case_offsets[op_slot + 1] as usize;
+            (start < end).then_some((op_slot, &self.call_case_entries[start..end]))
+        })
+    }
+
+    fn build_csr<T: Copy>(op_count: usize, raw: Vec<(u32, T)>) -> (Vec<u32>, Vec<T>) {
+        if raw.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let mut counts = vec![0u32; op_count];
+        for &(op_slot, _) in &raw {
+            counts[op_slot as usize] += 1;
+        }
+        let mut offsets = Vec::with_capacity(op_count + 1);
+        offsets.push(0u32);
+        let mut running = 0u32;
+        for count in counts {
+            running += count;
+            offsets.push(running);
+        }
+        let mut cursors = offsets[..op_count].to_vec();
+        let mut entries = Vec::with_capacity(raw.len());
+        entries.resize(raw.len(), raw[0].1);
+        for (op_slot, item) in raw {
+            let slot = op_slot as usize;
+            let dst = cursors[slot] as usize;
+            entries[dst] = item;
+            cursors[slot] += 1;
+        }
+        (offsets, entries)
+    }
+
     pub(crate) fn form(
         machine: MachineId,
         lowered: &TerminalMachine,
@@ -410,13 +474,11 @@ impl StorageBoundaries {
             })
             .sum::<usize>()
             + 1;
-        let mut contents = Self {
-            reaching_budget,
-            entry: vec![None; tables.places.len()],
-            calls: vec![Vec::new(); graph.operation_count()],
-            entry_cases: Vec::new(),
-            call_cases: vec![Vec::new(); graph.operation_count()],
-        };
+        let op_count = graph.operation_count();
+        let mut entry = vec![None; tables.places.len()];
+        let mut entry_cases = Vec::new();
+        let mut raw_calls: Vec<(u32, (ExactPlaceId, ValueId))> = Vec::new();
+        let mut raw_call_cases: Vec<(u32, CaseName)> = Vec::new();
         let mut previous = None;
         let mut previous_case = None;
         for (value, row) in tables.values.iter() {
@@ -441,19 +503,22 @@ impl StorageBoundaries {
                 }
                 let name = CaseName { place, case, value };
                 match after {
-                    None => contents.entry_cases.push(name),
-                    Some(call) => contents
-                        .call_cases
-                        .get_mut(index(call.get()))
-                        .ok_or_else(|| {
-                            refusal(
-                                RefusalReason::ForeignIdentity,
-                                machine,
-                                Construct::Value(value),
-                                "storage case names a call past the end of this machine",
-                            )
-                        })?
-                        .push(name),
+                    None => entry_cases.push(name),
+                    Some(call) => {
+                        let call_slot = index(call.get());
+                        let call_slot_u32 = u32::try_from(call_slot)
+                            .ok()
+                            .filter(|_| call_slot < op_count)
+                            .ok_or_else(|| {
+                                refusal(
+                                    RefusalReason::ForeignIdentity,
+                                    machine,
+                                    Construct::Value(value),
+                                    "storage case names a call past the end of this machine",
+                                )
+                            })?;
+                        raw_call_cases.push((call_slot_u32, name));
+                    }
                 }
                 continue;
             }
@@ -470,7 +535,7 @@ impl StorageBoundaries {
                 ));
             }
             previous = Some(key);
-            let entry = contents.entry.get_mut(index(place.get())).ok_or_else(|| {
+            let entry_slot = entry.get_mut(index(place.get())).ok_or_else(|| {
                 refusal(
                     RefusalReason::ForeignIdentity,
                     machine,
@@ -479,20 +544,34 @@ impl StorageBoundaries {
                 )
             })?;
             if let Some(call) = after {
-                let returned = contents.calls.get_mut(index(call.get())).ok_or_else(|| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        machine,
-                        Construct::Value(value),
-                        "storage content names a call past the end of this machine",
-                    )
-                })?;
-                returned.push((place, value));
+                let call_slot = index(call.get());
+                let call_slot_u32 = u32::try_from(call_slot)
+                    .ok()
+                    .filter(|_| call_slot < op_count)
+                    .ok_or_else(|| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Value(value),
+                            "storage content names a call past the end of this machine",
+                        )
+                    })?;
+                raw_calls.push((call_slot_u32, (place, value)));
             } else {
-                *entry = Some(value);
+                *entry_slot = Some(value);
             }
         }
-        Ok(std::sync::Arc::new(contents))
+        let (call_offsets, call_entries) = Self::build_csr(op_count, raw_calls);
+        let (call_case_offsets, call_case_entries) = Self::build_csr(op_count, raw_call_cases);
+        Ok(std::sync::Arc::new(Self {
+            entry,
+            call_offsets,
+            call_entries,
+            entry_cases,
+            call_case_offsets,
+            call_case_entries,
+            reaching_budget,
+        }))
     }
 }
 

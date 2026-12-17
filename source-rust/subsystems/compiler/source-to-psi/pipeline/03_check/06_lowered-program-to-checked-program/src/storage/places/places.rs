@@ -425,7 +425,8 @@ pub(crate) struct Storage<'a> {
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a Graph,
     plan: std::sync::Arc<StoragePlan>,
-    arrivals: Vec<Vec<structure::arrivals::Arrival>>,
+    arrival_offsets: Vec<u32>,
+    arrivals: Vec<structure::arrivals::Arrival>,
 }
 
 /// Flat sorted table mapping `(BlockId, PlaceId)` to the last whole-root
@@ -537,6 +538,26 @@ impl<'a> Storage<'a> {
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         plan: std::sync::Arc<StoragePlan>,
     ) -> Self {
+        let total_params: usize = lowered
+            .blocks
+            .iter()
+            .map(|block| block.structural_parameters.len())
+            .sum();
+        let (arrival_offsets, arrivals) = if total_params == 0 {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut offsets = Vec::with_capacity(lowered.blocks.len());
+            let mut running = 0u32;
+            for block in &lowered.blocks {
+                offsets.push(running);
+                running = running
+                    .checked_add(block.structural_parameters.len() as u32)
+                    .expect("structural block parameter count exceeds u32");
+            }
+            let mut flat = Vec::with_capacity(total_params);
+            flat.resize_with(total_params, structure::arrivals::Arrival::default);
+            (offsets, flat)
+        };
         Self {
             machine,
             lowered,
@@ -551,18 +572,19 @@ impl<'a> Storage<'a> {
             native_write_services: Default::default(),
             float_meanings: Default::default(),
             index_relations: Default::default(),
-            arrivals: lowered
-                .blocks
-                .iter()
-                .map(|block| {
-                    block
-                        .structural_parameters
-                        .iter()
-                        .map(|_| structure::arrivals::Arrival::default())
-                        .collect()
-                })
-                .collect(),
+            arrival_offsets,
+            arrivals,
         }
+    }
+
+    #[inline]
+    pub(in crate::storage::places) fn arrival_slot(
+        &self,
+        block: BlockId,
+        position: usize,
+    ) -> &structure::arrivals::Arrival {
+        let base = self.arrival_offsets[index(block.get())] as usize;
+        &self.arrivals[base + position]
     }
 
     pub(crate) fn shared_plan(&self) -> std::sync::Arc<StoragePlan> {

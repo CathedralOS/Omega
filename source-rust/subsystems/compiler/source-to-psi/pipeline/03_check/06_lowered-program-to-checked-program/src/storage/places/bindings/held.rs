@@ -106,16 +106,10 @@ impl Held<'_, '_> {
         };
         let named = |place, after: Option<OperationId>| {
             let names = match after {
-                None => Some(storage.boundaries.entry_cases.as_slice()),
-                Some(call) => storage
-                    .boundaries
-                    .call_cases
-                    .get(index(call.get()))
-                    .map(Vec::as_slice),
+                None => storage.boundaries.entry_cases.as_slice(),
+                Some(call) => storage.boundaries.call_case_values(index(call.get())),
             };
-            names
-                .and_then(|names| case_name(names, place, case))
-                .map(CaseAnswer::Named)
+            case_name(names, place, case).map(CaseAnswer::Named)
         };
         match read(None, true)? {
             Reached::Case(selected) => return Ok(Some(CaseAnswer::Holds(selected == case))),

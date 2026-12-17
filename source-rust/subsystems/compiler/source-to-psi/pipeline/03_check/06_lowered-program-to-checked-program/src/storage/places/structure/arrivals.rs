@@ -33,7 +33,7 @@ impl Storage<'_> {
         {
             return Ok(false);
         }
-        let slot = &self.arrivals[index(block.get())][position];
+        let slot = self.arrival_slot(block, position);
         Ok(*slot.borrowed.get_or_init(|| {
             terminal_semantics::arrival_parameter(self.lowered, root).is_some_and(|parameter| {
                 parameter.access != StructuralAccess::Owned
@@ -167,7 +167,7 @@ impl Storage<'_> {
         concerns: Construct,
         mut visit: impl FnMut(BlockId, &Lineage) -> Checked<()>,
     ) -> Checked<()> {
-        let slot = &self.arrivals[index(target.id.get())][position].sources;
+        let slot = &self.arrival_slot(target.id, position).sources;
         if let Some(sources) = slot.get() {
             for (predecessor, source) in sources {
                 visit(*predecessor, source)?;

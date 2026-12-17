@@ -529,15 +529,12 @@ impl<'a> Storage<'a> {
                         Ok(self
                             .interned(tables, candidate, concerns)?
                             .and_then(|place| {
-                                self.boundaries
-                                    .calls
-                                    .get(index(row.operation.get()))
-                                    .and_then(|values| {
-                                        values
-                                            .binary_search_by_key(&place, |(place, _)| *place)
-                                            .ok()
-                                            .map(|found| values[found].1)
-                                    })
+                                let values =
+                                    self.boundaries.call_values(index(row.operation.get()));
+                                values
+                                    .binary_search_by_key(&place, |(place, _)| *place)
+                                    .ok()
+                                    .map(|found| values[found].1)
                             }))
                     };
                     let mut named = if budget.observations != Observations::None {
@@ -586,11 +583,11 @@ impl<'a> Storage<'a> {
                 // call's return stand for. What the callee's `ensures`
                 // says of them is a proposition the caller assumes there.
                 (Stored::Established, Asked::Case(sum, _)) => {
-                    match self.boundaries.call_cases.get(index(row.operation.get())) {
-                        Some(names) => {
-                            self.named_case(tables, sum, Some(row.operation), names, concerns)?
-                        }
-                        None => Reached::Unknown,
+                    let names = self.boundaries.call_case_values(index(row.operation.get()));
+                    if !names.is_empty() {
+                        self.named_case(tables, sum, Some(row.operation), names, concerns)?
+                    } else {
+                        Reached::Unknown
                     }
                 }
                 // A window is answered by the row alone, above.
