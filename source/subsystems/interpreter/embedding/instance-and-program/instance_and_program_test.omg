@@ -912,3 +912,54 @@ public machine test_program_facade_lookups_entry_layouts_and_preconditions()
     require_true(!|pexec|::admits_synchronization_rows_check(false, true, true, true, true, false));
     require_true(|pexec|::admits_synchronization_rows_check(false, false, false, false, false, true));
 }
+
+public machine test_sealed_storage_run_and_local_storage_admission()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. Sealed storage run recognition across all 5 sealed operations (#18597 & #19059).
+    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES, true, false, false, false));
+    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES, false, true, true, true));
+    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_ZEROED_RUN, false, true, false, false));
+    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_ZEROED_RUN, true, false, true, true));
+    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_BYTE_RUN, false, false, true, false));
+    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_PLAIN_RUN, false, false, true, false));
+    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_PLAIN_RUN, true, true, false, true));
+    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RUN_SLICE, false, false, false, true));
+    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RUN_SLICE, true, true, true, false));
+    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_OTHER, true, true, true, true));
+    require_true(!|dai|::is_sealed_storage_run(false, |dai|::SEALED_EXEC_ZEROED_RUN, true, true, true, true));
+
+    // 2. Storage resolver binding & local storage checks (mirrors `storage_admission_requires_the_installed_resolver`).
+    require_true(|dai|::can_bind_storage_resolver(false, false, false));
+    require_true(!|dai|::can_bind_storage_resolver(false, false, true));
+    require_true(!|dai|::can_bind_storage_resolver(true, false, false));
+    require_true(!|dai|::can_bind_storage_resolver(false, true, false));
+
+    require_true(!|dai|::uses_local_storage(false, 0u64, 101u64, true, false, false, false));
+    require_true(|dai|::uses_local_storage(true, 101u64, 101u64, true, false, false, false));
+    require_true(!|dai|::uses_local_storage(true, 101u64, 202u64, true, false, false, false));
+    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, false, false, false, false));
+    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, true, false, false));
+    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, false, true, false));
+    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, false, false, true));
+
+    // 3. Serial projection fact promotion (253 -> 12) and fact-12 authorization.
+    let promoted: |dai|::SerialSealedStorageFactResult = |dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, false, true);
+    require_true(promoted.admitted && promoted.effective_fact == |dai|::SERIAL_FACT_LOCAL_INTERPRETER);
+
+    let pass_through: |dai|::SerialSealedStorageFactResult = |dai|::admit_serial_sealed_storage_fact(false, 7u8, true, false);
+    require_true(pass_through.admitted && pass_through.effective_fact == 7u8);
+
+    // Negative twins: wrong raw fact, competing provider, or inactive local storage refuse promotion.
+    require_true(!|dai|::admit_serial_sealed_storage_fact(true, 12u8, false, true).admitted);
+    require_true(!|dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, true, true).admitted);
+    require_true(!|dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, false, false).admitted);
+
+    // Second serial check: fact 12 requires placement or sealed storage (declared), or generated accessor (undeclared).
+    require_true(|dai|::serial_fact_12_is_authorized(true, true, false, false));
+    require_true(|dai|::serial_fact_12_is_authorized(true, false, true, false));
+    require_true(!|dai|::serial_fact_12_is_authorized(true, false, false, true));
+    require_true(|dai|::serial_fact_12_is_authorized(false, false, false, true));
+    require_true(!|dai|::serial_fact_12_is_authorized(false, true, true, false));
+}

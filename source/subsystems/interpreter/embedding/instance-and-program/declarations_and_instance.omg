@@ -42,6 +42,23 @@ public const BIND_IMPORT_DUPLICATE: u8 = 6u8;
 public const BIND_IMPORT_SIGNATURE_MISMATCH: u8 = 7u8;
 public const BIND_IMPORT_UNCONTAINED_ADAPTER: u8 = 8u8;
 
+// Sealed storage run execution kinds (`instance/instance.rs::is_sealed_storage_run`, `#18597` & `#19059`).
+public const SEALED_EXEC_OTHER: u8 = 0u8;
+public const SEALED_EXEC_INITIALIZE_ZEROED_BYTES: u8 = 1u8;
+public const SEALED_EXEC_ZEROED_RUN: u8 = 2u8;
+public const SEALED_EXEC_RETIRE_BYTE_RUN: u8 = 3u8;
+public const SEALED_EXEC_RETIRE_PLAIN_RUN: u8 = 4u8;
+public const SEALED_EXEC_RUN_SLICE: u8 = 5u8;
+
+// Serial projection fact tags (`host/src/execution/serial.rs`, `#18597` & `#19059`).
+public const SERIAL_FACT_LOCAL_INTERPRETER: u8 = 12u8;
+public const SERIAL_FACT_UNBOUND_IMPORT: u8 = 253u8;
+
+public data SerialSealedStorageFactResult [copy] {
+    admitted: bool;
+    effective_fact: u8;
+}
+
 public data DeclarationEntry [copy] {
     declaration_id: u64;
     payload_revision: u64;
@@ -856,4 +873,105 @@ public machine collect_declaration_values_lockstep(
     requires replacement_count <= replacement_declarations.length
 {
     collect_declaration_values_lockstep_step(base_declarations, base_count, replacement_declarations, replacement_count, 0u64, 0u64, output_entries)
+}
+
+// Mirrors `TerminalInstance::is_sealed_storage_run` (`#18597` & `#19059`):
+// recognizes sealed byte-run initialization, typed zeroed-run initialization,
+// byte/plain run retirement, and run-slice views using the same checked
+// contracts the interpreter applies before provider lookup.
+public machine is_sealed_storage_run(
+    has_callable_declaration: bool,
+    execution_kind: u8,
+    byte_run_init_contract_ok: bool,
+    zeroed_run_init_contract_ok: bool,
+    byte_run_retire_contract_ok: bool,
+    run_slice_contract_ok: bool
+) -> bool {
+    match !has_callable_declaration {
+        true -> false,
+        false ->
+            match execution_kind == SEALED_EXEC_INITIALIZE_ZEROED_BYTES {
+                true -> byte_run_init_contract_ok,
+                false ->
+                    match execution_kind == SEALED_EXEC_ZEROED_RUN {
+                        true -> zeroed_run_init_contract_ok,
+                        false ->
+                            match execution_kind == SEALED_EXEC_RETIRE_BYTE_RUN || execution_kind == SEALED_EXEC_RETIRE_PLAIN_RUN {
+                                true -> byte_run_retire_contract_ok,
+                                false ->
+                                    match execution_kind == SEALED_EXEC_RUN_SLICE {
+                                        true -> run_slice_contract_ok,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `TerminalInstance::bind_storage_resolver` (`#18597`):
+// binding succeeds only before invocation, while open, and when no storage
+// resolver is already installed.
+public machine can_bind_storage_resolver(
+    instance_invoked: bool,
+    instance_closed: bool,
+    has_storage_resolver: bool
+) -> bool {
+    !instance_invoked && !instance_closed && !has_storage_resolver
+}
+
+// Mirrors `TerminalInstance::uses_local_storage` (`#18597`):
+// a sealed storage call must use this instance's installed resolver with no
+// competing boundary supply, external binding, or program provider.
+public machine uses_local_storage(
+    has_installed_resolver: bool,
+    installed_resolver_id: u64,
+    expected_resolver_id: u64,
+    has_execution: bool,
+    has_boundary_supply: bool,
+    has_external_binding: bool,
+    program_has_provider: bool
+) -> bool {
+    has_installed_resolver && installed_resolver_id == expected_resolver_id && has_execution && !has_boundary_supply && !has_external_binding
+        && !program_has_provider
+}
+
+// Mirrors `host/src/execution/serial.rs::Projection` sealed-storage promotion
+// (`#18597` & `#19059`): an absent ordinary import (`253`) promotes to local
+// interpreter execution (`12`) only when the boundary is an authenticated
+// sealed storage run, no provider is attached, and the host's installed storage
+// resolver owns the boundary.
+public machine admit_serial_sealed_storage_fact(
+    is_sealed_storage: bool,
+    raw_fact: u8,
+    has_provider: bool,
+    local_storage_active: bool
+) -> SerialSealedStorageFactResult {
+    match !is_sealed_storage {
+        true -> SerialSealedStorageFactResult { admitted: true, effective_fact: raw_fact },
+        false ->
+            match raw_fact == SERIAL_FACT_UNBOUND_IMPORT && !has_provider && local_storage_active {
+                true -> SerialSealedStorageFactResult {
+                        admitted: true,
+                        effective_fact: SERIAL_FACT_LOCAL_INTERPRETER
+                    },
+                false -> SerialSealedStorageFactResult { admitted: false, effective_fact: raw_fact }
+            }
+    }
+}
+
+// Mirrors `host/src/execution/serial.rs::Projection` second check (`#18597` & `#19059`):
+// fact `12` on a boundary call requires either a placement operation or an
+// authenticated sealed storage run (for declared callables) or a generated
+// accessor boundary (when undeclared).
+public machine serial_fact_12_is_authorized(
+    has_callable_declaration: bool,
+    has_placement_operation: bool,
+    is_sealed_storage: bool,
+    is_generated_accessor_boundary: bool
+) -> bool {
+    match has_callable_declaration {
+        true -> has_placement_operation || is_sealed_storage,
+        false -> is_generated_accessor_boundary
+    }
 }
