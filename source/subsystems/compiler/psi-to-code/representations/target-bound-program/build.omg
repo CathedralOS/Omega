@@ -7,5 +7,8 @@ machine build(
     builder.product = BuildProduct::Package { name: "target_bound_program" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-reach" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native_execution_scope" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proposal" }));
     _ = builder.tests.group::<|tbpt|::TargetBoundProgramTests::run, |tbpt|::with_tbp_bufs>();
 }
