@@ -2490,16 +2490,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if subjects.len() == 1 {
                     let mut subject_expr = self.lower_expression(subjects[0])?;
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
-                        if !is_place_expression(&subject_expr) {
+                        if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
                             let temp_slot = self.scope.push_local(
                                 subject_type,
                                 None,
                                 format!("__dispatch_subject_{}", self.scope.slots.len()),
                             );
-                            out.push(Statement::Bind {
-                                slot: temp_slot,
-                                value: subject_expr,
+                            // Freeze selectors without moving the selected storage.
+                            out.push(if is_place_expression(&subject_expr) {
+                                Statement::Observe {
+                                    slot: temp_slot,
+                                    value: subject_expr,
+                                    home: None,
+                                }
+                            } else {
+                                Statement::Bind {
+                                    slot: temp_slot,
+                                    value: subject_expr,
+                                }
                             });
                             subject_expr = Expression {
                                 call_context: None,
@@ -3025,6 +3034,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         self.lower_expression_into(handle, Default::default(), None)
     }
 
+    // A shared loan needs a stable root even when folding produced a value.
+    // Preserve existing places so projections still borrow the original storage.
+    fn shared_borrow_place(&mut self, target: ExpressionHandle, place: Expression) -> Expression {
+        if matches!(
+            place.kind,
+            ExpressionKind::Slot(_)
+                | ExpressionKind::Field { .. }
+                | ExpressionKind::Index { .. }
+                | ExpressionKind::ByteElement { .. }
+                | ExpressionKind::Payload { .. }
+                | ExpressionKind::SavedSubject(_)
+                | ExpressionKind::Referent(_)
+                | ExpressionKind::OwnedTemporary { .. }
+                | ExpressionKind::Requalify(_)
+                | ExpressionKind::Establish { .. }
+                | ExpressionKind::RequireValueIndices { .. }
+        ) {
+            return place;
+        }
+        let scalar_home = match place.result {
+            Some(ValueType::Scalar(scalar, qualification)) => Some(
+                self.context
+                    .intern_scalar_element_record(scalar, qualification),
+            ),
+            _ => None,
+        };
+        Expression {
+            call_context: None,
+            result: place.result,
+            source: place.source,
+            kind: ExpressionKind::OwnedTemporary {
+                occurrence: target.into(),
+                value: Box::new(place),
+                scalar_home,
+            },
+        }
+    }
+
     fn lower_collection_index(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
         let index = self.lower_expression(handle)?;
         let index_type = ValueType::plain(ScalarType::Integer(
@@ -3454,7 +3501,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let view_expr = Expression {
                             call_context: None,
                             kind: ExpressionKind::CollectionView {
-                                base: Box::new(base),
+                                base: Box::new(self.shared_borrow_place(indexed.collection, base)),
                                 access: language_core::ReferenceAccess::Shared,
                                 element,
                                 contract: None,
@@ -6129,30 +6176,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             terminal_psi::StructuralAccess::WriteOnlyBorrow
                         }
                     };
+                    let view = match &mut place {
+                        Expression {
+                            kind: ExpressionKind::CollectionSubslice { base, .. },
+                            ..
+                        } => base.as_mut(),
+                        whole => whole,
+                    };
                     if let ExpressionKind::CollectionView {
-                        access, element, ..
-                    } = &mut place.kind
+                        base,
+                        access,
+                        element,
+                        ..
+                    } = &mut view.kind
                     {
+                        if borrow.access != language_core::ReferenceAccess::Shared
+                            && matches!(base.kind, ExpressionKind::OwnedTemporary { .. })
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                source,
+                                "an exclusive slice requires writable backing storage",
+                            ));
+                        }
                         *access = borrow.access;
                         let view_rec = self.context.intern_collection_view_record(
                             *element,
                             crate::body::Qualification::NONE,
                             structural_access,
                         );
-                        place.result = Some(ValueType::record(view_rec));
-                    } else if let ExpressionKind::CollectionSubslice { base, .. } = &mut place.kind
-                        && let ExpressionKind::CollectionView {
-                            access, element, ..
-                        } = &mut base.kind
-                    {
-                        *access = borrow.access;
-                        let view_rec = self.context.intern_collection_view_record(
-                            *element,
-                            crate::body::Qualification::NONE,
-                            structural_access,
-                        );
-                        base.result = Some(ValueType::record(view_rec));
-                        place.result = Some(ValueType::record(view_rec));
+                        view.result = Some(ValueType::record(view_rec));
+                        place.result = view.result;
                     } else if let Some(ty) = result_type {
                         place.result = Some(ty);
                     }
@@ -6172,38 +6226,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     return Ok(place);
                 }
-                let is_existing_place = matches!(
-                    place.kind,
-                    ExpressionKind::Slot(_)
-                        | ExpressionKind::Field { .. }
-                        | ExpressionKind::Index { .. }
-                        | ExpressionKind::ByteElement { .. }
-                        | ExpressionKind::Payload { .. }
-                        | ExpressionKind::SavedSubject(_)
-                        | ExpressionKind::Referent(_)
-                        | ExpressionKind::OwnedTemporary { .. }
-                        | ExpressionKind::Requalify(_)
-                        | ExpressionKind::Establish { .. }
-                        | ExpressionKind::RequireValueIndices { .. }
-                );
-                if !is_existing_place && borrow.access == language_core::ReferenceAccess::Shared {
-                    let temp_result = place.result;
-                    let scalar_home = match temp_result {
-                        Some(ValueType::Scalar(scalar, qual)) => {
-                            Some(self.context.intern_scalar_element_record(scalar, qual))
-                        }
-                        _ => None,
-                    };
-                    place = Expression {
-                        call_context: None,
-                        kind: ExpressionKind::OwnedTemporary {
-                            occurrence: borrow.target.into(),
-                            value: Box::new(place),
-                            scalar_home,
-                        },
-                        result: temp_result,
-                        source,
-                    };
+                if borrow.access == language_core::ReferenceAccess::Shared {
+                    place = self.shared_borrow_place(borrow.target, place);
                 }
                 let place_result = place.result;
                 let home = if matches!(place.kind, ExpressionKind::Slot(_))
@@ -6543,23 +6567,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .match_subject(*capture_handle)
                 .subject;
-            let lowered_value = self.lower_expression(subject_handle)?;
+            let operand = MatchOperand {
+                capture: arena::Handle::from_parts(
+                    capture_handle.arena_index(),
+                    capture_handle.generation(),
+                ),
+                value: self.lower_expression(subject_handle)?,
+            };
             self.saved_subjects
-                .push((*capture_handle, lowered_value.clone()));
-            let completed_capture = arena::Handle::from_parts(
-                capture_handle.arena_index(),
-                capture_handle.generation(),
-            );
-            lowered_subjects.push(MatchOperand {
-                capture: completed_capture,
-                value: lowered_value,
-            });
+                .push((*capture_handle, saved_match_subject(&operand)));
+            lowered_subjects.push(operand);
         }
 
         let mut arms = Vec::new();
         let mut default = None;
         let mut inferred_result: Option<ValueType> = None;
-        let mut match_prefix_bindings: Vec<Statement> = Vec::new();
 
         if lowered_subjects.is_empty() {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
@@ -6575,8 +6597,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     default = Some(Box::new(arm_value));
                 }
             }
-        } else if lowered_subjects.len() == 1 {
-            let mut subject_expr = lowered_subjects[0].value.clone();
+        } else if let [operand] = lowered_subjects.as_slice() {
+            let subject_expr = saved_match_subject(operand);
             let sum_record_id = match subject_expr.result {
                 Some(ValueType::Record(record_id, _, _))
                     if self
@@ -6588,25 +6610,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => None,
             };
-            if sum_record_id.is_some() && !is_place_expression(&subject_expr) {
-                let subject_type = subject_expr.result.expect("sum record result type");
-                let temp_slot = self.scope.push_local(
-                    subject_type,
-                    None,
-                    format!("__match_subject_{}", self.scope.slots.len()),
-                );
-                match_prefix_bindings.push(Statement::Bind {
-                    slot: temp_slot,
-                    value: subject_expr,
-                });
-                subject_expr = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(temp_slot),
-                    result: Some(subject_type),
-                    source,
-                };
-                lowered_subjects[0].value = subject_expr.clone();
-            }
             let mut named_domain_excluded = false;
 
             for arm in &arm_rows {
@@ -6634,7 +6637,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(MatchPattern::Value(pattern_expr)) => {
                         if let Some(record_id) = sum_record_id {
                             let case_index = self.resolve_case_index(record_id, pattern_expr)?;
-                            match self.sum_case_exclusion(record_id, &subject_expr, case_index) {
+                            match self.sum_case_exclusion(record_id, &operand.value, case_index) {
                                 SumCaseExclusion::DefaultDomain => continue,
                                 SumCaseExclusion::NamedDomain => {
                                     named_domain_excluded = true;
@@ -6744,7 +6747,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if let Some(record_id) = sum_record_id {
                             let case_index =
                                 self.resolve_case_index(record_id, destructure.head)?;
-                            match self.sum_case_exclusion(record_id, &subject_expr, case_index) {
+                            match self.sum_case_exclusion(record_id, &operand.value, case_index) {
                                 SumCaseExclusion::DefaultDomain => continue,
                                 SumCaseExclusion::NamedDomain => {
                                     named_domain_excluded = true;
@@ -6914,11 +6917,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let mut arm_cond: Option<Expression> = None;
 
                 for (subject_index, &pattern) in arm_patterns.iter().enumerate() {
-                    let Some(subject_operand) = lowered_subjects.get(subject_index) else {
+                    let Some(operand) = lowered_subjects.get(subject_index) else {
                         break;
                     };
                     let (bindings, pat_cond) = self.lower_subject_pattern_check(
-                        &subject_operand.value,
+                        &saved_match_subject(operand),
                         pattern,
                         arm_origin,
                     )?;
@@ -7058,7 +7061,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 inferred_result = Some(ref_ty);
             }
         }
-        let match_expr = Expression {
+        Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Match {
                 subjects: lowered_subjects,
@@ -7067,21 +7070,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             },
             result: inferred_result.or(result_type),
             source,
-        };
-        let final_result = match_expr.result;
-        if match_prefix_bindings.is_empty() {
-            Ok(match_expr)
-        } else {
-            Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Block {
-                    statements: match_prefix_bindings,
-                    value: Some(Box::new(match_expr)),
-                },
-                result: final_result,
-                source,
-            })
-        }
+        })
     }
 
     fn sum_case_exclusion(
@@ -10089,6 +10078,17 @@ fn collect_borrowed_names_in_expr(
             collect_borrowed_names_in_expr(syntax, range.end, out);
         }
         _ => {}
+    }
+}
+
+// Guards and bindings read the exact subject evaluated by the match, even
+// when evaluating the source expression again would select another place.
+fn saved_match_subject(operand: &MatchOperand) -> Expression {
+    Expression {
+        call_context: None,
+        kind: ExpressionKind::SavedSubject(operand.capture),
+        result: operand.value.result,
+        source: operand.value.source,
     }
 }
 

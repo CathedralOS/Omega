@@ -616,9 +616,12 @@ fn from_entry_file_with_imports_loads_sibling_and_bundled_library_modules() {
     let temp_dir = std::env::temp_dir().join(format!("omega_side_table_imports_{unique}"));
     std::fs::create_dir_all(&temp_dir).expect("create temp sample dir");
 
+    // Only the entry file is seeded. The imported guard must keep its
+    // private callee reachable even though no arm body calls it.
     let helper_source = "\
+machine has_offset(value: u64) -> bool { value != 0u64 }
 public machine add_offset(value: u64) -> u64 {
-    value +% 10
+    match { has_offset(value) -> value +% 10, _ -> 10u64 }
 }
 ";
     let main_source = "\
@@ -1098,6 +1101,129 @@ machine main() -> u64 {
         publish_additive_portable(invalid_source, false).is_err(),
         "struct literal omitting a field without `..` must fail closed"
     );
+}
+
+fn assert_main_returns_true(source: &str) {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue,
+    };
+    let artifact =
+        publish_additive_portable_for_entry(source, "main", false).expect("publish checked main");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+        ))
+    );
+}
+
+#[test]
+fn recursive_dispatch_keeps_the_case_only_for_the_selected_element() {
+    let source = "
+data Part [copy] { code: u64; }
+data Choice [copy] { case Empty; case Found(value: Part); }
+data Table { items: [Choice; 2]; }
+machine selected(table: @mutable Table, index: u64) -> bool
+    terminates by index
+{
+    transition index > 0u64 && index <= table.items.length {
+        false -> true,
+        true -> {
+            transition table.items[index - 1u64] {
+                Choice::Found { value } -> {
+                    let read: u64 = value.code;
+                    transition read == 7u64 {
+                        true -> selected(table, index - 1u64),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+machine main() -> bool {
+    mutable table: Table = Table { items: [Choice::Found { value: Part { code: 7u64 } }, Choice::Empty] };
+    selected(@mutable table, 1u64)
+}
+";
+    assert_main_returns_true(source);
+    for invalid in [
+        source.replace("value.code", "table.items[1u64].value.code"),
+        source.replace(
+            "let read:",
+            "table.items[index - 1u64] = Choice::Empty; let read:",
+        ),
+    ] {
+        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+            .expect_err("the selected case cannot justify a different or overwritten element");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("cannot prove selected case")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn payload_bindings_read_the_selected_call_and_index() {
+    let source = "
+data Choice [copy] { case Empty; case Found(value: u64); }
+machine choose() -> Choice { Choice::Found { value: 7u64 } }
+machine selected(items: @[Choice], index: u64) -> bool {
+    transition index < items.length {
+        false -> false,
+        true -> {
+            transition items[index] {
+                Choice::Found { value } -> value == 7u64,
+                _ -> false
+            }
+        }
+    }
+}
+machine main() -> bool {
+    let items: [Choice; 1] = [choose()];
+    match choose() {
+        Choice::Found { value } -> value == 7u64 && selected(@items[..], 0u64),
+        _ -> false
+    }
+}
+";
+    assert_main_returns_true(source);
+}
+
+#[test]
+fn shared_slices_of_constant_arrays_keep_their_backing() {
+    let source = r#"
+const NAME: [u8; 2] = "ab";
+machine starts_with(bytes: @[u8], expected: u8) -> bool {
+    bytes.length > 0u64 && bytes[0u64] == expected
+}
+machine main() -> bool {
+    starts_with(@NAME[..], 97u8) && starts_with(@NAME[1u64..], 98u8)
+}
+"#;
+    assert_main_returns_true(source);
+    for range in ["..", "1u64.."] {
+        let exclusive = format!(
+            r#"
+const NAME: [u8; 2] = "ab";
+machine overwrite(bytes: @mutable [u8]) {{
+    match bytes.length > 0u64 {{ true -> {{ bytes[0u64] = 0u8; }}, _ -> {{}} }}
+}}
+machine main() {{ overwrite(@mutable NAME[{range}]); }}
+"#
+        );
+        let errors = publish_additive_portable_for_entry(&exclusive, "main", false)
+            .expect_err("a folded array cannot supply writable storage");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("writable backing storage")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

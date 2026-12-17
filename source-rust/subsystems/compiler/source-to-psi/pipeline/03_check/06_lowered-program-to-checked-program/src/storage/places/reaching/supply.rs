@@ -795,6 +795,7 @@ impl<'a> Storage<'a> {
         watched: &Backing,
         excluded: Option<StructuralCaseId>,
         (from, into): (BlockId, BlockId),
+        use_block: BlockId,
         crossed: &CrossedEntries,
         concerns: Construct,
     ) -> Checked<Option<Reached>> {
@@ -805,8 +806,29 @@ impl<'a> Storage<'a> {
                 path,
                 cases,
             } => {
-                if self.stored_at(*source, path, concerns)? != *sum {
-                    return Ok(None);
+                let selected = self.stored_at(*source, path, concerns)?;
+                if selected != *sum {
+                    // The reaching walk follows a borrowed block input to its
+                    // caller's storage. The dispatch still names the input.
+                    // Its exact inline path identifies that storage only until
+                    // the next entry or a fresh evaluation of a selector.
+                    let Some(owner) = watched.inline_borrowed_input(&selected) else {
+                        return Ok(None);
+                    };
+                    if !crossed.is_uncrossed(index(owner.get())) {
+                        return Ok(None);
+                    }
+                    for segment in &selected.segments {
+                        if let Segment::RuntimeIndex { selector } = segment
+                            && !self.with_index_relations(|relations| {
+                                crossed.with_bool_slice(|entries| {
+                                    relations.same_evaluation(*selector, from, use_block, entries)
+                                })
+                            })
+                        {
+                            return Ok(None);
+                        }
+                    }
                 }
                 let mut tag_mask = SumTagMask::empty();
                 for edge in cases {

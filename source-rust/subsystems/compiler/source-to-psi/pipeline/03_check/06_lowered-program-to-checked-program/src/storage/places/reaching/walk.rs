@@ -790,6 +790,7 @@ impl<'a> Storage<'a> {
             // Each block is walked whole at most once, so a cycle ends the walk.
             // Pooled buffers avoid repeated spill/Vec allocations on deep chains.
             let block_count = self.graph.block_count();
+            let use_block = block;
             let mut next = Some((block, address, up_to));
             while let Some((block, mut destination, up_to)) = next.take().or_else(|| pending.pop())
             {
@@ -1100,6 +1101,7 @@ impl<'a> Storage<'a> {
                             resolved,
                             excluded,
                             (*predecessor, block),
+                            use_block,
                             &budget.crossed_entries,
                             concerns,
                         )?
