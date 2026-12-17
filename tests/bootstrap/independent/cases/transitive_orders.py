@@ -25168,6 +25168,293 @@ machine main() -> u8 {
     )
 
 
+def const_fields_payload_sum_membership_and_case_match_result_bounds_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, _ = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.index(needle)
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[-arena_len:]
+        src_start = arena.index(src)
+        return (name, pkt, (status, src_start + idx))
+
+    pos_const_and_sum = b"""
+data Inner [copy] {
+    token: u32;
+    flag: bool;
+}
+data Outer [copy] {
+    inner: Inner;
+    id: u64;
+    bytes: [u8; 4];
+}
+const CFG: Outer = Outer {
+    inner: Inner { token: 40u32, flag: true },
+    id: 2u64,
+    bytes: [1u8, 2u8, 3u8, 4u8]
+};
+const Outer::ALT: Outer = Outer {
+    inner: Inner { token: 7u32, flag: false },
+    id: 9u64,
+    bytes: [5u8, 6u8, 7u8, 8u8]
+};
+data Shadow [copy] {
+    val: u8;
+}
+data AccessKind [copy] {
+    case ByteRead(source: u32);
+    case ByteWrite(dest: u32);
+    case Barrier;
+}
+machine shadowed() -> u8 reaches none {
+    let CFG: Shadow = Shadow { val: 42u8 };
+    CFG.val
+}
+machine main() -> u8 reaches none {
+    let tok: u32 = CFG.inner.token;
+    let id: u64 = CFG.id;
+    let flag: bool = CFG.inner.flag;
+    let copied_inner: Inner = CFG.inner;
+    let copied_bytes: [u8; 4] = CFG.bytes;
+    let alt_tok: u32 = Outer::ALT.inner.token;
+    let sh: u8 = shadowed();
+    let k1: AccessKind = AccessKind::ByteRead { source: 11u32 };
+    let k2: AccessKind = AccessKind::Barrier;
+    let m1: bool = k1 in AccessKind::ByteRead;
+    let m2: bool = !(k1 in AccessKind::ByteWrite);
+    let m3: bool = k2 in AccessKind::Barrier && !(k2 in AccessKind::ByteRead);
+    match tok == 40u32 && id == 2u64 && flag && copied_inner.token == 40u32 &&
+        copied_bytes[3] == 4u8 && alt_tok == 7u32 && sh == 42u8 && m1 && m2 && m3 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_bounds = b"""
+data InstKind [copy] {
+    case LitFalse;
+    case LitTrue;
+    case Other;
+}
+data Inst [copy] {
+    kind: InstKind;
+    val: u64;
+}
+data Counts [copy] {
+    lit_count: u64;
+    kept_min: u64;
+    instance_count: u64;
+    clean: bool;
+}
+machine scan_insts(
+    xs: @[Inst],
+    out: @mutable [u64],
+    idx: u64,
+    lits: u64,
+    floor: u64
+) -> Counts
+    reaches none
+    requires idx <= xs.length
+    requires lits <= idx
+    requires out.length >= xs.length
+    requires floor <= lits
+    ensures result.lit_count <= xs.length
+    ensures result.kept_min >= floor
+    ensures result.instance_count == 0u64
+    ensures result.clean == true
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> Counts { lit_count: lits, kept_min: lits, instance_count: 0u64, clean: true },
+        true -> {
+            let row: Inst = xs[idx];
+            match row.kind {
+                InstKind::LitFalse -> {
+                    out[lits] = row.val;
+                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
+                },
+                InstKind::LitTrue -> {
+                    out[lits] = row.val;
+                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
+                },
+                InstKind::Other -> scan_insts(xs, out, idx + 1u64, lits, floor)
+            }
+        }
+    }
+}
+machine main() -> u8 reaches none {
+    let xs: [Inst; 3] = [
+        Inst { kind: InstKind::LitTrue, val: 10u64 },
+        Inst { kind: InstKind::Other, val: 99u64 },
+        Inst { kind: InstKind::LitFalse, val: 32u64 }
+    ];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    let c: Counts = scan_insts(@xs[..], @mutable out[..], 0u64, 0u64, 0u64);
+    match c.lit_count == 2u64 && c.kept_min == 2u64 && c.instance_count == 0u64 &&
+        c.clean && out[0] == 10u64 && out[1] == 32u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    defs_unit = b"""
+public data Span [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+public const EMPTY_SPAN: Span = Span { start_offset: 0u64, end_offset: 42u64 };
+"""
+    use_unit = b"""
+use defs.omg as defs;
+machine main() -> u8 reaches none {
+    match |defs|::EMPTY_SPAN.start_offset == 0u64 && |defs|::EMPTY_SPAN.end_offset == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    cross_pkt = encode(
+        [("app", 1)],
+        [],
+        [(0, defs_unit), (0, use_unit)],
+        1,
+        b"main",
+        paths=["defs.omg", "main.omg"],
+    )[0]
+
+    neg_cases = [
+        neg_case(
+            "const-field-missing-rejected",
+            b"data R [copy] { token: u32; }\n"
+            b"const C: R = R { token: 1u32 };\n"
+            b"machine main() -> u8 reaches none { let _x: u32 = C.missing; 42u8 }",
+            1,
+            b"missing",
+        ),
+        neg_case(
+            "const-field-type-mismatch-rejected",
+            b"data R [copy] { token: u32; }\n"
+            b"const C: R = R { token: 1u32 };\n"
+            b"machine main() -> u8 reaches none { let _x: u64 = C.token; 42u8 }",
+            1,
+            b"token; 42u8",
+        ),
+        neg_case(
+            "const-field-write-rejected",
+            b"data R [copy] { token: u32; }\n"
+            b"const C: R = R { token: 1u32 };\n"
+            b"machine main() -> u8 reaches none { C.token = 2u32; 42u8 }",
+            1,
+            b"C.token = 2u32",
+        ),
+        neg_case(
+            "const-field-on-sum-const-rejected",
+            b"data S [copy] { case A(x: u32); case B; }\n"
+            b"const SC: S = S::A { x: 1u32 };\n"
+            b"machine main() -> u8 reaches none { let _x: u32 = SC.x; 42u8 }",
+            1,
+            b"x; 42u8",
+        ),
+        neg_case(
+            "const-field-on-scalar-const-rejected",
+            b"const N: u64 = 5u64;\n"
+            b"machine main() -> u8 reaches none { let _x: u64 = N.field; 42u8 }",
+            1,
+            b"field",
+        ),
+        neg_case(
+            "payload-sum-membership-wrong-subject-rejected",
+            b"data A [copy] { case X(v: u32); case Y; }\n"
+            b"data B [copy] { case X(v: u32); case Y; }\n"
+            b"machine main() -> u8 reaches none {\n"
+            b"    let a: A = A::X { v: 1u32 };\n"
+            b"    let _ok: bool = a in B::X;\n"
+            b"    42u8\n"
+            b"}",
+            1,
+            b"in B::X",
+        ),
+        neg_case(
+            "payload-sum-membership-unknown-case-rejected",
+            b"data A [copy] { case X(v: u32); case Y; }\n"
+            b"machine main() -> u8 reaches none {\n"
+            b"    let a: A = A::X { v: 1u32 };\n"
+            b"    let _ok: bool = a in A::Z;\n"
+            b"    42u8\n"
+            b"}",
+            1,
+            b"Z;",
+        ),
+        neg_case(
+            "payload-sum-equality-still-refused",
+            b"data A [copy] { case X(v: u32); case Y; }\n"
+            b"machine main() -> u8 reaches none {\n"
+            b"    let a: A = A::X { v: 1u32 };\n"
+            b"    let b: A = A::X { v: 2u32 };\n"
+            b"    let _eq: bool = a == b;\n"
+            b"    42u8\n"
+            b"}",
+            2,
+            b"== b",
+        ),
+        neg_case(
+            "exact-const-call-value-mismatch-refused",
+            b"data C [copy] { count: u64; }\n"
+            b"machine helper() -> C reaches none ensures result.count == 1u64 { C { count: 1u64 } }\n"
+            b"machine bad() -> C reaches none ensures result.count == 0u64 { helper() }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.count == 0u64",
+        ),
+        neg_case(
+            "exact-const-bool-call-mismatch-refused",
+            b"data C [copy] { ok: bool; }\n"
+            b"machine helper() -> C reaches none ensures result.ok == false { C { ok: false } }\n"
+            b"machine bad() -> C reaches none ensures result.ok == true { helper() }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.ok == true",
+        ),
+        neg_case(
+            "exact-const-upper-bound-not-exact-refused",
+            b"data C [copy] { count: u64; }\n"
+            b"machine helper() -> C reaches none ensures result.count <= 1u64 { C { count: 0u64 } }\n"
+            b"machine bad() -> C reaches none ensures result.count == 0u64 { helper() }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.count == 0u64",
+        ),
+        neg_case(
+            "case-match-field-upper-unproved-refused",
+            b"data K [copy] { case A; case B; }\n"
+            b"data R [copy] { n: u64; }\n"
+            b"machine bad(k: K, xs: @[u64], extra: u64) -> R reaches none\n"
+            b"    ensures result.n <= xs.length\n"
+            b"{\n"
+            b"    match k {\n"
+            b"        K::A -> { R { n: 0u64 } },\n"
+            b"        K::B -> { R { n: extra } }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.n <= xs.length",
+        ),
+    ]
+
+    return (
+        [
+            ("const-field-chains-and-payload-sum-membership",
+             encode([("app", 1)], [], [(0, pos_const_and_sum)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("recursive-exact-const-and-case-match-field-bounds",
+             encode([("app", 1)], [], [(0, pos_bounds)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("cross-unit-const-field-only-demand", cross_pkt, 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -25558,6 +25845,9 @@ if __name__ == "__main__":
     rc_pr126_pos, rc_pr126_neg = record_consts_and_case_arm_transitions_cases()
     programs.extend(rc_pr126_pos)
     refusals.extend(rc_pr126_neg)
+    cf_pr127_pos, cf_pr127_neg = const_fields_payload_sum_membership_and_case_match_result_bounds_cases()
+    programs.extend(cf_pr127_pos)
+    refusals.extend(cf_pr127_neg)
     run_cases(__doc__, programs, refusals)
 
 

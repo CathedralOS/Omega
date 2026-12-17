@@ -45,6 +45,7 @@ data OmegaCheckedValueKind {
     case QuotedBytesArray;
     case ConstantArray;
     case ConstantElement;
+    case ConstantField;
     case SliceSubrange;
     case SliceRead;
     case ExactSubtraction;
@@ -1942,17 +1943,35 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine scoped(row: OmegaExpressionSyntax, index: i32) {
-        transition index >= 0 { true -> return self.const_types[index] _ -> return self.case_value_type(source, row) }
+        transition index >= 0 {
+            true -> return self.const_types[index]
+            _ -> scoped_field_or_case(row)
+        }
+    }
+    machine scoped_field_or_case(row: OmegaExpressionSyntax) {
+        transition (row.payload1 > row.payload3) &&
+            (self.resolve_const_field_chain(source, state_index, before, expression) >= 0) {
+            true -> return self.place_types[expression]
+            _ -> return self.case_value_type(source, row)
+        }
     }
     machine single_or_place(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> single_named(row)
+            OmegaPathExpressionKind::Member -> const_field_or_place(row)
             _ -> place()
         }
     }
     machine single_named(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> binding_or_const(self.parser.members[row.payload0])
+            _ -> const_field_or_place(row)
+        }
+    }
+    machine const_field_or_place(row: OmegaExpressionSyntax) {
+        transition (row.payload1 > 1) && (row.payload2 == 0) && (row.payload3 <= 1) &&
+            (self.resolve_const_field_chain(source, state_index, before, expression) >= 0) {
+            true -> return self.place_types[expression]
             _ -> place()
         }
     }
@@ -2239,17 +2258,16 @@ machine OmegaScalarCompiler::check_value(
         _ -> constant()
     }
     }
-    // Only a simple case on a payload-free copy sum is a runtime tag
-    // test here. A domain application needs its own predicate evidence.
+    // A case membership test on any inhabited copy sum checks its tag word
+    // at runtime. A domain application needs its own predicate evidence.
     machine case_membership(row: OmegaExpressionSyntax) {
-        transition (row.payload2 == 2) && (row.payload5 == 0) {
+        transition (row.payload2 >= 2) && (row.payload5 == 0) {
             true -> membership_owner(row, self.qualified_case_type(source, row.payload1, row.payload2))
             _ -> unsupported(row.payload3)
         }
     }
     machine membership_owner(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 100000) && (self.payload_free_sum(kind - 100000) == 1) &&
-            (self.type_copy(source, kind) == 1) {
+        transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 1) {
             true -> membership_subject(row, kind, self.expression_type(source, owner, state_index, before, row.payload0))
             _ -> unsupported(row.payload3)
         }
@@ -2262,7 +2280,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine membership_check(row: OmegaExpressionSyntax, kind: i32) {
         transition self.check_value(source, owner, state_index, before, row.payload0, kind) {
-            1 -> membership_case(kind - 100000, self.parser.members[row.payload1 + 1])
+            1 -> membership_case(kind - 100000, self.parser.members[row.payload1 + row.payload2 - 1])
             _ -> return 0
         }
     }
@@ -2496,18 +2514,57 @@ machine OmegaScalarCompiler::check_value(
         let index: i32 = self.resolve_attached_const(source, row);
         transition index >= 0 {
             true -> check_const_type(self.parser.members[row.payload0 + 1], index)
+            _ -> scoped_const_field(row)
+        }
+    }
+    machine scoped_const_field(row: OmegaExpressionSyntax) {
+        transition (expected < 400000) && (row.payload1 > row.payload3) {
+            true -> check_const_field_result(row,
+                self.resolve_const_field_chain(source, state_index, before, expression), 1)
             _ -> return self.check_case_value(source, expression, expected)
         }
     }
     machine path_or_const(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> named_path_or_const(row)
+            OmegaPathExpressionKind::Member -> named_const_field(row)
             _ -> ordinary_path()
         }
     }
     machine named_path_or_const(row: OmegaExpressionSyntax) {
         transition (expected < 400000) && (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> check_const_shadow(self.parser.members[row.payload0])
+            _ -> named_const_field(row)
+        }
+    }
+    machine named_const_field(row: OmegaExpressionSyntax) {
+        transition (expected < 400000) && (row.payload1 > 1) && (row.payload2 == 0) && (row.payload3 <= 1) {
+            true -> check_const_field_result(row,
+                self.resolve_const_field_chain(source, state_index, before, expression), 0)
+            _ -> ordinary_path()
+        }
+    }
+    machine check_const_field_result(row: OmegaExpressionSyntax, result: i32, is_scoped: i32) {
+        transition result >= 0 {
+            true -> check_const_field_type(row, result)
+            _ -> check_const_field_miss(result, is_scoped)
+        }
+    }
+    machine check_const_field_type(row: OmegaExpressionSyntax, const_idx: i32) {
+        transition self.matches_array_or_value(source, self.place_types[expression], expected) {
+            1 -> retain(OmegaCheckedValueKind::ConstantField, const_idx)
+            _ -> rejected(self.parser.members[row.payload0 + row.payload1 - 1].start)
+        }
+    }
+    machine check_const_field_miss(result: i32, is_scoped: i32) {
+        transition result <= -2 {
+            true -> rejected(self.parser.members[0 - result - 2].start)
+            _ -> check_const_field_fallback(is_scoped)
+        }
+    }
+    machine check_const_field_fallback(is_scoped: i32) {
+        transition is_scoped {
+            1 -> return self.check_case_value(source, expression, expected)
             _ -> ordinary_path()
         }
     }
@@ -4526,6 +4583,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ForwardedReference -> return self.emit_value_load(self.value_payloads[expression])
         OmegaCheckedValueKind::ConstantArray -> return self.emit_constant_address(self.value_payloads[expression])
         OmegaCheckedValueKind::ConstantElement -> return self.emit_constant_element(expression)
+        OmegaCheckedValueKind::ConstantField -> return self.emit_constant_field(expression)
         OmegaCheckedValueKind::QuotedBytes -> return self.tape.emit_imm(0, self.value_payloads[self.quoted_byte_row(expression)], 0)
         OmegaCheckedValueKind::QuotedBytesArray -> return self.emit_quoted_bytes_array(expression)
         OmegaCheckedValueKind::SliceRange -> return self.emit_slice_range(expression)
@@ -12254,6 +12312,7 @@ machine OmegaScalarCompiler::pure_value(@mutable self, expression: i32) -> i32 {
         OmegaExpressionKind::Range -> range(self.parser.range_expressions[self.parser.expressions[expression].payload0])
         OmegaExpressionKind::Match -> match_expr(self.parser.expressions[expression])
         OmegaExpressionKind::MatchPatternTest -> return self.pure_value(self.parser.expressions[expression].payload0)
+        OmegaExpressionKind::Membership -> return self.pure_value(self.parser.expressions[expression].payload0)
         OmegaExpressionKind::Call -> pure_call()
         _ -> return 0
     }

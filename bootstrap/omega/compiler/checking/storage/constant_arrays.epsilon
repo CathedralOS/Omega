@@ -819,3 +819,108 @@ machine OmegaScalarCompiler::write_constant_field_value(
     machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
 }
 
+// Resolve `CONST.f1.f2...` or `Type::CONST.f1.f2...` on an evaluated copy-record
+// constant. Returns the const index >= 0 on success (populating place_offsets,
+// place_types, and place_extent), -1 when the path is not an unshadowed constant,
+// or -(member_index + 2) when a known constant has an invalid field projection.
+machine OmegaScalarCompiler::resolve_const_field_chain(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> check_path(row)
+        _ -> return -1
+    }
+    machine check_path(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> check_shape(row)
+            OmegaPathExpressionKind::Member -> check_shape(row)
+            _ -> return -1
+        }
+    }
+    machine check_shape(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) &&
+            (((row.payload3 <= 1) && (row.payload1 > 1)) || ((row.payload3 >= 2) && (row.payload1 > row.payload3))) {
+            true -> dispatch_prefix(row)
+            _ -> return -1
+        }
+    }
+    machine dispatch_prefix(row: OmegaExpressionSyntax) {
+        transition row.payload3 <= 1 {
+            true -> check_shadow(row, self.parser.members[row.payload0])
+            _ -> check_qualified(row)
+        }
+    }
+    machine check_shadow(row: OmegaExpressionSyntax, first: OmegaRelativeSpan) {
+        transition (self.pattern_binding(source, first) >= 0) ||
+            (self.value_cell(source, state_index, before, first.start, first.end) >= 0) {
+            true -> return -1
+            _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
+        }
+    }
+    machine check_qualified(row: OmegaExpressionSyntax) {
+        let start: i32 = self.parser.members[row.payload0].start;
+        let end: i32 = self.parser.members[row.payload0 + row.payload3 - 1].end;
+        let direct: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const);
+        transition direct >= 0 {
+            true -> check_const(row, direct, row.payload3)
+            _ -> check_attached(row)
+        }
+    }
+    machine check_attached(row: OmegaExpressionSyntax) {
+        transition (self.has_attached_constants == 1) && (row.payload3 == 2) {
+            true -> attached_owner(row, self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
+            _ -> return -1
+        }
+    }
+    machine attached_owner(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
+        transition carrier >= 0 {
+            true -> attached_find(row, scope, member, carrier, self.declaration_name(OmegaDeclarationKind::Data, carrier))
+            _ -> return -1
+        }
+    }
+    machine attached_find(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan,
+        carrier: i32, definition: OmegaRelativeSpan) {
+        let found: i32 = self.matching_declaration(source, self.parser.sources.unit_at(scope.start),
+            self.parser.sources.unit_at(definition.start), member.start, member.end,
+            OmegaDeclarationKind::Const, -1, carrier);
+        transition true { true -> check_const(row, found, 2) }
+    }
+    machine check_const(row: OmegaExpressionSyntax, const_idx: i32, prefix_len: i32) {
+        transition (const_idx >= 0) && (self.const_states[const_idx] == 2) {
+            true -> walk(const_idx, row.payload0 + prefix_len, row.payload0 + row.payload1,
+                self.const_types[const_idx], 0, 0)
+            _ -> return -1
+        }
+    }
+    machine walk(const_idx: i32, cursor: i32, limit: i32, current: i32, offset: i32, extent: i32) {
+        transition cursor < limit {
+            true -> step(const_idx, cursor, limit, current, offset)
+            _ -> finish(const_idx, current, offset, extent)
+        }
+    }
+    machine step(const_idx: i32, cursor: i32, limit: i32, current: i32, offset: i32) {
+        transition (current >= 100000) && (current < 104096) &&
+            (self.parser.data_items[current - 100000].case_count == 0) {
+            true -> lookup_field(const_idx, cursor, limit, current - 100000, offset, self.parser.members[cursor])
+            _ -> return 0 - cursor - 2
+        }
+    }
+    machine lookup_field(const_idx: i32, cursor: i32, limit: i32, data_id: i32, offset: i32, member: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_field(source, data_id, member.start, member.end);
+        transition slot >= 0 {
+            true -> walk(const_idx, cursor + 1, limit, self.field_types[slot],
+                offset + self.field_offsets[slot], self.field_extents[slot])
+            _ -> return 0 - cursor - 2
+        }
+    }
+    machine finish(const_idx: i32, current: i32, offset: i32, extent: i32) {
+        self.place_offsets[expression] = offset;
+        self.place_types[expression] = current;
+        self.place_extent[expression] = extent;
+        return const_idx;
+    }
+}
+
+
