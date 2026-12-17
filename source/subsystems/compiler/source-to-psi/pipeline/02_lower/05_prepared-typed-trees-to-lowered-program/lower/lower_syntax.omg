@@ -3675,6 +3675,51 @@ machine fold_fact(
     }
 }
 
+// A destructuring marker owns no storage. Its field bindings read the
+// subject directly. Other locals select one carrier for storage and SSA.
+machine expand_local(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    block: u32,
+    statement: |rel|::PageHandle,
+    local: |flow|::TableLocalData,
+    stack: @mutable LowerWorkStack,
+    values: @mutable ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    transition {
+        statement.arena_index == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        local.role == |semantics|::ROLE_RECORD_PATTERN -> {},
+        _ -> {
+            let symbol: u32 = |rside|::local_symbol(resolved, (statement.arena_index - 1) as u64);
+            let instance: u32 = instance_type(@values.substitutions, get_sym_type(typed, symbol), program);
+            let carrier: u32 = runtime_carrier(typed, instance);
+            let policy: u8 = |policies|::numeric_policy_from_type_ref(source, tables, local.type_reference);
+            set_sym_policy(
+                values,
+                symbol,
+                match policy != 0u8 {
+                    true -> policy,
+                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
+                }
+            );
+            let id: u32 = |lpir|::append_local(program, symbol, carrier, false, local.is_mutable);
+            match local.initial_value.arena_index == 0 {
+                true -> initialize_local(tables, resolved, typed, statement, local, block, id, instance, program),
+                false -> {
+                    push_work_ext(stack, WORK_STORE_LOCAL, local.initial_value, |rel|::PageHandle { .. }, id, carrier, program);
+                    // Only the initializer subtree belongs to this binding.
+                    // The store and pending siblings keep the enclosing owner.
+                    stack.initializer = id;
+                    push_work(stack, WORK_SUSPENSION_ROOT, local.initial_value, 0u32, program);
+                }
+            };
+        }
+    }
+}
+
 machine drain_lower_worklist(
     source: @[u8],
     decoded: @[u8],
@@ -3976,57 +4021,8 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::LocalData { value } -> {
-                                                    // A record-pattern destructuring marker binds no storage; the
-                                                    // following field projection bindings read the subject directly.
-                                                    match value.role == |semantics|::ROLE_RECORD_PATTERN {
-                                                        true -> {},
-                                                        false -> {
-                                                            let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
-                                                            let instance: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
-                                                            let local_ty: u32 = runtime_carrier(typed, instance);
-                                                            let local_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, value.type_reference);
-                                                            set_sym_policy(
-                                                                val_map,
-                                                                local_sym,
-                                                                match local_pol != 0u8 {
-                                                                    true -> local_pol,
-                                                                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
-                                                                }
-                                                            );
-                                                            let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
-                                                            match value.initial_value.arena_index != 0u32 {
-                                                                true -> {
-                                                                    push_work_ext(
-                                                                        stack,
-                                                                        WORK_STORE_LOCAL,
-                                                                        value.initial_value,
-                                                                        |rel|::PageHandle { .. },
-                                                                        local_id,
-                                                                        local_ty,
-                                                                        program
-                                                                    );
-                                                                    // Only the initializer subtree belongs to this binding.
-                                                                    // The store and pending siblings keep the enclosing owner.
-                                                                    stack.initializer = local_id;
-                                                                    push_work(stack, WORK_SUSPENSION_ROOT, value.initial_value, 0u32, program);
-                                                                },
-                                                                false ->
-                                                                    initialize_local(
-                                                                        tables,
-                                                                        resolved,
-                                                                        typed,
-                                                                        work.handle,
-                                                                        value,
-                                                                        block_id,
-                                                                        local_id,
-                                                                        instance,
-                                                                        program
-                                                                    )
-                                                            };
-                                                        }
-                                                    };
-                                                },
+                                                |flow|::StatementNode::LocalData { value } ->
+                                                    expand_local(source, tables, resolved, typed, block_id, work.handle, value, stack, val_map, program),
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     push_work(stack, WORK_STORE_ASSIGN, work.handle, 0u32, program);
                                                     push_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, program);
