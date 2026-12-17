@@ -757,6 +757,16 @@ fn join_places(
     changed
 }
 
+pub(super) const BLOCK_LOOP_HEADER: u16 = 1 << 0;
+pub(super) const BLOCK_REACHABLE: u16 = 1 << 1;
+pub(super) const BLOCK_MAY_HAVE_CRASHED: u16 = 1 << 2;
+pub(super) const BLOCK_SAW_UNMASKED_SET: u16 = 1 << 3;
+pub(super) const BLOCK_SAW_UNMASKED_VAL: u16 = 1 << 4;
+pub(super) const BLOCK_IN_QUEUE: u16 = 1 << 5;
+pub(super) const BLOCK_MAY_CRASH: u16 = 1 << 6;
+pub(super) const BLOCK_MAY_BLOCK: u16 = 1 << 7;
+pub(super) const BLOCK_PRECEDED_BY_LATER_RPO_WAIT: u16 = 1 << 8;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn propagate_edge(
     successor: &terminal_psi::Block,
@@ -767,13 +777,12 @@ pub(super) fn propagate_edge(
     edge_held: &[(LockResource, SpinCondition)],
     edge_stores: &[(LockResource, Scalar)],
     edge_mask: MaskState,
-    reachable: &mut [bool],
+    block_flags: &mut [u16],
     block_held: &mut [Vec<(LockResource, SpinCondition)>],
     block_stores: &mut [Option<Vec<(LockResource, Scalar)>>],
     block_mask: &mut [Option<MaskState>],
     block_places: &mut [Facts<PlaceId, LockBinding>],
-    worklist: &mut Vec<usize>,
-    in_queue: &mut [bool],
+    worklist: &mut Vec<u32>,
 ) {
     let mut incoming = std::borrow::Cow::Borrowed(caller_places);
     for (position, formal) in successor.structural_parameters.iter().enumerate() {
@@ -787,23 +796,23 @@ pub(super) fn propagate_edge(
             places.remove(&formal.place);
         }
     }
-    let mut changed =
-        if reachable[succ_idx] && !edge.loop_header && edge.previous == [edge.incoming] {
-            // Revisiting the only incoming edge replaces that edge's earlier result.
-            // Treating the two visits as separate arms loses the choice made upstream.
-            if block_places[succ_idx].entries().eq(incoming.entries()) {
-                false
-            } else {
-                block_places[succ_idx] = incoming.into_owned();
-                true
-            }
-        } else if reachable[succ_idx] {
-            join_places(&mut block_places[succ_idx], &incoming, edge)
+    let was_reachable = (block_flags[succ_idx] & BLOCK_REACHABLE) != 0;
+    let mut changed = if was_reachable && !edge.loop_header && edge.previous == [edge.incoming] {
+        // Revisiting the only incoming edge replaces that edge's earlier result.
+        // Treating the two visits as separate arms loses the choice made upstream.
+        if block_places[succ_idx].entries().eq(incoming.entries()) {
+            false
         } else {
-            reachable[succ_idx] = true;
             block_places[succ_idx] = incoming.into_owned();
             true
-        };
+        }
+    } else if was_reachable {
+        join_places(&mut block_places[succ_idx], &incoming, edge)
+    } else {
+        block_flags[succ_idx] |= BLOCK_REACHABLE;
+        block_places[succ_idx] = incoming.into_owned();
+        true
+    };
     if union_held(&mut block_held[succ_idx], edge_held) {
         changed = true;
     }
@@ -815,9 +824,9 @@ pub(super) fn propagate_edge(
         block_mask[succ_idx] = Some(joined_mask);
         changed = true;
     }
-    if changed && !in_queue[succ_idx] {
-        in_queue[succ_idx] = true;
-        worklist.push(succ_idx);
+    if changed && (block_flags[succ_idx] & BLOCK_IN_QUEUE) == 0 {
+        block_flags[succ_idx] |= BLOCK_IN_QUEUE;
+        worklist.push(succ_idx as u32);
     }
 }
 
@@ -899,21 +908,27 @@ pub(super) fn declared_callee_may_crash(
 pub(super) fn must_execute_without_crash(
     machine: &TerminalMachine,
     entry_idx: usize,
-    reachable: &[bool],
-    block_may_crash: &[bool],
+    block_flags: &[u16],
+    bypass_mask: u16,
     successor_ranges: &[Range<usize>],
     successors: &[MaskedCfgEdge],
+    needs_target: impl Fn(usize) -> bool,
 ) -> Vec<bool> {
+    const BYPASS_BIT: u8 = 0x80;
+    const COLOR_MASK: u8 = 0x03;
+
     let n = machine.blocks.len();
     let mut must = vec![false; n];
-    if n == 0 || entry_idx >= n || !reachable[entry_idx] {
+    if n == 0 || entry_idx >= n || (block_flags[entry_idx] & BLOCK_REACHABLE) == 0 {
         return must;
     }
     must[entry_idx] = true;
 
-    let mut bypass_exit = vec![false; n];
+    // Bit 0x80 caches whether the block can exit/crash/block; bits 0..2 hold
+    // the DFS color (0 = unvisited, 1 = on stack, 2 = finished).
+    let mut state = vec![0u8; n];
     for (index, block) in machine.blocks.iter().enumerate() {
-        bypass_exit[index] = block_may_crash[index]
+        let bypass = (block_flags[index] & bypass_mask) != 0
             || matches!(
                 &block.terminator,
                 Terminator::ReturnUnit { .. }
@@ -923,30 +938,36 @@ pub(super) fn must_execute_without_crash(
                     | Terminator::ExternalCompletion { .. }
                     | Terminator::InvokeNoNormal { .. }
             );
+        if bypass {
+            state[index] = BYPASS_BIT;
+        }
     }
-    if bypass_exit[entry_idx] {
+    if (state[entry_idx] & BYPASS_BIT) != 0 {
         return must;
     }
 
     let may_loop_forever =
         machine.contract.termination != semantic_vocabulary::Termination::Terminates;
-    // 0 = unvisited, 1 = on DFS stack, 2 = finished
-    let mut color = vec![0u8; n];
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(n);
+    let mut stack: Vec<(usize, usize)> = Vec::new();
 
     for target_idx in 0..n {
-        if !reachable[target_idx] || target_idx == entry_idx {
+        if (block_flags[target_idx] & BLOCK_REACHABLE) == 0
+            || target_idx == entry_idx
+            || !needs_target(target_idx)
+        {
             continue;
         }
-        color.fill(0);
+        for cell in &mut state {
+            *cell &= BYPASS_BIT;
+        }
         stack.clear();
-        color[entry_idx] = 1;
+        state[entry_idx] |= 1;
         stack.push((entry_idx, successor_ranges[entry_idx].start));
         let mut bypassed = false;
         while let Some((source, edge_cursor)) = stack.last_mut() {
             let end = successor_ranges[*source].end;
             if *edge_cursor >= end {
-                color[*source] = 2;
+                state[*source] = (state[*source] & BYPASS_BIT) | 2;
                 stack.pop();
                 continue;
             }
@@ -958,18 +979,20 @@ pub(super) fn must_execute_without_crash(
             if next == target_idx {
                 continue;
             }
-            if bypass_exit[next] {
+            let next_state = state[next];
+            if (next_state & BYPASS_BIT) != 0 {
                 bypassed = true;
                 break;
             }
-            if may_loop_forever && color[next] == 1 {
+            let next_color = next_state & COLOR_MASK;
+            if may_loop_forever && next_color == 1 {
                 // A cycle reachable before `target_idx` in a machine without
                 // proved termination can diverge without ever reaching `target_idx`.
                 bypassed = true;
                 break;
             }
-            if color[next] == 0 {
-                color[next] = 1;
+            if next_color == 0 {
+                state[next] = (next_state & BYPASS_BIT) | 1;
                 stack.push((next, successor_ranges[next].start));
             }
         }

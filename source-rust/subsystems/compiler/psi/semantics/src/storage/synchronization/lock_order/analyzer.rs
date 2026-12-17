@@ -458,13 +458,13 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             visit_order[block] = position;
         }
 
-        let mut loop_headers = vec![false; block_count];
+        let mut block_flags = vec![0u16; block_count];
         for &source in &rpo_order {
             for edge in &successors[successor_ranges[source].clone()] {
                 if let Some(target) = edge.target()
                     && visit_order[target] <= visit_order[source]
                 {
-                    loop_headers[target] = true;
+                    block_flags[target] |= BLOCK_LOOP_HEADER;
                 }
             }
         }
@@ -490,7 +490,6 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             );
         }
 
-        let mut reachable = vec![false; block_count];
         let mut block_held: Vec<Vec<(LockResource, SpinCondition)>> = vec![Vec::new(); block_count];
         let mut block_stores: Vec<Option<Vec<(LockResource, Scalar)>>> = vec![None; block_count];
         let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
@@ -503,15 +502,16 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         let mut block_path_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
         let mut block_guaranteed_write_effects: Vec<Option<Vec<(LockResource, WriteEffect)>>> =
             vec![None; block_count];
-        let mut block_may_have_crashed = vec![false; block_count];
-        let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_incoming_predicate: Vec<
             Option<Option<(LockResource, ValuePredicate, bool)>>,
         > = vec![None; block_count];
 
         let mut non_zero_written_resources: Vec<LockResource> = Vec::new();
 
-        reachable[entry_idx] = true;
+        // An incoming mask describes the caller. A helper must establish
+        // its own enable effect on every returning path, so entry starts with
+        // `saw_must_unmasked = Some(false)` (`BLOCK_SAW_UNMASKED_SET` without `VAL`).
+        block_flags[entry_idx] |= BLOCK_REACHABLE | BLOCK_SAW_UNMASKED_SET | BLOCK_IN_QUEUE;
         block_stores[entry_idx] = Some(Vec::new());
         block_mask[entry_idx] = Some(entry_mask);
         block_places[entry_idx] = entry_places;
@@ -519,14 +519,9 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         block_guaranteed_writes[entry_idx] = Some(Vec::new());
         block_path_writes[entry_idx] = Some(Vec::new());
         block_guaranteed_write_effects[entry_idx] = Some(Vec::new());
-        // An incoming mask describes the caller. A helper must establish
-        // its own enable effect on every returning path.
-        block_saw_must_unmasked[entry_idx] = Some(false);
         block_incoming_predicate[entry_idx] = Some(None);
 
-        let mut worklist = vec![entry_idx];
-        let mut in_queue = vec![false; block_count];
-        in_queue[entry_idx] = true;
+        let mut worklist: Vec<u32> = vec![entry_idx as u32];
 
         let mut all_acquires: Vec<LockResource> = Vec::new();
         let mut all_constraints: Vec<LockOrderEdge<LockResource>> = Vec::new();
@@ -611,11 +606,10 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 .is_some_and(|routes| !routes.is_empty());
         let mut callee_prepares_workers = false;
         let mut block_workers = vec![Vec::new(); block_count];
-        let mut block_may_crash = vec![false; block_count];
-        let mut block_may_block = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
-            in_queue[b_idx] = false;
+            let b_idx = b_idx as usize;
+            block_flags[b_idx] &= !BLOCK_IN_QUEUE;
             let block = &machine.blocks[b_idx];
             let prepared_workers = &mut block_workers[b_idx];
             prepared_workers.clear();
@@ -630,10 +624,12 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 .clone()
                 .unwrap_or_default();
             let mut saw_must_unmasked = mask == MaskState::Unmasked;
-            let mut saw_must_unmasked_path = block_saw_must_unmasked[b_idx].unwrap_or(false);
+            let mut saw_must_unmasked_path = (block_flags[b_idx]
+                & (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL))
+                == (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL);
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
-            let mut may_have_crashed = block_may_have_crashed[b_idx];
+            let mut may_have_crashed = (block_flags[b_idx] & BLOCK_MAY_HAVE_CRASHED) != 0;
             let alloc_base = next_alloc_base[b_idx];
 
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -714,7 +710,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                         call_may_crash || declared_callee_may_crash(self.module, call.callee);
                     if callee_may_crash || call_may_diverge {
                         may_have_crashed = true;
-                        block_may_crash[b_idx] = true;
+                        block_flags[b_idx] |= BLOCK_MAY_CRASH;
                     }
                     let known_callee_may_crash = call_may_crash
                         || (matches!(call.callee, TargetMachineCallable::Machine(_))
@@ -731,7 +727,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
 
                 if let Some(call) = op.kind.callable_invocation() {
                     may_have_crashed = true;
-                    block_may_crash[b_idx] = true;
+                    block_flags[b_idx] |= BLOCK_MAY_CRASH;
                     spin_state.mark_unknown_observation();
                     // Always resolve runtime callback targets even when `held` is empty so
                     // callbacks cannot hide AB-BA lock-order edges, interrupt-unmasked locks,
@@ -1464,7 +1460,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     }
                     OperationKind::TrappingInteger { .. } => {
                         may_have_crashed = true;
-                        block_may_crash[b_idx] = true;
+                        block_flags[b_idx] |= BLOCK_MAY_CRASH;
                         machine_may_crash = true;
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1543,7 +1539,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                         }
                     }
                     if cleanup_may_fail {
-                        block_may_crash[b_idx] = true;
+                        block_flags[b_idx] |= BLOCK_MAY_CRASH;
                         callee_may_diverge = true;
                         machine_may_crash = true;
                     }
@@ -1608,7 +1604,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                                 }
                             }
                             if cleanup_may_fail {
-                                block_may_crash[b_idx] = true;
+                                block_flags[b_idx] |= BLOCK_MAY_CRASH;
                                 callee_may_diverge = true;
                                 machine_may_crash = true;
                             }
@@ -1622,7 +1618,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             block: (machine.id, edge.target),
                             previous: &incoming_edges[successor],
                             incoming,
-                            loop_header: loop_headers[successor],
+                            loop_header: (block_flags[successor] & BLOCK_LOOP_HEADER) != 0,
                             back_edge: visit_order[successor] <= visit_order[b_idx],
                         };
                         if join.back_edge
@@ -1641,13 +1637,12 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             edge_held,
                             edge_stores,
                             edge_mask,
-                            &mut reachable,
+                            &mut block_flags,
                             &mut block_held,
                             &mut block_stores,
                             &mut block_mask,
                             &mut block_places,
                             &mut worklist,
-                            &mut in_queue,
                         );
                         for (param, arg) in machine.blocks[successor]
                             .structural_parameters
@@ -1745,20 +1740,27 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             }
                         }
                         masked_edge.classify(saw_must_unmasked, consumed_wake);
-                        let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
+                        let crash_changed = may_have_crashed
+                            && (block_flags[successor] & BLOCK_MAY_HAVE_CRASHED) == 0;
                         if crash_changed {
-                            block_may_have_crashed[successor] = true;
+                            block_flags[successor] |= BLOCK_MAY_HAVE_CRASHED;
                         }
-                        let saw_unmasked_changed = match block_saw_must_unmasked[successor] {
-                            None => {
-                                block_saw_must_unmasked[successor] = Some(saw_must_unmasked_path);
-                                true
+                        let succ_flags = block_flags[successor];
+                        let saw_unmasked_changed = if (succ_flags & BLOCK_SAW_UNMASKED_SET) == 0 {
+                            let val_bit = if saw_must_unmasked_path {
+                                BLOCK_SAW_UNMASKED_VAL
+                            } else {
+                                0
+                            };
+                            block_flags[successor] |= BLOCK_SAW_UNMASKED_SET | val_bit;
+                            true
+                        } else {
+                            let prev = (succ_flags & BLOCK_SAW_UNMASKED_VAL) != 0;
+                            let next = prev && saw_must_unmasked_path;
+                            if !next {
+                                block_flags[successor] &= !BLOCK_SAW_UNMASKED_VAL;
                             }
-                            Some(prev) => {
-                                let next = prev && saw_must_unmasked_path;
-                                block_saw_must_unmasked[successor] = Some(next);
-                                next != prev
-                            }
+                            next != prev
                         };
                         if (async_changed
                             || written_changed
@@ -1767,10 +1769,10 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             || incoming_pred_changed
                             || crash_changed
                             || saw_unmasked_changed)
-                            && !in_queue[successor]
+                            && (block_flags[successor] & BLOCK_IN_QUEUE) == 0
                         {
-                            in_queue[successor] = true;
-                            worklist.push(successor);
+                            block_flags[successor] |= BLOCK_IN_QUEUE;
+                            worklist.push(successor as u32);
                         }
                         if !incoming_edges[successor].contains(&incoming) {
                             incoming_edges[successor].push(incoming);
@@ -1783,7 +1785,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     ..
                 } => {
                     callee_may_diverge = true;
-                    block_may_crash[b_idx] = true;
+                    block_flags[b_idx] |= BLOCK_MAY_CRASH;
                     machine_may_crash = true;
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
@@ -1983,7 +1985,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     }
                 }
                 Terminator::Crash { .. } => {
-                    block_may_crash[b_idx] = true;
+                    block_flags[b_idx] |= BLOCK_MAY_CRASH;
                     machine_may_crash = true;
                     intersect_resources(&mut exit_guaranteed_writes, &[]);
                     intersect_write_effects(&mut exit_guaranteed_write_effects, &[]);
@@ -2006,7 +2008,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     ProtocolEvent::WaitSignal { .. } | ProtocolEvent::AcquireLock { .. }
                 )
             }) {
-                block_may_block[b_idx] = true;
+                block_flags[b_idx] |= BLOCK_MAY_BLOCK;
             }
             block_events[b_idx] = events;
         }
@@ -2078,41 +2080,70 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             });
         }
 
-        let must_execute = must_execute_without_crash(
-            machine,
-            entry_idx,
-            &reachable,
-            &block_may_crash,
-            &successor_ranges,
-            &successors,
-        );
+        let has_guaranteed_write_signal = rpo_order.iter().any(|&idx| {
+            (block_flags[idx] & BLOCK_REACHABLE) != 0
+                && block_events[idx].iter().any(|ev| {
+                    matches!(
+                        ev,
+                        ProtocolEvent::WriteSignal {
+                            guaranteed: true,
+                            ..
+                        }
+                    )
+                })
+        });
+        let must_execute = if has_guaranteed_write_signal {
+            must_execute_without_crash(
+                machine,
+                entry_idx,
+                &block_flags,
+                BLOCK_MAY_CRASH,
+                &successor_ranges,
+                &successors,
+                |idx| {
+                    block_events[idx].iter().any(|ev| {
+                        matches!(
+                            ev,
+                            ProtocolEvent::WriteSignal {
+                                guaranteed: true,
+                                ..
+                            }
+                        )
+                    })
+                },
+            )
+        } else {
+            Vec::new()
+        };
         // If a block `b_wait` containing a `WaitSignal`/`AcquireLock` appears
         // AFTER `idx` in `rpo_order` yet can reach `idx` in the CFG (e.g. a loop
         // body after its loop exit in RPO), flattening in `rpo_order` would emit
         // `idx`'s `WriteSignal` before `b_wait`'s wait. Clear `guaranteed` there.
-        let mut preceded_by_later_rpo_wait = vec![false; block_count];
-        if block_may_block.iter().any(|&b| b) {
+        if has_guaranteed_write_signal && block_flags.iter().any(|&f| (f & BLOCK_MAY_BLOCK) != 0) {
             let mut seen = vec![false; block_count];
-            let mut stack = Vec::new();
+            let mut stack: Vec<u32> = Vec::new();
             for wait_block in 0..block_count {
-                if !reachable[wait_block] || !block_may_block[wait_block] {
+                if (block_flags[wait_block] & (BLOCK_REACHABLE | BLOCK_MAY_BLOCK))
+                    != (BLOCK_REACHABLE | BLOCK_MAY_BLOCK)
+                {
                     continue;
                 }
                 let wait_position = visit_order[wait_block];
                 seen.fill(false);
                 stack.clear();
-                stack.push(wait_block);
+                stack.push(wait_block as u32);
                 seen[wait_block] = true;
                 while let Some(source) = stack.pop() {
+                    let source = source as usize;
                     for edge in &successors[successor_ranges[source].clone()] {
                         if let Some(target) = edge.target()
                             && !seen[target]
                         {
                             seen[target] = true;
                             if visit_order[target] < wait_position {
-                                preceded_by_later_rpo_wait[target] = true;
+                                block_flags[target] |= BLOCK_PRECEDED_BY_LATER_RPO_WAIT;
                             }
-                            stack.push(target);
+                            stack.push(target as u32);
                         }
                     }
                 }
@@ -2120,9 +2151,11 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         }
         let all_protocol_events: Vec<ProtocolEvent<LockResource>> = rpo_order
             .into_iter()
-            .filter(|&idx| reachable[idx])
+            .filter(|&idx| (block_flags[idx] & BLOCK_REACHABLE) != 0)
             .flat_map(|idx| {
-                let is_must = must_execute[idx] && !preceded_by_later_rpo_wait[idx];
+                let is_must = has_guaranteed_write_signal
+                    && must_execute[idx]
+                    && (block_flags[idx] & BLOCK_PRECEDED_BY_LATER_RPO_WAIT) == 0;
                 std::mem::take(&mut block_events[idx])
                     .into_iter()
                     .map(move |ev| match ev {
@@ -2201,24 +2234,21 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 || nonformal_wait.is_some());
 
         let prepared_workers: Vec<PreparedWorker> = if block_workers.iter().any(|w| !w.is_empty()) {
-            let block_may_crash_or_block: Vec<bool> = block_may_crash
-                .iter()
-                .zip(&block_may_block)
-                .map(|(&c, &b)| c || b)
-                .collect();
             let must_execute_before_wait = must_execute_without_crash(
                 machine,
                 entry_idx,
-                &reachable,
-                &block_may_crash_or_block,
+                &block_flags,
+                BLOCK_MAY_CRASH | BLOCK_MAY_BLOCK,
                 &successor_ranges,
                 &successors,
+                |idx| !block_workers[idx].is_empty(),
             );
             block_workers
                 .into_iter()
                 .enumerate()
                 .flat_map(|(idx, workers)| {
-                    let block_guaranteed = reachable[idx] && must_execute_before_wait[idx];
+                    let block_guaranteed =
+                        (block_flags[idx] & BLOCK_REACHABLE) != 0 && must_execute_before_wait[idx];
                     workers.into_iter().map(move |mut worker| {
                         worker.guaranteed &= block_guaranteed;
                         if !worker.guaranteed {
@@ -2292,14 +2322,21 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 .collect();
         super::types::sort_dedup_if_needed(&mut formal_returned_case_predicates);
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
-        let masked_cycles_excluded = !own_cycle_wait
-            || masked_subgraph_is_acyclic(
+        let masked_cycles_excluded = if !own_cycle_wait {
+            true
+        } else {
+            let reachable: Vec<bool> = block_flags
+                .iter()
+                .map(|&f| (f & BLOCK_REACHABLE) != 0)
+                .collect();
+            masked_subgraph_is_acyclic(
                 &reachable,
                 &successor_ranges,
                 &successors,
                 &wait_predicates,
                 &non_zero_written_resources,
-            );
+            )
+        };
         if let Some(failure) = spin_cycle_failure {
             unresolved_binding.get_or_insert(failure);
         }
