@@ -62,6 +62,7 @@ fn resolve_boundary_requirement_in_syntax(
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
     operand_path: &str,
+    captured: Option<&CapturedNativeDeclaration>,
 ) -> Option<(SymbolId, String)> {
     let (owner_path, method_name) = operand_path.rsplit_once("::")?;
     let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
@@ -81,7 +82,10 @@ fn resolve_boundary_requirement_in_syntax(
                 return None;
             }
             let file = sources.get(span.source_id)?;
-            if file.dependency_scope != source_provenance::DependencyScope::Product {
+            if file.dependency_scope != source_provenance::DependencyScope::Product
+                || captured
+                    .is_some_and(|binding| !file.continues_capture_of(binding.requirement.source()))
+            {
                 return None;
             }
             let has_method = syntax
@@ -90,7 +94,12 @@ fn resolve_boundary_requirement_in_syntax(
                 .state_signatures(definition.machines)
                 .iter()
                 .map(|&signature_handle| syntax.tables.items.state_signature(signature_handle))
-                .any(|signature| signature.name.as_str(syntax) == method_name);
+                .any(|signature| {
+                    signature.name.as_str(syntax) == method_name
+                        && captured.is_none_or(|binding| {
+                            signature.name.source_span().span == binding.requirement.span()
+                        })
+                });
             if !has_method {
                 return None;
             }
@@ -144,6 +153,7 @@ pub fn collect_native_bindings_from_side_tables(
             resolved,
             sources,
             &operand.path,
+            None,
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(
@@ -220,7 +230,11 @@ pub fn collect_captured_from_side_tables(
             dense_index,
             resolved,
             sources,
-            &captured.requirement_identity,
+            // The identity includes the closed application, whose arguments
+            // may themselves contain qualified names. Rejoin the declaration
+            // at its captured source coordinate and keep the full identity below.
+            &captured.source.requirement_path,
+            Some(captured),
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(
@@ -347,6 +361,7 @@ pub fn capture_package_intents_from_side_tables(
             resolved,
             sources,
             operand_path,
+            None,
         ) else {
             return Err(vec![
                 Diagnostic::error(format!(
@@ -415,6 +430,7 @@ public machine main() -> u64 { 0u64 }";
             &resolved.side_table,
             &files,
             "Clock::now",
+            None,
         )
         .expect("Clock::now must resolve");
         let mut commitments = service_commitments_from_side_tables(

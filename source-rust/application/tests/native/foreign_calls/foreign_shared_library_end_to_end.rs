@@ -57,6 +57,86 @@ fn compile_shared_library(
 }
 
 #[test]
+fn shared_library_preserves_qualified_machine_in_pe_export_directory() {
+    assert_qualified_pe_export(
+        r#"
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "probe" };
+    Build::export_native::<|app|::identity>(builder, windows_x86_64,
+        |native|::ForeignExport::PeByName { export: "public_probe", section: "" });
+}
+"#,
+    );
+}
+
+#[test]
+fn shared_library_preserves_qualified_machine_with_bundled_system() {
+    assert_qualified_pe_export(
+        r#"
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "probe" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::export_native::<|app|::identity>(builder, windows_x86_64,
+        |native|::ForeignExport::PeByName { export: "public_probe", section: "" });
+}
+"#,
+    );
+}
+
+fn assert_qualified_pe_export(build_source: &str) {
+    let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "qualified-pe-export",
+        false,
+    )
+    .expect("create source temp dir");
+    write_shared_library_project(
+        project.path(),
+        "public machine identity(value: u64) -> u64 { value }",
+        build_source,
+    );
+    let path = compile_shared_library(
+        project.path(),
+        TargetProfile::WindowsX64,
+        &project.path().join("out"),
+    )
+    .expect("compile probe.dll");
+    let image = std::fs::read(path).expect("read probe.dll");
+    let word = |offset: usize| u16::from_le_bytes(image[offset..offset + 2].try_into().unwrap());
+    let dword =
+        |offset: usize| u32::from_le_bytes(image[offset..offset + 4].try_into().unwrap()) as usize;
+    let header = dword(0x3c);
+    assert_eq!(&image[header..header + 4], b"PE\0\0");
+    let optional = header + 24;
+    assert_eq!(word(optional), 0x20b);
+    let sections = optional + usize::from(word(header + 20));
+    let file_offset = |address: usize| {
+        (0..usize::from(word(header + 6)))
+            .map(|index| sections + index * 40)
+            .find_map(|section| {
+                let offset = address.checked_sub(dword(section + 12))?;
+                (offset < dword(section + 16)).then(|| dword(section + 20) + offset)
+            })
+            .expect("export RVA backed by a file section")
+    };
+    // Follow the name, ordinal and address tables to a defined function.
+    let exports = file_offset(dword(optional + 112));
+    assert_eq!(dword(exports + 24), 1);
+    let names = file_offset(dword(exports + 32));
+    let name = file_offset(dword(names));
+    assert_eq!(&image[name..name + 13], b"public_probe\0");
+    let ordinals = file_offset(dword(exports + 36));
+    let index = usize::from(word(ordinals));
+    assert!(index < dword(exports + 20));
+    let addresses = file_offset(dword(exports + 28));
+    file_offset(dword(addresses + index * 4));
+}
+
+#[test]
 fn shared_library_emits_pe_elf_and_macho_and_loads_on_windows() {
     let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-src",

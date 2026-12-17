@@ -147,7 +147,10 @@ pub(crate) fn lower_declarations_and_signatures(
                     })
             }
         });
-    let effective_entry = if context.prepared.specialization_count() > 0 {
+    // A declaration product has explicit roots but no executable entry.
+    // Do not promote a coincidental main or entry from its source capture.
+    let declaration_roots = entry_specialization.is_none() && !extra_root_symbols.is_empty();
+    let effective_entry = if !declaration_roots && context.prepared.specialization_count() > 0 {
         entry_specialization.or_else(|| {
             for spec_slot in 0..context.prepared.specialization_count() {
                 let entry = context.prepared.specs[spec_slot];
@@ -188,6 +191,12 @@ pub(crate) fn lower_declarations_and_signatures(
                 context.syntax.items.item(item_handle),
                 Item::Data(def) if Some(def.name.source_span().source_id) != primary_source_id
             );
+        // The capture includes dependency declarations for other targets.
+        // Materialize imported records and their requires clauses through
+        // lower_type when reached from a selected signature or body.
+        if declaration_roots && is_imported_data {
+            continue;
+        }
         if let Err(err) = lower_monomorphic_data_topological(
             context,
             bootstrap_machine,
@@ -230,20 +239,22 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    let reachable_info =
-        if effective_entry.is_some() || (has_multiple_sources && primary_source_id.is_some()) {
-            Some(collect_reachable_machine_sources(
-                context,
-                effective_entry,
-                primary_source_id,
-                &machine_sources,
-                extra_root_symbols,
-                provider_conformance_symbols,
-                seed_primary_file,
-            ))
-        } else {
-            None
-        };
+    let reachable_info = if declaration_roots
+        || effective_entry.is_some()
+        || (has_multiple_sources && primary_source_id.is_some())
+    {
+        Some(collect_reachable_machine_sources(
+            context,
+            effective_entry,
+            primary_source_id,
+            &machine_sources,
+            extra_root_symbols,
+            provider_conformance_symbols,
+            seed_primary_file && !declaration_roots,
+        ))
+    } else {
+        None
+    };
 
     // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)

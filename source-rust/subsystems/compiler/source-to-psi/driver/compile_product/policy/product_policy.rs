@@ -13,7 +13,6 @@ use crate::compile_product::bindings::native_export_data::SideTableAdmittedNativ
 #[cfg(test)]
 use crate::declaration_selection::ExecutedNativeBinding;
 use diagnostics::Diagnostic;
-#[cfg(test)]
 use diagnostics::DriverRefusalKind;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -98,11 +97,104 @@ pub fn admit_product_policy_from_side_tables(
         request.executed,
         request.exclusions,
     )?;
+    let mut native_export_machines = Vec::new();
+    let mut native_export_constants = Vec::new();
+    for export in request.native_exports {
+        let source_span = export.request.source_span;
+        let refuse = |message: String| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(source_span),
+            ]
+        };
+        let [operand] = export.request.operands.as_ref() else {
+            return Err(refuse("native export needs one Product declaration".into()));
+        };
+        let path = &operand.path;
+        let author = sources
+            .get(source_span.source_id)
+            .and_then(|original| sources.rejoined_source_id(original))
+            .and_then(|selected| sources.get(selected))
+            .ok_or_else(|| refuse(format!("native export `{path}` lost its Build author")))?;
+        let (selected, member) = if let Some((alias, member)) = path
+            .strip_prefix('|')
+            .and_then(|path| path.split_once("|::"))
+        {
+            let mut targets =
+                resolved
+                    .product_aliases
+                    .iter()
+                    .filter_map(|(importer, name, target)| {
+                        (*importer == author.source_id && name == alias).then_some(*target)
+                    });
+            let Some(target) = targets.next().filter(|_| targets.next().is_none()) else {
+                return Err(refuse(format!(
+                    "native export `{path}` has no unique Product file alias"
+                )));
+            };
+            (Some(target), member)
+        } else {
+            (None, path.as_str())
+        };
+        let mut candidates = syntax.root_item_handles().iter().filter_map(|&item| {
+            use syntax_trees::item::Item;
+            let (name, public, constant) = match syntax.root_item(item) {
+                Item::Machine(machine)
+                    if !machine.boundary && machine.type_parameters.is_empty() =>
+                {
+                    (&machine.name, machine.is_public, false)
+                }
+                Item::Const(value) => (&value.declaration.name, value.declaration.is_public, true),
+                _ => return None,
+            };
+            let source = name.source_span().source_id;
+            if name.as_str(syntax) != member
+                || !sources.source_is_selected(source)
+                || selected.is_some_and(|target| target != source)
+            {
+                return None;
+            }
+            let file = sources.get(source)?;
+            let same_package = file.package_identity == author.package_identity
+                && file.package_root == author.package_root;
+            if file.dependency_scope != source_provenance::DependencyScope::Product
+                || (!same_package && (selected.is_none() || !public))
+            {
+                return None;
+            }
+            Some((resolved.item_symbol(dense_index, item)?, constant))
+        });
+        let Some((symbol, constant)) = candidates.next().filter(|_| candidates.next().is_none())
+        else {
+            return Err(refuse(format!(
+                "native export `{path}` does not name a unique Product machine or constant"
+            )));
+        };
+        if constant {
+            crate::compile_product::bindings::native_export_data::validate_exported_data_const_from_side_tables(
+                syntax, dense_index, resolved, symbol, path, source_span,
+            ).map_err(|error| vec![error])?;
+            native_export_constants.push(SideTableAdmittedNativeExportConstant {
+                symbol,
+                declaration_path: path.clone(),
+                target: export.target,
+                source_span,
+            });
+        } else {
+            native_export_machines.push(SideTableAdmittedNativeExportMachine {
+                symbol,
+                declaration_path: path.clone(),
+                target: export.target,
+                source_span,
+            });
+        }
+    }
     Ok(SideTableAdmittedProductPolicy {
         representations,
         native_bindings,
-        native_export_machines: Vec::new(),
-        native_export_constants: Vec::new(),
+        native_export_machines,
+        native_export_constants,
         grants,
         declarations,
         exclusions,

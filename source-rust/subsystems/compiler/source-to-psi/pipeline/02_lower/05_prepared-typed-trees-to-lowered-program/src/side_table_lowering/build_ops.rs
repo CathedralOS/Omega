@@ -358,11 +358,11 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
-        "select_provider" | "bind_native" => {
-            let operation = if operation_name == "select_provider" {
-                BuildOperation::ProviderSelection
-            } else {
-                BuildOperation::NativeBinding
+        "select_provider" | "bind_native" | "export_native" => {
+            let operation = match operation_name.as_str() {
+                "select_provider" => BuildOperation::ProviderSelection,
+                "export_native" => BuildOperation::NativeExport,
+                _ => BuildOperation::NativeBinding,
             };
             let expression =
                 lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
@@ -384,7 +384,6 @@ pub(super) fn try_lower_designated_build_statement(
         | "exclude_crash"
         | "exclude_authority"
         | "enable_unsafe"
-        | "export_native"
         | "require_wire_compatibility"
         | "audit_service"
         | "describe_service"
@@ -865,6 +864,7 @@ fn declaration_operand(
 }
 fn native_locator(
     context: &super::context::SideTableContext<'_>,
+    operation: BuildOperation,
     carrier: TypeId,
 ) -> Option<LoweredNativeLocator> {
     use typed_trees::side_table::TypeKind;
@@ -887,18 +887,27 @@ fn native_locator(
     {
         return None;
     }
-    match data.name.as_str(context.syntax) {
-        "FunctionFieldBinding" => Some(LoweredNativeLocator::FunctionFieldBinding),
-        "ForeignBinding" if row.kind == TypeKind::GenericInstance => {
-            let [object, symbol, version] = pool.arguments_slice(row.data_second, row.data_third)
-            else {
-                return None;
-            };
-            Some(LoweredNativeLocator::ForeignBinding([
-                context.resolve_raw_const_arg_u64(*object)?,
-                context.resolve_raw_const_arg_u64(*symbol)?,
-                context.resolve_raw_const_arg_u64(*version)?,
-            ]))
+    let widths = || {
+        if row.kind != TypeKind::GenericInstance {
+            return None;
+        }
+        let arguments: &[u32; 3] = pool
+            .arguments_slice(row.data_second, row.data_third)
+            .try_into()
+            .ok()?;
+        let [first, second, third] =
+            arguments.map(|argument| context.resolve_raw_const_arg_u64(argument));
+        Some([first?, second?, third?])
+    };
+    match (operation, data.name.as_str(context.syntax)) {
+        (BuildOperation::NativeBinding, "FunctionFieldBinding") => {
+            Some(LoweredNativeLocator::FunctionFieldBinding)
+        }
+        (BuildOperation::NativeBinding, "ForeignBinding") => {
+            widths().map(LoweredNativeLocator::ForeignBinding)
+        }
+        (BuildOperation::NativeExport, "ForeignExport") => {
+            widths().map(LoweredNativeLocator::ForeignExport)
         }
         _ => None,
     }
@@ -1000,13 +1009,14 @@ fn lower_targeted_selection(
             },
             None,
         ),
-        (BuildOperation::NativeBinding, [argument]) => {
+        (BuildOperation::NativeBinding | BuildOperation::NativeExport, [argument]) => {
             let carrier = lowerer
                 .context
                 .effective_expression_type(None, *argument)
                 .ok_or_else(|| invalid("missing native locator type"))?;
-            let locator = native_locator(lowerer.context, carrier)
-                .ok_or_else(|| invalid("native binding requires a closed bundled locator"))?;
+            let locator = native_locator(lowerer.context, operation, carrier).ok_or_else(|| {
+                invalid("native selection requires a matching closed bundled locator")
+            })?;
             (carrier, lowerer.lower_expression(*argument)?, Some(locator))
         }
         _ => return Err(invalid("invalid targeted Build selection arguments")),

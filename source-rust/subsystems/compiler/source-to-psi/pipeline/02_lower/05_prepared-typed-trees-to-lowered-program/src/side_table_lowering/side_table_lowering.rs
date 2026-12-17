@@ -180,7 +180,9 @@ fn ensure_side_table_extent_structural_type(
     id
 }
 
-fn populate_side_table_proof_scope(
+/// Publish the checked callable associations needed by native roots, including
+/// exported machines in a library that has no program entry contract.
+pub fn populate_side_table_proof_scope(
     elaboration: &mut Elaboration,
     policy_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
 ) {

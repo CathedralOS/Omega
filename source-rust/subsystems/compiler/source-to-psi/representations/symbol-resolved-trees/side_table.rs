@@ -340,6 +340,8 @@ pub struct ResolvedSideTable {
     pub core_exit_primitive_sources: Vec<SourceId>,
     pub prelude_sources: Vec<SourceId>,
     pub external_binding_sources: Vec<SourceId>,
+    /// Build operands retain file aliases as text after the symbol interner is dropped.
+    pub product_aliases: Vec<(SourceId, String, SourceId)>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     pub resolve_refusals: Vec<ResolveRefusal>,
@@ -375,6 +377,7 @@ impl PartialEq for ResolvedSideTable {
             && self.core_exit_primitive_sources == other.core_exit_primitive_sources
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
+            && self.product_aliases == other.product_aliases
             && self.build_prelude_members == other.build_prelude_members
             && self.resolve_refusals == other.resolve_refusals
     }
@@ -402,6 +405,7 @@ impl ResolvedSideTable {
             core_exit_primitive_sources: Vec::new(),
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
+            product_aliases: Vec::new(),
             build_prelude_members: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),

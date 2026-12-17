@@ -286,8 +286,24 @@ fn extract_build_companions(
                                     "prepare" | "select_provider",
                                     None,
                                 )
-                                | (BuildOperation::NativeBinding, "prepare", Some(_)) => {}
-                                (BuildOperation::NativeBinding, "bind_native", Some(kind)) => {
+                                | (
+                                    BuildOperation::NativeBinding | BuildOperation::NativeExport,
+                                    "prepare",
+                                    Some(_),
+                                ) => {}
+                                (
+                                    BuildOperation::NativeBinding,
+                                    "bind_native",
+                                    Some(
+                                        kind @ (LoweredNativeLocator::ForeignBinding(_)
+                                        | LoweredNativeLocator::FunctionFieldBinding),
+                                    ),
+                                )
+                                | (
+                                    BuildOperation::NativeExport,
+                                    "export_native",
+                                    Some(kind @ LoweredNativeLocator::ForeignExport(_)),
+                                ) => {
                                     let [parameter] = decl.structural_parameters.as_slice() else {
                                         return Err(refuse(
                                             "native binding needs exactly one structural locator"
@@ -302,6 +318,7 @@ fn extract_build_companions(
                                     operand = Some(crate::TerminalBuildBindingOperand::NativeLocator(crate::TerminalBuildNativeLocator {
                                         structural_type: parameter.structural_type,
                                         kind: match kind {
+                                            LoweredNativeLocator::ForeignExport(widths) => crate::TerminalBuildNativeLocatorKind::ForeignExport { widths: *widths },
                                             LoweredNativeLocator::ForeignBinding(widths) => crate::TerminalBuildNativeLocatorKind::ForeignBinding { widths: *widths },
                                             LoweredNativeLocator::FunctionFieldBinding => crate::TerminalBuildNativeLocatorKind::FunctionFieldBinding,
                                         },
@@ -481,7 +498,9 @@ fn build_machine_provenance(
     entry: Option<semantic_vocabulary::MachineId>,
 ) -> Result<psi_publication_records::TerminalMachineProvenance, Vec<Diagnostic>> {
     let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
-    for (machine, _) in elaboration.machines.iter() {
+    // Checking can release the per-machine scratch rows before publication.
+    for declaration in &elaboration.module.machines {
+        let machine = declaration.id;
         let name = elaboration.names.get(machine).ok_or_else(|| {
             vec![
                 Diagnostic::error(
