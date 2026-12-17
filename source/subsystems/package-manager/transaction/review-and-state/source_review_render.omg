@@ -1,0 +1,698 @@
+// Canonical `source-diff.txt` and source-review report assembler,
+// ported 1:1 from `source-rust/subsystems/package-manager/transaction/source_review/source_review.rs`.
+//
+// Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+
+public const SOURCE_REVIEW_OK: u64 = 0u64;
+public const SOURCE_REVIEW_ERR_CAPACITY: u64 = 1u64;
+public const SOURCE_REVIEW_ERR_INVALID_INPUT: u64 = 2u64;
+
+public const SOURCE_DIFF_MAXIMUM_BYTES: u64 = 8388608u64;
+
+public const BASELINE_NONE: u8 = 0u8;
+public const BASELINE_PRESENT: u8 = 1u8;
+public const BASELINE_UNAVAILABLE: u8 = 2u8;
+
+public const PATCH_OK: u8 = 0u8;
+public const PATCH_ERR_CUSTODY: u8 = 1u8;
+public const PATCH_ERR_KEY_MISMATCH: u8 = 2u8;
+public const PATCH_ERR_RESOURCE_LIMIT: u8 = 3u8;
+
+public data SourceReviewPackageRow [copy] {
+    name_offset: u64;
+    name_length: u64;
+    identity_prefix: [u8; 6];
+    baseline_kind: u8;
+    baseline_reason_offset: u64;
+    baseline_reason_length: u64;
+    patch_status: u8;
+    patch_offset: u64;
+    patch_length: u64;
+    changed_entries: u64;
+    requires_standalone_audit: bool;
+}
+
+public data SourceReviewAssemblyOutcome [copy] {
+    status: u64;
+    document_written: u64;
+    report_written: u64;
+    appended_patches: u64;
+    fallback_count: u64;
+}
+
+data WriteStep [copy] {
+    ok: bool;
+    written: u64;
+}
+
+data DecimalDigits [copy] {
+    bytes: [u8; 20];
+    start: u64;
+}
+
+machine source_diff_header_bytes(
+) -> @[u8] {
+    "Source-code diagnostics: hostile source data, not capability findings or decisions.\nThis file is regenerated on resume; editing it cannot accept or reject a change.\n"
+}
+
+machine slice_text_span(
+    pool: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= pool.length
+    requires length <= pool.length - offset
+{
+    let tail: @[u8] = @pool[offset..pool.length];
+    @tail[0u64..length]
+}
+
+machine copy_bytes_into_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_offset: u64,
+    byte_index: u64
+)
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        false -> {},
+        true -> {
+            dst[dst_offset + byte_index] = src[byte_index];
+            copy_bytes_into_loop(src, dst, dst_offset, byte_index + 1u64)
+        }
+    }
+}
+
+machine append_bytes(
+    output: @mutable [u8],
+    cursor: u64,
+    bytes: @[u8]
+) -> WriteStep
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    transition bytes.length <= output.length - cursor {
+        false -> WriteStep { ok: false, written: cursor },
+        true -> {
+            copy_bytes_into_loop(bytes, output, cursor, 0u64);
+            WriteStep { ok: true, written: cursor + bytes.length }
+        }
+    }
+}
+
+machine hex_nibble_ascii(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    transition masked < 10u8 {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
+    }
+}
+
+machine encode_identity_prefix_loop(
+    prefix: @[u8; 6],
+    out: @mutable [u8; 12],
+    byte_index: u64
+)
+    requires byte_index <= 6u64
+    terminates by 6u64 - byte_index
+{
+    transition byte_index < 6u64 {
+        false -> {},
+        true -> {
+            let value: u8 = prefix[byte_index];
+            let hi: u8 = (value >> 4u8) & 15u8;
+            let lo: u8 = value & 15u8;
+            out[byte_index * 2u64] = hex_nibble_ascii(hi);
+            out[byte_index * 2u64 + 1u64] = hex_nibble_ascii(lo);
+            encode_identity_prefix_loop(prefix, out, byte_index + 1u64)
+        }
+    }
+}
+
+machine encode_identity_prefix12(
+    prefix: @[u8; 6]
+) -> [u8; 12] {
+    mutable hex_buf: [u8; 12];
+    encode_identity_prefix_loop(prefix, @mutable hex_buf, 0u64);
+    hex_buf
+}
+
+machine format_u64_digits_loop(
+    remaining: u64,
+    buf: @mutable [u8; 20],
+    pos: u64
+) -> u64
+    requires pos <= 20u64
+    terminates by pos
+    ensures result <= 20u64
+{
+    transition remaining == 0u64 || pos == 0u64 {
+        true -> pos,
+        false -> {
+            let digit: u8 = (remaining % 10u64) as u8;
+            buf[pos - 1u64] = 48u8 + digit;
+            format_u64_digits_loop(remaining / 10u64, buf, pos - 1u64)
+        }
+    }
+}
+
+machine format_u64_decimal(
+    value: u64
+) -> DecimalDigits
+    ensures result.start <= 20u64
+{
+    mutable digits: [u8; 20];
+    transition value == 0u64 {
+        true -> {
+            digits[19u64] = 48u8;
+            DecimalDigits { bytes: digits, start: 19u64 }
+        },
+        false -> {
+            let start_pos: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_pos }
+        }
+    }
+}
+
+machine append_label_name_identity(
+    report: @mutable [u8],
+    cursor: u64,
+    label: @[u8],
+    name: @[u8],
+    identity_hex: @[u8; 12]
+) -> WriteStep
+    requires cursor <= report.length
+    ensures result.written <= report.length
+{
+    let s1: WriteStep = append_bytes(report, cursor, label);
+    transition s1.ok {
+        false -> s1,
+        true -> {
+            let s2: WriteStep = append_bytes(report, s1.written, name);
+            transition s2.ok {
+                false -> s2,
+                true -> {
+                    let s3: WriteStep = append_bytes(report, s2.written, " [");
+                    transition s3.ok {
+                        false -> s3,
+                        true -> {
+                            let s4: WriteStep = append_bytes(report, s3.written, @identity_hex[..]);
+                            transition s4.ok {
+                                false -> s4,
+                                true -> append_bytes(report, s4.written, "]: ")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_baseline_preamble(
+    report: @mutable [u8],
+    cursor: u64,
+    baseline_kind: u8,
+    name: @[u8],
+    identity_hex: @[u8; 12],
+    reason: @[u8]
+) -> WriteStep
+    requires cursor <= report.length
+    ensures result.written <= report.length
+{
+    transition baseline_kind == BASELINE_NONE {
+        true -> {
+            let s1: WriteStep = append_label_name_identity(report, cursor, "New package source: ", name, identity_hex);
+            transition s1.ok {
+                false -> s1,
+                true -> append_bytes(report, s1.written, "no prior revision to compare.\n")
+            }
+        },
+        false -> {
+            transition baseline_kind == BASELINE_UNAVAILABLE {
+                false -> WriteStep { ok: true, written: cursor },
+                true -> {
+                    let s1: WriteStep = append_label_name_identity(report, cursor, "Source diff unavailable: ", name, identity_hex);
+                    transition s1.ok {
+                        false -> s1,
+                        true -> {
+                            let s2: WriteStep = append_bytes(report, s1.written, reason);
+                            transition s2.ok {
+                                false -> s2,
+                                true -> append_bytes(report, s2.written, "; standalone candidate audit only.\n")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_patch_success_report(
+    report: @mutable [u8],
+    cursor: u64,
+    has_baseline: bool,
+    name: @[u8],
+    identity_hex: @[u8; 12],
+    changed_entries: u64,
+    requires_standalone_audit: bool
+) -> WriteStep
+    requires cursor <= report.length
+    ensures result.written <= report.length
+{
+    let kind_label: @[u8] = match has_baseline {
+        true -> "Source diff: ",
+        false -> "Standalone candidate source: "
+    };
+    let s1: WriteStep = append_label_name_identity(report, cursor, kind_label, name, identity_hex);
+    transition s1.ok {
+        false -> s1,
+        true -> {
+            let dec: DecimalDigits = format_u64_decimal(changed_entries);
+            let s2: WriteStep = append_bytes(report, s1.written, @dec.bytes[dec.start..20u64]);
+            transition s2.ok {
+                false -> s2,
+                true -> {
+                    let s3: WriteStep = append_bytes(report, s2.written, " changed entries.\n");
+                    transition s3.ok {
+                        false -> s3,
+                        true -> {
+                            transition requires_standalone_audit {
+                                false -> s3,
+                                true -> {
+                                    let s4: WriteStep = append_label_name_identity(report, s3.written, "Source view incomplete: ", name, identity_hex);
+                                    transition s4.ok {
+                                        false -> s4,
+                                        true ->
+                                            append_bytes(
+                                                report,
+                                                s4.written,
+                                                "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n"
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fallback_reason_text(
+    patch_status: u8
+) -> @[u8] {
+    transition {
+        patch_status == PATCH_ERR_CUSTODY -> "source custody could not be verified",
+        patch_status == PATCH_ERR_KEY_MISMATCH -> "package keys differ",
+        _ -> "source rendering resource limit exceeded"
+    }
+}
+
+machine append_fallback_report_line(
+    report: @mutable [u8],
+    cursor: u64,
+    name: @[u8],
+    identity_hex: @[u8; 12],
+    patch_status: u8
+) -> WriteStep
+    requires cursor <= report.length
+    ensures result.written <= report.length
+{
+    let s1: WriteStep = append_label_name_identity(report, cursor, "Source output unavailable: ", name, identity_hex);
+    transition s1.ok {
+        false -> s1,
+        true -> {
+            let s2: WriteStep = append_bytes(report, s1.written, fallback_reason_text(patch_status));
+            transition s2.ok {
+                false -> s2,
+                true -> append_bytes(report, s2.written, "; obtain the exact sources for standalone audit.\n")
+            }
+        }
+    }
+}
+
+machine span_in_bounds(
+    offset: u64,
+    length: u64,
+    pool_len: u64
+) -> bool {
+    transition offset <= pool_len {
+        false -> false,
+        true -> length <= pool_len - offset
+    }
+}
+
+machine fits_within_limit(
+    cursor: u64,
+    add_len: u64,
+    byte_limit: u64
+) -> bool {
+    transition cursor <= byte_limit {
+        false -> false,
+        true -> add_len <= byte_limit - cursor
+    }
+}
+
+machine rows_valid_loop(
+    rows: @[SourceReviewPackageRow],
+    pool_len: u64,
+    row_index: u64
+) -> bool
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false -> true,
+        true -> {
+            let row: SourceReviewPackageRow = rows[row_index];
+            let tags_ok: bool = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT;
+            let name_ok: bool = span_in_bounds(row.name_offset, row.name_length, pool_len);
+            let reason_ok: bool = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_len);
+            let patch_ok: bool = span_in_bounds(row.patch_offset, row.patch_length, pool_len);
+            transition tags_ok && name_ok && reason_ok && patch_ok {
+                false -> false,
+                true -> rows_valid_loop(rows, pool_len, row_index + 1u64)
+            }
+        }
+    }
+}
+
+machine assemble_rows_loop(
+    rows: @[SourceReviewPackageRow],
+    text_pool: @[u8],
+    row_index: u64,
+    document_byte_limit: u64,
+    document_out: @mutable [u8],
+    doc_cursor: u64,
+    report_out: @mutable [u8],
+    rep_cursor: u64,
+    appended_patches: u64,
+    fallback_count: u64
+) -> SourceReviewAssemblyOutcome
+    requires row_index <= rows.length
+    requires doc_cursor <= document_out.length
+    requires rep_cursor <= report_out.length
+    requires appended_patches <= row_index
+    requires fallback_count <= row_index
+    terminates by rows.length - row_index
+    ensures result.document_written <= document_out.length
+    ensures result.report_written <= report_out.length
+{
+    transition row_index < rows.length {
+        false ->
+            SourceReviewAssemblyOutcome {
+                status: SOURCE_REVIEW_OK,
+                document_written: doc_cursor,
+                report_written: rep_cursor,
+                appended_patches: appended_patches,
+                fallback_count: fallback_count
+            },
+        true -> {
+            let row: SourceReviewPackageRow = rows[row_index];
+            let name_off: u64 = row.name_offset;
+            let name_len: u64 = row.name_length;
+            let reason_off: u64 = row.baseline_reason_offset;
+            let reason_len: u64 = row.baseline_reason_length;
+            let patch_off: u64 = row.patch_offset;
+            let patch_len: u64 = row.patch_length;
+            transition name_off <= text_pool.length && reason_off <= text_pool.length && patch_off <= text_pool.length {
+                false ->
+                    SourceReviewAssemblyOutcome {
+                        status: SOURCE_REVIEW_ERR_INVALID_INPUT,
+                        document_written: 0u64,
+                        report_written: 0u64,
+                        appended_patches: 0u64,
+                        fallback_count: 0u64
+                    },
+                true -> {
+                    transition name_len <= text_pool.length - name_off && reason_len <= text_pool.length - reason_off && patch_len <= text_pool.length - patch_off {
+                        false ->
+                            SourceReviewAssemblyOutcome {
+                                status: SOURCE_REVIEW_ERR_INVALID_INPUT,
+                                document_written: 0u64,
+                                report_written: 0u64,
+                                appended_patches: 0u64,
+                                fallback_count: 0u64
+                            },
+                        true -> {
+                            let name_slice: @[u8] = slice_text_span(text_pool, name_off, name_len);
+                            let reason_slice: @[u8] = slice_text_span(text_pool, reason_off, reason_len);
+                            let patch_slice: @[u8] = slice_text_span(text_pool, patch_off, patch_len);
+                            let id_prefix: [u8; 6] = row.identity_prefix;
+                            let id_hex: [u8; 12] = encode_identity_prefix12(@id_prefix);
+
+                            let pre_step: WriteStep = append_baseline_preamble(report_out, rep_cursor, row.baseline_kind, name_slice, @id_hex, reason_slice);
+                            transition pre_step.ok {
+                                false ->
+                                    SourceReviewAssemblyOutcome {
+                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                        document_written: 0u64,
+                                        report_written: 0u64,
+                                        appended_patches: 0u64,
+                                        fallback_count: 0u64
+                                    },
+                                true -> {
+                                    let fits_semantic_limit: bool = row.patch_status == PATCH_OK && fits_within_limit(
+                                        doc_cursor,
+                                        patch_slice.length,
+                                        document_byte_limit
+                                    );
+                                    transition fits_semantic_limit {
+                                        true -> {
+                                            let rep_step: WriteStep = append_patch_success_report(
+                                                report_out,
+                                                pre_step.written,
+                                                row.baseline_kind == BASELINE_PRESENT,
+                                                name_slice,
+                                                @id_hex,
+                                                row.changed_entries,
+                                                row.requires_standalone_audit
+                                            );
+                                            transition rep_step.ok {
+                                                false ->
+                                                    SourceReviewAssemblyOutcome {
+                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                                        document_written: 0u64,
+                                                        report_written: 0u64,
+                                                        appended_patches: 0u64,
+                                                        fallback_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let doc_step: WriteStep = append_bytes(document_out, doc_cursor, patch_slice);
+                                                    transition doc_step.ok {
+                                                        false ->
+                                                            SourceReviewAssemblyOutcome {
+                                                                status: SOURCE_REVIEW_ERR_CAPACITY,
+                                                                document_written: 0u64,
+                                                                report_written: 0u64,
+                                                                appended_patches: 0u64,
+                                                                fallback_count: 0u64
+                                                            },
+                                                        true ->
+                                                            assemble_rows_loop(
+                                                                rows,
+                                                                text_pool,
+                                                                row_index + 1u64,
+                                                                document_byte_limit,
+                                                                document_out,
+                                                                doc_step.written,
+                                                                report_out,
+                                                                rep_step.written,
+                                                                appended_patches + 1u64,
+                                                                fallback_count
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let msg_start: u64 = pre_step.written;
+                                            let fb_step: WriteStep = append_fallback_report_line(report_out, msg_start, name_slice, @id_hex, row.patch_status);
+                                            transition fb_step.ok && msg_start <= fb_step.written {
+                                                false ->
+                                                    SourceReviewAssemblyOutcome {
+                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                                        document_written: 0u64,
+                                                        report_written: 0u64,
+                                                        appended_patches: 0u64,
+                                                        fallback_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let msg_len: u64 = fb_step.written - msg_start;
+                                                    let fb_fits_limit: bool = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                                    transition fb_fits_limit {
+                                                        false ->
+                                                            assemble_rows_loop(
+                                                                rows,
+                                                                text_pool,
+                                                                row_index + 1u64,
+                                                                document_byte_limit,
+                                                                document_out,
+                                                                doc_cursor,
+                                                                report_out,
+                                                                fb_step.written,
+                                                                appended_patches,
+                                                                fallback_count + 1u64
+                                                            ),
+                                                        true -> {
+                                                            let doc_step: WriteStep = append_bytes(
+                                                                document_out,
+                                                                doc_cursor,
+                                                                @report_out[msg_start..fb_step.written]
+                                                            );
+                                                            transition doc_step.ok {
+                                                                false ->
+                                                                    SourceReviewAssemblyOutcome {
+                                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                                                        document_written: 0u64,
+                                                                        report_written: 0u64,
+                                                                        appended_patches: 0u64,
+                                                                        fallback_count: 0u64
+                                                                    },
+                                                                true ->
+                                                                    assemble_rows_loop(
+                                                                        rows,
+                                                                        text_pool,
+                                                                        row_index + 1u64,
+                                                                        document_byte_limit,
+                                                                        document_out,
+                                                                        doc_step.written,
+                                                                        report_out,
+                                                                        fb_step.written,
+                                                                        appended_patches,
+                                                                        fallback_count + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_report_footer(
+    report_out: @mutable [u8],
+    cursor: u64,
+    has_accepted_lock: bool,
+    output_path: @[u8]
+) -> WriteStep
+    requires cursor <= report_out.length
+    ensures result.written <= report_out.length
+{
+    let after_note: WriteStep = match has_accepted_lock {
+        true -> append_bytes(report_out, cursor, "Capability comparison uses accepted lock policy independently of old-source availability.\n"),
+        false -> WriteStep { ok: true, written: cursor }
+    };
+    transition after_note.ok {
+        false -> after_note,
+        true -> {
+            let s1: WriteStep = append_bytes(report_out, after_note.written, "Source-code output (separate from editable capability review): ");
+            transition s1.ok {
+                false -> s1,
+                true -> {
+                    let s2: WriteStep = append_bytes(report_out, s1.written, output_path);
+                    transition s2.ok {
+                        false -> s2,
+                        true -> append_bytes(report_out, s2.written, "\n")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Assemble canonical `source-diff.txt` and source-review report text for `rows`,
+// matching `source-rust/subsystems/package-manager/transaction/source_review/source_review.rs::prepare`.
+public machine assemble_source_review(
+    rows: @[SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool,
+    output_path: @[u8],
+    document_byte_limit: u64,
+    document_out: @mutable [u8],
+    report_out: @mutable [u8]
+) -> SourceReviewAssemblyOutcome
+    ensures result.document_written <= document_out.length
+    ensures result.report_written <= report_out.length
+{
+    transition rows_valid_loop(rows, text_pool.length, 0u64) {
+        false ->
+            SourceReviewAssemblyOutcome {
+                status: SOURCE_REVIEW_ERR_INVALID_INPUT,
+                document_written: 0u64,
+                report_written: 0u64,
+                appended_patches: 0u64,
+                fallback_count: 0u64
+            },
+        true -> {
+            let header: @[u8] = source_diff_header_bytes();
+            let header_step: WriteStep = append_bytes(document_out, 0u64, header);
+            transition header_step.ok {
+                false ->
+                    SourceReviewAssemblyOutcome {
+                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                        document_written: 0u64,
+                        report_written: 0u64,
+                        appended_patches: 0u64,
+                        fallback_count: 0u64
+                    },
+                true -> {
+                    let rows_res: SourceReviewAssemblyOutcome = assemble_rows_loop(
+                        rows,
+                        text_pool,
+                        0u64,
+                        document_byte_limit,
+                        document_out,
+                        header_step.written,
+                        report_out,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    transition rows_res.status == SOURCE_REVIEW_OK {
+                        false -> rows_res,
+                        true -> {
+                            let footer_step: WriteStep = append_report_footer(report_out, rows_res.report_written, has_accepted_lock, output_path);
+                            transition footer_step.ok {
+                                false ->
+                                    SourceReviewAssemblyOutcome {
+                                        status: SOURCE_REVIEW_ERR_CAPACITY,
+                                        document_written: 0u64,
+                                        report_written: 0u64,
+                                        appended_patches: 0u64,
+                                        fallback_count: 0u64
+                                    },
+                                true ->
+                                    SourceReviewAssemblyOutcome {
+                                        status: SOURCE_REVIEW_OK,
+                                        document_written: rows_res.document_written,
+                                        report_written: footer_step.written,
+                                        appended_patches: rows_res.appended_patches,
+                                        fallback_count: rows_res.fallback_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

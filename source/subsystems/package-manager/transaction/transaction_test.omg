@@ -3,6 +3,7 @@ use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
 use transaction_entrypoints.omg as txe;
 use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_transaction_review_and_state}/source_review_render.omg as srr;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as rbg;
 use {wire}/record_views.omg as views;
 
@@ -245,6 +246,33 @@ public machine test_wired_transaction_subpackages()
     require_true(ok_budget.status == 0u64 && ok_budget.document_bytes == 30u64 && ok_budget.appended_patches == 1u64);
     let bad_budget: |txe|::TxBudgetSummary = |txe|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 9u64, 100u64);
     require_true(bad_budget.status == 6u64);
+
+    let srr_pool: @[u8] = "pkgpatch\n";
+    let srr_rows: [|srr|::SourceReviewPackageRow; 1] = [|srr|::SourceReviewPackageRow { name_offset: 0u64, name_length: 3u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |srr|::BASELINE_PRESENT, baseline_reason_offset: 0u64, baseline_reason_length: 0u64, patch_status: |srr|::PATCH_OK, patch_offset: 3u64, patch_length: 6u64, changed_entries: 2u64, requires_standalone_audit: false }];
+    mutable srr_doc: [u8; 512];
+    mutable srr_rep: [u8; 512];
+    let srr_ok: |srr|::SourceReviewAssemblyOutcome = |txe|::tx_assemble_source_review(
+        @srr_rows[..],
+        srr_pool,
+        true,
+        "build/package-manager/source-diff.txt",
+        |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+        @mutable srr_doc[..],
+        @mutable srr_rep[..]
+    );
+    require_true(srr_ok.status == |srr|::SOURCE_REVIEW_OK && srr_ok.appended_patches == 1u64 && srr_ok.fallback_count == 0u64 && srr_ok.document_written > 0u64
+        && srr_ok.report_written > 0u64);
+    mutable tiny_srr: [u8; 16];
+    let srr_cap: |srr|::SourceReviewAssemblyOutcome = |txe|::tx_assemble_source_review(
+        @srr_rows[..],
+        srr_pool,
+        true,
+        "build/package-manager/source-diff.txt",
+        |srr|::SOURCE_DIFF_MAXIMUM_BYTES,
+        @mutable tiny_srr[..],
+        @mutable srr_rep[..]
+    );
+    require_true(srr_cap.status == |srr|::SOURCE_REVIEW_ERR_CAPACITY);
 }
 
 machine fill_digest_32(
