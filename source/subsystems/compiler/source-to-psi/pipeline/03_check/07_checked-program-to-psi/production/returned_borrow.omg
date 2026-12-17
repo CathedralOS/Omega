@@ -149,24 +149,29 @@ public machine invalidate_sources(
             argument >= program.args.length || argument >= program.arg_count as u64 -> false,
             _ -> {
                 let value: u64 = program.args[argument] as u64;
+                let slot: u64 = value -| 1;
                 transition {
-                    value == 0 || value > places.length -> false,
+                    value == 0 || slot >= places.length -> false,
                     _ -> {
-                        let place: |projection|::Place = places[value - 1];
+                        let place: |projection|::Place = places[slot];
                         transition {
-                            place.access == |tags|::ACCESS_MUTABLE_BORROW && (selected == 0 || selected == index + 1) -> {
-                                transition place.id > 0 && place.id <= changed.length {
-                                    true -> {
-                                        changed[place.id - 1] = true;
-                                        mark(program, call, places, changed, selected, index + 1)
-                                    },
-                                    false -> false
-                                }
-                            },
+                            place.access == |tags|::ACCESS_MUTABLE_BORROW && (selected == 0 || selected == index + 1) && !invalidate(changed, place.id) -> false,
                             _ -> mark(program, call, places, changed, selected, index + 1)
                         }
                     }
                 }
+            }
+        }
+    }
+    machine invalidate(
+        changed: @mutable [bool],
+        place: u64
+    ) -> bool {
+        transition {
+            place == 0 || place > changed.length -> false,
+            _ -> {
+                changed[place - 1] = true;
+                true
             }
         }
     }
@@ -182,17 +187,22 @@ machine parameter(
     let source: u64 = value as u64;
     transition {
         source == 0 || source > program.insts.length || source > program.inst_count as u64 -> 0,
-        _ -> {
-            let read: |ir|::LoweredInst = program.insts[source - 1];
-            let local: u64 = read.arg_a as u64;
-            let ordinal: u64 = local -| (owner.param_start as u64);
-            transition {
-                read.op != |ir|::OP_PARAM && read.op != |ir|::OP_LOAD_LOCAL -> 0,
-                local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
-                !program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> 0,
-                _ -> ordinal
-            }
-        }
+        _ -> parameter_read(program, owner, program.insts[source - 1])
+    }
+}
+
+machine parameter_read(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    read: |ir|::LoweredInst
+) -> u64 {
+    let local: u64 = read.arg_a as u64;
+    let ordinal: u64 = local -| (owner.param_start as u64);
+    transition {
+        read.op != |ir|::OP_PARAM && read.op != |ir|::OP_LOAD_LOCAL -> 0,
+        local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
+        !program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> 0,
+        _ -> ordinal
     }
 }
 
@@ -219,21 +229,34 @@ machine origin(
                         block.terminator_kind == |ir|::TERM_BRANCH -> selected_edge(program, call, block, parameter(program, owner, block.term_val_a)),
                         _ -> 0
                     };
+                    let returned: |ir|::LoweredInst = return_source(program, owner, edge);
                     transition {
-                        edge == 0 || edge > program.blocks.length || edge <= owner.block_start as u64 || edge -| (owner.block_start as u64) > owner.block_count as u64 ->
-                            0,
-                        program.blocks[edge - 1].terminator_kind != |ir|::TERM_RETURN -> 0,
-                        _ -> {
-                            let result: u32 = program.blocks[edge - 1].term_val_a;
-                            let source: u64 = result as u64;
-                            transition {
-                                source == 0 || source > program.insts.length -> 0,
-                                program.insts[source - 1].op != |ir|::OP_CALL -> parameter(program, owner, result),
-                                !forwarded(program, owner, program.insts[source - 1], 0) -> 0,
-                                _ -> origin(program, call, program.insts[source - 1].arg_a, fuel - 1)
-                            }
-                        }
+                        returned.op != |ir|::OP_CALL -> parameter_read(program, owner, returned),
+                        !forwarded(program, owner, returned, 0) -> 0,
+                        _ -> origin(program, call, returned.arg_a, fuel - 1)
                     }
+                }
+            }
+        }
+    }
+
+    machine return_source(
+        program: @|ir|::LoweredProgram,
+        owner: |ir|::LoweredMachine,
+        edge: u64
+    ) -> |ir|::LoweredInst {
+        let invalid: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+        let block_slot: u64 = edge -| 1;
+        transition {
+            edge == 0 || block_slot >= program.blocks.length || edge <= owner.block_start as u64 || edge -| (owner.block_start as u64) > owner.block_count as u64 ->
+                invalid,
+            program.blocks[block_slot].terminator_kind != |ir|::TERM_RETURN -> invalid,
+            _ -> {
+                let result: u64 = program.blocks[block_slot].term_val_a as u64;
+                let slot: u64 = result -| 1;
+                transition {
+                    result == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> invalid,
+                    _ -> program.insts[slot]
                 }
             }
         }
@@ -268,11 +291,12 @@ machine origin(
             ordinal == 0 || ordinal > call.imm_u64 || argument >= program.args.length -> 0,
             _ -> {
                 let value: u64 = program.args[argument] as u64;
+                let slot: u64 = value -| 1;
                 transition {
-                    value == 0 || value > program.insts.length -> 0,
-                    program.insts[value - 1].op != |ir|::OP_CONST_BOOL || program.insts[value - 1].type_id != |types|::TYPE_BOOL -> 0,
-                    program.insts[value - 1].imm_u64 == 1 -> block.term_target_true as u64,
-                    program.insts[value - 1].imm_u64 == 0 -> block.term_target_false as u64,
+                    value == 0 || slot >= program.insts.length -> 0,
+                    program.insts[slot].op != |ir|::OP_CONST_BOOL || program.insts[slot].type_id != |types|::TYPE_BOOL -> 0,
+                    program.insts[slot].imm_u64 == 1 -> block.term_target_true as u64,
+                    program.insts[slot].imm_u64 == 0 -> block.term_target_false as u64,
                     _ -> 0
                 }
             }
