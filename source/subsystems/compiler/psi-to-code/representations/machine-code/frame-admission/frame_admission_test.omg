@@ -48,7 +48,7 @@ machine check_target_pin(
 }
 
 // 1:1 port of `all_six_hosted_targets_and_uefi_pin_exact_frame_abi_and_granule`.
-machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
+public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
@@ -134,7 +134,7 @@ machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
 }
 
 // 1:1 port of `wasm_and_mismatched_target_pairs_fail_closed`.
-machine test_wasm_and_mismatched_target_pairs_fail_closed()
+public machine test_wasm_and_mismatched_target_pairs_fail_closed()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine test_wasm_and_mismatched_target_pairs_fail_closed()
         && !|fl|::frame_unwind_policy(arm_comp).supported && |fp|::stack_commit_granule_bytes(arm_comp) == 0u64 && |fp|::frame_protocol_codec(arm_comp) == |fp|::CODEC_NONE);
 }
 
-machine test_minimal_aligned_extent_disjoint_and_stack_probe()
+public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
@@ -184,7 +184,7 @@ machine test_minimal_aligned_extent_disjoint_and_stack_probe()
         && p_one_over_three && p_exact_two);
 }
 
-machine test_committed_extent_red_zone_and_unwind_restores()
+public machine test_committed_extent_red_zone_and_unwind_restores()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {
@@ -236,7 +236,7 @@ machine test_committed_extent_red_zone_and_unwind_restores()
         && match_ok && match_bad);
 }
 
-machine test_above_and_below_locals_frame_geometry_and_storage_usage()
+public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
     satisfies FrameAdmissionTests::run
     crashes? Trap
 {

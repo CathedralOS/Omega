@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -56,7 +55,7 @@ machine sample_artifact(
     }
 }
 
-machine test_from_publication_scopes_and_metadata(
+public machine test_from_publication_scopes_and_metadata(
     bufs: @mutable ProviderDemandTestBufs
 )
     satisfies ProviderDemandTests::run
@@ -122,7 +121,7 @@ machine test_from_publication_scopes_and_metadata(
     require_true(r5.status == |pd|::DEMAND_ERR_DIFFERENT_DEPLOYMENT_SCOPE)
 }
 
-machine test_from_saved_program_arrival_and_dedup(
+public machine test_from_saved_program_arrival_and_dedup(
     bufs: @mutable ProviderDemandTestBufs
 )
     satisfies ProviderDemandTests::run
@@ -261,7 +260,7 @@ machine test_from_saved_program_arrival_and_dedup(
     require_true(bufs.requested_boundaries[0u64] == 20u32)
 }
 
-machine test_from_saved_shared_library_validation(
+public machine test_from_saved_shared_library_validation(
     bufs: @mutable ProviderDemandTestBufs
 )
     satisfies ProviderDemandTests::run

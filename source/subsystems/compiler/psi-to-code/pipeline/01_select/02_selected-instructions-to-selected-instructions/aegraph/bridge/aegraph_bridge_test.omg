@@ -195,7 +195,7 @@ machine fill_u64_buf(
 
 // Test 1: Backward implicit-unit liveness, pure-region splitting on select/clobber boundaries,
 // and compare flag outcome extraction (self-compare & constant compare).
-machine test_live_implicit_units_and_region_partitioning(
+public machine test_live_implicit_units_and_region_partitioning(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -254,7 +254,7 @@ machine test_live_implicit_units_and_region_partitioning(
 
 // Test 2: Peak live register accounting (including Sethi-Ullman tie-break acceptance & dup-child dedup)
 // and external-liveness overlap guard.
-machine test_peak_live_regs_and_acceptance_and_ext_overlap(
+public machine test_peak_live_regs_and_acceptance_and_ext_overlap(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -335,7 +335,7 @@ machine test_peak_live_regs_and_acceptance_and_ext_overlap(
 }
 
 // Test 3: Post-rewrite virtual-register origin syncing and entry_fixed_view anchor re-anchoring.
-machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
+public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -387,7 +387,7 @@ machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
 }
 
 // Test 4: AEGraph foldable_tail lookback across safe vs unsafe separators.
-machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards(
+public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -641,7 +641,7 @@ public machine test_collect_region_live_units_and_clobber_check(
     require_true(|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 2u64, 1u64));
 }
 
-machine test_vreg_range_csr_worklist_propagation(
+public machine test_vreg_range_csr_worklist_propagation(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -758,7 +758,7 @@ machine mk_op_node(
     }
 }
 
-machine test_placement_reorders_and_breaks_overwrite_cycles(
+public machine test_placement_reorders_and_breaks_overwrite_cycles(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -917,7 +917,7 @@ machine test_placement_reorders_and_breaks_overwrite_cycles(
     require_true(!bufs.placement_ws.deferred[0u64] && bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[2u64]);
 }
 
-machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
+public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -1191,7 +1191,7 @@ machine mk_flow_block(
     }
 }
 
-machine test_flow_dominates_and_branch_bounds(
+public machine test_flow_dominates_and_branch_bounds(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -1437,7 +1437,7 @@ machine test_flow_dominates_and_branch_bounds(
     require_true(!u_contra.valid);
 }
 
-machine test_shift_catalog_and_dominating_call_literal(
+public machine test_shift_catalog_and_dominating_call_literal(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -5200,7 +5200,7 @@ machine verify_three_bit_add_loop(
     }
 }
 
-machine test_known_bits_and_entry_ranges(
+public machine test_known_bits_and_entry_ranges(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -5549,7 +5549,7 @@ machine mk_bind_reg(
     }
 }
 
-machine test_bindings_and_arguments_audit(
+public machine test_bindings_and_arguments_audit(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -5947,7 +5947,7 @@ machine test_bindings_and_arguments_audit(
     require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 18446744073709551615u64, 18446744073709551615u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
 }
 
-machine test_visits_and_arm_inputs_audit(
+public machine test_visits_and_arm_inputs_audit(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -6330,7 +6330,7 @@ machine encode_bytes_to_hex_loop(
 // Test 21: Sealed callable invocation audit (`sealed_invocations_audit.omg`), mirroring
 // `aegraph/byte_site_replay/sealed.rs` (`independent_entry_and_ordered_invocation_are_required`
 // and `bytes_and_projection_must_agree`).
-machine test_sealed_invocations_audit(
+public machine test_sealed_invocations_audit(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -6718,7 +6718,7 @@ machine cost_err(
 
 // Test 22: Pure-region matrix workload verifier and byte-cost extraction report
 // (`byte_matrix_and_report.omg`), mirroring all unit tests in `byte_matrix.rs` and `byte_report.rs`.
-machine test_byte_matrix_and_report(
+public machine test_byte_matrix_and_report(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -6873,7 +6873,7 @@ machine test_byte_matrix_and_report(
 
 // Test 23: Pure-region alpha-renamed capture (`byte_capture.rs`) and structural
 // DAG schedule + block region profiling (`dag_profile.rs`).
-machine test_byte_capture_and_dag_profile(
+public machine test_byte_capture_and_dag_profile(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -7234,7 +7234,7 @@ machine test_byte_capture_and_dag_profile(
 // Test 24: Diagnostic site roster, excluded-site opcode retention, flow2 shape,
 // entry-use matching, forwarded scalar arguments, 4096-byte sealed hex chunking,
 // and call/invocation/contract inventory (`byte_sites.rs` + `byte_sites/invocations.rs`).
-machine test_byte_sites_and_invocations(
+public machine test_byte_sites_and_invocations(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run

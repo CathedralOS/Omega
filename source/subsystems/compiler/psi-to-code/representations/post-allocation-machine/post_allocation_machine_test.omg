@@ -168,7 +168,7 @@ machine init_valid_program(
     bufs.roots.identity = |prog|::recompute_program_identity(@mutable bufs.enc, @bufs.roots);
 }
 
-machine test_adapter_effects_x86_and_aarch64(
+public machine test_adapter_effects_x86_and_aarch64(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
@@ -259,7 +259,7 @@ machine test_adapter_effects_x86_and_aarch64(
     require_true(bad_arch.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_arch.clobbered_state_mask == |ad|::STATE_BIT_ALL);
 }
 
-machine test_program_identity_and_integrity_validation(
+public machine test_program_identity_and_integrity_validation(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
@@ -353,7 +353,7 @@ machine test_program_identity_and_integrity_validation(
     require_true(err_target == |prog|::VAL_ERR_REGISTER_MISMATCH);
 }
 
-machine test_operand_footprint_lookup_and_instruction_counts(
+public machine test_operand_footprint_lookup_and_instruction_counts(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
@@ -383,7 +383,7 @@ machine test_operand_footprint_lookup_and_instruction_counts(
     require_true(total == 7u64);
 }
 
-machine test_replay_correspondence_and_function_lookup(
+public machine test_replay_correspondence_and_function_lookup(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
@@ -490,7 +490,7 @@ machine test_replay_correspondence_and_function_lookup(
     ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
 }
 
-machine test_wired_body_facts_entrypoints(
+public machine test_wired_body_facts_entrypoints(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run

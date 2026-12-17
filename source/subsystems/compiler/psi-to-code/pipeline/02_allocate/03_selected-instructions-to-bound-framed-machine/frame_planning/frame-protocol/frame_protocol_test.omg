@@ -1053,7 +1053,7 @@ public machine test_frameless_leaf_protocol_fast_path_and_probe_rejection()
     expect(r_bad.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
 }
 
-machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout()
+public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {

@@ -567,7 +567,7 @@ public machine test_value_range_refine_word_preserves_wrapped_words(
     require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(below_wrap, signed), zero_to_one));
 }
 
-machine test_wired_boundary_applications_entrypoints(
+public machine test_wired_boundary_applications_entrypoints(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run

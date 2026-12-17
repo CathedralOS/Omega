@@ -55,7 +55,7 @@ machine base_contract(
 
 // 1. Stack-switch frame sizing, shadow-byte floor, alignment rounding, and
 //    greedy 8/4/2/1-byte transfer decomposition across stack & indirect pieces.
-machine test_stack_switch_sizing_and_transfer_decomposition()
+public machine test_stack_switch_sizing_and_transfer_decomposition()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
 {
@@ -118,7 +118,7 @@ machine test_stack_switch_sizing_and_transfer_decomposition()
 }
 
 // 2. Stack-switch rejections: non-x86-64, non-CallReturn, bad alignment, displacement overflow.
-machine test_stack_switch_rejections()
+public machine test_stack_switch_rejections()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
 {
@@ -193,7 +193,7 @@ machine test_stack_switch_rejections()
 // 3. Physical entry planning happy path: deduplicated installed scopes,
 //    max root reserve, bitmask observation across Ack + FatalContext handlers,
 //    and X86LongModeCpl0WithoutCet derivation.
-machine test_physical_entry_scopes_reserves_and_cpu_derivation()
+public machine test_physical_entry_scopes_reserves_and_cpu_derivation()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
 {
@@ -290,7 +290,7 @@ machine test_physical_entry_scopes_reserves_and_cpu_derivation()
 
 // 4. Physical entry rejections: non-root arrival, missing interrupt transition,
 //    bad transition geometry, unsupported protocol, scope capacity, and stack-demand overflow.
-machine test_physical_entry_rejections()
+public machine test_physical_entry_rejections()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
 {

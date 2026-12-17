@@ -39,7 +39,7 @@ machine require_true(
 }
 
 // Test 1: DirectBindingSource refuses compiler-owned operations (mirrors bindings.rs test).
-machine test_direct_binding_source_refuses_compiler_operations(
+public machine test_direct_binding_source_refuses_compiler_operations(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
@@ -54,7 +54,7 @@ machine test_direct_binding_source_refuses_compiler_operations(
 }
 
 // Test 2: Scoped selection nominees and receipt attachment custody (mirrors scoped_selection.rs tests).
-machine test_scoped_selection_nominees_and_receipt_custody(
+public machine test_scoped_selection_nominees_and_receipt_custody(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
@@ -155,7 +155,7 @@ machine test_scoped_selection_nominees_and_receipt_custody(
 }
 
 // Test 3: Hosted & numeric compiler primitive schema projection and deduplication.
-machine test_compiler_primitive_schemas(
+public machine test_compiler_primitive_schemas(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run
@@ -327,7 +327,7 @@ machine test_compiler_primitive_schemas(
 
 // Test 4: Calling ABI operands, declared schema, calling custody, bind_to_terminal,
 // plain execution verification, and numeric checked-machine/catalog verification.
-machine test_direct_leaf_custody_binding_and_plain_execution(
+public machine test_direct_leaf_custody_binding_and_plain_execution(
     bufs: @mutable DirectBoundariesTestBufs
 )
     satisfies DirectBoundariesTests::run

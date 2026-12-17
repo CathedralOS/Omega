@@ -161,7 +161,7 @@ machine mk_plain_inst(
 
 // 1. Pure constant admission, per-instruction fixed_view reuse, and shared
 //    end-of-block rematerialization across terminator and successor bindings.
-machine test_single_pure_constant_and_fixed_view_reuse()
+public machine test_single_pure_constant_and_fixed_view_reuse()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {
@@ -288,7 +288,7 @@ machine test_single_pure_constant_and_fixed_view_reuse()
 
 // 2. LocalFrameAddress x86-64 lea short-circuit (alignment <= 16 vs > 16 vs AArch64)
 //    and EdgeTransferContinuation retains_edge_address rejection.
-machine test_local_frame_address_clobber_short_circuit_and_edge_address()
+public machine test_local_frame_address_clobber_short_circuit_and_edge_address()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {
@@ -437,7 +437,7 @@ machine test_local_frame_address_clobber_short_circuit_and_edge_address()
 
 // 3. Local batch rematerialization with CSR BatchAdmitIndex, headroom cap,
 //    initializer-store preservation, and x86-64 live-unit short-circuit.
-machine test_local_batch_with_headroom_and_csr_index()
+public machine test_local_batch_with_headroom_and_csr_index()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {
@@ -643,7 +643,7 @@ machine test_local_batch_with_headroom_and_csr_index()
 }
 
 // 4. Admission rejections: entry_fixed_view, tied operand, work budget, and non-dominated use.
-machine test_admission_rejections_and_budget()
+public machine test_admission_rejections_and_budget()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {
@@ -803,7 +803,7 @@ machine test_admission_rejections_and_budget()
 }
 
 // 5. Incoming stack-argument load rematerialization across live flags (#13578).
-machine test_incoming_frame_load_rematerialization_admission()
+public machine test_incoming_frame_load_rematerialization_admission()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {
@@ -917,7 +917,7 @@ machine test_incoming_frame_load_rematerialization_admission()
 }
 
 // 6. Incoming frame-address and byte-literal image-address rematerialization (#13608).
-machine test_incoming_frame_and_byte_literal_address_rematerialization()
+public machine test_incoming_frame_and_byte_literal_address_rematerialization()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
 {

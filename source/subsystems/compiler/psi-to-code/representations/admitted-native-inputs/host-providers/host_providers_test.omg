@@ -37,7 +37,7 @@ machine require_true(
     }
 }
 
-machine test_installation_requires_manifest_and_target(
+public machine test_installation_requires_manifest_and_target(
     bufs: @mutable HostProvidersTestBufs
 )
     satisfies HostProvidersTests::run
@@ -117,7 +117,7 @@ machine test_installation_requires_manifest_and_target(
     require_true(wrong_artifact.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT)
 }
 
-machine test_from_inputs_and_capacity_guard(
+public machine test_from_inputs_and_capacity_guard(
     bufs: @mutable HostProvidersTestBufs
 )
     satisfies HostProvidersTests::run

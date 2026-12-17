@@ -609,7 +609,7 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     require_true(!origin_res.changed && !origin_res.overflow && origin_res.instruction_count == 4u64);
 }
 
-machine test_wired_vector_promotion_subpackage_entrypoints()
+public machine test_wired_vector_promotion_subpackage_entrypoints()
     satisfies VectorPromotionTests::run
     crashes? Trap
 {

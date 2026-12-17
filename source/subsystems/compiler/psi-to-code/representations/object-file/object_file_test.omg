@@ -426,7 +426,7 @@ public machine test_object_plan_origins_bindings_and_relocations()
     require_true(|op|::emit_import_relocations(@calls[..], @bad_cbs[..], @syms[..], @fn_syms[..], @imps[..], @mutable out_recs[..]).code == |op|::IMPORT_RELOC_ERR_MISMATCH);
 }
 
-machine test_wired_published_object_entrypoints()
+public machine test_wired_published_object_entrypoints()
     satisfies ObjectFileTests::run
     crashes? Trap
 {

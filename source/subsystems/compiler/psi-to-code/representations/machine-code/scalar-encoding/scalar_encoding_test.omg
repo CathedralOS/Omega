@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_load_and_store_plan_structure()
+public machine test_load_and_store_plan_structure()
     satisfies EncodedScalarPlanTests::run
     crashes? Trap
 {
@@ -42,7 +42,7 @@ machine test_load_and_store_plan_structure()
         && sp[7].op == |se|::STEP_LESS_BRANCH && sp[7].target == 3u64);
 }
 
-machine test_step_program_roundtrips_signed_and_unsigned_scalars()
+public machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     satisfies EncodedScalarPlanTests::run
     crashes? Trap
 {
@@ -92,7 +92,7 @@ machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     require_true(st_ok && bytes_ok && ld_signed_ok && signed_val_ok && ld_unsigned_ok && unsigned_val_ok && ld_1b_ok && neg1_ok);
 }
 
-machine test_fail_closed_unknown_opcode_branch_target_and_codec_word()
+public machine test_fail_closed_unknown_opcode_branch_target_and_codec_word()
     satisfies EncodedScalarPlanTests::run
     crashes? Trap
 {

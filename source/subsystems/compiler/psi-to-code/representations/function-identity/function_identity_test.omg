@@ -15,8 +15,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -49,14 +48,13 @@ machine make_caller(
                 buf[idx] = b;
                 fill(buf, b, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
 // 1:1 port of `callback_identity_is_scoped_to_the_terminal_program_and_placement`.
-machine test_callback_identity_scoped_to_program_and_placement()
+public machine test_callback_identity_scoped_to_program_and_placement()
     satisfies FunctionIdentityTests::run
     crashes? Trap
 {
@@ -79,7 +77,7 @@ machine test_callback_identity_scoped_to_program_and_placement()
 }
 
 // 1:1 port of `absent_and_unknown_vocabulary_identities_reject`.
-machine test_absent_and_unknown_vocabulary_identities_reject()
+public machine test_absent_and_unknown_vocabulary_identities_reject()
     satisfies FunctionIdentityTests::run
     crashes? Trap
 {
@@ -112,8 +110,7 @@ machine test_absent_and_unknown_vocabulary_identities_reject()
                 dst[idx] = src[idx];
                 copy_42(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

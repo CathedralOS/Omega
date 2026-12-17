@@ -49,7 +49,7 @@ machine mk_row(
 
 // 1. Retained handler catalog sorts by HandlerKey, matches guard ignoring arrival,
 //    and returns an uncomposed measurement.
-machine test_retained_handler_catalog_and_guard_matching()
+public machine test_retained_handler_catalog_and_guard_matching()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {
@@ -100,7 +100,7 @@ machine test_retained_handler_catalog_and_guard_matching()
 // 2. Catalog rejects arrival-composed rows, non-power-of-two alignments, and duplicate keys
 //    without mutating out_rows; fixed-activation binding dedup preserves first-seen order
 //    and fails closed on length mismatch or capacity overflow.
-machine test_catalog_rejections_and_fixed_activation_dedup()
+public machine test_catalog_rejections_and_fixed_activation_dedup()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {
@@ -140,7 +140,7 @@ machine test_catalog_rejections_and_fixed_activation_dedup()
 
 // 3. Measuring an installed handler with closed fault-exclusion analysis (relative branch
 //    and discharged RAM/stack architectural fault ops admitted).
-machine test_measure_installed_handler_and_fault_exclusion()
+public machine test_measure_installed_handler_and_fault_exclusion()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {
@@ -266,7 +266,7 @@ machine test_measure_installed_handler_and_fault_exclusion()
 
 // 4. Fault-exclusion rejections: dynamic call, out-of-closure static callee,
 //    undischarged architectural fault, floating-state use, and roster drift.
-machine test_fault_exclusion_rejections()
+public machine test_fault_exclusion_rejections()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {

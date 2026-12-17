@@ -25,7 +25,7 @@ machine require_true(
 }
 
 // Mirrors `budgets_refuse_a_zero_axis` plus 40-byte LE encoding.
-machine test_budgets_refuse_zero_axis_and_encode()
+public machine test_budgets_refuse_zero_axis_and_encode()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {
@@ -42,7 +42,7 @@ machine test_budgets_refuse_zero_axis_and_encode()
 }
 
 // Mirrors `extent_scaled_ceilings_grow_once_per_started_reference_extent`.
-machine test_extent_scaled_ceilings_grow_per_reference_extent()
+public machine test_extent_scaled_ceilings_grow_per_reference_extent()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {
@@ -72,7 +72,7 @@ machine test_extent_scaled_ceilings_grow_per_reference_extent()
 }
 
 // Mirrors `usage_checks_every_budget_axis`.
-machine test_usage_checks_every_budget_axis()
+public machine test_usage_checks_every_budget_axis()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {
@@ -125,7 +125,7 @@ machine test_usage_checks_every_budget_axis()
 }
 
 // Mirrors `identity_domains_are_distinct_for_equal_canonical_bytes` and `streamed_and_contiguous_digests_agree`.
-machine test_identity_domains_distinct_and_streamed_agrees()
+public machine test_identity_domains_distinct_and_streamed_agrees()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {
@@ -175,7 +175,7 @@ machine test_identity_domains_distinct_and_streamed_agrees()
 
 // Mirrors `emission.rs::compare_only_complete_unambiguous_pairs` (`#16751`)
 // plus exact 128-bit `emission_cost_score` carry checks.
-machine test_emission_compare_only_complete_unambiguous_pairs()
+public machine test_emission_compare_only_complete_unambiguous_pairs()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
 {

@@ -44,7 +44,7 @@ machine require_true(
 }
 
 // Test 1: select_root_machines (mirrors private_entries.rs test) + worker/helper/callback/interrupt roots.
-machine test_root_machine_selection_and_private_entry_roots(
+public machine test_root_machine_selection_and_private_entry_roots(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
@@ -161,7 +161,7 @@ machine test_root_machine_selection_and_private_entry_roots(
 }
 
 // Test 2: Borrowed storage root collection (result referents, reading-borrow backing, opaque skip, replay).
-machine test_borrowed_storage_roots_and_replay(
+public machine test_borrowed_storage_roots_and_replay(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run
@@ -231,7 +231,7 @@ machine test_borrowed_storage_roots_and_replay(
 }
 
 // Test 3: Cleanup source custody, lowered input validation, lowering facts, and emission admission ownership.
-machine test_cleanup_custody_lowered_input_and_emission_ownership(
+public machine test_cleanup_custody_lowered_input_and_emission_ownership(
     bufs: @mutable VerifiedOptInputTestBufs
 )
     satisfies VerifiedOptInputTests::run

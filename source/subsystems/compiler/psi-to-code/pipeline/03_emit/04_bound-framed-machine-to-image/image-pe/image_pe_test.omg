@@ -990,7 +990,7 @@ public machine test_x64_chained_and_split_alloc_saved_register_offsets()
     require_true(!|ur|::decode_x64_unwind_info_into(@xdata[..], 0u64, @mutable tiny_saved[..]).ok);
 }
 
-machine test_foreign_export_directory_emission()
+public machine test_foreign_export_directory_emission()
     satisfies ImagePeTests::run
     crashes? Trap
 {
@@ -1129,7 +1129,7 @@ machine test_foreign_export_directory_emission()
     ).status == |sc|::EXPORT_DIR_ERR_BUFFER_TOO_SMALL);
 }
 
-machine test_pe_import_table_emission_and_plan_validation()
+public machine test_pe_import_table_emission_and_plan_validation()
     satisfies ImagePeTests::run
     crashes? Trap
 {
