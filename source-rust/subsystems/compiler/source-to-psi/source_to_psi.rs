@@ -363,6 +363,7 @@ pub fn review_package(
         native_supplies: checked.native_supplies.clone(),
         service_audits: std::mem::take(&mut checked.declarations.service_audits),
         root_grants: checked.grants.clone(),
+        supplied_providers: checked.supplied_providers.clone(),
     };
     let target = driver::published_target(artifact, &checked, target, subject)?;
     Ok((declarations, target))
@@ -434,6 +435,7 @@ pub struct CheckedPackageDeclarations {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     service_audits: Vec<symbols::SymbolHandle>,
     root_grants: Vec<symbols::root_grants::AuthoredRootGrant>,
+    supplied_providers: Vec<(Option<String>, SuppliedProviderDeclaration)>,
 }
 
 impl CheckedPackageDeclarations {
@@ -469,11 +471,19 @@ pub struct SuppliedProviderDeclaration {
 impl CheckedPackageDeclarations {
     pub fn supplied_declarations(
         &self,
-        _target: &str,
+        target: &str,
     ) -> Result<Vec<SuppliedProviderDeclaration>, Vec<Diagnostic>> {
-        Err(vec![Diagnostic::error(
-            "source-free side-table publication does not retain legacy TypedTrees publication state",
-        )])
+        let mut declarations = Vec::new();
+        for (entry_target, declaration) in &self.supplied_providers {
+            if entry_target
+                .as_deref()
+                .is_none_or(|selected| selected == target)
+                && !declarations.contains(declaration)
+            {
+                declarations.push(declaration.clone());
+            }
+        }
+        Ok(declarations)
     }
 }
 

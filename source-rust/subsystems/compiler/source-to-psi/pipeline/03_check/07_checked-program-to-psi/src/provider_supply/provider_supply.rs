@@ -10,7 +10,12 @@ use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
 use diagnostics::Diagnostic;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection, TargetProviderDefaults};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
-pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
+mod demand;
+
+pub use source_provider_publication::{
+    PublishedTargetProviders, SourceNativeBinding, SourceNativeBindingInventory,
+    SourcePackageReviewRequirements, SourceProviderDemand,
+};
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
 pub use validation::{SideTableMachineProvenance, SideTableTargetSupplyContext};
